@@ -2,10 +2,19 @@ use super::*;
 use crate::tests::position;
 use Square::*;
 
-fn map(board: Frame, previous: Frame) -> (Scan, [Threat; 64]) {
-    let mut rows = [Threat::default(); 64];
+fn map(board: Frame, previous: Frame) -> (Scan, Vec<Threat>) {
+    let mut rows = vec![Threat::default(); 540];
     let status = unsafe { st_threats(board, previous, rows.as_mut_ptr(), rows.len()) };
+    rows.truncate(usize::from(status.count));
     (status, rows)
+}
+
+fn best(rows: &[Threat], target: Square) -> Threat {
+    rows.iter()
+        .filter(|row| row.target == u8::from(target))
+        .max_by_key(|row| row.gain)
+        .copied()
+        .unwrap_or_default()
 }
 
 fn mask(sq: Square) -> u64 {
@@ -13,17 +22,22 @@ fn mask(sq: Square) -> u64 {
 }
 
 #[test]
-fn exchanges_filter_even_trades_and_select_one_best_capture() {
+fn exchanges_filter_even_trades_but_keep_alternatives_on_the_same_target() {
     let equal = position("7k/8/4p3/3p4/2P5/1P6/8/4K3 w - - 0 1");
     let (status, rows) = map(equal, Frame::default());
     assert_eq!((status.complete, status.hypothetical), (1, 1));
-    assert!(rows.iter().all(|t| t.gain == 0));
+    assert!(rows.is_empty());
     let info = st_inspect(equal, D5.into());
     assert_eq!((info.attackers, info.defenders), (mask(C4), mask(E6)));
 
     let defended = position("7k/8/4p3/3q4/2P5/8/7K/3R4 w - - 0 1");
     let (_, rows) = map(defended, Frame::default());
-    let queen = rows[D5 as usize];
+    let other = rows
+        .iter()
+        .find(|row| row.target == u8::from(D5) && row.mv.from == u8::from(D1))
+        .unwrap();
+    assert_eq!(other.gain, 5);
+    let queen = best(&rows, D5);
     assert_eq!((queen.mv.from, queen.gain, queen.is_new), (C4.into(), 9, 0));
     assert_eq!(
         st_inspect(defended, D5.into()).attackers,
@@ -35,8 +49,8 @@ fn exchanges_filter_even_trades_and_select_one_best_capture() {
 fn pinned_candidates_and_legal_recaptures_are_independent() {
     let board = position("k3r3/8/8/8/3p4/2R5/4N3/4K3 b - - 0 1");
     let (_, rows) = map(board, Frame::default());
-    assert_eq!(rows[C3 as usize].gain, 5);
-    assert_eq!(rows.iter().filter(|t| t.gain > 0).count(), 1);
+    assert_eq!(best(&rows, C3).gain, 5);
+    assert_eq!(rows.len(), 1);
     let info = st_inspect(board, C3.into());
     assert_eq!(info.attackers, mask(D4));
     assert_eq!(info.defenders, 0);
@@ -50,7 +64,7 @@ fn pinned_candidates_and_legal_recaptures_are_independent() {
     let info = st_inspect(along, E4.into());
     assert_eq!((info.pinned, info.attackers), (mask(E2), mask(E2)));
     assert_eq!(info.defenders, mask(E8));
-    assert_eq!(map(along, Frame::default()).1[E4 as usize].gain, 4);
+    assert_eq!(best(&map(along, Frame::default()).1, E4).gain, 4);
 }
 
 #[test]
@@ -58,8 +72,8 @@ fn do_not_swap_out_of_check_or_let_a_king_recapture_into_check() {
     let board = position("7k/8/8/8/3p4/2R5/4r3/4K3 w - - 0 1");
     let (status, rows) = map(board, Frame::default());
     assert_eq!((status.complete, status.hypothetical), (1, 0));
-    assert_eq!(rows[E2 as usize].gain, 5);
-    assert_eq!(rows[C3 as usize].gain, 0);
+    assert_eq!(best(&rows, E2).gain, 5);
+    assert_eq!(best(&rows, C3).gain, 0);
     assert_eq!(st_inspect(board, C3.into()).attackers, 0);
     assert_eq!(st_inspect(board, E1.into()).attackers, mask(E2));
     assert_eq!(st_inspect(board, H8.into()).attackers, 0);
@@ -67,7 +81,7 @@ fn do_not_swap_out_of_check_or_let_a_king_recapture_into_check() {
     let stalemate = position("k7/p7/RQK5/8/8/8/8/8 b - - 0 1");
     let (status, rows) = map(stalemate, Frame::default());
     assert_eq!(status.hypothetical, 0);
-    assert_eq!(rows[A7 as usize].gain, 0);
+    assert_eq!(best(&rows, A7).gain, 0);
     assert_eq!(st_inspect(stalemate, A7.into()).attackers, 0);
 
     let covered = position("7k/4r3/8/1b6/8/8/4N3/4K3 b - - 0 1");
@@ -83,7 +97,7 @@ fn do_not_swap_out_of_check_or_let_a_king_recapture_into_check() {
 fn en_passant_and_promotion_use_the_real_victim_and_landing_squares() {
     let ep = position("7k/8/8/3pP3/8/8/8/4K3 w - d6 0 2");
     let (_, rows) = map(ep, Frame::default());
-    let claim = rows[D5 as usize];
+    let claim = best(&rows, D5);
     assert_eq!(
         (claim.mv.from, claim.mv.to, claim.gain),
         (E5.into(), D6.into(), 1)
@@ -91,14 +105,19 @@ fn en_passant_and_promotion_use_the_real_victim_and_landing_squares() {
     assert_eq!(st_inspect(ep, D5.into()).attackers, mask(E5));
     assert_eq!(st_exchange_at_least(ep, claim.mv, 1), 0);
     let defended = position("3r3k/8/8/3pP3/8/8/8/4K3 w - d6 0 2");
-    assert_eq!(map(defended, Frame::default()).1[D5 as usize].gain, 0);
+    assert_eq!(best(&map(defended, Frame::default()).1, D5).gain, 0);
     assert_eq!(st_inspect(defended, D5.into()).defenders, mask(D8));
     let pinned = position("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 2");
-    assert_eq!(map(pinned, Frame::default()).1[D5 as usize].gain, 0);
+    assert_eq!(best(&map(pinned, Frame::default()).1, D5).gain, 0);
     let info = st_inspect(pinned, D5.into());
     assert_eq!((info.attackers, info.pinned), (0, mask(E5)));
     let promo = position("1r5k/P7/8/8/8/8/8/4K3 w - - 0 1");
-    let row = map(promo, Frame::default()).1[B8 as usize];
+    let (_, rows) = map(promo, Frame::default());
+    assert_eq!(rows.len(), 4);
+    let row = best(&rows, B8);
+    let mut short = [Threat::default(); 3];
+    let status = unsafe { st_threats(promo, Frame::default(), short.as_mut_ptr(), short.len()) };
+    assert_eq!((status.count, status.complete), (0, 0));
     assert_eq!((row.mv.promotion, row.gain), (b'q', 13));
 }
 
@@ -116,11 +135,13 @@ fn a_discovered_attack_is_new_and_an_existing_win_is_not() {
     .board;
     let (status, rows) = map(next, board);
     assert_eq!(status.complete, 1);
-    let queen = rows[A7 as usize];
+    let queen = best(&rows, A7);
     assert_eq!((queen.mv.from, queen.gain, queen.is_new), (A1.into(), 9, 1));
-    assert_eq!((rows[A1 as usize].gain, rows[A1 as usize].is_new), (5, 1));
-    assert_eq!((rows[H2 as usize].gain, rows[H2 as usize].is_new), (4, 0));
-    assert_eq!(rows.iter().filter(|row| row.gain > 0).count(), 3);
+    let rook = best(&rows, A1);
+    assert_eq!((rook.gain, rook.is_new), (5, 1));
+    let old = best(&rows, H2);
+    assert_eq!((old.gain, old.is_new), (4, 0));
+    assert_eq!(rows.len(), 3);
 }
 
 #[test]
@@ -128,7 +149,7 @@ fn budget_and_invalid_buffers_do_not_establish_absence() {
     let board = position("8/7k/2N1n3/1N3n2/3R4/1N3n2/2N1n3/7K b - - 1 1");
     let (status, rows) = map(board, Frame::default());
     assert_eq!(status.complete, 0);
-    assert_eq!(rows[D4 as usize].gain, 0);
+    assert_eq!(best(&rows, D4).gain, 0);
     let invalid = unsafe { st_threats(board, board, std::ptr::null_mut(), 0) };
     assert_eq!(invalid.complete, 0);
     assert_eq!(st_inspect(board, 64).attackers, 0);

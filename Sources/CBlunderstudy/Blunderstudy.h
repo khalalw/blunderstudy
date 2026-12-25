@@ -43,11 +43,11 @@ int32_t st_possible_mate(STBoard current, uint8_t black);
 uint8_t st_sacrifice(STBoard current, const STMove *line, size_t count);
 // Occupied target only. 0 incomplete or unsupported, 1 proved, 2 disproved.
 uint8_t st_exchange_at_least(STBoard current, STMove capture, uint8_t minimum);
-// 64 rows indexed by victim square. A zero gain means no proven win.
+// One row per positive capture, including alternatives on a shared victim.
 // Leave previous.fullmove zero when there is no preceding board.
-typedef struct { STMove move; uint8_t gain, isNew; } STThreat;
-typedef struct { uint8_t hypothetical, complete; } STThreatScan;
-STThreatScan st_threats(STBoard current, STBoard previous, STThreat *out, size_t count);
+typedef struct { STMove move; uint8_t target, gain, isNew; } STThreat;
+typedef struct { uint16_t count; uint8_t hypothetical, complete; } STThreatScan;
+STThreatScan st_threats(STBoard current, STBoard previous, STThreat *out, size_t capacity);
 typedef struct { uint64_t attackers, defenders, pinned; } STInspection;
 STInspection st_inspect(STBoard current, uint8_t square);
 uint32_t st_motifs(STBoard current, const STMove *line, size_t count, uint8_t lastCapture);

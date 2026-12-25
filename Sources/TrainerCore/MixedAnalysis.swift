@@ -151,6 +151,10 @@ struct MixedTrial: Sendable {
     func both(_ condition: (SearchLine) -> Bool) -> Bool { condition(early) && condition(late) }
 }
 
+public enum ThreatVerdict: Equatable, Sendable {
+    case win, trap(String), unavailable
+}
+
 enum MixedSearch {
     static let budgets = [200_000, 600_000]
 
@@ -257,6 +261,56 @@ enum MixedSearch {
         assessment.searchProfile = .init(.standard)
         assessment.comparisonBudgets = budgets
         return assessment
+    }
+
+    /// Share discovery and the pass baseline across all captures for one side.
+    /// A missed better move alone doesn't refute a material gain.
+    static func traps(_ executable: URL, board: Position, captures: [Move],
+                      worker: EngineWorker) async throws -> [Move: ThreatVerdict] {
+        // Pin the executable for both stages before the first suspension.
+        let pass = board.afterPass
+        let passKey: EngineAnalysis.CacheKey?
+        if let pass, let first = pass.legalMoves.first {
+            passKey = try EngineAnalysis.request(executable, pass.fen, [], first.uci)
+        } else {
+            passKey = nil
+        }
+        let trials = try await trials(executable, line: LabLine(start: board), worker: worker,
+                                      grading: captures, stockfishOnly: true)
+        var verdicts = [Move: ThreatVerdict]()
+        var misses = [MixedTrial]()
+        for trial in trials where captures.contains(trial.move) {
+            let miss = try compare(trials, reference: nil, move: trial.move, reviewing: false).grade == .miss
+            verdicts[trial.move] = miss ? .unavailable : .win
+            if miss { misses.append(trial) }
+        }
+        // A miss remains unresolved if a pass is illegal or there is no
+        // reply to show. Keep independently verified captures visible.
+        guard !misses.isEmpty, let pass, let key = passKey else { return verdicts }
+        let (early, late) = try await worker.run(key, timeout: .seconds(30), profile: .init(.standard)) { session in
+            let early = try await session.search(key.position, nodes: budgets[0]).checked(in: pass)
+            let late = try await session.search(key.position, nodes: budgets[1]).checked(in: pass)
+            return (early, late)
+        }
+        for trial in misses {
+            guard noBetter(trial.early, thanPassing: early), noBetter(trial.late, thanPassing: late) else {
+                verdicts[trial.move] = .win
+                continue
+            }
+            guard let uci = trial.late.moves.dropFirst().first else { continue }
+            let after = board.playing(trial.move)
+            guard let reply = after.parse(uci) else { throw EngineProbe.Failure.invalidResponse }
+            verdicts[trial.move] = .trap("\(board.san(trial.move)) runs into \(after.san(reply))")
+        }
+        return verdicts
+    }
+
+    // The second search starts with the opponent. Compare from the original
+    // mover's perspective, preserving forced wins and losses as endpoints.
+    private static func noBetter(_ capture: SearchLine, thanPassing opponent: SearchLine) -> Bool {
+        if let cp = capture.centipawns, let other = opponent.centipawns { return cp <= -other }
+        if let mate = capture.mate { return mate < 0 }
+        return (opponent.mate ?? 0) < 0
     }
 
     // A six-to-five capture needs agreement with the exact child after switching sides.

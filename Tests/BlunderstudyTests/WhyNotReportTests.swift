@@ -61,7 +61,7 @@ struct WhyNotReportTests {
         try await press("Show threats")
         try await press("Back to feedback")
         #expect(control("g4, White Pawn") != nil)
-        try await press("Show threats")
+        #expect(defaults.bool(forKey: "showThreats"))
         try await press("Learn from mistakes (1)")
         #expect(control("e2, White Pawn") != nil)
         #expect(control("Compare a move") == nil)

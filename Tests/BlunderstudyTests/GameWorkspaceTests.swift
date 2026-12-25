@@ -18,11 +18,12 @@ struct GameWorkspaceTests {
     1.f3 {[%clk 0:09:55]} e5 {[%clk 0:09:51]} 2.g4 {[%clk 0:09:47]} Qh4# {[%clk 0:09:45]} 0-1
     """
 
-    private func mounted(_ view: some View, library: Library, run: (NSWindow) async throws -> Void) async throws {
+    private func mounted(_ view: some View, library: Library, storage: UserDefaults? = nil,
+                         run: (NSWindow) async throws -> Void) async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(storage ?? UserDefaults(suiteName: suite))
+        defer { if storage == nil { defaults.removePersistentDomain(forName: suite) } }
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 760),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: view.defaultAppStorage(defaults)
@@ -160,34 +161,51 @@ struct GameWorkspaceTests {
     }
 
     @Test func threatsAreAvailableOnlyAfterCommittingEachAttempt() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let library = Library()
         library.useTemporaryLibrary()
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let exercise = Exercise.game(item.id, 2)
+        let next = Exercise.sample("sample-01")
         library.confirmImport([item])
-        try #require(library.edit { $0.start(items: [exercise], minutes: 0, games: [item]) })
+        try #require(library.edit { $0.start(items: [exercise, next], minutes: 0, games: [item]) })
         library.displayExercise(exercise, rate: 0)
 
         func checkBoard(answered: Bool) async throws {
             let session = try #require(library.practice.active)
-            try await mounted(SessionView(library: library, session: session, close: {}), library: library) { window in
+            let view = SessionView(library: library, session: session, close: {})
+            try await mounted(view, library: library, storage: defaults) { window in
                 let host = try #require(window.contentView)
-                try #require(whyNotControl("f3, White Pawn", in: host) != nil)
+                await refresh(window)
+                let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
+                try #require(whyNotControl(piece, in: host) != nil)
                 let toggle = whyNotControl("Show threats", in: host)
-                if answered {
-                    try #require(toggle?.accessibilityPerformPress?() == true)
-                    await refresh(window)
-                    if session.retry == nil {
-                        let link = try #require(whyNotControl("Analyze from here", in: host))
-                        try #require(link.accessibilityPerformPress?() == true)
-                        await refresh(window)
-                        #expect(whyNotControl("Back to practice", in: host) != nil)
-                        #expect(whyNotControl("Show threats", in: host) != nil)
-                    }
-                } else {
+                guard answered else {
                     #expect(toggle == nil)
-                    #expect(!labels(host).contains("No immediate captures win material."))
+                    #expect(!labels(host).contains {
+                        $0 == "No immediate captures win material." || $0 == "Inspect a piece" || $0.contains("threat from")
+                    })
+                    return
+                }
+                let control = try #require(toggle)
+                if session.current == exercise && session.retry == nil {
+                    #expect(!defaults.bool(forKey: "showThreats"))
+                    try #require(control.accessibilityPerformPress?() == true)
+                    await refresh(window)
+                    let link = try #require(whyNotControl("Analyze from here", in: host))
+                    try #require(link.accessibilityPerformPress?() == true)
+                    await refresh(window)
+                    #expect(whyNotControl("Back to practice", in: host) != nil)
+                    #expect(whyNotControl("Show threats", in: host) != nil)
+                }
+                #expect(defaults.bool(forKey: "showThreats"))
+                if session.current == next {
+                    #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
+                } else {
+                    #expect(whyNotControl("Inspect a piece", in: host) != nil)
                 }
             }
         }
@@ -208,6 +226,16 @@ struct GameWorkspaceTests {
         #expect(library.practice.attempts.map(\.id) == [id])
         #expect(library.practice.answer?.score == .miss)
         #expect(library.practice.dueDate(exercise) == due)
+
+        // The bishop is already hanging when the next question first appears.
+        try #require(library.edit { $0.advance() })
+        try #require(library.practice.active?.current == next)
+        library.displayExercise(next, rate: 0)
+        try await checkBoard(answered: false)
+        let decision = try #require(Decision(next, library: library.gamesByID))
+        let quiet = try #require(decision.position.parse("h3"))
+        try #require(library.edit { $0.submit(quiet, library: [item]) })
+        try await checkBoard(answered: true)
     }
 
     @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {

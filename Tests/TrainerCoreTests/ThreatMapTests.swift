@@ -30,6 +30,26 @@ struct ThreatMapTests {
         #expect(!ThreatMap(after).threats.contains { $0.isNew })
     }
 
+    @Test func newPawnWinPrecedesAnExistingQueenWinEvenAfterVerification() throws {
+        let before = try Position(fen: "4k3/7q/1p1p1p2/8/1RR2R1R/8/8/K7 w - - 0 1")
+        let move = try #require(before.parse("c4d4"))
+        let map = ThreatMap(before.playing(move), previous: before)
+        #expect(map.threats.map(\.move.uci) == ["d4d6", "h4h7", "b4b6", "f4f6"])
+        #expect(map.threats.map(\.isNew) == [true, false, false, false])
+        #expect(map.threats.map(\.gain) == [1, 9, 1, 1])
+        #expect(map.keeping(Array(map.candidates.reversed())).threats == map.threats)
+    }
+
+    @Test func anotherCaptureOfTheSameVictimSurvivesARejectedFirstChoice() throws {
+        let map = try ThreatMap(Position(fen: "7k/8/4p3/3q4/2P5/8/7K/3R4 w - - 0 1"))
+        let alternatives = map.candidates.filter { $0.target == 35 }
+        #expect(alternatives.map(\.move.uci) == ["c4d5", "d1d5"])
+        #expect(map.threats.filter { $0.target == 35 }.map(\.move.uci) == ["c4d5"])
+        let second = try #require(alternatives.last)
+        #expect(map.keeping([second, second]).threats == [second])
+        #expect(map.keeping([]).threats.isEmpty)
+    }
+
     @Test func pinnedDefenderIsIdentifiedAndCannotRecapture() throws {
         let map = try ThreatMap(Position(fen: "k3r3/8/8/8/3p4/2R5/4N3/4K3 b - - 0 1"))
         let info = try #require(map.inspect(18))
@@ -54,6 +74,7 @@ struct ThreatMapTests {
         #expect(ep.threats.first?.target == 35)
         #expect(ep.inspect(35)?.attackers == [36])
         let promo = try ThreatMap(Position(fen: "1r5k/P7/8/8/8/8/8/4K3 w - - 0 1"))
+        #expect(promo.candidates.map(\.move.uci) == ["a7b8q", "a7b8r", "a7b8b", "a7b8n"])
         #expect(promo.threats.map(\.move.uci) == ["a7b8q"])
         #expect(promo.threats.first?.gain == 13)
     }

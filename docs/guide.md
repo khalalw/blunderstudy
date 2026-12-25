@@ -118,7 +118,7 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
-In Analyze, game reports, Compare a move and practice feedback after you answer, turn on **Show threats** to see immediate material gains for both sides, with squares for new threats, circles for existing ones and arrows for the three largest gains. Click a piece to inspect its attackers, defenders and pins, or drag to move on playable boards.
+**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback, showing up to three arrows with new threats first. Click a piece to inspect attackers, defenders and pins, or check **Looks free, but isn't** for Stockfish’s reply to a trap (offline, only trades on the capture square count).
 
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 

@@ -18,26 +18,42 @@ public struct ThreatMap: Equatable, Sendable {
     }
 
     private let position: Position
-    public let threats: [Threat]
+    /// Include every positive capture so a refuted move cannot hide an alternative.
+    public let candidates: [Threat]
+    /// The strongest remaining capture per victim, prioritizing newly exposed pieces.
+    public private(set) var threats: [Threat]
     /// The second side tested after a legal turn swap, if available.
     public let hypothetical: BoardPerspective?
     public let incomplete: Bool
 
     public init(_ position: Position, previous: Position? = nil) {
         self.position = position
-        var rows = [STThreat](repeating: STThreat(), count: 64)
-        let status = st_threats(position.native.state, previous?.native.state ?? STBoard(), &rows, 64)
+        // Two standard-chess move lists, one per side.
+        var rows = [STThreat](repeating: STThreat(), count: 2 * 270)
+        let status = rows.withUnsafeMutableBufferPointer {
+            st_threats(position.native.state, previous?.native.state ?? STBoard(), $0.baseAddress, $0.count)
+        }
         hypothetical = status.hypothetical == 0 ? nil : (position.turn == .white ? .black : .white)
         incomplete = status.complete == 0
-        threats = rows.indices.compactMap { target -> Threat? in
-            let row = rows[target]
-            guard row.gain > 0 else { return nil }
-            return Threat(move: Move(row.move), target: target, gain: Int(row.gain), isNew: row.isNew != 0)
+        candidates = rows.prefix(Int(status.count)).map { row in
+            Threat(move: Move(row.move), target: Int(row.target), gain: Int(row.gain), isNew: row.isNew != 0)
         }.sorted {
-            if $0.gain != $1.gain { return $0.gain > $1.gain }
             if $0.isNew != $1.isNew { return $0.isNew }
+            if $0.gain != $1.gain { return $0.gain > $1.gain }
             return $0.target < $1.target
         }
+        threats = Self.bestPerTarget(candidates)
+    }
+
+    private static func bestPerTarget(_ sorted: [Threat]) -> [Threat] {
+        var seen = Set<Int>()
+        return sorted.filter { seen.insert($0.target).inserted }
+    }
+
+    public func keeping(_ threats: [Threat]) -> ThreatMap {
+        var result = self
+        result.threats = Self.bestPerTarget(candidates.filter { threats.contains($0) })
+        return result
     }
 
     public func inspect(_ square: Int) -> Inspection? {

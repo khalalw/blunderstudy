@@ -26,49 +26,89 @@ private struct ThreatReview: ViewModifier {
     let access: ThreatAccess
     @Environment(Library.self) private var library: Library?
     @Environment(OnlinePlay.self) private var online: OnlinePlay?
+    @Environment(LocalEngine.self) private var engine: LocalEngine?
+    @Environment(\.isEnabled) private var visible
     @Environment(\.threatsBlocked) private var blocked
+    @AppStorage("showThreats") private var showThreats = false
 
     private struct Frame: Equatable {
         let position: Position
         let previous: Position?
+        let connection: UUID?
     }
 
-    @State private var snapshot: (frame: Frame, map: ThreatMap)?
+    @State private var snapshot: (frame: Frame, map: ThreatMap, status: ThreatDisplay.Status)?
     @State private var selected: Int?
 
-    private func show(_ frame: Frame?) {
+    private func check(_ frame: Frame?) async {
         selected = nil
-        snapshot = frame.map { ($0, ThreatMap($0.position, previous: $0.previous)) }
+        guard let frame else { snapshot = nil; return }
+        let map = ThreatMap(frame.position, previous: frame.previous)
+        guard let engine, let connection = frame.connection else {
+            snapshot = (frame, map, .offline)
+            return
+        }
+        guard !map.candidates.isEmpty else {
+            snapshot = (frame, map, .verified(traps: [], incomplete: false))
+            return
+        }
+        // Keep piece inspection available without showing any unchecked gains.
+        let pending = map.keeping([])
+        snapshot = (frame, pending, .checking)
+        do {
+            let results = try await engine.checkThreats(frame.position, moves: map.candidates.map(\.move))
+            guard !Task.isCancelled, engine.interactiveSession == connection else { return }
+            let wins = map.candidates.filter { results[$0.move] == .win }
+            let traps = map.candidates.compactMap { capture -> String? in
+                guard case .trap(let line) = results[capture.move] else { return nil }
+                let white = frame.position.pieces[capture.move.from].isUppercase
+                if white == (frame.position.turn == .white) { return line }
+                return "\(line) · if it were \(white ? "White" : "Black")’s turn"
+            }
+            let incomplete = wins.count + traps.count != map.candidates.count
+            snapshot = (frame, map.keeping(wins), .verified(traps: traps, incomplete: incomplete))
+        } catch {
+            guard !Task.isCancelled, engine.interactiveSession == connection else { return }
+            snapshot = (frame, pending, .failed)
+        }
     }
 
     func body(content: Content) -> some View {
-        let allowed = !blocked && online?.locked != true &&
+        let allowed = visible && !blocked && online?.locked != true &&
             (access == .feedback || (access == .review && library?.showsOpeningNames == true))
-        let frame = allowed ? Frame(position: position, previous: previous) : nil
-        let toggle = Binding(get: { snapshot != nil }, set: { show($0 ? frame : nil) })
+        let frame = allowed && showThreats
+            ? Frame(position: position, previous: previous, connection: engine?.interactiveSession) : nil
         // A stale map must never render, even for the first frame of a retry.
         let display = snapshot.flatMap { saved -> ThreatDisplay? in
             guard saved.frame == frame else { return nil }
-            return ThreatDisplay(position: position, map: saved.map, selected: selected) { selected = $0 }
+            return ThreatDisplay(position: position, map: saved.map, status: saved.status,
+                                 selected: selected) { selected = $0 }
         }
         content
             .environment(\.linkedThreatAccess, access)
-            .environment(\.showThreats, allowed ? toggle : nil)
+            .environment(\.showThreats, allowed ? $showThreats : nil)
             .environment(\.threatDisplay, display)
-            .onChange(of: frame) { if snapshot != nil { show(frame) } }
+            .task(id: frame) { await check(frame) }
     }
 }
 
 struct ThreatDisplay {
+    enum Status {
+        case offline, checking, verified(traps: [String], incomplete: Bool), failed
+    }
+
     let position: Position
     let map: ThreatMap
+    let status: Status
     let selected: Int?
     let inspection: ThreatMap.Inspection?
     let select: (Int?) -> Void
 
-    init(position: Position, map: ThreatMap, selected: Int?, select: @escaping (Int?) -> Void) {
+    init(position: Position, map: ThreatMap, status: Status = .offline,
+         selected: Int?, select: @escaping (Int?) -> Void) {
         self.position = position
         self.map = map
+        self.status = status
         self.selected = selected
         inspection = selected.flatMap(map.inspect)
         self.select = select
@@ -118,6 +158,8 @@ struct ThreatControls: View {
                     .help("Show immediate material gains. Click a piece to inspect it. Drag to move.")
                 if let display {
                     details(display)
+                } else if toggle.wrappedValue {
+                    Text("Checking…")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,9 +189,6 @@ struct ThreatControls: View {
                 sources("Pinned", icon: "pin.fill", squares: inspection.pinned, display: display)
             }
         } else {
-            if map.threats.isEmpty && !map.incomplete {
-                Text("No immediate captures win material.")
-            }
             ForEach(display.arrows, id: \.target) { threat in
                 let from = threat.move.from
                 let side = display.position.pieces[from].isUppercase ? "White" : "Black"
@@ -167,7 +206,31 @@ struct ThreatControls: View {
                 .font(.callout).accessibilityElement(children: .combine)
             }
             if map.threats.count > 3 {
-                Text("Showing the 3 largest of \(map.threats.count) threats.").font(.callout)
+                Text("Showing 3 of \(map.threats.count) threats, new ones first.").font(.callout)
+            }
+        }
+        let empty = display.selected == nil && map.threats.isEmpty && !map.incomplete
+        switch display.status {
+        case .checking:
+            Text("Checking…")
+        case .failed:
+            Text("Stockfish couldn’t check these captures.").font(.callout)
+        case .offline:
+            if empty { Text("No immediate captures win material.") }
+            Text("Counts trades on that square only. Not checked by Stockfish.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        case .verified(let traps, let incomplete):
+            if display.selected == nil && !traps.isEmpty {
+                Label("Looks free, but isn't", systemImage: "exclamationmark.triangle")
+                    .font(.headline).foregroundStyle(Desk.warning)
+                ForEach(traps.indices, id: \.self) { index in
+                    Text(traps[index]).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if incomplete {
+                Text("Stockfish couldn’t verify every capture.").font(.callout)
+            } else if empty {
+                Text("No immediate captures win material.")
             }
         }
         if map.incomplete { Text("Some exchanges couldn’t be verified.").font(.callout) }

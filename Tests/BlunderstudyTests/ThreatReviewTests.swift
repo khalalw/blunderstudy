@@ -25,6 +25,7 @@ struct ThreatReviewTests {
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { window.contentView = nil }
         let engine = LocalEngine(preferences: defaults)
+        defaults.set(true, forKey: "showThreats")
         let game = try LocalGame(line: LabLine(start: Position()), side: .white, opponent: .stockfish(skill: 3))
         let sparring = NSHostingView(rootView: LocalGameView(game: game, close: {})
             .environment(library).environment(engine).defaultAppStorage(defaults).environment(\.accessibilityEnabled, true))
@@ -47,9 +48,8 @@ struct ThreatReviewTests {
         #expect(whyNotControl("Show threats", in: host) == nil)
         online.confirmPreviousGameEnded()
         await Task.yield()
-        let toggle = try #require(whyNotControl("Show threats", in: host))
-        try #require(toggle.accessibilityPerformPress?() == true)
-        await Task.yield()
+        try #require(whyNotControl("Show threats", in: host) != nil)
+        try #require(whyNotControl("Inspect a piece", in: host) != nil)
         try #require(library.edit { $0.start(items: [.sample(Sample.all[0].id)], minutes: 0) })
         await Task.yield()
         #expect(whyNotControl("Show threats", in: host) == nil)
@@ -98,28 +98,19 @@ struct ThreatReviewTests {
             NSApp.sendEvent(event)
             try await refresh()
         }
-        func snapshot(_ name: String) async throws {
-            guard let dir = ProcessInfo.processInfo.environment["THREAT_SCREENSHOTS"] else { return }
-            try await Task.sleep(for: .milliseconds(350))
-            host.layoutSubtreeIfNeeded()
-            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            let data = try #require(rep.representation(using: .png, properties: [:]))
-            try data.write(to: URL(filePath: dir).appending(path: "\(name)-\(scheme == .dark ? "dark" : "light").png"))
-        }
-
         try await refresh()
         #expect(whyNotControl("Inspect a piece", in: host) == nil)
         try await press("Show threats")
+        #expect(text(in: host).contains("Counts trades on that square only. Not checked by Stockfish."))
         try await mouse(.leftMouseDown, at: "d5, Black Pawn")
         try await mouse(.leftMouseDragged, at: "d4, Empty")
         try await mouse(.leftMouseUp, at: "d4, Empty")
         try #require(session.tree.ply == 1)
-        try await snapshot("easy-threat")
+        try await snapshot("easy-threat", of: host, scheme: scheme)
         #expect(whyNotControl("c3, White Rook, new threat from Pawn d4 if it were their turn", in: host) != nil)
         try await mouse(.leftMouseDown, at: "c3, White Rook")
         try await mouse(.leftMouseUp, at: "c3, White Rook")
-        try await snapshot("pinned-defender")
+        try await snapshot("pinned-defender", of: host, scheme: scheme)
         #expect(whyNotControl("e2, White Knight, pinned", in: host) != nil)
         #expect(whyNotControl("d4, Black Pawn, attacker", in: host) != nil)
         #expect(session.tree.ply == 1)
@@ -134,8 +125,111 @@ struct ThreatReviewTests {
         #expect(whyNotControl("c3, White Rook, new threat from Pawn d4 if it were their turn", in: host) == nil)
         try session.reset(to: Position(), side: .white)
         try await refresh()
-        try await press("Show threats")
-        try await snapshot("no-threats")
+        #expect(defaults.bool(forKey: "showThreats"))
+        #expect(text(in: host).contains("No immediate captures win material."))
+        #expect(text(in: host).contains("Counts trades on that square only. Not checked by Stockfish."))
+        try await snapshot("no-threats", of: host, scheme: scheme)
         #expect(whyNotControl("e2, White Pawn", in: host) != nil)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil),
+          arguments: [ColorScheme.light, .dark])
+    func checkingFollowsTheVisiblePosition(_ scheme: ColorScheme) async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "showThreats")
+        defaults.set(BoardTheme.slate.rawValue, forKey: "boardTheme")
+        let engine = LocalEngine(preferences: defaults)
+        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        try await engine.connect(URL(fileURLWithPath: path))
+        defer { engine.disconnect() }
+        let library = Library()
+        library.useTemporaryLibrary()
+        let trap = try AnalysisBoard(line: LabLine(start: Position()), continuation: [
+            "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "f8c5", "d2d3", "g8f6", "b5c6", "d7c6"
+        ])
+        let session = AnalysisSession(trap)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1050, height: 732),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: AnalysisBoardView(session: session, library: library)
+            .environment(library).environment(engine).defaultAppStorage(defaults)
+            .environment(\.accessibilityEnabled, true).environment(\.colorScheme, scheme))
+        window.contentView = host
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        func waitFor(_ value: String) async throws {
+            let end = ContinuousClock.now.advanced(by: .seconds(30))
+            while ContinuousClock.now < end {
+                host.layoutSubtreeIfNeeded()
+                if text(in: host).contains(value) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record("Missing threat status: \(value)")
+            throw LabError.invalid
+        }
+        func knightThreat() -> Bool {
+            let label = whyNotControl("e5, Black Pawn", in: host)?.accessibilityLabel?() ?? ""
+            return label.contains("threat from Knight f3")
+        }
+
+        // Leave while the search is in flight, keeping the same board identity.
+        try await waitFor("Checking…")
+        try #require(engine.interactiveAnalysisActive)
+        #expect(!knightThreat())
+        session.tree.goBack(to: 0)
+        try await waitFor("No immediate captures win material.")
+        #expect(!text(in: host).contains("Nxe5 runs into"))
+        session.tree = trap
+        try await waitFor("Checking…")
+        try await waitFor("Nxe5 runs into Qd4")
+        #expect(!knightThreat())
+        #expect(!text(in: host).contains("Not checked by Stockfish"))
+        try await snapshot("nxe5-trap", of: host, scheme: scheme)
+
+        let normal = try Position(fen: "k3r3/8/8/3p4/8/2R5/4N3/4K3 b - - 0 1")
+        session.tree = try AnalysisBoard(line: LabLine(start: normal), continuation: ["d5d4"])
+        try await waitFor("Checking…")
+        #expect(!text(in: host).contains("Nxe5 runs into"))
+        let rook = "c3, White Rook, new threat from Pawn d4 if it were their turn"
+        #expect(whyNotControl(rook, in: host) == nil)
+        try await waitFor("if it were their turn")
+        #expect(whyNotControl(rook, in: host) != nil)
+        #expect(!text(in: host).contains("Nxe5 runs into"))
+        try await snapshot("normal-threat", of: host, scheme: scheme)
+        engine.disconnect()
+        try await waitFor("Not checked by Stockfish")
+        session.tree = trap
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(knightThreat())
+    }
+
+    // SwiftUI can expose static text in a native scroll area only through
+    // accessibility hit-testing. Probe the inspector just below the toggle.
+    private func text(in view: NSView) -> String {
+        guard let rect = whyNotControl("Show threats", in: view)?.accessibilityFrame?() else { return "" }
+        var labels = [String]()
+        for offset in stride(from: 8, through: 210, by: 9) {
+            let point = CGPoint(x: rect.minX + 30, y: rect.minY - CGFloat(offset))
+            guard let hit = view.accessibilityHitTest(point) as AnyObject?,
+                  hit.accessibilityRole?() == .staticText else { continue }
+            if let value: String = hit.accessibilityValue?() { labels.append(value) }
+            if let label = hit.accessibilityLabel?() { labels.append(label) }
+        }
+        return labels.joined(separator: " ")
+    }
+
+    private func snapshot(_ name: String, of host: NSView, scheme: ColorScheme) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["THREAT_SCREENSHOTS"] else { return }
+        try await Task.sleep(for: .milliseconds(350))
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let data = try #require(rep.representation(using: .png, properties: [:]))
+        try data.write(to: URL(filePath: dir).appending(path: "\(name)-\(scheme == .dark ? "dark" : "light").png"))
     }
 }
