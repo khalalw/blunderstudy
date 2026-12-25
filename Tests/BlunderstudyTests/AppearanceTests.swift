@@ -68,17 +68,22 @@ struct AppearanceTests {
         }
     }
 
-    @Test func quietTargetsAreSmallDiscsAndCapturesLeaveAClearCenter() {
+    @Test func quietTargetsAreSmallDiscsAndCapturesLeaveAClearCenter() throws {
         let rect = CGRect(x: 0, y: 0, width: 120, height: 120)
         let dot = LegalMoveMarker(target: .quiet).path(in: rect)
         #expect(dot.boundingRect == CGRect(x: 40, y: 40, width: 40, height: 40))
         #expect(dot.contains(CGPoint(x: 60, y: 60)))
-        let corners = LegalMoveMarker(target: .capture).path(in: rect)
-        #expect(corners.boundingRect == rect)
-        #expect(!corners.contains(CGPoint(x: 60, y: 60), eoFill: true))
-        #expect(!corners.contains(CGPoint(x: 60, y: 7), eoFill: true))
-        #expect(corners.contains(CGPoint(x: 60, y: 4), eoFill: true))
-        #expect(corners.contains(CGPoint(x: 12, y: 12), eoFill: true))
+        let capture = LegalMoveMarker(target: .capture)
+        #expect(capture.path(in: rect).boundingRect == rect)
+        // Path.contains disagrees across macOS versions at the ellipse's midline.
+        // Check the actual even-odd fill at the center, rim and corner.
+        let marker = capture.fill(Color.black, style: FillStyle(eoFill: true))
+            .frame(width: rect.width, height: rect.height)
+        let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: marker).cgImage))
+        #expect(pixels.colorAt(x: 60, y: 60)?.alphaComponent == 0)
+        #expect(pixels.colorAt(x: 60, y: 7)?.alphaComponent == 0)
+        #expect(pixels.colorAt(x: 60, y: 4)?.alphaComponent == 1)
+        #expect(pixels.colorAt(x: 12, y: 12)?.alphaComponent == 1)
         #expect(BoardTheme.dusk.targetInk(cell: 0) == .black)
         #expect(BoardTheme.dusk.targetInk(cell: 1) == .white)
     }
