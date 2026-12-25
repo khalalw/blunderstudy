@@ -78,7 +78,7 @@ extension MoveExplanation {
         return oppositionText
     }
 
-    private func refutation(_ reason: Failure, played: VerifiedVariation) -> String? {
+    private func refutation(_ reason: Failure, played: VerifiedVariation, comparing: Bool) -> String? {
         guard let reply = played.reply else { return nil }
         let move = played.first.san
         let other = reply.san
@@ -86,6 +86,10 @@ extension MoveExplanation {
         switch reason {
         case .wrongPiece:
             if materialEdge, let value = played.material, value != 0 {
+                if !comparing {
+                    guard value < 0 else { return nil }
+                    return "After \(move) \(other), the trade loses material."
+                }
                 let result = value < 0 ? "costs" : "nets"
                 return "After \(move) \(other), the line \(result) \(Self.points(value))."
             }
@@ -99,10 +103,10 @@ extension MoveExplanation {
             return "Taking back with \(move) allows \(other)."
         case .badTrade:
             guard let amount = played.material else { return nil }
-            return "After \(move) \(other), the trade costs \(Self.points(amount))."
+            return "After \(move) \(other), the trade costs \(comparing ? Self.points(amount) : "material")."
         case .poisonedCapture:
             guard let value = played.material else { return nil }
-            return "\(move) takes on \(squareName(played.first.move.to)), but after \(other) the line loses \(Self.points(value))."
+            return "\(move) takes on \(squareName(played.first.move.to)), but after \(other) the line loses \(comparing ? Self.points(value) : "material")."
         case .ignored:
             return "\(move) leaves the \(target ?? "piece") under attack, allowing \(other)."
         case .allowed:
@@ -111,7 +115,7 @@ extension MoveExplanation {
             let piece = TacticalOpportunity.role(played.first.position.pieces[reply.move.from])
             return "\(move) gives the \(piece) time to escape with \(other)."
         case .defense:
-            return "\(move) gives the opponent time to defend \(squareName(best.first.move.to)) with \(other)."
+            return "After \(move), \(other) defends \(squareName(best.first.move.to))."
         case .counterattack:
             return "\(move) allows \(other) with check."
         case .emptyCheck:
@@ -121,7 +125,7 @@ extension MoveExplanation {
         }
     }
 
-    private func solutionText(_ reason: Failure?) -> String? {
+    private func solutionText(_ reason: Failure?, comparing: Bool) -> String? {
         let move = best.first.san
         if reason == .wrongOrder {
             return "Play \(move) first, then \(best.shared[2].san) after \(best.shared[1].san)."
@@ -138,9 +142,14 @@ extension MoveExplanation {
         if reason == .wrongPiece {
             let piece = TacticalOpportunity.role(root.pieces[best.first.move.from])
             if materialEdge, let amount = best.material, amount > 0 {
+                if !comparing {
+                    guard best.keepsMaterialGain(forMover: true) else { return "\(move) takes with the \(piece) instead." }
+                    return "\(move) takes with the \(piece) and wins material."
+                }
                 return "\(move) takes with the \(piece) and nets \(Self.points(amount))."
             }
             if materialEdge, let amount = best.material, amount < 0 {
+                if !comparing { return "\(move) takes with the \(piece) and loses less material." }
                 return "\(move) takes with the \(piece) and costs only \(Self.points(amount))."
             }
             return "\(move) takes with the \(piece) instead."
@@ -148,12 +157,14 @@ extension MoveExplanation {
         if !sharedTactic, let idea = tacticText(payoff: false) { return idea }
         if materialEdge, let take = captureText { return take }
         if materialEdge, let amount = best.material, amount > 0 {
+            if !comparing { return best.keepsMaterialGain(forMover: true) ? "\(move) wins material." : nil }
             if best.shared.count >= 3, best.shared[2].change == amount, best.shared[2].target != nil {
                 return "\(move) \(best.shared[1].san) \(best.shared[2].san) nets \(Self.points(amount)) in this line."
             }
             return "The line after \(move) gains \(Self.points(amount))."
         }
         if materialEdge, let played, let reply = played.reply, (played.material ?? 0) < 0,
+           comparing || reply.target == nil || played.losesToCapture,
            !best.first.position.legalMoves.contains(reply.move) {
             return "\(move) prevents \(reply.san)."
         }
@@ -241,6 +252,11 @@ extension MoveExplanation {
             }
             return comparing ? "\(solution) leads to mate. \(move) doesn't." : "\(move) misses a mating line starting with \(solution)."
         }
+        // An agreed capturing reply can be an even trade, an unfinished
+        // exchange or a temporary gain. Do not cite it as the refutation.
+        if !comparing, played.reply?.target != nil, !played.losesToCapture {
+            return solutionText(failure, comparing: false)
+        }
         let reason = failure
         if reason == .wrongPiece, let square = followUpTrade {
             let target = TacticalOpportunity.role(root.pieces[square])
@@ -259,13 +275,13 @@ extension MoveExplanation {
            materialEdge || balances.played > 0 {
             return totals(balances, move: move, solution: solution)
         }
-        var cost = reason.flatMap { refutation($0, played: played) }
+        var cost = reason.flatMap { refutation($0, played: played, comparing: comparing) }
         if cost == nil, let loss { return loss }
         if cost == nil, materialEdge, let amount = played.material, amount <= -2 {
             let start = played.reply.map { "\(move) \($0.san)" } ?? move
-            cost = "The line after \(start) loses \(Self.points(amount))."
+            cost = "The line after \(start) loses \(comparing ? Self.points(amount) : "material")."
         }
-        let benefit = solutionText(reason)
+        let benefit = solutionText(reason, comparing: comparing)
         if let cost { return [cost, benefit].compactMap { $0 }.joined(separator: " ") }
         guard let benefit else { return nil }
         if let reply = played.reply, reply.move != best.reply?.move,

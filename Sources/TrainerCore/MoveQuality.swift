@@ -101,39 +101,61 @@ public extension Assessment {
     }
 }
 
+public extension ReviewedMove {
+    /// Keep engine settings and score units out of the commentary.
+    var reviewDetails: String {
+        var details = [engine, checked.formatted(date: .abbreviated, time: .omitted)]
+        if let budgets = assessment.comparisonBudgets {
+            details.append(budgets.map { $0.formatted() }.joined(separator: " / ") + " nodes")
+        }
+        if let pair = assessment.reviewEvidence, pair.valid {
+            details.append("Win-chance loss \(pair.loss.formatted(.number.precision(.fractionLength(0...2)))) points")
+        }
+        if let scores = assessment.scores, scores.usable {
+            details.append("Expected score loss \(scores.loss.formatted()) percentage points")
+        }
+        if let edge = assessment.comparison?.reviewEdge {
+            details.append("Lead over the next move \(edge.formatted(.number.precision(.fractionLength(0...2)))) win-chance points")
+        }
+        return details.joined(separator: " · ")
+    }
+}
+
 public extension Game {
-    func reviewExplanation(at index: Int, analysis: GameAnalysis) -> String? {
+    func reviewExplanation(at index: Int, analysis: GameAnalysis?) -> String? {
         reviewNote(at: index, analysis: analysis, inReport: false)?.text
     }
 
-    /// Keep the existing tactical and exchange notes when the new explanation
-    /// only describes a score change. A missing note also hides those details.
-    func reviewNote(at index: Int, analysis: GameAnalysis, inReport: Bool) -> (text: String?, includeNotes: Bool)? {
-        guard !Task.isCancelled, moves.indices.contains(index), analysis.gameID == (legacyKey ?? id),
-              !analysis.disputed(index), !analysis.hasEnding(at: index),
-              let result = analysis.reportMove(at: index)?.assessment, result.stable,
-              result.exactReview != true, result.scores?.usable != false,
-              result.reviewEvidence?.valid != false else { return nil }
-        // The searches can agree on a miss while disagreeing about its severity.
+    /// The move list and report describe the same ply, even when the report
+    /// has no graph point or the game has never been checked.
+    func reviewNote(at index: Int, analysis: GameAnalysis?, inReport: Bool,
+                    refuted: Set<Move> = []) -> (text: String, includeNotes: Bool)? {
+        guard !Task.isCancelled, moves.indices.contains(index),
+              analysis == nil || analysis?.gameID == (legacyKey ?? id),
+              analysis?.disputed(index) != true, analysis?.hasEnding(at: index) != true else { return nil }
+        let result = analysis?.reportMove(at: index)?.assessment
+        guard result?.exactReview != true else { return nil }
+        let mine = analysis?.results[index] != nil
         let mark = quality(at: index, analysis: analysis)
-        if let mistake = mistakeExplanation(at: index, analysis: analysis, result: result, mark: mark) {
-            return mistake
+        if let result, let mistake = mistakeExplanation(at: index, result: result, mine: mine, mark: mark) {
+            return (mistake.text, inReport && mistake.includeNotes)
         }
-        guard let mark else { return nil }
-        if let threat = reviewThreat(at: index, analysis: analysis) { return (threat, true) }
-        // Legacy detail addresses the player. Opponent moves appear in the report.
-        guard !inReport, analysis.results[index] != nil else { return (nil, true) }
-        if mark == .book { return ("This move follows a known opening line.", true) }
-        if mark == .forced { return ("This was the only legal move.", true) }
-        guard result.reviewEvidence != nil else {
-            return (result.qualityExplanation(at: positions[index]), true)
-        }
+        let action = reviewAction(at: index, analysis: analysis, refuted: refuted)
+        guard !Task.isCancelled else { return nil }
+        if san[index].hasSuffix("#") { return (action, false) }
+        let quality: String?
         switch mark {
-        case .brilliant: return ("Both searches support a move that offers material.", true)
-        case .great: return ("The next choice falls at least 15 win-chance points behind in both searches.", true)
-        case .missed: return ("Both searches found a stronger way to take advantage of your opponent’s error.", true)
-        default: return (result.detail, true)
+        case .book: quality = "A known opening move."
+        case .forced: quality = "The only legal move."
+        case .great, .only: quality = "Nothing else was as good."
+        case .brilliant: quality = "A strong move."
+        case .inaccuracy: quality = "There was a slightly better move."
+        case .best where action != Self.quietMove: quality = "The best move."
+        case .excellent where action != Self.quietMove: quality = "Nearly as good as the best move."
+        case .good where action != Self.quietMove: quality = "A good move."
+        default: quality = result?.reviewBalance(mine: mine)
         }
+        return ([action, quality].compactMap { $0 }.joined(separator: " "), false)
     }
 
     func quality(at index: Int, analysis: GameAnalysis?) -> MoveQuality? {

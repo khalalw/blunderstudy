@@ -112,7 +112,13 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. For a confirmed mistake, the explanation gives the reason first, then the score change. When the reason is unclear, the report can still show the reply both searches found and the score change, even without a move label. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Open **Key moments** or **Game report**. Select a move by either side to read what it did. When there’s a saved evaluation, the next sentence can tell you how good the move was or who has the advantage. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
+
+After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn. Nothing else was as good.” [See the position](images/review-bb6-after.png).
+
+For a mistake, the app explains the tactic or trade when the saved lines agree. An even trade alone doesn’t explain a mistake. If the lines disagree, look for a better move and how the position changed. A move can have a comment even when its score is missing from the graph. Disputed moves have no commentary. Exact endgames keep their tablebase results. Commentary stays hidden during practice.
+
+**Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 

@@ -30,7 +30,7 @@ enum ReviewBalance: String {
 
 extension Assessment {
     func reviewChange(mine: Bool) -> String? {
-        guard stable, let scores, scores.usable else { return nil }
+        guard let scores, (stable && scores.usable) || (hasTrainingScores && trainingGrade == .miss) else { return nil }
         let before, after: ReviewBalance
         if let pair = reviewEvidence {
             guard pair.valid, !pair.playedWasBest,
@@ -51,19 +51,12 @@ extension Assessment {
         let start = before == .equal ? "The position was equal" :
             (mine ? "You were " : "Your opponent was ") + before.rawValue
         let subject = mine ? "you’re" : (before == .equal ? "your opponent is" : "they’re")
-        let only = before == .winning && (after == .clear || after == .slight) ? "only " : ""
-        let end = after == .equal ? "the position is equal" : "\(subject) \(only)\(after.rawValue)"
+        if before == .winning, after == .clear || after == .slight {
+            let edge = after == .clear ? "a clear advantage" : "a small edge"
+            return mine ? "Your winning position slipped to \(edge)." : "Your opponent’s winning position slipped to \(edge)."
+        }
+        let end = after == .equal ? "the position is equal" : "\(subject) \(after.rawValue)"
         return "\(start), but now \(end)."
-    }
-
-    /// This can still be shown if a visible threat verdict rules out a line.
-    public func reviewScore(mine: Bool) -> String? {
-        guard stable, requiresMissConfirmation, let scores, scores.usable, exactReview != true else { return nil }
-        if let change = reviewChange(mine: mine) { return change }
-        guard scores.loss > 0 else { return nil }
-        let who = mine ? "Your" : "Your opponent’s"
-        let units = scores.loss == 1 ? "percentage point" : "percentage points"
-        return "\(who) expected score fell by at least \(scores.loss.formatted()) \(units)."
     }
 
     /// Later moves can diverge or reach a draw while both budgets still
@@ -73,58 +66,76 @@ extension Assessment {
               witness.played.starts(with: playedLine.prefix(2)) else { return nil }
         return ExplanationLine(root: board, moves: Array(playedLine.prefix(2)))?.steps.last
     }
+
+    /// Current misses can have a stable pair of evaluations even when the
+    /// historical verdicts differ. Use the same test that counted the miss.
+    var reviewableMiss: Bool {
+        (hasTrainingScores && trainingGrade == .miss) || (stable && grade == .miss && scores?.usable != false)
+    }
+
+    public func reviewScore(mine: Bool) -> String? {
+        guard reviewableMiss, exactReview != true else { return nil }
+        if let change = reviewChange(mine: mine) { return change }
+        let who = mine ? "your" : "your opponent’s"
+        let loss = reviewEvidence?.loss ?? scores?.loss ?? 0
+        return "This made \(who) position \(loss >= 20 ? "much " : "")worse."
+    }
+
+    /// Do not imply a precise balance when the two evaluations disagree.
+    func reviewBalance(mine: Bool) -> String? {
+        guard let scores, scores.usable else { return nil }
+        let first, last: Int
+        let band: (Int) -> ReviewBalance
+        if let pair = reviewEvidence {
+            guard pair.valid, let a = pair.early.played.centipawns, let b = pair.late.played.centipawns else { return nil }
+            first = a
+            last = b
+            band = { ReviewBalance(centipawns: $0) }
+        } else {
+            first = scores.earlyPlayed - 1000
+            last = scores.played - 1000
+            band = { ReviewBalance(expected: 1000 + $0) }
+        }
+        if band(first) == .equal, band(last) == .equal { return "The position stays about even." }
+        guard first.signum() == last.signum(), band(abs(first)) == band(abs(last)) else { return nil }
+        let ahead = (first > 0) == mine
+        switch band(abs(first)) {
+        case .slight: return ahead ? "You have a small edge." : "Your opponent has a small edge."
+        case .clear: return ahead ? "You have a clear advantage." : "Your opponent has a clear advantage."
+        case .winning: return ahead ? "You’re winning." : "Your opponent is winning."
+        default: return nil
+        }
+    }
 }
 
 extension Game {
-    /// Only confirmed errors get a new explanation. Opponent moves are kept
-    /// separately from the player's reviews, including when Black is the player.
-    func mistakeExplanation(at index: Int, analysis: GameAnalysis, result: Assessment,
-                            mark: MoveQuality?) -> (text: String?, includeNotes: Bool)? {
-        // Reports count historical turning points and practice uses the current
-        // training grade. Neither verdict depends on a matching display badge.
-        guard result.grade == .miss || result.trainingGrade == .miss ||
-                mark == .mistake || mark == .blunder || mark == .missed,
-              mark != .forced, let scores = result.scores, scores.usable,
-              result.playedLine.first == moves[index].uci, result.best != moves[index].uci,
-              let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index))),
-              history.ended == nil else { return nil }
-        if history.claimable || !history.intendedClaims.isEmpty {
+    func mistakeExplanation(at index: Int, result: Assessment, mine: Bool, mark: MoveQuality?)
+        -> (text: String, includeNotes: Bool)? {
+        guard result.reviewableMiss || mark == .mistake || mark == .blunder || mark == .missed,
+              mark != .forced, result.playedLine.first == moves[index].uci, result.best != moves[index].uci,
+              let better = positions[index].parse(result.best) else { return nil }
+        let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index)))
+        if let history, history.claimable || !history.intendedClaims.isEmpty {
             return ("A draw claim was available here.", false)
         }
+        let facts = history.flatMap { MoveExplanation(history: $0, assessment: result, reviewing: true) }
+        let score = result.reviewScore(mine: mine) ?? result.reviewChange(mine: mine)
+        if let facts, let reason = facts.review {
+            guard !facts.allowsMate, !facts.missesMate, !reason.contains(". "), let score else { return (reason, false) }
+            return ("\(reason) \(score)", false)
+        }
 
-        let mine = analysis.results[index] != nil
-        let facts = MoveExplanation(history: history, assessment: result, reviewing: true)
-        let detail = facts?.review
-        let reply = facts?.played?.reply ?? result.reviewReply(at: history.board)
-        var sentences = [String]()
-        if let detail {
-            sentences.append(detail)
-        } else if let reply {
-            if let target = reply.target {
-                let piece = TacticalOpportunity.role(positions[index + 1].pieces[target])
-                sentences.append("After \(san[index]), \(reply.san) takes the \(piece).")
-            } else {
-                sentences.append("Both searches give \(reply.san) after \(san[index]).")
-            }
+        // Never infer a refutation from the game continuation or just the
+        // deeper search. An even trade isn't an explanation for a mistake.
+        let first: String
+        if let played = facts?.played, let reply = played.reply, let target = reply.target, played.losesToCapture {
+            let piece = TacticalOpportunity.role(played.first.position.pieces[target])
+            first = "After \(san[index]), \(reply.san) wins material by taking the \(piece)."
+        } else if let reply = result.reviewReply(at: positions[index]), reply.target == nil {
+            first = "After \(san[index]), \(mine ? "your opponent" : "you") could play \(reply.san)."
+        } else {
+            first = "\(positions[index].san(better)) was better."
         }
-        if detail == nil, mark == .missed {
-            // The opportunity may still be available one full move later.
-            for ply in [index - 1, index - 3] where ply >= 0 {
-                guard !analysis.disputed(ply), let previous = analysis.reportMove(at: ply)?.assessment,
-                      previous.stable, previous.scores?.usable == true,
-                      let loss = previous.reviewEvidence?.loss, loss >= 10 else { continue }
-                sentences.append(mine ? "You missed a chance to punish \(san[ply])." :
-                    "Your opponent missed a chance to punish your \(san[ply]).")
-                break
-            }
-        }
-        if facts?.allowsMate != true, facts?.missesMate != true, let score = result.reviewScore(mine: mine) {
-            sentences.append(score)
-        }
-        if sentences.isEmpty, let better = positions[index].parse(result.best) {
-            sentences.append("Both searches preferred \(positions[index].san(better)) to \(san[index]).")
-        }
-        guard !sentences.isEmpty, !Task.isCancelled else { return nil }
-        return (sentences.joined(separator: " "), detail == nil)
+        return ([first, score].compactMap { $0 }.joined(separator: " "), facts?.played?.losesToCapture == true)
     }
 }

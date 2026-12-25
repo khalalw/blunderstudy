@@ -1,6 +1,57 @@
 import SwiftUI
 import TrainerCore
 
+/// Commentary follows the selected move. A graph point and a practice
+/// decision each have stricter requirements than a saved observation.
+struct GameCommentary: View {
+    let item: LibraryGame
+    let library: Library
+    let index: Int
+    var showCapture: (([String]) -> Void)?
+    @Environment(\.threatDisplay) private var display
+
+    private var refuted: Set<Move> {
+        guard let display, display.position == item.game.positions[index + 1],
+              case .verified(let traps, _) = display.status else { return [] }
+        return Set(traps.map(\.0))
+    }
+
+    var body: some View {
+        let game = item.game
+        let analysis = library.analyses[item.id]
+        if library.showsOpeningNames, game.moves.indices.contains(index),
+           let note = game.reviewNote(at: index, analysis: analysis, inReport: showCapture != nil, refuted: refuted) {
+            let mine = game.positions[index].turn == item.side
+            if showCapture == nil, !mine {
+                Text("Opponent · \(game.san[index])").font(.headline)
+            }
+            if let review = analysis?.reportMove(at: index) {
+                let result = review.assessment
+                ExplanationText(note.text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
+                                fallback: result.reviewScore(mine: mine) ?? game.reviewNote(
+                                    at: self.index, analysis: nil, inReport: false, refuted: self.refuted)?.text)
+                    .font(.callout)
+                    .help(review.reviewDetails)
+                if note.includeNotes, let showCapture,
+                   let decision = Decision(.game(item.id, index), library: [item]),
+                   let lesson = result.exchangeLesson(for: decision) {
+                    DisclosureGroup(lesson.title) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
+                            Text("This counts exchanges on one square. The full line also considers counterplay.")
+                                .font(.caption).foregroundStyle(Desk.muted)
+                            Button("See capture", systemImage: "play.fill") { showCapture(result.playedLine) }
+                                .buttonStyle(QuietButton())
+                        }.padding(.top, 4)
+                    }.id(decision.exercise)
+                }
+            } else {
+                Text(note.text).font(.callout)
+            }
+        }
+    }
+}
+
 struct GameReportView: View {
     let library: Library
     let item: LibraryGame
@@ -107,18 +158,11 @@ struct GameReportView: View {
                                 Text(mark.rawValue).font(.callout).foregroundStyle(.secondary)
                             }
                         }
-                        let note = library.showsOpeningNames ? library.analyses[item.id].flatMap {
-                            game.reviewNote(at: index, analysis: $0, inReport: true)
-                        } : nil
                         let row = report.moves[index]
                         let decision = row == nil ? nil : Decision(.game(item.id, index), library: [item])
-                        if let text = note?.text, let result = row?.assessment {
-                            ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
-                                            fallback: result.reviewScore(mine: game.positions[index].turn == item.side))
-                                .font(.callout)
-                        }
-                        if note?.includeNotes == true, let row, let decision {
-                            notes(row.assessment, for: decision)
+                        GameCommentary(item: item, library: library, index: index) { moves in
+                            line = moves
+                            step = 2
                         }
                         if let job = library.analyses[item.id], job.hasEnding(at: index) {
                             EndingComparison(item: item, job: job, index: index)
@@ -238,26 +282,6 @@ struct GameReportView: View {
                 line = nil
                 blind = [index]
             }.buttonStyle(DeskButton(wide: true))
-        }
-    }
-
-    @ViewBuilder private func notes(_ result: Assessment, for decision: Decision) -> some View {
-        if let lesson = result.exchangeLesson(for: decision) {
-            DisclosureGroup(lesson.title) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
-                    Text("This counts exchanges on one square. The full line also considers counterplay.")
-                        .font(.caption).foregroundStyle(Desk.muted)
-                    Button("See capture", systemImage: "play.fill") {
-                        line = result.playedLine
-                        step = 2
-                    }.buttonStyle(QuietButton())
-                }.padding(.top, 4)
-            }.id(decision.exercise)
-        }
-        if let note = result.tacticalNotes(for: decision).first {
-            Text("IN THE BEST LINE").font(Desk.caption).foregroundStyle(.secondary)
-            ExplanationText(note, at: decision.position, lines: [result.bestLine]).font(.callout)
         }
     }
 }

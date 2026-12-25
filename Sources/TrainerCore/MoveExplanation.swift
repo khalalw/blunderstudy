@@ -31,6 +31,23 @@ struct VerifiedVariation {
         return abs(early) < abs(late) ? early : late
     }
 
+    /// A local gain can be returned later, even after the first exchange
+    /// window. The amounts can differ but the gain must survive in both lines.
+    func keepsMaterialGain(forMover: Bool) -> Bool {
+        let sign = forMover ? 1 : -1
+        return [early, late].allSatisfy { line in
+            guard let amount = line.firstTrade(played: !forMover), amount * sign > 0,
+                  let start = line.steps.firstIndex(where: { $0.change != 0 }),
+                  let end = line.steps.last, end.change * sign > 0 else { return false }
+            return !line.steps[start...].contains { $0.settled == true && $0.change * sign <= 0 }
+        }
+    }
+
+    var losesToCapture: Bool {
+        guard let reply, reply.target != nil, (reply.gain ?? 0) > 0 else { return false }
+        return keepsMaterialGain(forMover: false)
+    }
+
     func mates(forMover: Bool, within limit: Int = .max) -> Bool {
         [early, late].allSatisfy { line in
             line.steps.count <= limit && line.steps.count.isMultiple(of: 2) != forMover &&
@@ -75,8 +92,11 @@ struct MoveExplanation {
 
     init?(history: LabLine, assessment: Assessment, ply: Int = 0, usePlayed: Bool = false,
           reviewing: Bool = false) {
-        guard !Task.isCancelled, assessment.stable, assessment.grade != nil, assessment.exactReview != true,
-              assessment.scores?.usable != false, let witness = assessment.witness,
+        // The current miss rule checks score stability itself, independently
+        // of agreement on the historical grade. Keep practice proofs unchanged.
+        let verified = assessment.stable && assessment.grade != nil && assessment.scores?.usable != false
+        guard !Task.isCancelled, verified || (reviewing && assessment.reviewableMiss),
+              assessment.exactReview != true, let witness = assessment.witness,
               assessment.best == witness.discovery, witness.best.first == assessment.best,
               assessment.bestLine.first == assessment.best, witness.played.first == assessment.playedLine.first,
               ply >= 0, ply.isMultiple(of: 2) else { return nil }

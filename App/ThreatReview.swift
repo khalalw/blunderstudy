@@ -348,10 +348,10 @@ struct ExplanationText: View {
     private let text: String
     private let root: Position
     private let lines: [[String]]
-    private let fallback: String?
+    private let fallback: () -> String?
     @Environment(\.threatDisplay) private var display
 
-    init(_ text: String, at root: Position, lines: [[String]], fallback: String? = nil) {
+    init(_ text: String, at root: Position, lines: [[String]], fallback: @escaping @autoclosure () -> String? = nil) {
         self.fallback = fallback
         self.text = text
         self.root = root
@@ -361,7 +361,7 @@ struct ExplanationText: View {
     var body: some View {
         if let display, case .verified(let traps, _) = display.status,
            !traps.isEmpty, display.position.conflicts(with: Set(traps.map(\.0)), from: root, lines: lines) {
-            if let fallback { Text(fallback) }
+            if let text = fallback() { Text(text) }
         } else {
             Text(text)
         }

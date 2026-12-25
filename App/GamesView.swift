@@ -586,6 +586,7 @@ struct GameReview: View {
                 if let index = decisionIndex {
                     moveDetails(at: index)
                 } else {
+                    commentary
                     ThreatControls()
                 }
             }
@@ -593,11 +594,18 @@ struct GameReview: View {
         }
     }
 
+    // Review controls still belong to the player's decision. Commentary
+    // follows the selected move, even at the opponent's last turn.
+    private var commentary: some View {
+        GameCommentary(item: item, library: library, index: line == nil ? ply - 1 : decisionIndex ?? -1)
+    }
+
     // Keep at least two clocked moves visible. Short reviews give their unused space
     // back to the list, and a longer explanation scrolls independently of the board.
     private func moveDetails(at index: Int) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if ply == index, line == nil { commentary }
                 ReviewMenu(library: library, exercise: .game(item.id, index))
                 if line == nil, ply == index, game.positions[ply].labEnding {
                     LabSaveButton(library: library, item: item, ply: ply).id(ply)
@@ -605,6 +613,7 @@ struct GameReview: View {
                 if !checking, let review = job?.results[index] {
                     savedReview(review, at: index)
                 } else {
+                    if ply != index { commentary }
                     if checking {
                         Button("Cancel analysis") { cancel() }
                     } else if engine.url != nil {
@@ -641,25 +650,9 @@ struct GameReview: View {
                         .labelStyle(.iconOnly).help("Recheck with the current engine")
                 }
             }
-            HStack(spacing: 6) {
-                Text("\(index == ply ? "Next · " : "")\(game.san[index]) ·").fixedSize()
-                Text(review.engine).lineLimit(1).help(review.engine)
-                Spacer(minLength: 0)
-                Text(review.checked, format: .dateTime.month().day().year()).fixedSize()
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            if library.showsOpeningNames, let job, let feedback = game.reviewNote(at: index, analysis: job, inReport: false) {
-                if let text = feedback.text {
-                    ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
-                                    fallback: result.reviewScore(mine: game.positions[index].turn == item.side))
-                        .font(.callout)
-                }
-                if feedback.includeNotes, let decision = Decision(.game(item.id, index), library: [item]),
-                   let note = result.tacticalNotes(for: decision).first {
-                    ExplanationText(note, at: game.positions[index], lines: [result.bestLine])
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
+            Text("\(index == ply ? "Next · " : "")\(game.san[index])")
+                .font(.caption).foregroundStyle(.secondary)
+            if ply != index || line != nil { commentary }
             ThreatControls()
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
                 Button("Review attacked piece") { inspecting = true }

@@ -160,6 +160,44 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func currentMissAndOpponentCommentFollowReplayButStayOutOfPractice() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        let top = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv e2e4"))
+        let actual = try #require(SearchLine("info depth 12 score cp -180 wdl 0 1000 0 pv f2f3 e7e5"))
+        let pair = ReviewStanding(Comparison(best: top, played: actual, practiceTolerance: false))
+        let assessment = Assessment(best: top.root, bestLine: top.moves, playedLine: actual.moves,
+                                    verdict: "Unclear", detail: "", stable: false,
+                                    scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 790, agreed: false),
+                                    reviewEvidence: .init(early: pair, late: pair, playedWasBest: false))
+        try #require(assessment.trainingGrade == .miss && assessment.grade == nil)
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 0, in: item)
+        library.checkpoint([job])
+        let explanation = try #require(game.reviewExplanation(at: 0, analysis: job))
+        try await mounted(GameReview(item: item, library: library, startPly: 1, back: {}), library: library) { window in
+            let host = try #require(window.contentView)
+            try checkExplanationOrder(explanation, in: host)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            try checkExplanationOrder("A quiet move.", in: host)
+            try #require(try await key(window, "\u{f702}", code: 123))
+            try await press(window, "Game report")
+            try checkExplanationOrder(explanation, in: host)
+            try #require(library.edit { $0.start(items: [.game(item.id, 0)], minutes: 0) })
+            await refresh(window)
+            for button in ["Move list", "Game report"] {
+                #expect(!library.showsOpeningNames)
+                #expect(!labels(host).contains(explanation))
+                #expect(whyNotControl("Show threats", in: host) == nil)
+                try await press(window, button)
+            }
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
     @Test func practiceThreatsWaitForASolutionOrAnAcceptedMove() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

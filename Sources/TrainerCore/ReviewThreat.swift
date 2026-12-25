@@ -1,65 +1,102 @@
-/// Describe a specific threat from the played move in a completed game.
-/// The reply is an example from the played line, never an inferred game move.
+/// A pass nominates a threat. Check it against legal replies and any saved
+/// evidence before describing it in the finished game.
 public extension Game {
-    func reviewThreat(at index: Int, analysis: GameAnalysis) -> String? {
-        guard !Task.isCancelled, let mark = quality(at: index, analysis: analysis),
-              [.best, .excellent, .good, .inaccuracy].contains(mark),
-              let result = analysis.reportMove(at: index)?.assessment, result.scores?.usable == true,
-              result.playedLine.first == moves[index].uci, result.playedLine.count >= 2,
-              result.mateOpportunity == nil,
-              result.reviewEvidence?.early.best.mate == nil, result.reviewEvidence?.late.best.mate == nil,
-              result.reviewEvidence?.early.played.mate == nil, result.reviewEvidence?.late.played.mate == nil
+    func reviewThreat(at index: Int, analysis: GameAnalysis?, refuted: Set<Move> = []) -> String? {
+        guard !Task.isCancelled, moves.indices.contains(index), analysis?.disputed(index) != true,
+              analysis?.hasEnding(at: index) != true, analysis == nil || analysis?.gameID == (legacyKey ?? id)
         else { return nil }
-
-        // Some matched reviews have no saved early line. The note only
-        // describes a legal example, never consensus on the best defense.
-        let prefix = result.playedLine.prefix(2)
-        let root = positions[index]
-        if let witness = result.witness, !witness.played.starts(with: prefix) { return nil }
-        if result.reviewEvidence == nil {
-            guard result.witness != nil, !root.isMatingLine(result.playedLine),
-                  !root.isMatingLine(result.bestLine) else { return nil }
+        let root = positions[index], after = positions[index + 1]
+        guard !after.inCheck, let pass = after.afterPass else { return nil }
+        let result = analysis?.reportMove(at: index)?.assessment
+        let defense = result?.reviewReply(at: root)
+        let mating = (result?.reviewEvidence?.early.played.mate ?? 0) > 0 &&
+            (result?.reviewEvidence?.late.played.mate ?? 0) > 0
+        if let result {
+            guard result.scores?.usable == true, result.exactReview != true, result.trainingGrade != .miss,
+                  result.playedLine.first == moves[index].uci, result.witness == nil || defense != nil,
+                  mating || (result.mateOpportunity == nil &&
+                    result.reviewEvidence?.early.best.mate == nil && result.reviewEvidence?.late.best.mate == nil &&
+                    result.reviewEvidence?.early.played.mate == nil && result.reviewEvidence?.late.played.mate == nil)
+            else { return nil }
         }
-        guard !root.inCheck, let steps = root.replay(Array(prefix)) else { return nil }
-        let (after, move, played) = steps[0]
-        let (defended, reply, defense) = steps[1]
-        guard !after.inCheck, let pass = after.afterPass, !defended.legalMoves.isEmpty else { return nil }
-
-        // A pass nominates a threat. At least one real legal alternative
-        // must allow it, and the displayed reply must actually stop it.
-        let replies = after.legalMoves.filter { $0 != reply }
-        guard !replies.isEmpty else { return nil }
-        let note: String
-        if let mate = pass.mateInOne {
-            guard root.mateInOne == nil, defended.mateInOne == nil else { return nil }
-            let finish = pass.san(mate)
-            let allows = replies.filter { after.playing($0).native.playing(mate)?.notation == finish }
-            guard !allows.isEmpty else { return nil }
-            let answer = allows.count == replies.count
-                ? "Only \(defense) prevents mate in one."
-                : "\(defense) stops it."
-            note = "\(played) threatens \(finish). \(answer)"
-        } else if let fork = pass.knightFork(from: move.to, after: after, reply: reply, defended: defended) {
-            note = "\(played) threatens \(fork)"
-        } else {
-            return nil
+        let map = ThreatMap(after, previous: root)
+        let fresh = map.threats.filter {
+            $0.isNew && after.pieces[$0.move.from].isUppercase == (root.turn == .white) &&
+                ($0.mateSAN != nil || !refuted.contains($0.move))
         }
-        guard !Task.isCancelled, var history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index + 1))),
+        guard !fresh.isEmpty || (result != nil && "Nn".contains(after.pieces[moves[index].to])),
+              var history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index + 1))),
               history.ended == nil, !history.claimable, history.intendedClaims.isEmpty else { return nil }
-        history.append(reply)
-        guard history.ended == nil, !history.claimable else { return nil }
-        return note
+
+        let played = san[index]
+        if let defense {
+            history.append(defense.move)
+            guard history.ended == nil, !history.claimable else { return nil }
+        }
+        let replies = after.legalMoves
+        for mate in fresh {
+            guard let finish = mate.mateSAN else { continue }
+            let allows = replies.filter { after.playing($0).native.playing(mate.move)?.notation == finish }
+            guard !allows.isEmpty else { continue }
+            guard let defense, !mating else { return "Threatens mate with \(finish)." }
+            guard !allows.contains(defense.move), !defense.position.legalMoves.contains(where: {
+                defense.position.san($0).hasSuffix("#")
+            }) else { return nil }
+            let only = allows.count == replies.count - 1 ? "only " : ""
+            return "\(played) threatens \(finish), which \(only)\(defense.san) stops."
+        }
+        guard !mating, replies.count > 1, !map.incomplete,
+              !fresh.contains(where: { $0.mateSAN != nil }) else { return nil }
+        func allowsCapture(_ candidate: ThreatMap.Threat, ignoring defense: Move) -> Bool {
+            replies.contains { reply in
+                reply != defense && reply.from != candidate.target && reply.to != candidate.move.from &&
+                    after.playing(reply).winsExchange(candidate.move, minimum: 1)
+            }
+        }
+        // Without analysis, name the observed attack when the target moved
+        // away in the game. This says nothing about the quality of either move.
+        if result == nil, moves.indices.contains(index + 1) {
+            let next = moves[index + 1]
+            guard let attack = fresh.first(where: { $0.target == next.from && allowsCapture($0, ignoring: next) })
+            else { return nil }
+            return "Attacks the \(TacticalOpportunity.role(after.pieces[attack.target])) on \(squareName(attack.target))."
+        }
+        guard let defense else { return nil }
+        let reply = defense.move
+        let tried = [result?.playedLine, result?.witness?.played].compactMap {
+            $0?.dropFirst(2).first.flatMap(defense.position.parse)
+        }
+        if let fork = pass.knightFork(from: moves[index].to, after: after, reply: reply,
+                                      defended: defense.position, refuted: refuted.union(tried)) {
+            return "\(played) threatens \(fork)"
+        }
+        guard !fresh.isEmpty, let proof = playedProof(at: index, analysis: analysis) else { return nil }
+        // A profitable exchange on one square can still be a trap. Require
+        // the payoff in both lines or a reply that actually saves the target.
+        let target: Int
+        if let take = proof.created {
+            guard !refuted.contains(take.move) else { return nil }
+            target = take.target
+        } else {
+            guard defense.target == nil, !defense.position.inCheck else { return nil }
+            let saved = ThreatMap(defense.position)
+            guard !saved.incomplete, let attack = fresh.first(where: { candidate in
+                let square = candidate.target
+                let destination = reply.from == square ? reply.to : square
+                guard !saved.candidates.contains(where: { $0.target == destination }),
+                      proof.best.early.steps.dropFirst(2).first?.target != square,
+                      proof.best.late.steps.dropFirst(2).first?.target != square,
+                      reply.from == square || saved.inspect(square)?.defenders.contains(reply.to) == true
+                else { return false }
+                return allowsCapture(candidate, ignoring: reply)
+            }) else { return nil }
+            target = attack.target
+        }
+        return "Threatens the \(TacticalOpportunity.role(after.pieces[target])) on \(squareName(target))."
     }
 }
 
 private extension Position {
-    var mateInOne: Move? {
-        legalMoves.first { move in
-            let next = playing(move)
-            return next.inCheck && next.legalMoves.isEmpty
-        }
-    }
-
     // Require new targets and a profitable legal capture on each attacked
     // major piece. For checks the same target must survive every evasion.
     func forkTargets(for jump: Move) -> [Int] {
@@ -88,10 +125,10 @@ private extension Position {
         abs(square % 8 - origin % 8) * abs(square / 8 - origin / 8) == 2
     }
 
-    func knightFork(from square: Int, after: Position, reply: Move, defended: Position) -> String? {
+    func knightFork(from square: Int, after: Position, reply: Move, defended: Position, refuted: Set<Move>) -> String? {
         guard "Nn".contains(pieces[square]) else { return nil }
         let defense = after.san(reply)
-        for jump in legalMoves where jump.from == square {
+        for jump in legalMoves where jump.from == square && !refuted.contains(jump) {
             let targets = forkTargets(for: jump)
             guard !targets.isEmpty else { continue }
             // Require a concrete escape or refutation, never just a failed
@@ -104,7 +141,8 @@ private extension Position {
             } else {
                 let attempt = defended.playing(jump)
                 guard let capture = attempt.legalMoves.first(where: { $0.to == jump.to }) else { continue }
-                answer = "After \(defense), \(defended.san(jump)) allows \(attempt.san(capture))."
+                let role = TacticalOpportunity.role(attempt.pieces[capture.from])
+                answer = "\(defense) lets the \(role) take the knight with \(attempt.san(capture))."
             }
             let fork = san(jump)
             guard after.legalMoves.contains(where: { move in
@@ -113,8 +151,8 @@ private extension Position {
                 return targets.allSatisfy { board.pieces[$0] == pieces[$0] }
                     && board.native.playing(jump)?.notation == fork && board.forkTargets(for: jump) == targets
             }) else { continue }
-            let victims = targets.map { "\(targetName($0)) on \(squareName($0))" }.joined(separator: " and ")
-            return "\(fork), forking the \(victims). \(answer)"
+            let victims = targets.map { "the \(targetName($0))" }.joined(separator: " and ")
+            return "\(fork), forking \(victims), but \(answer)"
         }
         return nil
     }

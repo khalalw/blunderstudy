@@ -44,14 +44,15 @@ struct ExplanationAuditTests {
             #expect(!blank, "Counted mistake with no explanation at sample \(index)")
             if blank {
                 blanks += 1
-            } else if facts?.review != nil || note != nil {
+            } else if facts?.review != nil || facts?.played?.losesToCapture == true || note != nil {
                 reasons += 1
-            } else if review == shift {
-                scoreOnly += 1
-            } else {
+            } else if let reply = result.reviewReply(at: board), reply.target == nil {
                 // An agreed reply alone does not explain why the move failed.
-                try #require(result.reviewReply(at: board) != nil)
+                #expect(review?.contains(reply.san) == true)
                 withReply += 1
+            } else {
+                #expect(review?.contains(board.san(best)) == true)
+                scoreOnly += 1
             }
             if let facts {
                 func hit(_ name: String, _ applies: Bool) {

@@ -38,7 +38,7 @@ struct ReviewThreatTests {
         let text = try #require(entry.game.reviewThreat(at: 4, analysis: job))
         #expect(text.contains("Qh5") && text.contains("Qxf7#") && text.contains("Qe7"))
         #expect(!text.localizedCaseInsensitiveContains("only"))
-        #expect(entry.game.reviewExplanation(at: 4, analysis: job) == text)
+        #expect(entry.game.reviewExplanation(at: 4, analysis: job)?.hasPrefix(text) == true)
         #expect(entry.game.quality(at: 4, analysis: job) == .good)
         #expect(job.results[4]?.assessment.grade == .sound)
     }
@@ -52,7 +52,7 @@ struct ReviewThreatTests {
         """)
         let job = try review(assessment("f2g1 f7g5"), at: 0, in: entry)
         let text = try #require(entry.game.reviewThreat(at: 0, analysis: job))
-        #expect(text.contains("Qg7#") && text.contains("Only Ng5"))
+        #expect(text.contains("Qg7#") && text.contains("only Ng5"))
         let neglect = try review(assessment("f2g1 h7h6"), at: 0, in: entry)
         #expect(entry.game.reviewThreat(at: 0, analysis: neglect) == nil)
     }
@@ -63,6 +63,7 @@ struct ReviewThreatTests {
         let top = try #require(SearchLine("info depth 18 score cp 80 wdl 270 730 0 pv g8f6"))
         let pair = Comparison(best: top, played: played, practiceTolerance: false)
         var result = pair.assessment(earlier: pair)
+        result.witness = SearchWitness(discovery: top.root, best: top.moves, played: played.moves)
         result.scores = MatchedScores(earlyBest: top.expected, earlyPlayed: played.expected,
                                       best: top.expected, played: played.expected, agreed: true)
         let standing = ReviewStanding(pair)
@@ -101,6 +102,8 @@ struct ReviewThreatTests {
         let text = try #require(entry.game.reviewThreat(at: 6, analysis: job))
         #expect(text.contains("Nxf7") && text.contains("queen") && text.contains("rook"))
         #expect(text.contains("d5") && text.contains("Kxf7"))
+        let trap = try review(assessment("f3g5 d7d5 g5f7 e8f7"), at: 6, in: entry)
+        #expect(entry.game.reviewThreat(at: 6, analysis: trap) == nil)
         // Without the bishop on c4 the king can take the knight from the outset.
         let unprotected = try item("1.e4 e5 2.Nf3 Nf6 3.Nc3 Nc6 4.Ng5 d5 1/2-1/2")
         let other = try review(assessment("f3g5 d7d5"), at: 6, in: unprotected)
