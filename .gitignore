@@ -1,0 +1,73 @@
+.build/
+.swiftpm/
+.DS_Store
+xcuserdata/
+DerivedData/
+ChessCore/target/
+Sources/TrainerCore/RustBuild.generated.swift
+
+# Private data files, databases and their sidecars
+/LocalData/
+*.*db
+*.*db.*
+*.*db-*
+
+# Personal library snapshots, recovery copies and SQLite sidecars
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# Private worker enrollment belongs outside this checkout.
+.*-worker.*/
+worker.json
+worker.json.plan.json
+worker.json.parity.json
+id_ed25519
+id_ed25519.pub
+known_hosts
+admin.pub
+worker.pub
+.env
+.env.local
+
+# Reference imports, archived games and partial downloads
+*.stgames
+*.stgames-*
+*.pgn
+*.pgn.zst
+*.pgn.zst.*
+!Tests/TrainerCoreTests/Fixtures/reference.pgn
+collections*.json
+
+# Local macOS bundle identifier for installations that predate the rename.
+/.local-bundle-id
+
+# Local coverage and CI results
+__pycache__/
+*.py[cod]
+*.profraw
+*.profdata
+.coverage
+.coverage.*
+/coverage/
+/.coverage-results/
+
+# Local releases, signing credentials and personal configuration
+/dist/
+*.dmg
+*.pkg
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.keychain*
+*.xcarchive/
+*.dSYM/
+.env.*
+*.sqlite3
+*.sqlite3-*
+*.pgn.gz
+*.pgn.bz2

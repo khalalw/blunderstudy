@@ -1,0 +1,67 @@
+import SwiftUI
+import Testing
+@testable import TrainerCore
+@testable import Blunderstudy
+
+@MainActor
+struct SolvedPuzzleTests {
+    @Test func replyKeepsSolverSideAndOnlyUsesVisibleHistory() throws {
+        let game = try #require(PGN.parse(Data("1.e4 c5 2.Nf3 d6 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 1)
+        let decision = try #require(Decision(exercise, library: [item]))
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) }
+        #expect(library.practice.awaitingFirstDisplay)
+        library.displayExercise(exercise, rate: 0)
+        #expect(!library.practice.awaitingFirstDisplay)
+        let move = try #require(decision.position.parse("e5"))
+        library.edit { $0.submit(move, library: [item]) }
+        let id = try #require(library.practice.answer?.id)
+        let result = Assessment(best: "c7c5", bestLine: ["c7c5", "g1f3"], playedLine: ["e7e5", "g1f3"],
+                                verdict: "Sound alternative", detail: "", stable: true, grade: .sound)
+        library.edit { $0.record(result, for: id, library: [item]) }
+        let answer = try #require(library.practice.answer)
+        #expect(answer.score == .sound)
+        let tree = try AnalysisBoard(decision: decision, continuation: answer.moves)
+        let reply = try #require(tree.position.parse("Bc4"))
+        var active: LinkedAnalysis?
+        let destination = Binding(get: { active }, set: { active = $0 })
+        try destination.openAnalysis(tree, adding: reply, from: tree.position, side: decision.position.turn,
+                                     library: library, gameID: item.id)
+        let link = try #require(active)
+        #expect(link.side == .black && link.gameID == item.id && link.library === library && !link.reference)
+        #expect(link.session.tree.history.moves.map(\.uci) == ["e2e4", "e7e5", "f1c4"])
+        link.session.tree.goBack(to: 1)
+        #expect(link.session.tree.continuations == [reply])
+        #expect(tree.continuations.isEmpty)
+        #expect(library.practice.answer == answer && library.practice.attempts.count == 1)
+        active = nil
+        try destination.openAnalysis(tree, side: .black)
+        #expect(active?.session.tree.ply == 1 && active?.session.tree.continuations.isEmpty == true)
+    }
+
+    @Test func rejectsStaleIllegalAndTerminalRepliesWithoutPresenting() throws {
+        var active: LinkedAnalysis?
+        let destination = Binding(get: { active }, set: { active = $0 })
+        let tree = try AnalysisBoard()
+        let move = try #require(tree.position.parse("e4"))
+        let other = tree.position.playing(move)
+        let illegal = try #require(other.parse("c5"))
+        #expect(throws: LabError.invalid) {
+            try destination.openAnalysis(tree, adding: move, from: other, side: .white)
+        }
+        #expect(throws: LabError.invalid) {
+            try destination.openAnalysis(tree, adding: illegal, from: tree.position, side: .white)
+        }
+        let draw = try AnalysisBoard(start: Position(fen: "7k/8/8/8/8/8/8/7K w - - 0 1"))
+        let king = try #require(draw.position.legalMoves.first)
+        #expect(!draw.canPlay)
+        #expect(throws: LabError.invalid) {
+            try destination.openAnalysis(draw, adding: king, from: draw.position, side: .black, reference: true)
+        }
+        #expect(active == nil)
+    }
+}

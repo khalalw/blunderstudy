@@ -1,0 +1,650 @@
+import Foundation
+import Observation
+
+public struct ImportBatch: Sendable, Identifiable {
+    public let id = UUID()
+    public let games: [Game]
+    public let issues: [String]
+    public let duplicates: Int
+
+    public var names: [String] {
+        var counts = [String: Int]()
+        for game in games {
+            for key in ["White", "Black"] {
+                if let name = game.tags[key], !name.isEmpty, name != "?" {
+                    counts[name, default: 0] += 1
+                }
+            }
+        }
+        return counts.keys.sorted {
+            counts[$0] == counts[$1] ? $0 < $1 : counts[$0, default: 0] > counts[$1, default: 0]
+        }
+    }
+
+    public func matching(_ name: String, fallback: BoardPerspective) -> [LibraryGame] {
+        let now = Date.now
+        return games.compactMap { game in
+            let side: BoardPerspective
+            if name.isEmpty {
+                guard !game.fromArchive else { return nil }
+                side = fallback
+            } else {
+                let white = game.tags["White"]?.caseInsensitiveCompare(name) == .orderedSame
+                let black = game.tags["Black"]?.caseInsensitiveCompare(name) == .orderedSame
+                guard white != black else { return nil }
+                side = white ? .white : .black
+            }
+            return LibraryGame(game: game, side: side, imported: now)
+        }
+    }
+
+    public init(game: Game, existing: [LibraryGame]) {
+        self.init(report: PGNReport(games: [game], errors: []), existing: existing)
+    }
+
+    public init(report: PGNReport, existing: [LibraryGame]) {
+        var known = Dictionary(existing.map { ($0.game.id, $0.game) }, uniquingKeysWith: { first, _ in first })
+        var games = [Game]()
+        var issues = report.errors
+        var duplicates = 0
+        for (index, game) in report.games.enumerated() {
+            if let previous = known[game.id], previous.sync?.hasFile != false {
+                if let a = previous.archive, let b = game.archive, a != b {
+                    issues.append("Record \(index + 1) has conflicting archive metadata. The original was kept.")
+                } else if previous.raw.reversed().drop(while: { $0 <= 32 }).elementsEqual(
+                    game.raw.reversed().drop(while: { $0 <= 32 })
+                ) {
+                    duplicates += 1
+                } else {
+                    issues.append("Record \(index + 1) conflicts with a game using the same identifier. The original was kept.")
+                }
+            } else {
+                known[game.id] = game
+                games.append(game)
+            }
+        }
+        self.games = games
+        self.issues = issues
+        self.duplicates = duplicates
+    }
+}
+
+/// UI mutations are published only after the corresponding SQLite commit succeeds.
+/// PGN replay and queue selection run on the cooperative executor.
+@MainActor @Observable
+public final class Library {
+    public internal(set) var lichessProgress: String?
+    public internal(set) var syncProgress: String?
+    var accounts = SyncAccounts()
+    public internal(set) var games: [LibraryGame] = [] {
+        didSet { gamesByID = games.indexed }
+    }
+    public private(set) var gamesByID: [String: LibraryGame] = [:]
+    public private(set) var practice = Practice() {
+        didSet { practiceChangeNumber += 1 }
+    }
+    /// Practice observers need not restart on every background analysis checkpoint.
+    public private(set) var practiceChangeNumber = 0
+    public internal(set) var analyses: [String: GameAnalysis] = [:]
+    public private(set) var analysisProblem: String?
+    public private(set) var mixedProblem: String?
+    public private(set) var puzzleProblem: String?
+    public private(set) var episodeProblem: String?
+    private var reportRequests = [String: UUID]()
+    public var reportingGames: Set<String> { Set(reportRequests.keys) }
+    private var waitingForTables: Set<Exercise> = []
+    public private(set) var ready = false
+    public internal(set) var busy: String?
+    public var problem: String?
+    public var pending: ImportBatch?
+    #if os(macOS)
+    @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
+    #endif
+    @ObservationIgnored private var store: LocalStore?
+    private var revision = 0
+    public var changeNumber: Int { revision }
+    @ObservationIgnored private var memoryOnly = false
+
+    public init() {}
+
+    public func open(file: URL) async {
+        guard !ready, busy == nil else { return }
+        busy = "Opening your library…"
+        defer { busy = nil }
+        do {
+            let (storage, games, practice, revision, analyses, sync, notice) = try await Self.restore(file)
+            self.accounts = sync
+            self.analyses = analyses
+            self.revision = revision
+            self.games = games
+            self.practice = practice
+            store = storage
+            memoryOnly = storage == nil
+            ready = true
+            let upgrades = games.compactMap { item -> GameAnalysis? in
+                guard var job = analyses[item.id], job.queueUpgrade(in: item) else { return nil }
+                return job
+            }
+            checkpoint(upgrades)
+            if let notice { problem = [notice, problem].compactMap { $0 }.joined(separator: "\n") }
+        } catch {
+            problem = "Couldn’t open the library. Your saved data has been left intact. \(error.localizedDescription)"
+        }
+    }
+
+    public func useTemporaryLibrary() {
+        guard !ready, busy == nil else { return }
+        memoryOnly = true
+        ready = true
+    }
+
+    public var temporary: Bool { memoryOnly }
+
+    private nonisolated static func restore(_ file: URL) async throws
+        -> (LocalStore?, [LibraryGame], Practice, Int, [String: GameAnalysis], SyncAccounts, String?) {
+        let store = try LocalStore(file: file)
+        var data = try store.snapshot(recover: true)
+        let (games, practice, analyses, sync) = validated(&data)
+        if !data.protected.isEmpty {
+            let reason = "Couldn’t read " + data.protected.joined(separator: " and ") + "."
+            guard !games.isEmpty else { throw StorageError(reason) }
+            return (nil, games, practice, data.revision, analyses, sync,
+                    reason + " Verified games are open in a temporary library. Changes won’t be saved. The original is intact.")
+        }
+        if !data.permitsIsolation {
+            let count = data.failureCount == 1 ? "1 record" : "\(data.failureCount) records"
+            let warning = "Recovery paused because \(count) failed validation. " +
+                "This can happen after an app update. Nothing was removed. " +
+                "This session is temporary. Changes won’t be saved."
+            return (nil, games, practice, data.revision, analyses, sync, warning)
+        }
+        var notice: String?
+        if data.failureCount > 0 {
+            let backup = try store.isolate(data, keeping: practice)
+            data.revision += 1
+            var counts = data.skipped
+            if !data.damagedGames.isEmpty { counts["games"] = data.damagedGames.count }
+            if !data.damagedAnalyses.isEmpty { counts["analyses"] = data.damagedAnalyses.count }
+            let details = counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+            notice = "Some records couldn’t be verified. Set aside \(details) and dependent history. " +
+                "All original records are in \(backup.lastPathComponent) beside your library."
+        }
+        return (store, games, practice, data.revision, analyses, sync, notice)
+    }
+
+    /// Validation only. The caller decides whether to isolate failures or refuse maintenance.
+    nonisolated static func validated(_ data: inout LocalStore.Snapshot)
+        -> ([LibraryGame], Practice, [String: GameAnalysis], SyncAccounts) {
+        var sync = SyncAccounts()
+        if let bytes = data.sync {
+            do { sync = try SyncAccounts.read(bytes) }
+            catch { data.protected.append("sync settings") }
+        }
+        func replay(_ entry: StoredGame) throws -> LibraryGame {
+            let result = PGN.parse(entry.raw)
+            guard result.games.count == 1, result.errors.isEmpty,
+                  var game = result.games.first else {
+                throw StorageError("A saved game could not be replayed.")
+            }
+            if game.id != entry.id {
+                guard game.id.hasPrefix("chesscom-") || game.id.hasPrefix("lichess-"), entry.id == game.legacyFingerprint else {
+                    throw StorageError("A saved game identity could not be verified.")
+                }
+                game.legacyKey = entry.id
+            }
+            try entry.archive?.validate(game, now: entry.imported)
+            game.archive = entry.archive
+            if let link = entry.sync {
+                try link.validate(game)
+                if let export = link.lichess {
+                    guard let name = link.username ?? sync.lichess.first?.username,
+                          try export.side(for: name) == entry.side else {
+                        throw SyncFailure.conflict
+                    }
+                }
+                game.sync = link
+            }
+            return LibraryGame(game: game, side: entry.side, imported: entry.imported)
+        }
+        var games = [LibraryGame]()
+        var index = [String: LibraryGame]()
+        for entry in data.games {
+            guard let item = try? replay(entry), item.id == entry.id, index[item.id] == nil else {
+                data.damagedGames.insert(entry.id)
+                continue
+            }
+            index[item.id] = item
+            games.append(item)
+        }
+        var analyses = [String: GameAnalysis]()
+        for analysis in data.analyses {
+            guard let item = index[analysis.gameID], analysis.validate(in: item) else {
+                data.damagedAnalyses.insert(analysis.gameID)
+                continue
+            }
+            analyses[item.id] = analysis
+        }
+        var practice = data.practice ?? Practice()
+        for id in data.damagedGames { practice.removeGame(id) }
+        let hadNotebook = !practice.studies.isEmpty
+        practice.isolateInvalid(in: index, skipped: &data.skipped)
+        if hadNotebook && practice.studies.isEmpty { data.protected.append("the study notebook") }
+        if !practice.validStudyReturn(in: index) {
+            practice.daily?.clearSlot()
+            data.skipped["study turns", default: 0] += 1
+        }
+        if !practice.validDaily {
+            practice.daily = nil
+            data.skipped["daily sessions", default: 0] += 1
+        }
+        return (games, practice, analyses, sync)
+    }
+
+    public func reviewImport(_ url: URL) async {
+        await reviewImport {
+            guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+            else { throw CocoaError(.fileReadUnknown) }
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            let bytes = try input.read(upToCount: PGN.maximumBytes + 1) ?? Data()
+            return url.pathExtension.lowercased() == "json" ? try ChessArchive.parse(bytes) : PGN.parse(bytes)
+        }
+    }
+
+    public func reviewImport(_ bytes: Data) async {
+        await reviewImport { PGN.parse(bytes) }
+    }
+
+    private func reviewImport(_ read: @Sendable () throws -> PGNReport) async {
+        guard ready, busy == nil, pending == nil, !Task.isCancelled else { return }
+        busy = "Checking moves…"
+        defer { busy = nil }
+        do {
+            let batch = try await Self.parseImport(read, existing: games)
+            if !Task.isCancelled { pending = batch }
+        } catch {
+            if !Task.isCancelled { problem = error.localizedDescription }
+        }
+    }
+
+    private nonisolated static func parseImport(_ read: @Sendable () throws -> PGNReport,
+                                                existing: [LibraryGame]) async throws -> ImportBatch {
+        try Task.checkCancellation()
+        return ImportBatch(report: try read(), existing: existing)
+    }
+
+    public func confirmImport(_ selection: [LibraryGame], analyze: Bool = false) {
+        guard !selection.isEmpty else { return }
+        do {
+            try merge(selection, fromSync: false, analyze: analyze, state: accounts)
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+        pending = nil
+    }
+
+    public func remove(_ item: LibraryGame) {
+        var next = practice
+        next.removeGame(item.id)
+        next.pruneRepertoire(in: games.filter { $0.id != item.id })
+        var state = accounts
+        if item.game.id.hasPrefix("chesscom-") || item.game.id.hasPrefix("lichess-") { state.deleted.insert(item.game.id) }
+        guard save(next, removing: [item.id], state: state) else { return }
+        games.removeAll { $0.id == item.id }
+        clearAnalysis(for: [item.id])
+    }
+
+    func clearAnalysis(for deleted: Set<String>) {
+        for id in deleted {
+            reportRequests[id] = nil
+            analyses[id] = nil
+        }
+        waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }
+        if !hasQueuedAnalysis { analysisProblem = nil }
+    }
+
+    @discardableResult
+    public func edit(context: TrainingContext? = nil, _ change: (inout Practice) -> Void) -> Bool {
+        var next = practice
+        change(&next)
+        guard next.validDaily else { return false }
+        next.trackChanges(from: practice, games: gamesByID, analyses: analyses, context: context)
+        return save(next)
+    }
+
+    func save(_ next: Practice, adding: [LibraryGame] = [], removing: [String] = [], jobs: [GameAnalysis] = [],
+              updating: [LibraryGame] = [], state: SyncAccounts? = nil, providerDelayOnly: Bool = false) -> Bool {
+        // A 429 can arrive during file parsing or practice selection. Record
+        // that deadline without changing the inputs of the ongoing work.
+        guard ready, busy == nil || providerDelayOnly else { return false }
+        var next = providerDelayOnly ? practice : next
+        if case .study = next.daily?.current {
+            // An edit may not invalidate the answers already on screen. A
+            // source removal or pool change replans just this turn instead.
+            var index = gamesByID
+            for id in removing { index[id] = nil }
+            for item in updating + adding { index[item.id] = item }
+            if !next.validStudyReturn(in: index) {
+                guard !removing.isEmpty || !updating.isEmpty else { return false }
+                next.daily?.clearSlot()
+            }
+        }
+        do {
+            if let store {
+                try store.save(adding: adding.map(\.record), removing: removing,
+                               revision: revision, analyses: jobs, updating: updating.map(\.record),
+                               sync: try state?.encoded()) { db in
+                    try PracticeHistory(old: practice, new: next).write(db)
+                }
+            } else if !memoryOnly { return false }
+            revision += 1
+            if let state { accounts = state }
+            if !providerDelayOnly { practice = next }
+            return true
+        } catch {
+            problem = "Couldn’t save the change. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func hasPersonalPractice() async -> Bool {
+        await !Self.select(practice, games: games, analyses: analyses, personal: true, minutes: 10, recommend: false).isEmpty
+    }
+
+    public func beginToday(_ plan: TodayPlan) async -> Bool {
+        guard ready, busy == nil, practice.active == nil, practice.daily == nil, !Task.isCancelled, plan.library == ObjectIdentifier(self)
+        else { return false }
+        if let preview = plan.daily { return await beginMixedToday(plan, preview: preview) }
+        var current = plan
+        let now = Date.now
+        if plan.revision != revision || now < plan.prepared || now >= plan.expires {
+            // Use the ordinary start gate for one refresh. Constant background
+            // commits must not force the player to keep pressing Start.
+            busy = "Choosing positions…"
+            let latest = await todayPlan(minutes: plan.minutes, unlimited: plan.unlimited, samples: plan.samples, now: now)
+            busy = nil
+            guard !Task.isCancelled, let latest else { return false }
+            current = latest
+        }
+        guard !Task.isCancelled, practice.active == nil else { return false }
+        guard current.revision == revision, current.personal == plan.personal, let set = current.set else {
+            problem = "The available positions changed. Check Today and start again."
+            return false
+        }
+        return edit { $0.active = set }
+    }
+
+    public func beginPuzzles(count: Int, now: Date = .now, combinationsOnly: Bool = false, skill: ExampleSkill? = nil) async -> Bool {
+        guard ready, busy == nil, practice.active == nil, (1...10).contains(count) else { return false }
+        busy = "Choosing puzzles…"
+        let deck = await personalPuzzles(now: now, combinationsOnly: combinationsOnly, skill: skill)
+        busy = nil
+        guard !Task.isCancelled, practice.active == nil, !deck.items.isEmpty else { return false }
+        return edit { $0.startPuzzles(deck, count: count) }
+    }
+
+    public func begin(personal: Bool, minutes: Int) async -> Bool {
+        guard ready, busy == nil, practice.active == nil, (1...180).contains(minutes) else { return false }
+        busy = "Choosing positions…"
+        let items = await Self.select(practice, games: games, analyses: analyses, personal: personal, minutes: minutes)
+        busy = nil
+        guard !Task.isCancelled else { return false }
+        guard !items.isEmpty else {
+            problem = "No eligible decisions right now. Marked positions return when due. Practice needs a choice of legal moves."
+            return false
+        }
+        return edit { $0.start(items: items, minutes: minutes, games: games, analyses: analyses) }
+    }
+
+    public func beginSkillPuzzles(skill: ExampleSkill?, combinationsOnly: Bool) async -> Bool {
+        guard practice.active == nil else { return false }
+        return await loadSkillPuzzle(skill: skill, combinationsOnly: combinationsOnly)
+    }
+
+    public func continueSkillPuzzles() async -> Bool {
+        guard let set = practice.active, set.needsMore, let selection = set.skillSession else { return false }
+        return await loadSkillPuzzle(skill: selection.skill, combinationsOnly: set.combinationsOnly == true)
+    }
+
+    private func loadSkillPuzzle(skill: ExampleSkill?, combinationsOnly: Bool) async -> Bool {
+        guard ready, busy == nil, !Task.isCancelled else { return false }
+        busy = "Choosing a puzzle…"
+        let session = practice.active?.puzzleSet
+        let worker = Task.detached(priority: .utility) { [games, analyses, practice] in
+            PersonalPuzzles.nextSkillPuzzle(skill: skill, combinationsOnly: combinationsOnly,
+                                            games: games, analyses: analyses, practice: practice)
+        }
+        let next = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        busy = nil
+        guard !Task.isCancelled, practice.active?.puzzleSet == session,
+              practice.active == nil || practice.active?.needsMore == true else { return false }
+        guard let next else {
+            guard session != nil else { return false }
+            return edit { $0.finishSkillPuzzles() }
+        }
+        return edit { $0.addSkillPuzzle(next, skill: skill, combinationsOnly: combinationsOnly) }
+    }
+
+    public func beginUnlimited(_ pool: ReviewPool) async -> Bool {
+        guard practice.active == nil else { return false }
+        return await loadReviewBatch(pool)
+    }
+
+    public func continueUnlimited() async -> Bool {
+        guard let set = practice.active, set.needsMore, let pool = set.continuous?.pool else { return false }
+        return await loadReviewBatch(pool)
+    }
+
+    private func loadReviewBatch(_ pool: ReviewPool) async -> Bool {
+        guard ready, busy == nil, !Task.isCancelled else { return false }
+        busy = "Choosing positions…"
+        let set = await practice.reviewBatch(pool, games: games, analyses: analyses)
+        busy = nil
+        guard !Task.isCancelled else { return false }
+        guard let set else {
+            if practice.active == nil {
+                problem = "No eligible decisions right now. Try sample positions or import another completed game."
+                return false
+            }
+            return edit { $0.finishUnlimited() }
+        }
+        return edit { $0.active = set }
+    }
+
+    nonisolated static func select(_ practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],
+                                   personal: Bool, minutes: Int, now: Date = .now, recommend: Bool = true) async -> [Exercise] {
+        let exact = personal && recommend ? await EndgameTables.shared.confirmedChoices(items: games, analyses: analyses) : []
+        return practice.queue(personal: personal, library: games, minutes: minutes, now: now, analyses: analyses,
+                              recommend: recommend, confirmedEndings: exact)
+    }
+}
+
+extension Library {
+    public var hasQueuedAnalysis: Bool { analyses.values.contains { $0.state == .queued } }
+
+    /// A manual check and a background check update the same record. Replacing its generation
+    /// invalidates outstanding work, including after deletion and re-import of the same PGN.
+    public func setAnalysis(_ state: GameAnalysis.State, for items: [LibraryGame]) {
+        guard ready, busy == nil else { return }
+        let ids = Set(items.map(\.id))
+        let changes = games.compactMap { item -> GameAnalysis? in
+            guard ids.contains(item.id) else { return nil }
+            var job = analyses[item.id] ?? GameAnalysis(item)
+            guard job.state != state, state != .paused || job.state == .queued else { return nil }
+            if job.pending(in: item).isEmpty {
+                guard job.state == .paused else { return nil }
+                job.set(.idle)
+            } else {
+                job.set(state)
+            }
+            return job
+        }
+        checkpoint(changes)
+    }
+
+    public func toggleDispute(gameID: String, ply: Int) {
+        guard var job = analyses[gameID] else { return }
+        let wasDisputed = job.disputed(ply)
+        job.toggleDispute(ply)
+        guard job.disputed(ply) != wasDisputed else { return }
+        if let item = gamesByID[gameID] {
+            if job.state == .queued && job.pending(in: item).isEmpty { job.set(.idle) }
+            if !job.disputed(ply), job.state == .idle, job.results[ply]?.stale == true,
+               item.playerPlies.allSatisfy({ job.results[$0] != nil }) { job.set(.queued) }
+        }
+        checkpoint([job])
+    }
+
+    public func retryMixed() { mixedProblem = nil }
+    public func retryPuzzles() { puzzleProblem = nil }
+    public func retryTables() { waitingForTables.removeAll() }
+    public var needsPracticeTables: Bool { !waitingForTables.isEmpty }
+
+    public func retryEpisodes() { episodeProblem = nil }
+
+    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
+        guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
+              reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
+              let job = analyses[ticket.gameID], job.state == .idle, job.generation == ticket.generation,
+              !job.disputed(ticket.ply), job.results[ticket.ply] != nil,
+              let item = gamesByID[ticket.gameID] else { return false }
+        let key = Exercise.game(item.id, ticket.ply)
+        return !waitingForTables.contains(key) &&
+            (item.automaticPractice || practice.schedule[key]?.manual == true)
+    }
+
+    public func nextEpisode(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
+        guard ready, busy == nil, !temporary, analysisProblem == nil,
+              episodeProblem == nil, practice.active == nil, lab.current == nil,
+              let session = engine.backgroundSession else { return nil }
+        return candidates(session: session, now: now).episode(skipping: skipping)
+    }
+
+    public func prepareEpisode(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        await analysisJobs.prepareEpisode(ticket, using: engine)
+    }
+
+    public func nextPuzzle(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
+        guard ready, busy == nil, !temporary, analysisProblem == nil,
+              puzzleProblem == nil, practice.active == nil, lab.current == nil,
+              let session = engine.backgroundSession else { return nil }
+        return candidates(session: session, now: now).puzzle(skipping: skipping)
+    }
+
+    public func preparePuzzle(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        await analysisJobs.preparePuzzle(ticket, using: engine)
+    }
+
+    public func nextMixed(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
+        guard ready, busy == nil, !temporary, analysisProblem == nil,
+              mixedProblem == nil, practice.active == nil, lab.current == nil,
+              let session = engine.backgroundSession else { return nil }
+        return candidates(session: session, now: now).mixed(skipping: skipping)
+    }
+
+    public func prepareMixed(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        await analysisJobs.prepareMixed(ticket, using: engine)
+    }
+
+    func prepareMixed(_ ticket: AnalysisTicket, name: String, engine: LocalEngine? = nil,
+                      detect: (LabLine) async throws -> MixedProof?) async {
+        await analysisJobs.prepareMixed(ticket, name: name, engine: engine, detect: detect)
+    }
+
+    @discardableResult
+    public func checkMoment(_ exercise: Exercise, using engine: LocalEngine) async throws -> MomentStudy {
+        try await analysisJobs.checkMoment(exercise, using: engine)
+    }
+
+    public func retryAnalysis() { analysisProblem = nil }
+
+    private var analysisJobs: AnalysisJobs { AnalysisJobs(library: self) }
+
+    func analysisFailed(_ error: Error, during kind: AnalysisPool.Kind, ticket: AnalysisTicket) {
+        if kind != .screen, case LabError.unavailable = error {
+            waitingForTables.insert(.game(ticket.gameID, ticket.ply))
+            return
+        }
+        switch kind {
+        case .screen: analysisProblem = error.localizedDescription
+        case .episode: episodeProblem = error.localizedDescription
+        case .puzzle: puzzleProblem = error.localizedDescription
+        case .mixed: mixedProblem = error.localizedDescription
+        }
+    }
+
+    func checkpoint(_ changes: [GameAnalysis]) {
+        guard !changes.isEmpty else { return }
+        do {
+            if let store {
+                try store.checkpoint(changes, revision: revision)
+            } else if !memoryOnly { return }
+            revision += 1
+            for job in changes { analyses[job.gameID] = job }
+            if !hasQueuedAnalysis { analysisProblem = nil }
+        } catch {
+            analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
+            problem = analysisProblem
+        }
+    }
+
+    public func nextAnalysis(engine: LocalEngine, hold: AnalysisHold?) -> AnalysisTicket? {
+        guard hold == nil, let session = engine.backgroundSession else { return nil }
+        return nextAnalysis(session: session)
+    }
+
+    func nextAnalysis(session: UUID, excluding: Set<Exercise> = []) -> AnalysisTicket? {
+        guard ready, busy == nil, analysisProblem == nil, hasQueuedAnalysis else { return nil }
+        return candidates(session: session, now: .now).screen(excluding: excluding)
+    }
+
+    func candidates(session: UUID, now: Date) -> AnalysisCandidates {
+        AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, practice: practice,
+                           waitingForTables: waitingForTables,
+                           session: session, now: now)
+    }
+
+    public func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        await analysisJobs.analyze(ticket, using: engine)
+    }
+
+    func validScreen(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
+        guard !Task.isCancelled, ready, busy == nil, analysisProblem == nil,
+              reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
+              let job = analyses[ticket.gameID], job.state == .queued, job.generation == ticket.generation,
+              let item = gamesByID[ticket.gameID] else { return false }
+        return job.pending(in: item).contains(ticket.ply) &&
+            (job.results[ticket.ply] == nil || !practice.needsReviewSource(item.id, ply: ticket.ply))
+    }
+
+    func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine? = nil,
+                 remote: Bool = false, evaluate: (Decision) async throws -> Assessment) async {
+        await analysisJobs.analyze(ticket, engineName: engineName, engine: engine, remote: remote, evaluate: evaluate)
+    }
+
+    /// Reserve this game against screening and preparation until the report ends.
+    /// The parent owns all callbacks and writes. Other games can keep saving.
+    public func buildReport(for item: LibraryGame, using engine: LocalEngine,
+                            onVerifying: () -> Void = {},
+                            draft: ((Int, Double) -> Void)? = nil) async throws {
+        try Task.checkCancellation()
+        guard let name = engine.name, let epoch = engine.backgroundSession else { throw EngineProbe.Failure.invalidRequest }
+        guard reportRequests[item.id] == nil, gamesByID[item.id]?.imported == item.imported else {
+            throw CancellationError()
+        }
+        let request = UUID()
+        reportRequests[item.id] = request
+        defer {
+            if reportRequests[item.id] == request { reportRequests[item.id] = nil }
+        }
+
+        try await analysisJobs.buildReport(for: item, using: engine, name: name, epoch: epoch,
+                                           ownsReservation: { reportRequests[item.id] == request },
+                                           onVerifying: onVerifying, draft: draft)
+    }
+
+    public func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
+        try await analysisJobs.checkMove(ply, in: item, using: engine)
+    }
+}

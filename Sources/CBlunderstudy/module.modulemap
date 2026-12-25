@@ -1,0 +1,5 @@
+module CBlunderstudy [system] {
+    header "Blunderstudy.h"
+    link "blunderstudy"
+    export *
+}

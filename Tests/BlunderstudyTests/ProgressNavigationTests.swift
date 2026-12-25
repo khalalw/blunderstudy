@@ -1,0 +1,142 @@
+import AppKit
+import SwiftUI
+import Testing
+import TrainerCore
+@testable import Blunderstudy
+
+@Suite(.serialized) @MainActor
+struct ProgressNavigationTests {
+    @Test(arguments: [false, true])
+    func progressLinks(withGames: Bool) async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        if withGames {
+            let pgn = """
+            [White "Alpha"]
+            [Black "Beta"]
+            [Result "0-1"]
+
+            1.f3 e5 2.g4 Qh4# 0-1
+            """
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            library.confirmImport([LibraryGame(game: game, side: .white, imported: .distantPast)])
+        }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = WorkspaceNavigation()
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 760, height: 510),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: withGames ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: ProgressPage(library: library).workspaceHost(workspace)
+            .defaultAppStorage(defaults).environment(library).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        func find(_ label: String, in elements: [Any]) -> AnyObject? {
+            for child in elements {
+                let element = child as AnyObject
+                if element.accessibilityLabel?() == label { return element }
+                if element.accessibilityRole?() == .staticText {
+                    let value: String? = element.accessibilityValue?()
+                    if value == label { return element }
+                }
+                if let children = element.accessibilityChildren?(), let match = find(label, in: children) {
+                    return match
+                }
+            }
+            return nil
+        }
+
+        func require(_ label: String) async throws -> AnyObject {
+            // Summaries load asynchronously from snapshots.
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                if let element = find(label, in: host.accessibilityChildren() ?? []) { return element }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw MissingElement(label: label)
+        }
+
+        func press(_ label: String) async throws {
+            let element = try await require(label)
+            try #require(element.accessibilityPerformPress?() == true, "Could not press \(label)")
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+        }
+
+        func select(_ label: String) async throws {
+            func picker(_ view: NSView) -> NSSegmentedControl? {
+                if let control = view as? NSSegmentedControl,
+                   (0..<control.segmentCount).contains(where: { control.label(forSegment: $0) == label }) {
+                    return control
+                }
+                for child in view.subviews {
+                    if let match = picker(child) { return match }
+                }
+                return nil
+            }
+            host.layoutSubtreeIfNeeded()
+            let control = try #require(picker(host), "Missing segment \(label)")
+            control.selectedSegment = try #require((0..<control.segmentCount).first { control.label(forSegment: $0) == label })
+            try #require(control.sendAction(control.action, to: control.target))
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+        }
+
+        #expect(ProgressTab.allCases.map(\.rawValue) == ["Dashboard", "Openings", "Skills", "Practice history", "Reports"])
+        if withGames {
+            try await press("Full report for attacked pieces")
+            _ = try await require("Queue 1 game")
+            try await press("Coverage")
+            try await press("Findings")
+            try await press("Back to Dashboard")
+            try await press("Practice history")
+        } else {
+            // A new library starts on the empty Decisions page.
+            _ = try await require("No moves recorded yet")
+            try await press("Dashboard")
+            _ = try await require("No completed games")
+            _ = try await require("Import games…")
+            try await press("Openings")
+            _ = try await require("No completed games")
+            try await press("Practice history")
+        }
+        try await select("Endgames")
+        try await select("Includes estimates")
+        try await select("Decisions")
+        try await press("Reports")
+        if withGames {
+            try await press("Transfer · Experimental")
+            _ = try await require("Defense in later games")
+            // The empty state should track the whole pane below the header,
+            // even when the window is much wider than the message.
+            for size in [window.frame.size, NSSize(width: 1423, height: 742)] {
+                window.setContentSize(size)
+                await Task.yield()
+                let header = try await require("Only moves analyzed with the current attack detector count.")
+                let message = try await require("Start with one defense")
+                let top = try #require(header.accessibilityFrame?()).minY
+                let title = try #require(message.accessibilityFrame?())
+                // AppKit accessibility frames are in screen coordinates, with y increasing up.
+                #expect(abs(title.midX - window.frame.midX) < 3)
+                #expect(abs(title.midY - (top + window.frame.minY) / 2) < 30)
+            }
+            try await press("Back to Reports")
+        }
+        try await press("Confidence")
+        if withGames { try await select("All history") }
+        try await select("Due returns")
+        _ = try await require("Back to Reports")
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        #expect(window.performKeyEquivalent(with: escape))
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        #expect(workspace.isEmpty)
+    }
+
+    private struct MissingElement: Error { let label: String }
+}

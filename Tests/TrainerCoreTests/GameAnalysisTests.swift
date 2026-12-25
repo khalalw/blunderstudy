@@ -1,0 +1,345 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+@MainActor
+struct GameAnalysisTests {
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var file: URL { dir.appendingPathComponent("Library.sqlite") }
+    private let session = UUID()
+
+    private func game(_ side: BoardPerspective = .black, name: String = "Example") throws -> LibraryGame {
+        let bytes = Data("""
+        [Event "\(name)"]
+        [Result "0-1"]
+
+        1.f3 e5 2.g4 Qh4# 0-1
+        """.utf8)
+        return LibraryGame(game: try #require(PGN.parse(bytes).games.first), side: side, imported: .now)
+    }
+
+    private func open() async throws -> Library {
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.ready)
+        return library
+    }
+
+    private func assessment(_ decision: Decision) -> Assessment {
+        let move = decision.example.uci
+        let targets = MaterialProbe(position: decision.position, previous: decision.previous).targets
+        return Assessment(best: move, bestLine: [move], playedLine: [move],
+                          verdict: "Test", detail: "", stable: true,
+                          material: .init(targets, targets.isEmpty ? .clear : .uncertain, "Fixture"))
+    }
+
+    @Test func durableQueueOnlyRevisitsUnfinishedPlayerMoves() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let item = try game()
+        let first = try await open()
+        first.confirmImport([item], analyze: true)
+        let ticket = try #require(first.nextAnalysis(session: session))
+        #expect(ticket.ply == 1)
+        await first.analyze(ticket, engineName: "Fixture") { decision in
+            #expect(decision.prefix == ["f2f3"])
+            #expect(decision.position.turn == .black)
+            return assessment(decision)
+        }
+        let second = try await open()
+        let next = try #require(second.nextAnalysis(session: session))
+        #expect(next.ply == 3)
+        second.setAnalysis(.queued, for: [item, item])
+        #expect(next == second.nextAnalysis(session: session))
+        await second.analyze(ticket, engineName: "Fixture") { _ in
+            Issue.record("A completed move was scheduled again")
+            throw CancellationError()
+        }
+        await second.analyze(next, engineName: "Fixture") { decision in
+            #expect(decision.prefix == ["f2f3", "e7e5", "g2g4"])
+            return assessment(decision)
+        }
+        let done = try await open()
+        done.setAnalysis(.queued, for: [item])
+        #expect(!done.hasQueuedAnalysis)
+        let job = try #require(done.analyses[item.id])
+        #expect(Set(job.results.keys) == [1, 3])
+        #expect(job.results[3]?.assessment.playedLine == ["d8h4"])
+        #expect(done.practice.attempts.isEmpty)
+        #expect(done.practice.queue(personal: true, library: done.games, minutes: 10) == [.game(item.id, 3)])
+    }
+
+    @Test func pauseCancelAndStaleResultsAfterReimport() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let item = try game(.white)
+        let first = try await open()
+        first.confirmImport([item])
+        #expect(!first.hasQueuedAnalysis)
+        first.setAnalysis(.queued, for: [item])
+        let ticket = try #require(first.nextAnalysis(session: session))
+        #expect(ticket.ply == 0)
+        await first.analyze(ticket, engineName: "Fixture") { decision in
+            first.setAnalysis(.paused, for: [item])
+            return assessment(decision)
+        }
+        let resumed = try await open()
+        #expect(resumed.analyses[item.id]?.state == .paused)
+        #expect(resumed.analyses[item.id]?.results.isEmpty == true)
+        resumed.setAnalysis(.queued, for: [item])
+        let second = try #require(resumed.nextAnalysis(session: session))
+        #expect(ticket != second)
+        await resumed.analyze(second, engineName: "Fixture") { decision in
+            resumed.remove(item)
+            resumed.confirmImport([item], analyze: true)
+            return assessment(decision)
+        }
+        let replacement = try await open()
+        #expect(replacement.analyses[item.id]?.results.isEmpty == true)
+        let third = try #require(replacement.nextAnalysis(session: session))
+        await replacement.analyze(third, engineName: "Fixture") { decision in assessment(decision) }
+        replacement.setAnalysis(.idle, for: [item])
+        #expect(!replacement.hasQueuedAnalysis)
+        #expect(replacement.analyses[item.id]?.results.count == 1)
+        replacement.remove(item)
+        let empty = try await open()
+        #expect(empty.games.isEmpty && empty.analyses.isEmpty)
+    }
+
+    @Test func cancellationFailureInvalidLineAndRetry() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let ticket = try #require(library.nextAnalysis(session: session))
+        await library.analyze(ticket, engineName: "Fixture") { _ in throw CancellationError() }
+        #expect(library.nextAnalysis(session: session) == ticket)
+        // Only preparation jobs wait for tables. Screening uses the ordinary retry path.
+        await library.analyze(ticket, engineName: "Fixture") { _ in throw LabError.unavailable }
+        #expect(library.analysisProblem != nil && !library.needsPracticeTables)
+        library.retryAnalysis()
+        #expect(library.nextAnalysis(session: session) == ticket)
+        await library.analyze(ticket, engineName: "Fixture") { _ in throw EngineProbe.Failure.disconnected }
+        #expect(library.nextAnalysis(session: session) == nil)
+        #expect(library.analysisProblem != nil)
+        library.retryAnalysis()
+        await library.analyze(ticket, engineName: "Fixture") { _ in
+            Assessment(best: "e7e5", bestLine: ["e7e5", "e7e5"], playedLine: ["e7e5"],
+                       verdict: "Invalid", detail: "", stable: false)
+        }
+        #expect(library.analysisProblem != nil)
+        #expect(library.analyses[item.id]?.results.isEmpty == true)
+        library.retryAnalysis()
+        await library.analyze(ticket, engineName: "Fixture") { decision in assessment(decision) }
+        #expect(library.analyses[item.id]?.results.count == 1)
+    }
+
+    @Test func staleDatabaseWriterCannotResurrectDeletedData() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let ticket = try #require(library.nextAnalysis(session: session))
+        let concurrent = try await open()
+        concurrent.remove(item)
+        await library.analyze(ticket, engineName: "Fixture") { decision in assessment(decision) }
+        #expect(library.problem != nil)
+        #expect(library.analyses[item.id]?.results.isEmpty == true)
+        let empty = try await open()
+        #expect(empty.games.isEmpty && empty.analyses.isEmpty)
+    }
+
+    @Test func batchPrioritizesNewestAndCanPauseAndResumeAll() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let first = try game(.white, name: "First")
+        let older = LibraryGame(game: first.game, side: .white, imported: .distantPast)
+        let recent = try game(.black, name: "Second")
+        library.confirmImport([older, recent], analyze: true)
+        #expect(library.nextAnalysis(session: session)?.gameID == recent.id)
+        library.setAnalysis(.paused, for: [recent])
+        #expect(library.nextAnalysis(session: session)?.gameID == older.id)
+        library.setAnalysis(.paused, for: library.games)
+        #expect(!library.hasQueuedAnalysis)
+        let reopened = try await open()
+        #expect(reopened.analyses.count == 2)
+        #expect(!reopened.hasQueuedAnalysis)
+        reopened.setAnalysis(.queued, for: reopened.games)
+        #expect(reopened.nextAnalysis(session: session)?.gameID == recent.id)
+    }
+
+    @Test func thermalRecoveryStages() {
+        var policy = AnalysisThermals()
+        #expect(!policy.update(warm: false, hot: false, uptime: 0).reduced)
+        let fair = policy.update(warm: true, hot: false, uptime: 1)
+        #expect(fair.reduced && !fair.hold)
+        #expect(policy.update(warm: false, hot: true, uptime: 2).hold)
+        #expect(policy.update(warm: true, hot: false, uptime: 16).hold)
+        let limited = policy.update(warm: false, hot: false, uptime: 17)
+        #expect(limited.reduced && !limited.hold)
+        #expect(!policy.update(warm: false, hot: false, uptime: 61).reduced)
+        #expect(policy.update(warm: false, hot: true, uptime: 62).hold)
+        #expect(policy.update(warm: false, hot: true, uptime: 74).hold)
+        #expect(policy.update(warm: false, hot: false, uptime: 81).hold)
+    }
+
+    @Test func backgroundWorkOnlyWaitsForSleepHeatAndLowPowerMode() {
+        #expect(AnalysisHold.reason(lowPower: false, hot: false, sleeping: false) == nil)
+        #expect(AnalysisHold.reason(lowPower: true, hot: true, sleeping: true) == .sleeping)
+        #expect(AnalysisHold.reason(lowPower: true, hot: false, sleeping: false) == .lowPower)
+        #expect(AnalysisHold.reason(lowPower: false, hot: true, sleeping: false) == .hot)
+        #expect(AnalysisHold.reason(lowPower: false, hot: false, sleeping: true) == .sleeping)
+        #expect(AnalysisHold.reason(lowPower: true, hot: true, sleeping: false) == .hot)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func realStockfishOfflineRestore() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let engine = LocalEngine()
+        #expect(library.nextAnalysis(engine: engine, hold: nil) == nil)
+        try await engine.connect(URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])))
+        #expect(library.nextAnalysis(engine: engine, hold: .lowPower) == nil)
+        try await library.checkMove(1, in: item, using: engine)
+        let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        #expect(ticket.ply == 3)
+        await library.analyze(ticket, using: engine)
+        engine.disconnect()
+        let reopened = try await open()
+        let job = try #require(reopened.analyses[item.id])
+        #expect(job.results.count == 2)
+        #expect(job.results[3]?.assessment.verdict == "Forced mate")
+        #expect(job.results[3]?.engine.hasPrefix("Stockfish") == true)
+        #expect(!reopened.hasQueuedAnalysis)
+    }
+}
+
+extension GameAnalysisTests {
+    @Test func reversedCompletionsAndUnrelatedSavesKeepTheirTickets() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lib = try await open()
+        let item = try game(), other = try game(name: "Second")
+        lib.confirmImport([item], analyze: true)
+        let first = try #require(lib.nextAnalysis(session: session))
+        let second = try #require(lib.nextAnalysis(session: session, excluding: [.game(item.id, first.ply)]))
+        #expect(first.ply != second.ply)
+        await lib.analyze(first, engineName: "Fixture") { outer in
+            lib.confirmImport([other], analyze: true)
+            await lib.analyze(second, engineName: "Fixture") { assessment($0) }
+            await lib.analyze(second, engineName: "Fixture") { _ in
+                Issue.record("Reserved ply committed twice")
+                throw CancellationError()
+            }
+            return assessment(outer)
+        }
+        let saved = try await open()
+        #expect(saved.analyses[item.id]?.results.count == 2)
+        #expect(saved.analyses[item.id]?.earlier == nil)
+        #expect(saved.analyses[other.id]?.state == .queued)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func realWorkerParityAndCancellationUnderLoad() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = LocalEngine(preferences: defaults)
+        #expect(engine.workerCount == max(1, ProcessInfo.processInfo.activeProcessorCount - 2))
+        engine.automatic = AnalysisProfile(.deep)
+        #expect(engine.automatic.threads == 1)
+        engine.automatic = AnalysisProfile(.standard)
+        engine.workerCount = 1
+        try await engine.connect(URL(fileURLWithPath: #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])))
+        let item = try game()
+        var baseline = [Int: Assessment]()
+        for ply in item.playerPlies.reversed() {
+            let decision = try #require(Decision(.game(item.id, ply), library: [item]))
+            baseline[ply] = try await engine.evaluateInBackground(decision)
+        }
+        let lib = try await open()
+        lib.confirmImport([item], analyze: true)
+        let pool = AnalysisPool()
+        defer { pool.stop(); engine.disconnect() }
+        engine.workerCount = min(2, LocalEngine.workerLimit)
+        #expect(LocalEngine(preferences: defaults).workerCount == engine.workerCount)
+        await pool.update(library: lib, engine: engine, hold: nil)
+        let work = Array(pool.running.values)
+        #expect(work.count == engine.workerCount && Set(work.map(\.ticket.ply)).count == work.count)
+        await pool.update(library: lib, engine: engine, hold: nil, reduced: true)
+        #expect(pool.running.count == work.count && work.allSatisfy { !$0.task.isCancelled })
+        try await Task.sleep(for: .milliseconds(35))
+        await pool.update(library: lib, engine: engine, hold: .hot)
+        for task in work { await task.task.value }
+        #expect(lib.analyses[item.id]?.results.isEmpty == true && pool.running.isEmpty)
+        await pool.update(library: lib, engine: engine, hold: nil, reduced: true)
+        #expect(pool.running.count == 1)
+        for _ in 0..<3 where lib.hasQueuedAnalysis {
+            await pool.update(library: lib, engine: engine, hold: nil)
+            let pending = Array(pool.running.values)
+            await pool.update(library: lib, engine: engine, hold: nil)
+            #expect(pending.count == pool.running.count)
+            for job in pending { await job.task.value }
+        }
+        let saved = try #require(lib.analyses[item.id])
+        #expect(!lib.hasQueuedAnalysis && saved.earlier == nil)
+        #expect(saved.results.mapValues(\.assessment) == baseline)
+    }
+}
+
+extension GameAnalysisTests {
+    @Test func v15LibraryQueuesEachLegacyDecisionOnceAndPreservesReviews() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let item = try game()
+        var legacy = GameAnalysis(item)
+        for ply in item.playerPlies {
+            let d = try #require(Decision(.game(item.id, ply), library: [item]))
+            var result = assessment(d)
+            result.material = MaterialProbe(position: d.position, previous: d.previous).confirm(nil)
+            let review = ReviewedMove(assessment: result, engine: "Old", checked: .distantPast)
+            #expect(throws: EngineProbe.Failure.invalidResponse) {
+                try legacy.record(review, at: ply, in: item, screening: true)
+            }
+            #expect(legacy.results[ply] == nil)
+            try legacy.record(review, at: ply, in: item)
+        }
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        json["requestedDetector"] = 2
+        legacy = try JSONDecoder().decode(GameAnalysis.self, from: JSONSerialization.data(withJSONObject: json))
+        let exercise = Exercise.game(item.id, 1)
+        var saved = Practice()
+        saved.scheduleReview(exercise, days: 3)
+        let store = try LocalStore(file: file)
+        try store.save(adding: [item.record], practice: JSONEncoder().encode(saved), revision: 0, analyses: [legacy])
+        try Connection.transaction(path: file.path) { try $0.run("PRAGMA user_version=15") }
+
+        let first = try await open()
+        #expect(first.problem == nil && first.hasQueuedAnalysis)
+        #expect(first.analyses[item.id]?.pending(in: item) == item.playerPlies)
+        #expect(MaterialHistory(items: [item], analyses: first.analyses).screened == 0)
+        let backup = try #require(FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("Before-v16-") })
+        try Connection.transaction(path: backup.path) { db in
+            let version = try db.number("PRAGMA user_version")
+            #expect(version == 15)
+            let count = try db.number("SELECT COUNT(*) FROM game_analysis")
+            #expect(count == 1)
+        }
+        let ticket = try #require(first.nextAnalysis(session: session))
+        await first.analyze(ticket, engineName: "Current") { self.assessment($0) }
+
+        let resumed = try await open()
+        #expect(MaterialHistory(items: [item], analyses: resumed.analyses).screened == 1)
+        let next = try #require(resumed.nextAnalysis(session: session))
+        #expect(next.ply != ticket.ply)
+        await resumed.analyze(next, engineName: "Current") { self.assessment($0) }
+        let reopened = try await open()
+        let job = try #require(reopened.analyses[item.id])
+        #expect(!reopened.hasQueuedAnalysis && job.pending(in: item).isEmpty)
+        #expect(item.playerPlies.allSatisfy { job.results[$0]?.assessment.material?.detector == 15 })
+        #expect(item.playerPlies.allSatisfy { job.earlier?[$0]?.first?.assessment.material?.detector == 2 })
+        #expect(reopened.practice.dueDate(exercise) == saved.dueDate(exercise))
+        #expect(reopened.games.first?.game.raw == item.game.raw)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("Before-v16-") }.count == 1)
+    }
+}

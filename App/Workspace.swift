@@ -1,0 +1,381 @@
+import SwiftUI
+import TrainerCore
+
+// Desktop surfaces share a quiet, high-contrast palette. Board colors remain
+// independent, including in an imported position and on the settings preview.
+enum Desk {
+    static func count(_ number: Int, _ singular: String, plural: String? = nil) -> String {
+        let unit = number == 1 ? singular : (plural ?? singular + "s")
+        return "\(number) \(unit)"
+    }
+
+    static func color(_ day: UInt32, _ night: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let n = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day
+            return NSColor(srgbRed: CGFloat(n >> 16) / 255, green: CGFloat((n >> 8) & 255) / 255,
+                           blue: CGFloat(n & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let base = color(0xF1F1F8, 0x21222D)
+    static let surface = color(0xFFFFFF, 0x282A36)
+    static let inset = color(0xF5F4FB, 0x363849)
+    static let rule = color(0xDBD9E9, 0x474A5F)
+    static let muted = color(0x5C5C73, 0xB9BDD5)
+
+    // Inline labels and filled actions need different contrast against the panels.
+    static let accent = color(0x6741A5, 0xC8A6FF)
+    static let actionFill = color(0x7042AF, 0xBD93F9)
+    static let segmentFill = color(0x7042AF, 0x8056C3)
+    static let actionLabel = color(0xFFFFFF, 0x1B1B27)
+    static let cyan = color(0x006577, 0x8BE9FD)
+    static let rose = color(0x9D2F65, 0xFF95C6)
+    static let mint = color(0x16634D, 0x76E4B3)
+    static let warning = rose
+
+    // The navigation rail stays dark in both appearances.
+    static let coal = Color(red: 0.106, green: 0.106, blue: 0.153)
+    static let lavender = Color(red: 0.741, green: 0.576, blue: 0.976)
+    static let caption = Font.system(size: 11, weight: .semibold)
+}
+
+/// Center the visible stack in the space left by the navigation and filters.
+struct EmptyPane<Actions: View>: View {
+    let title: String
+    let systemImage: String
+    let description: Text?
+    let actions: Actions
+
+    init(_ title: String, systemImage: String, description: Text? = nil,
+         @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.title = title
+        self.systemImage = systemImage
+        self.description = description
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            VStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 23, weight: .medium))
+                    .foregroundStyle(Desk.accent)
+                    .frame(width: 50, height: 50)
+                    .background(Desk.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityHidden(true)
+                VStack(spacing: 6) {
+                    Text(title).font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+                    description?.font(.system(size: 14)).foregroundStyle(Desk.muted).lineSpacing(2)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420)
+            }
+            actions.buttonStyle(DeskButton())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension View {
+    // macOS draws the selected segment label in white, even in dark mode.
+    func deskSegments() -> some View {
+        pickerStyle(.segmented).tint(Desk.segmentFill)
+    }
+
+    func deskPanel(_ padding: CGFloat = 18) -> some View {
+        self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Desk.rule) }
+    }
+}
+
+struct DeskButton: ButtonStyle {
+    var primary = false
+    var wide = false
+    var inset: CGFloat = 12
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(primary ? Desk.actionLabel : Color.primary)
+            .padding(.horizontal, inset).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 40 : 32)
+            .background(primary ? Desk.actionFill : Desk.inset, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(primary ? .clear : Desk.rule) }
+            .contentShape(Rectangle())
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.68 : 1)
+    }
+}
+
+/// Leave one workspace level. Move history, undo and session actions keep
+/// their own controls. A nested editor can reserve Escape for cancellation.
+struct WorkspaceBackButton: View {
+    let title: String
+    let wide: Bool
+    let escape: Bool
+    let action: @MainActor () -> Void
+
+    init(_ title: String = "Back", wide: Bool = false, escape: Bool = true,
+         action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.wide = wide
+        self.escape = escape
+        self.action = action
+    }
+
+    var body: some View {
+        let description = title.hasPrefix("Back") ? title : "Back to \(title)"
+        Button(title, systemImage: "chevron.backward", action: action)
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(DeskButton(wide: wide))
+            .keyboardShortcut(escape ? .cancelAction : nil)
+            .accessibilityLabel(description)
+            .help(escape ? "\(description)  ⎋" : description)
+    }
+}
+
+extension ToolbarContent {
+    // The compact title bar already separates board controls from the playing area.
+    @ToolbarContentBuilder func boardToolbarStyle() -> some ToolbarContent {
+        if #available(macOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+
+struct TrainingToolbar: ToolbarContent {
+    let canFinish: Bool
+    var paused = false
+    let finish: () -> Void
+    let togglePause: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if canFinish {
+                Button("Finish", systemImage: "flag.checkered", action: finish)
+                    .labelStyle(.iconOnly)
+                    .help("Finish session and view summary")
+            }
+            Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill", action: togglePause)
+                .labelStyle(.iconOnly)
+                .keyboardShortcut("p", modifiers: .command)
+                .help(paused ? "Resume  ⌘P" : "Pause  ⌘P")
+        }
+        .boardToolbarStyle()
+    }
+}
+
+struct DeskTabs<Selection: Hashable>: View {
+    let title: String
+    let options: [Selection]
+    @Binding var selection: Selection
+    let label: (Selection) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let chosen = selection == option
+                Button { selection = option } label: {
+                    Text(label(option)).font(.system(size: 13, weight: chosen ? .semibold : .medium))
+                        .foregroundStyle(chosen ? Color.primary : .secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .padding(.horizontal, 10).frame(height: 43)
+                        .overlay(alignment: .bottom) {
+                            if chosen { Rectangle().fill(Desk.accent).frame(height: 3) }
+                        }
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
+    }
+}
+
+extension DeskTabs where Selection == Int {
+    init(title: String, options: [String], selection: Binding<Int>) {
+        self.init(title: title, options: Array(options.indices), selection: selection) { options[$0] }
+    }
+}
+
+struct WorkspaceRail: View {
+    @Environment(\.showSettingsPage) private var showSettings
+    @Environment(\.reviewBadge) private var badge
+    @Binding var page: Page?
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if let logo = PieceSet.sahne.image("R") {
+                Image(nsImage: logo).renderingMode(.template).resizable().foregroundStyle(Desk.lavender)
+                    .frame(width: 41, height: 41).padding(.vertical, 12).accessibilityHidden(true)
+            }
+            ForEach(Page.rail, id: \.self) { item in
+                let selected = item == page?.destination
+                let reviews = item == .today && badge.count > 0
+                let name = reviews ? "\(item.rawValue), \(badge.description)" : item.rawValue
+                Button { page = item } label: {
+                    symbol(item.rawValue, item.icon, selected: selected, shortcut: item.shortcut)
+                        .overlay {
+                            if reviews, let label = badge.label {
+                                Text(label)
+                                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Desk.coal)
+                                    .padding(.horizontal, 3)
+                                    .frame(minWidth: 16, minHeight: 16)
+                                    .background(Desk.lavender, in: Capsule())
+                                    .offset(x: 23, y: -14)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                }
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help("\(name)  \(item.shortcut.commandLabel)")
+            }
+            Spacer(minLength: 6)
+            Button { showSettings(nil) } label: { symbol("Settings", "gearshape") }.help("Settings  ⌘,")
+        }
+        .buttonStyle(.plain).padding(.bottom, 8)
+        .frame(width: 80).background(Desk.coal)
+    }
+
+    private func symbol(_ text: String, _ icon: String, selected: Bool = false, shortcut: KeyEquivalent? = nil) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(height: 21)
+            VStack(spacing: 2) {
+                Text(text).font(.system(size: 11, weight: .medium))
+                if let shortcut {
+                    Text(shortcut.commandLabel)
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .opacity(0.85).accessibilityHidden(true)
+                }
+            }
+        }
+        .foregroundStyle(selected ? Desk.lavender : Color.white.opacity(0.76))
+        .frame(width: 80, height: shortcut == nil ? 57 : 66)
+        .background(selected ? Desk.lavender.opacity(0.085) : .clear)
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(Desk.lavender).frame(width: 3) }
+        }.contentShape(Rectangle())
+    }
+}
+
+struct WorkspaceStatus: View {
+    let library: Library
+    @Environment(LocalEngine.self) private var engine
+
+    var body: some View {
+        HStack(spacing: 14) {
+            AnalysisSettingsLink {
+                HStack(spacing: 6) {
+                    Circle().fill(engine.name == nil ? Color.secondary : Color.green).frame(width: 7, height: 7)
+                    Text(engine.name ?? "Set up Stockfish")
+                }
+            }.buttonStyle(.plain)
+            if library.hasQueuedAnalysis { Text("Analysis queued") }
+            Spacer()
+            if library.temporary { Text("Temporary library").foregroundStyle(Desk.accent) }
+            let chess = library.chessAccounts.filter(\.authorized)
+            let lichess = library.lichessAccounts.filter(\.connected)
+            if !chess.isEmpty {
+                Text(chess.contains { $0.failure != nil } ? "Check Chess.com" :
+                     chess.allSatisfy(\.paused) ? "Chess.com paused" : "Chess.com connected")
+            }
+            if !lichess.isEmpty {
+                Text(lichess.contains { $0.failure != nil } ? "Check Lichess" :
+                     lichess.allSatisfy(\.paused) ? "Lichess paused" : "Lichess connected")
+            }
+            Label(library.games.count == 1 ? "1 game" : "\(library.games.count) games", systemImage: "internaldrive")
+        }
+        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        .lineLimit(1).padding(.horizontal, 16).frame(height: 28).background(Desk.surface)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+/// An independent replay of the most recent completed game. Selection never
+/// depends on an exercise, its theme, the engine grade or upcoming problems.
+struct RecentBoard: View {
+    let item: LibraryGame?
+    let library: Library
+    var onSeek: (Int) -> Void = { _ in }
+    @State private var ply = 0
+
+    var body: some View {
+        let count = item?.game.moves.count ?? 0
+        let index = min(ply, count)
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(item == nil ? "BLUNDERSTUDY" : "LATEST GAME").font(Desk.caption).tracking(1.2).foregroundStyle(.secondary)
+                Spacer()
+                if let item {
+                    if let quality = item.game.quality(at: index - 1, analysis: library.analyses[item.id]) {
+                        Text(quality.rawValue).font(.callout.bold()).lineLimit(1)
+                    }
+                    Text(item.timeControl).monospacedDigit()
+                    Text(item.date).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal, 20)
+            if let item {
+                HStack {
+                    Text(item.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Spacer()
+                    Text(item.result).monospacedDigit()
+                }.padding(.horizontal, 20)
+            }
+            ChessBoard(position: item?.game.positions[index] ?? Position(), side: item?.side ?? .white,
+                       highlight: index > 0 ? item?.game.moves[index - 1] : nil, replayPly: index, sound: .replay,
+                       quality: item.flatMap { $0.game.quality(at: index - 1, analysis: library.analyses[$0.id]) }, inspectPieces: item != nil)
+            if let item {
+                HStack(spacing: 3) {
+                    replayButton("Start", "backward.end.fill") { go(to: 0) }.disabled(index == 0)
+                    // SwiftUI can keep the shortcut action across renders. Read the live ply in each action.
+                    replayButton("Back", "chevron.left") { go(to: ply - 1) }
+                        .disabled(index == 0).keyboardShortcut(.leftArrow, modifiers: [])
+                    Text(index > 0 ? "\(index) / \(count)   \(item.game.san[index - 1])" : "Start position")
+                        .font(.body.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75).frame(width: 120)
+                    replayButton("Forward", "chevron.right") { go(to: ply + 1) }
+                        .disabled(index == count).keyboardShortcut(.rightArrow, modifiers: [])
+                    replayButton("End", "forward.end.fill") { go(to: count) }.disabled(index == count)
+                }.buttonStyle(.plain).labelStyle(.iconOnly).frame(height: 34).padding(.horizontal, 20)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A sync or completed spar can replace the latest game. Reset only
+        // the preview, keeping its open review and sparring session mounted.
+        .id(item?.id)
+        .onChange(of: item?.id) { ply = 0; onSeek(0) }
+    }
+
+    // Record only deliberate replay. A sync can replace the game and reset
+    // the cursor without the player ever looking at that decision.
+    private func go(to index: Int) {
+        guard let item, (0...item.game.moves.count).contains(index), index != ply else { return }
+        ply = index
+        onSeek(index)
+        if let decision = item.reviewedDecision(at: index) {
+            library.sawDecision(.game(item.id, decision))
+        }
+    }
+
+    private func replayButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).frame(width: 24, height: 32).contentShape(Rectangle())
+        }
+    }
+}
+
+struct TurnHeading: View {
+    let turn: BoardPerspective
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(turn == .white ? Color.white : Color.black)
+                .overlay { Circle().strokeBorder(Color.gray, lineWidth: 1) }
+                .frame(width: 16, height: 16).accessibilityHidden(true)
+            Text("\(turn.rawValue.capitalized) to move").font(.displayTitle)
+        }
+    }
+}

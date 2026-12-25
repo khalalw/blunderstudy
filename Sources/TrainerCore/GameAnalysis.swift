@@ -1,0 +1,278 @@
+import Foundation
+
+/// A saved observation about the original game, never a practice grade or a transfer label.
+public struct ReviewedMove: Codable, Sendable {
+    public let assessment: Assessment
+    public let engine: String
+    public let checked: Date
+    // Decodes as nil for historical results lacking move comparisons.
+    private(set) var compared: Bool? = true
+    // Both cores implement the same rule set. Old records implicitly use v1.
+    static let rulesVersion = 1
+    private(set) var rules: Int? = Self.rulesVersion
+
+    var stale: Bool {
+        (rules ?? 1) < Self.rulesVersion || compared != true ||
+            assessment.material?.detector != MaterialReview.version
+    }
+}
+
+public extension LibraryGame {
+    var playerPlies: [Int] {
+        game.moves.indices.filter { game.positions[$0].turn == side }
+    }
+}
+
+/// Only missing player moves are work. No separate cursor can get ahead of a committed line.
+public struct GameAnalysis: Codable, Sendable {
+    public enum State: String, Codable, Sendable { case queued, paused, idle }
+
+    public let gameID: String
+    public private(set) var state = State.idle
+    public private(set) var results: [Int: ReviewedMove] = [:]
+    // Keep opponent moves out of every player-only metric, queue and puzzle.
+    private var replies: [Int: ReviewedMove]?
+    private(set) var earlier: [Int: [ReviewedMove]]?
+    private(set) var endings: [Int: [EndingReview]]?
+
+    private(set) var episodes: [Int: EpisodeCheck]?
+    private(set) var mixed: [Int: MixedReview]?
+    private(set) var moments: [Int: MomentStudy]?
+    private(set) var puzzleChecks: [Int: PuzzleCheck]?
+    // Missing means not yet checked. An empty array preserves the original cutoff.
+    private(set) var puzzleFollowUps: [Int: [PuzzleCheck.Step]]?
+
+    func puzzlePlan(at ply: Int, root: Position) -> PuzzlePlan? {
+        guard let solution = results[ply]?.assessment else { return nil }
+        return PuzzlePlan(root: root, solution: solution, extraTurns: puzzleFollowUps?[ply]?.count ?? 0)
+    }
+
+    private func validFollowUps(_ steps: [PuzzleCheck.Step], at ply: Int, in item: LibraryGame) -> Bool {
+        guard case let .unique(base) = puzzleChecks?[ply], let solution = results[ply]?.assessment,
+              item.game.moves.indices.contains(ply) else { return false }
+        let root = item.game.positions[ply]
+        guard let plan = PuzzlePlan(root: root, solution: solution, extraTurns: steps.count) else { return false }
+        return PuzzleCheck.unique(base + steps).valid(at: root, plan: plan)
+    }
+
+    mutating func recordFollowUps(_ steps: [PuzzleCheck.Step], at ply: Int, in item: LibraryGame) throws {
+        guard gameID == item.id, !disputed(ply), validFollowUps(steps, at: ply, in: item)
+        else { throw EngineProbe.Failure.invalidResponse }
+        if puzzleFollowUps == nil { puzzleFollowUps = [:] }
+        puzzleFollowUps?[ply] = steps
+        generation = UUID()
+    }
+
+    public func moment(at ply: Int) -> MomentStudy? {
+        disputed(ply) ? nil : moments?[ply]
+    }
+
+    mutating func recordMoment(_ study: MomentStudy, decision: Decision) throws {
+        guard case let .game(id, ply) = decision.exercise, id == gameID, !disputed(ply),
+              study.valid(decision) else { throw EngineProbe.Failure.invalidResponse }
+        if moments == nil { moments = [:] }
+        moments?[ply] = study
+        generation = UUID()
+    }
+
+    mutating func recordEpisode(_ check: EpisodeCheck, at ply: Int, in item: LibraryGame) throws {
+        guard item.id == gameID, let source = results[ply], !disputed(ply),
+              check.valid(in: item, at: ply, source: source) else { throw EngineProbe.Failure.invalidResponse }
+        if episodes == nil { episodes = [:] }
+        episodes?[ply] = check
+        generation = UUID()
+    }
+
+    public func episode(at ply: Int) -> MistakeEpisode? {
+        guard !disputed(ply), let check = episodes?[ply], check.current else { return nil }
+        return check.episode
+    }
+
+    mutating func recordPuzzle(_ check: PuzzleCheck, at ply: Int, in item: LibraryGame) throws {
+        guard gameID == item.id, !disputed(ply), let review = results[ply],
+              check.valid(at: item.game.positions[ply], solution: review.assessment) else {
+            throw EngineProbe.Failure.invalidResponse
+        }
+        if puzzleChecks == nil { puzzleChecks = [:] }
+        puzzleFollowUps?[ply] = nil
+        puzzleChecks?[ply] = check
+        generation = UUID()
+    }
+
+    mutating func recordMixed(_ review: MixedReview, at ply: Int, in item: LibraryGame) throws {
+        guard gameID == item.id, results[ply] != nil, !disputed(ply),
+              review.current, review.valid(item, ply: ply) else { throw EngineProbe.Failure.invalidResponse }
+        if mixed == nil { mixed = [:] }
+        mixed?[ply] = review
+        generation = UUID()
+    }
+
+    public func hasEnding(at ply: Int) -> Bool { ending(at: ply) != nil }
+
+    func ending(at ply: Int) -> EndingReview? {
+        guard !disputed(ply), let move = reportMove(at: ply),
+              let latest = endings?[ply]?.last, latest.applies(to: move) else { return nil }
+        return latest
+    }
+
+    mutating func add(_ review: EndingReview, at ply: Int) {
+        guard !disputed(ply), let move = reportMove(at: ply),
+              review.applies(to: move), ending(at: ply) == nil else { return }
+        if endings == nil { endings = [:] }
+        endings?[ply, default: []].append(review)
+        generation = UUID()
+    }
+
+    private mutating func preserve(_ ply: Int) {
+        guard let previous = reportMove(at: ply) else { return }
+        if earlier == nil { earlier = [:] }
+        earlier?[ply, default: []].append(previous)
+    }
+
+    public func reportMove(at index: Int) -> ReviewedMove? {
+        results[index] ?? replies?[index]
+    }
+
+    mutating func recordReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame) throws {
+        guard item.id == gameID, Self.validReply(review, at: index, in: item) else {
+            throw EngineProbe.Failure.invalidResponse
+        }
+        preserve(index)
+        if replies == nil { replies = [:] }
+        replies?[index] = review
+    }
+
+    private static func validReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame) -> Bool {
+        let game = item.game
+        guard game.moves.indices.contains(index), game.positions[index].turn != item.side,
+              review.assessment.scores?.valid == true, review.assessment.material == nil,
+              review.assessment.attackPreview == nil else { return false }
+        let other = LibraryGame(game: game, side: game.positions[index].turn, imported: item.imported)
+        guard let decision = Decision(.game(item.id, index), library: [other]) else { return false }
+        return decision.validate(review.assessment, for: decision.example)
+    }
+
+    private var requestedRules: Int?
+    private var requestedDetector: Int?
+    private var requestedComparisons: Bool?
+    private var disputes: [Int: Date]?
+    public func disputed(_ ply: Int) -> Bool { disputes?[ply] != nil }
+
+    mutating func toggleDispute(_ ply: Int) {
+        guard let review = results[ply]?.assessment.material, !review.targets.isEmpty else { return }
+        var edits = disputes ?? [:]
+        edits[ply] = disputed(ply) ? nil : .now
+        disputes = edits
+        generation = UUID()
+    }
+
+    public func pending(in item: LibraryGame) -> [Int] {
+        item.playerPlies.filter {
+            !disputed($0) && results[$0]?.stale != false
+        }
+    }
+
+    // A completed older job opts into the new detector once. Explicit stops,
+    // partially checked files, paused jobs and untouched imports stay untouched.
+    mutating func queueUpgrade(in item: LibraryGame) -> Bool {
+        // Older releases could queue a disputed move. Leave the correction
+        // in place and retire an empty queue without discarding its report.
+        if state == .queued && pending(in: item).isEmpty {
+            set(.idle)
+            return true
+        }
+        guard state == .idle, requestedDetector != MaterialReview.version || requestedComparisons != true ||
+              (requestedRules ?? 1) < ReviewedMove.rulesVersion,
+              requestedDetector != MaterialReview.version || item.playerPlies.allSatisfy({
+                  results[$0]?.assessment.material?.detector == MaterialReview.version
+              }),
+              !pending(in: item).isEmpty,
+              item.playerPlies.allSatisfy({ results[$0]?.assessment.material != nil }),
+              // A stopped v12 refresh can still have an older result at
+              // every ply. Only a finished job opted into automatic upgrades.
+              requestedDetector != MaterialReview.previousVersion || item.playerPlies.allSatisfy({
+                  disputed($0) || results[$0]?.assessment.material?.supportedPrimary == true
+              }) else { return false }
+        set(.queued)
+        return true
+    }
+
+    public private(set) var generation = UUID()
+
+    init(_ item: LibraryGame) { gameID = item.id }
+
+    mutating func set(_ state: State) {
+        requestedRules = ReviewedMove.rulesVersion
+        requestedDetector = MaterialReview.version
+        requestedComparisons = true
+        self.state = state
+        generation = UUID()
+    }
+
+    mutating func record(_ review: ReviewedMove, at ply: Int, in item: LibraryGame, screening: Bool = false) throws {
+        guard item.id == gameID, !screening || !review.stale, Self.valid(review, at: ply, in: item) else {
+            throw EngineProbe.Failure.invalidResponse
+        }
+        preserve(ply)
+        results[ply] = review
+        episodes?[ply] = nil
+        mixed?[ply] = nil
+        puzzleChecks?[ply] = nil
+        puzzleFollowUps?[ply] = nil
+        if pending(in: item).isEmpty {
+            set(.idle)
+        } else if !screening {
+            // Sibling screeners share a generation until the queue is edited or complete.
+            generation = UUID()
+        }
+    }
+
+    func validate(in item: LibraryGame) -> Bool {
+        // A disputed move can still be stale in an older saved queue.
+        gameID == item.id && (state == .idle || item.playerPlies.contains { results[$0]?.stale != false })
+            && (replies ?? [:]).allSatisfy { Self.validReply($0.value, at: $0.key, in: item) }
+            && (episodes ?? [:]).allSatisfy { ply, check in
+                guard let source = results[ply] else { return false }
+                return check.valid(in: item, at: ply, source: source)
+            }
+            && (puzzleChecks ?? [:]).allSatisfy { ply, check in
+                guard let source = results[ply], item.game.moves.indices.contains(ply) else { return false }
+                return check.valid(at: item.game.positions[ply], solution: source.assessment)
+            }
+            && (puzzleFollowUps ?? [:]).allSatisfy { validFollowUps($0.value, at: $0.key, in: item) }
+            && (moments ?? [:]).allSatisfy { ply, study in
+                guard let decision = Decision(.game(item.id, ply), library: [item]) else { return false }
+                return study.valid(decision)
+            }
+            && (mixed ?? [:]).allSatisfy { results[$0.key] != nil && $0.value.valid(item, ply: $0.key) }
+            && results.allSatisfy { Self.valid($0.value, at: $0.key, in: item) }
+    }
+
+    private static func valid(_ review: ReviewedMove, at ply: Int, in item: LibraryGame) -> Bool {
+        guard let decision = Decision(.game(item.id, ply), library: [item]) else { return false }
+        return decision.validate(review.assessment, for: decision.example)
+            && (review.assessment.material?.valid(for: decision) ?? true)
+            && (review.assessment.attackPreview?.validPreview(for: decision, baseline: review.assessment.material) ?? true)
+    }
+}
+
+public struct AnalysisTicket: Equatable, Sendable {
+    public let gameID: String
+    public let ply: Int
+    let generation: UUID
+    let engineSession: UUID
+}
+
+public enum AnalysisHold: String, Sendable {
+    case lowPower = "Paused in Low Power Mode"
+    case hot = "Paused while your Mac cools"
+    case sleeping = "Paused for sleep"
+    case unknown = "Checking system conditions"
+
+    public static func reason(lowPower: Bool, hot: Bool, sleeping: Bool) -> Self? {
+        if sleeping { return .sleeping }
+        if hot { return .hot }
+        if lowPower { return .lowPower }
+        return nil
+    }
+}

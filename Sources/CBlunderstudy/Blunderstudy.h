@@ -1,0 +1,55 @@
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+
+// Values only. The caller owns all buffers. Squares run from a1=0 to h8=63.
+// An invalid board has fullmove=0. Legal moves use ordinary king destinations.
+typedef struct {
+    uint8_t pieces[64];
+    uint32_t halfmove, fullmove;
+    uint8_t black, rights, ep, check;
+} STBoard;
+typedef struct { uint8_t from, to, promotion; } STMove;
+typedef struct { STBoard board; STMove move; uint8_t san[16]; } STStep;
+STBoard st_load(const char *fen, size_t length);
+size_t st_fen(STBoard board, uint8_t *out, size_t capacity);
+STBoard st_pass(STBoard board);
+int32_t st_moves(STBoard board, STMove *out, size_t capacity);
+STStep st_play(STBoard board, STMove move);
+int32_t st_attacked(STBoard board, uint8_t square, uint8_t black);
+// Space-separated normalized main line. Positive count on success, negative
+// first invalid ply on a parse error, zero for an invalid call.
+int32_t st_replay(STBoard board, const char *text, size_t length, uint8_t uci,
+                  STStep *out, size_t capacity);
+typedef struct { uint8_t key[26], length; STMove move; } STHit;
+STHit st_key(STBoard board);
+// Reference collection v1 stores two bytes per standard UCI move.
+int32_t st_pack_moves(const STMove *moves, size_t plies, uint8_t *out, size_t length);
+int32_t st_reference(STBoard start, const uint8_t *data, size_t length, int8_t result, STStep *out, size_t capacity);
+int32_t st_index(STBoard start, const uint8_t *data, size_t length, int8_t result, STHit *out, size_t capacity);
+// 64 permitted-state masks, bits 0...12 for empty, PNBRQK, pnbrqk.
+// Turn: 0 either, 1 white, 2 black. Isolated d-pawn: 0 off, 1 white, 2 black, 3 either.
+// Returns first matching ply + 1, -1 for no match, or 0 for an invalid query or game.
+int32_t st_pattern(STBoard start, const uint8_t *data, size_t length, int8_t result,
+                   const uint16_t *allowed, size_t count, uint8_t turn, uint8_t isolated);
+uint64_t st_targets(STBoard current, STBoard previous);
+int32_t st_balance(STBoard current);
+uint8_t st_small_ending(STBoard current);
+// Current rules only. -1 invalid, 0 ongoing, 2 draw, 3 mate, 5 automatic draw, 6 possible claim.
+int32_t st_status(const STBoard *history, size_t count);
+uint8_t st_dead_material(STBoard current);
+// Side-specific possible mate on timeout. -1 invalid, 0 impossible, 1 possible.
+int32_t st_possible_mate(STBoard current, uint8_t black);
+uint8_t st_sacrifice(STBoard current, const STMove *line, size_t count);
+// Occupied target only. 0 incomplete or unsupported, 1 proved, 2 disproved.
+uint8_t st_exchange_at_least(STBoard current, STMove capture, uint8_t minimum);
+uint32_t st_motifs(STBoard current, const STMove *line, size_t count, uint8_t lastCapture);
+// One row per legal reply. Outcome belongs to the next side to move.
+typedef struct { STMove mv; uint8_t principal; int32_t outcome; } STOption;
+int32_t st_choices(const char *path, size_t length, const STBoard *history, size_t count,
+                   int32_t *before, STOption *rows, size_t capacity);
+// -1 unavailable files, 0 unknown, 1 win, 2 draw, 3 loss, 4 draw under the 50-move rule,
+// 5 automatic draw, 6 draw by claim. Results are for the side to move.
+int32_t st_probe(const char *path, size_t length, const STBoard *history, size_t count);
+// Byte length of the embedded manifest. Copies it only if the buffer fits.
+size_t st_table_catalog(uint8_t *out, size_t capacity);

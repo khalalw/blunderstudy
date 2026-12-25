@@ -1,0 +1,788 @@
+import Foundation
+
+public struct Assessment: Sendable, Codable, Equatable {
+    public let best: String
+    public let bestLine: [String]
+    public let playedLine: [String]
+    public let verdict: String
+    public let detail: String
+    /// Agreement at both budgets. This is not an exact outcome or a personal win probability.
+    public let stable: Bool
+    public enum Grade: String, Codable, Sendable { case sound, miss }
+    public internal(set) var grade: Grade? = nil
+    public internal(set) var material: MaterialReview? = nil
+    /// Supplemental opportunity evidence for completed-game review only.
+    public internal(set) var attackPreview: MaterialReview? {
+        get { liveDeparture ?? witnessPreview ?? departurePreview ?? focusedPreview ?? defensePreview ?? recapturePreview ?? exchangePreview ?? revisedAttackPreview ?? legacyAttackPreview }
+        set {
+            legacyAttackPreview = newValue?.detector == 3 ? newValue : nil
+            revisedAttackPreview = (4...5).contains(newValue?.detector ?? 0) ? newValue : nil
+            exchangePreview = (6...7).contains(newValue?.detector ?? 0) ? newValue : nil
+            recapturePreview = newValue?.detector == 8 ? newValue : nil
+            defensePreview = newValue?.detector == 9 ? newValue : nil
+            focusedPreview = newValue?.detector == 10 ? newValue : nil
+            departurePreview = newValue?.detector == 11 ? newValue : nil
+            witnessPreview = newValue?.detector == MaterialReview.previousVersion ? newValue : nil
+            liveDeparture = newValue?.current == true ? newValue : nil
+        }
+    }
+
+    // Older readers reject unfamiliar detector versions in their original fields.
+    // Store new proofs separately so older builds can still open the baseline analysis.
+    var legacyAttackPreview: MaterialReview?
+    var revisedAttackPreview: MaterialReview?
+    var exchangePreview: MaterialReview?
+    var recapturePreview: MaterialReview?
+    var defensePreview: MaterialReview?
+    var focusedPreview: MaterialReview?
+    var departurePreview: MaterialReview?
+    var witnessPreview: MaterialReview?
+    var liveDeparture: MaterialReview?
+    enum CodingKeys: String, CodingKey {
+        case best, bestLine, playedLine, verdict, detail, stable, grade, material
+        case legacyAttackPreview = "attackPreview"
+        case revisedAttackPreview, exchangePreview, recapturePreview, defensePreview, focusedPreview, departurePreview, witnessPreview, liveDeparture
+        case mateOpportunity, witness, tacticalTrace, searchProfile
+        case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback
+    }
+    /// Only from unrestricted root discovery, before the played move is scored.
+    public internal(set) var mateOpportunity: [String]? = nil
+    /// Agreed unrestricted candidate and the earlier matched-budget evidence.
+    /// Older analyses have no witness and cannot generate a personal puzzle.
+    public internal(set) var witness: SearchWitness?
+    public internal(set) var tacticalTrace: [String]? = nil
+    public internal(set) var searchProfile: AnalysisProfile? = nil
+    public internal(set) var comparisonBudgets: [Int]? = nil
+    public internal(set) var scores: MatchedScores? = nil
+    public internal(set) var comparison: MoveComparison? = nil
+    public internal(set) var exactReview: Bool? = nil
+    var firstMove: Soundness? = nil
+    var reviewEvidence: ReviewEvidence? = nil
+    public internal(set) var puzzleFeedback: PuzzleFeedback? = nil
+}
+
+public struct SearchWitness: Sendable, Codable, Equatable {
+    let discovery: String
+    let best: [String]
+    let played: [String]
+
+    func valid(on position: Position, move: Move, best root: String) -> Bool {
+        discovery == root && best.first == root && played.first == move.uci &&
+        position.replay(best) != nil && position.replay(played) != nil
+    }
+}
+
+public enum EngineAnalysis {
+    typealias Failure = EngineProbe.Failure
+
+    /// The caller validates the completed game, replays the prefix and checks move legality.
+    /// Keeping the root position fixed means every score is from the player's perspective.
+    public static func check(executable: URL, initialFEN: String, prefix: [String], move: String,
+                             refresh: Bool = false, puzzleSolution: String? = nil) async throws -> Assessment {
+        try await grade(executable: executable, initialFEN: initialFEN, prefix: prefix, move: move,
+                        refresh: refresh, puzzleSolution: puzzleSolution, worker: EngineWorker())
+    }
+
+    static func grade(executable: URL, initialFEN: String, prefix: [String], move: String,
+                      refresh: Bool = false, puzzleSolution: String? = nil, worker: EngineWorker,
+                      cache: Cache = .shared) async throws -> Assessment {
+        let key = try request(executable, initialFEN, prefix, move, puzzleSolution: puzzleSolution)
+        let puzzle = puzzleSolution != nil
+        if !refresh, let result = await cache.lookup(key), !puzzle || result.stable { return result }
+        var result = try await search(key, worker: worker).assessment
+        if puzzle && !result.stable {
+            try Task.checkCancellation()
+            result = try await search(key, worker: worker, deeper: true).assessment
+        }
+        await cache.store(result, for: key)
+        return result
+    }
+
+    /// Prefix-only production detector. The audit and the game reviewer use
+    /// this same entry point before either can score the recorded answer.
+    static func detectMaterial(executable: URL, initialFEN: String, prefix: [String], probe: MaterialProbe,
+                               tactics: TacticalLine, profile: AnalysisProfile, worker: EngineWorker,
+                               attackCheck: AttackCheck = .automatic, diagnoseDefense: Bool = false,
+                               revision: Int = MaterialReview.version,
+                               verify: @Sendable () async throws -> Void) async throws ->
+        (baseline: MaterialReview, trials: [String: MaterialSearch], preview: MaterialReview?, extraTrials: Int, defenseChecks: Int) {
+        var trials = [String: MaterialSearch]()
+        var frozen = probe.confirm(nil)
+        // A quiet move may fail for an unrelated reason. Try one different
+        // piece before abstaining. Neither choice has access to the answer.
+        for move in [probe.neglect, probe.alternate].compactMap({ $0 }) {
+            try Task.checkCancellation()
+            if !trials.isEmpty { try await verify() }
+            let trial = try await search(request(executable, initialFEN, prefix, move.uci), worker: worker, tactics: tactics, profile: profile, materialDefenses: attackCheck != .baseline)
+            trials[move.uci] = trial
+            frozen = probe.confirm(trial, alternateTrial: move == probe.alternate)
+            if frozen.example != nil { break }
+        }
+        try Task.checkCancellation()
+        guard attackCheck != .baseline else { return (frozen, trials, nil, 0, 0) }
+        var extraTrials = 0
+        var defenseChecks = 0
+        let candidate = probe.forPreview(revision: revision)
+        let preview = try await candidate.preview(initialFEN: initialFEN, prefix: prefix, baseline: frozen,
+            trials: trials, allowRetry: attackCheck == .recheck, forceCapture: { defense, capture in
+                // This child position tests a single surviving capture. Never
+                // pass a search from it back to the player's grader.
+                guard diagnoseDefense || revision >= 15, defenseChecks == 0, probe.board.legalMoves.contains(defense) else { return nil }
+                let child = probe.board.playing(defense)
+                guard !child.needsTables, child.legalMoves.contains(capture), child.captures(capture) else { return nil }
+                try await verify()
+                defenseChecks += 1
+                let key = try request(executable, initialFEN, prefix + [defense.uci], capture.uci)
+                let check = try await search(key, worker: worker, profile: profile)
+                try await verify()
+                let lines = [check.earlierPlayed, check.assessment.playedLine, check.earlierBest, check.assessment.bestLine]
+                guard lines.allSatisfy({ !$0.isEmpty && child.replay($0) != nil }),
+                      check.earlierPlayed.first == capture.uci, check.assessment.playedLine.first == capture.uci
+                else { throw Failure.invalidResponse }
+                return check
+            }, alternativeDefense: { quiet, trial in
+                guard let pair = trial.defenseReference,
+                      let budgets = trial.assessment.comparisonBudgets, budgets.count == 2,
+                      pair.first.played.root == quiet.uci, pair.last.played.root == quiet.uci else { return nil }
+                let options = candidate.defenseCandidates(excluding: [quiet.uci, pair.first.best.root, pair.last.best.root])
+                guard !options.isEmpty else { return nil }
+                try await verify()
+                defenseChecks += 1
+                let key = try request(executable, initialFEN, prefix, quiet.uci)
+                let alternate = try await worker.run(key, timeout: .seconds(90), profile: profile) { session in
+                    let choice = try await session.search(key.position, nodes: budgets[0], among: options)
+                    guard options.contains(choice.root), probe.board.replay(choice.moves) != nil else { throw Failure.invalidResponse }
+                    let early = try await session.search(key.position, nodes: budgets[0], only: choice.root)
+                    let late = try await session.search(key.position, nodes: budgets[1], only: choice.root)
+                    guard probe.board.replay(early.moves) != nil, probe.board.replay(late.moves) != nil else {
+                        throw Failure.invalidResponse
+                    }
+                    return MaterialDefense(candidate: early, late: late, first: pair.first, last: pair.last)
+                }
+                try await verify()
+                return alternate?.trial
+            }) { move, deeper in
+            try await verify()
+            extraTrials += 1
+            return try await search(request(executable, initialFEN, prefix, move.uci),
+                                    worker: worker, deeper: deeper, tactics: tactics, profile: profile, materialDefenses: true)
+        }
+        try Task.checkCancellation()
+        return (frozen, trials, preview, extraTrials, defenseChecks)
+    }
+
+    /// Only completed game review requests a material screen. It never shares a cached
+    /// assessment with a practice move, which might disclose the game's answer.
+    static func review(executable: URL, decision: Decision, profile: AnalysisProfile = .init(.standard),
+                       attackCheck: AttackCheck = .automatic,
+                       worker: EngineWorker = EngineWorker(), verify: @Sendable () async throws -> Void) async throws -> Assessment {
+        let probe = MaterialProbe(position: decision.position, previous: decision.previous)
+        let tactics = TacticalLine(root: decision.position, previous: decision.previous, previousMove: decision.previousMove)
+        let (frozen, trials, preview, extraTrials, _) = try await detectMaterial(executable: executable, initialFEN: decision.initialFEN,
+            prefix: decision.prefix, probe: probe, tactics: tactics, profile: profile, worker: worker,
+            attackCheck: attackCheck, verify: verify)
+        let actual = decision.example.uci
+        var played: MaterialSearch
+        if let trial = trials[actual], trial.assessment.grade == .miss {
+            played = trial
+        } else {
+            if !trials.isEmpty || extraTrials > 0 { try await verify() }
+            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker, review: decision.position, tactics: tactics, profile: profile)
+        }
+        // Only spend the extra search on a confirmed defense or an unstable
+        // solution to a consequential miss. Never promote an unclear grade.
+        if (frozen.example != nil && !played.assessment.stable) ||
+            (played.assessment.grade == .miss && !played.agreesOnChoice) {
+            try Task.checkCancellation()
+            try await verify()
+            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker, deeper: true, review: decision.position, tactics: tactics, profile: profile)
+        }
+        var result = played.assessment
+        result.tacticalTrace = played.tacticalTrace.isEmpty ? nil : played.tacticalTrace
+        if let preview {
+            result.material = probe.forPreview.scoreAttack(preview, played: played, decision: decision)
+            // A departure creates a loss. It cannot prove an existing threat.
+            if preview.abandonedDefense != nil { result.attackPreview = preview }
+        } else {
+            result.material = probe.score(frozen, played: played)
+        }
+        if let root = played.independentRoot, result.stable, result.grade != nil, played.agreesOnChoice {
+            let witness = SearchWitness(discovery: root, best: played.earlierBest, played: played.earlierPlayed)
+            guard witness.valid(on: decision.position, move: decision.example, best: result.best) else {
+                throw Failure.invalidResponse
+            }
+            result.witness = witness
+        }
+        if let line = played.matingLine, decision.position.isMatingLine(line) {
+            result.mateOpportunity = line
+        }
+        if let comparison = result.comparison, !comparison.valid(for: result, at: decision.position) {
+            throw Failure.invalidResponse
+        }
+        return result
+    }
+
+    static func reviewReply(executable: URL, game: Game, at ply: Int, worker: EngineWorker) async throws -> Assessment {
+        let board = game.positions[ply]
+        let move = game.moves[ply]
+        let key = try request(executable, game.positions[0].fen, game.moves.prefix(ply).map(\.uci), move.uci)
+        let checked = try await search(key, worker: worker, review: board)
+        var result = checked.assessment
+        if let root = checked.independentRoot, result.stable, result.grade != nil, checked.agreesOnChoice {
+            result.witness = SearchWitness(discovery: root, best: checked.earlierBest, played: checked.earlierPlayed)
+        }
+        guard Decision.validate(result, on: board, for: move) else { throw Failure.invalidResponse }
+        return result
+    }
+
+    /// Read-only analysis. A free board can show progress from the same bounded
+    /// search. Each update must be a complete, legally replayed MultiPV iteration.
+    typealias ExplorationUpdate = @MainActor @Sendable ([CandidateLine]) throws -> Void
+
+    static func explore(executable: URL, line: LabLine, profile: AnalysisProfile,
+                        worker: EngineWorker = EngineWorker(), updates: ExplorationUpdate? = nil) async throws -> [CandidateLine] {
+        guard profile.valid else { throw Failure.invalidRequest }
+        let legal = line.board.legalMoves
+        guard line.ended == nil, let first = legal.first else { return [] }
+        let key = try request(executable, line.boards[0].fen, line.moves.map(\.uci), first.uci)
+        let count = min(legal.count, profile.lines)
+        return try await worker.run(key, timeout: .seconds(60), profile: profile, lines: count) { session in
+            try await candidates(session, key: key, history: line, legal: legal, count: count,
+                                 nodes: profile.preset.nodes, updates: updates)
+        }
+    }
+
+    private static func candidates(_ session: UCISession, key: CacheKey, history: LabLine, legal: [Move],
+                                   count: Int, nodes: Int, updates: ExplorationUpdate?) async throws -> [CandidateLine] {
+        try await session.send("ucinewgame")
+        try await session.ready()
+        try await session.startSearch("\(key.position)\ngo nodes \(nodes)")
+        var batch = [Int: SearchLine]()
+        var depth = 0
+        var complete = [SearchLine]()
+        var completeDepth = 0
+        var nextUpdate = ContinuousClock.now
+        while true {
+            let message = try await session.line()
+            if message.hasPrefix("bestmove ") {
+                session.finishSearch()
+                guard let best = message.split(separator: " ").dropFirst().first,
+                      legal.contains(where: { $0.uci == best }), complete.count == count else { throw Failure.invalidResponse }
+                break
+            }
+            guard let line = SearchLine(message) else { continue }
+            let parts = message.split(separator: " ")
+            guard let next = Int(parts[2]), next >= depth else { continue }
+            var rank = 1
+            if let i = parts.firstIndex(of: "multipv") {
+                guard i + 1 < parts.count, let value = Int(parts[i + 1]),
+                      (1...count).contains(value) else { throw Failure.invalidResponse }
+                rank = value
+            }
+            if next > depth || rank == 1 { batch.removeAll(); depth = next }
+            batch[rank] = line
+            if batch.count == count, Set(batch.values.map(\.root)).count == count {
+                complete = (1...count).compactMap { batch[$0] }
+                completeDepth = depth
+                if let updates, ContinuousClock.now >= nextUpdate {
+                    let rows = try validatedCandidates(complete, depth: depth, history: history)
+                    try await updates(rows)
+                    nextUpdate = .now + .milliseconds(100)
+                }
+            }
+        }
+        return try validatedCandidates(complete, depth: completeDepth, history: history)
+    }
+
+    private static func validatedCandidates(_ lines: [SearchLine], depth: Int, history: LabLine) throws -> [CandidateLine] {
+        try lines.map { candidate in
+            try Task.checkCancellation()
+            guard candidate.moves.count <= 256, let replay = history.board.replay(candidate.moves) else {
+                throw Failure.invalidResponse
+            }
+            guard let score = ReviewEvaluation(candidate).forWhite(mover: history.board.turn) else {
+                throw Failure.invalidResponse
+            }
+            var line = history
+            var length = 0
+            for step in replay {
+                if line.ended != nil { break }
+                line.append(step.move)
+                length += 1
+            }
+            return CandidateLine(depth: depth, moves: Array(candidate.moves.prefix(length)),
+                                 san: replay.prefix(length).map(\.san), evaluation: score)
+        }
+    }
+
+    // Only the dedicated opponent worker receives a reduced skill setting.
+    // Use the actual bestmove here. At lower strength the PV need not start with it.
+    static func practiceReply(_ executable: URL, line: LabLine, level: Int, worker: EngineWorker) async throws -> Move {
+        guard let first = line.board.legalMoves.first, (0...19).contains(level) else { throw Failure.invalidRequest }
+        let key = try request(executable, line.boards[0].fen, line.moves.map(\.uci), first.uci)
+        return try await worker.run(key, timeout: .seconds(15), profile: .init(.quick)) { session in
+            guard session.options.contains("Skill Level") else { throw Failure.invalidResponse }
+            try await session.send("setoption name Skill Level value \(level)")
+            try await session.send("ucinewgame")
+            try await session.ready()
+            try await session.startSearch("\(key.position)\ngo nodes 40000")
+            while true {
+                let response = try await session.line()
+                if response.hasPrefix("bestmove ") {
+                    session.finishSearch()
+                    guard let uci = response.split(separator: " ").dropFirst().first,
+                          let move = line.board.legalMoves.first(where: { $0.uci == uci }) else {
+                        throw Failure.invalidResponse
+                    }
+                    return move
+                }
+            }
+        }
+    }
+
+    static func request(_ executable: URL, _ initialFEN: String, _ prefix: [String], _ move: String,
+                                puzzleSolution: String? = nil) throws -> CacheKey {
+        try Task.checkCancellation()
+        guard initialFEN.utf8.count < 160,
+              initialFEN.split(separator: " ").count == 6,
+              initialFEN.utf8.allSatisfy({ "prnbqkPRNBQK/0123456789 wabcdefgh-".utf8.contains($0) }),
+              prefix.count <= 20_000, prefix.allSatisfy(validMove), validMove(move),
+              puzzleSolution.map(validMove) ?? true
+        else { throw Failure.invalidRequest }
+
+        let position = "position fen \(initialFEN)" + (prefix.isEmpty ? "" : " moves " + prefix.joined(separator: " "))
+        return try CacheKey(executable: executable, position: position, move: move, puzzleSolution: puzzleSolution)
+    }
+
+    private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false,
+                               review board: Position? = nil, tactics: TacticalLine? = nil,
+                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false) async throws -> MaterialSearch {
+        let nodes = profile.preset.nodes
+        return try await worker.run(key, timeout: .seconds(nodes > 200_000 ? 180 : 30), profile: profile) { session in
+            try await compare(session, key: key, profile: profile, deeper: deeper, board: board, tactics: tactics, materialDefenses: materialDefenses)
+        }
+    }
+
+    private static func compare(_ session: UCISession, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
+                                board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
+        let position = key.position
+        let move = key.move
+        let nodes = profile.preset.nodes
+
+        // Broad candidate discovery. Never compare the unrestricted score with a restricted score.
+        var discoveries = [SearchLine]()
+        var candidates = [move]
+        if let solution = key.puzzleSolution {
+            // Discovery already ran when the game became a puzzle. Compare
+            // against that exact solution at matching budgets for both moves.
+            if solution != move { candidates.append(solution) }
+        } else {
+            for budget in (deeper ? [nodes, 3 * nodes] : [nodes / 10, nodes]) {
+                let candidate = try await session.search(position, nodes: budget)
+                discoveries.append(candidate)
+                if !candidates.contains(candidate.root) { candidates.append(candidate.root) }
+            }
+        }
+
+        // Freeze concrete opportunities before any restricted search scores the answer.
+        var trace = [String]()
+        if let tactics, discoveries.count == 2 {
+            let common = TacticalLine.agreed(discoveries[0].moves, discoveries[1].moves)
+            if !tactics.facts(common).isEmpty { trace = common }
+        }
+        // Every candidate gets identical budgets with cleared search state, including unlisted moves.
+        var comparisons = [Comparison]()
+        var defenseLines = [String: [SearchLine]]()
+        let budgets = deeper ? [3 * nodes, 6 * nodes] : [nodes, 3 * nodes]
+        for budget in budgets {
+            let played = try await session.search(position, nodes: budget, only: move)
+            var best = played
+            for candidate in candidates.dropFirst() {
+                let alternative = try await session.search(position, nodes: budget, only: candidate)
+                if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
+                if alternative.preferred(to: best) { best = alternative }
+            }
+            comparisons.append(Comparison(best: best, played: played, practiceTolerance: key.puzzleSolution != nil))
+        }
+
+        let first = comparisons[0], last = comparisons[1]
+        var assessment = last.assessment(earlier: first)
+        assessment.searchProfile = profile
+        assessment.comparisonBudgets = budgets
+        if key.puzzleSolution == nil {
+            assessment.scores = MatchedScores(earlyBest: first.best.expected, earlyPlayed: first.played.expected,
+                best: last.best.expected, played: last.played.expected,
+                agreed: first.best.root == last.best.root && first.best.agrees(with: last.best)
+                    && first.played.agrees(with: last.played) && first.outcome == last.outcome)
+        }
+        if key.puzzleSolution == nil, board != nil {
+            assessment.reviewEvidence = ReviewEvidence(early: ReviewStanding(first), late: ReviewStanding(last),
+                                                       playedWasBest: first.best.root == move && last.best.root == move)
+        }
+        if assessment.grade == .miss {
+            let gap = comparisons.map { $0.best.expected - $0.played.expected }.min() ?? 0
+            if gap > 0 {
+                assessment.comparison = MoveComparison(gap: gap, floor: min(first.played.expected, last.played.expected),
+                                                       otherLine: [], sacrifice: false)
+            }
+        } else if board != nil, assessment.grade == nil, first.best.root == last.best.root,
+                  first.best.agrees(with: last.best), first.played.agrees(with: last.played),
+                  comparisons.allSatisfy({ $0.smallLoss }) {
+            assessment.comparison = MoveComparison(gap: min(first.best.expected - first.played.expected,
+                                                            last.best.expected - last.played.expected),
+                                                   floor: min(first.played.expected, last.played.expected),
+                                                   otherLine: [], sacrifice: false)
+        } else if let board, assessment.grade == .sound, discoveries.count == 2,
+                  discoveries.allSatisfy({ $0.root == move }), comparisons.allSatisfy({ $0.best.root == move }) {
+            assessment.comparison = try await compareNext(session, position: position, board: board,
+                                                         played: comparisons.map(\.played), budgets: budgets)
+        }
+        try Task.checkCancellation()
+        return MaterialSearch(assessment: assessment, earlierBest: first.best.moves,
+                              earlierPlayed: first.played.moves,
+                              decisiveLoss: assessment.stable && last.outcome == .loss,
+                              sound: assessment.stable && last.outcome == .close,
+                              matingLine: discoveries.allSatisfy { ($0.mate ?? 0) > 0 && $0.root == discoveries.first?.root }
+                                  ? discoveries.last?.moves : nil,
+                              independentRoot: discoveries.last?.root, tacticalTrace: trace,
+                              materialOnlyLoss: materialDefenses && last.supportsMaterialLoss(earlier: first),
+                              materialPreference: materialDefenses && last.prefersMaterialDefense(earlier: first),
+                              adverseMate: first.played.mate != nil || last.played.mate != nil,
+                              bestHasMate: first.best.mate != nil || last.best.mate != nil,
+                              pairedDefenses: [last.best.root, first.best.root].compactMap { root in
+                                  guard first.best.root != last.best.root, let pair = defenseLines[root], pair.count == 2 else { return nil }
+                                  return MaterialDefense(early: pair[0], late: pair[1], first: first, last: last)
+                              }, defenseReference: materialDefenses ? (first, last) : nil)
+    }
+
+    /// Search the entire remaining legal set. If the two searches select
+    /// different alternatives, the played move has to beat both at both budgets.
+    static func compareNext(_ session: UCISession, position: String, board: Position,
+                                    played: [SearchLine], budgets: [Int], puzzle: Bool = false) async throws -> MoveComparison? {
+        let others = board.legalMoves.map(\.uci).filter { $0 != played[0].root }
+        let eligible = played.allSatisfy { $0.expected >= 900 }
+        let mayBeGreat = !puzzle && played.map(ReviewEvaluation.init).allSatisfy { $0.chance > 25 && $0.chance < 97 }
+        guard !others.isEmpty, eligible || mayBeGreat else { return nil }
+        var runners = [others[0]]
+        if others.count > 1 {
+            let short = try await session.search(position, nodes: 50_000, among: others)
+            let long = try await session.search(position, nodes: 200_000, among: others)
+            guard others.contains(short.root), others.contains(long.root),
+                  board.replay(short.moves) != nil, board.replay(long.moves) != nil else { return nil }
+            runners = short.root == long.root ? [long.root] : [long.root, short.root]
+        }
+        var gap = 2001
+        var edge: Double = 100
+        var line = [String]()
+        for runner in runners {
+            try Task.checkCancellation()
+            let first = try await session.search(position, nodes: budgets[0], only: runner)
+            let last = try await session.search(position, nodes: budgets[1], only: runner)
+            guard first.agrees(with: last), !puzzle || ((first.mate ?? 0) <= 0 && (last.mate ?? 0) <= 0),
+                  board.replay(first.moves) != nil, board.replay(last.moves) != nil
+            else { return nil }
+            let lead = min(played[0].expected - first.expected, played[1].expected - last.expected)
+            let firstEdge = ReviewEvaluation(played[0]).chance - ReviewEvaluation(first).chance
+            let lastEdge = ReviewEvaluation(played[1]).chance - ReviewEvaluation(last).chance
+            edge = min(edge, firstEdge, lastEdge)
+            guard (eligible && lead >= 120) || (mayBeGreat && edge >= 15) else { return nil }
+            if lead < gap { gap = lead; line = last.moves }
+        }
+        guard (eligible && gap >= 120) || (mayBeGreat && edge >= 15) else { return nil }
+        return MoveComparison(gap: max(0, gap), floor: min(played[0].expected, played[1].expected),
+                              otherLine: line, sacrifice: played.allSatisfy { board.showsSacrifice($0.moves) },
+                              reviewEdge: !puzzle && edge >= 0 ? edge : nil)
+    }
+
+    static func validMove(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        guard bytes.count == 4 || (bytes.count == 5 && "qrbn".utf8.contains(bytes[4])) else { return false }
+        return (97...104).contains(bytes[0]) && (49...56).contains(bytes[1])
+            && (97...104).contains(bytes[2]) && (49...56).contains(bytes[3])
+            && !(bytes[0] == bytes[2] && bytes[1] == bytes[3])
+    }
+
+    // The executable, full history and requested alternative all matter.
+    struct CacheKey: Hashable, Encodable, Sendable {
+        let executable: URL
+        let position: String
+        let move: String
+        let puzzleSolution: String?
+        let modified: Date?
+        let size: Int?
+        let inode: UInt64?
+
+        init(executable: URL, position: String, move: String, puzzleSolution: String?) throws {
+            guard executable.isFileURL else { throw Failure.invalidFile }
+            self.executable = executable.resolvingSymlinksInPath()
+            self.position = position
+            self.move = move
+            self.puzzleSolution = puzzleSolution
+            let info = try FileManager.default.attributesOfItem(atPath: self.executable.path)
+            modified = info[.modificationDate] as? Date
+            size = info[.size] as? Int
+            inode = info[.systemFileNumber] as? UInt64
+        }
+    }
+
+    actor Cache {
+        static let shared = Cache()
+        var entries: [(CacheKey, Assessment)] = []
+
+        func lookup(_ key: CacheKey) -> Assessment? {
+            entries.last(where: { $0.0 == key })?.1
+        }
+
+        func store(_ result: Assessment, for key: CacheKey) {
+            entries.removeAll { $0.0 == key }
+            if entries.count == 32 { entries.removeFirst() }
+            entries.append((key, result))
+        }
+    }
+}
+
+/// Owned by a single connected LocalEngine. Serialize across suspension points,
+/// including interrupted searches. Only the engine process survives between jobs.
+actor EngineWorker {
+    private let quality: QualityOfService
+    private let batch: BatchWorker?
+    init(quality: QualityOfService = .userInitiated, batch: BatchWorker? = nil) {
+        self.quality = quality
+        self.batch = batch
+    }
+
+    private var idle: UCISession?
+    private var identity: EngineAnalysis.CacheKey?
+    private var settings: AnalysisProfile?
+    private var busy = false
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    func run<T: Sendable>(_ key: EngineAnalysis.CacheKey, timeout: Duration,
+                                      profile: AnalysisProfile, lines: Int = 1,
+                                      operation: @Sendable (UCISession) async throws -> T) async throws -> T {
+        if busy { await withCheckedContinuation { waiting.append($0) } }
+        busy = true
+        defer {
+            if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
+        }
+        try Task.checkCancellation()
+        // The executable may have been replaced while this request waited.
+        let current = try EngineAnalysis.CacheKey(executable: key.executable, position: key.position, move: key.move,
+                                                   puzzleSolution: key.puzzleSolution)
+        guard current == key else { throw EngineProbe.Failure.invalidFile }
+        if batch != nil {
+            guard key.puzzleSolution == nil, lines == 1, profile.threads == 1, profile.lines == 1 else {
+                throw EngineProbe.Failure.invalidRequest
+            }
+        }
+        let session: UCISession
+        if let previous = identity, let existing = idle, existing.running,
+           previous.executable == key.executable, previous.inode == key.inode,
+           previous.modified == key.modified, previous.size == key.size {
+            idle = nil
+            session = existing
+            session.begin(timeout: timeout)
+        } else {
+            idle?.close()
+            idle = nil
+            session = try UCISession(executable: batch?.executable ?? key.executable,
+                                     timeout: timeout, quality: quality, batch: batch)
+            if let batch {
+                try await batch.verify(session)
+            } else {
+                _ = try await session.identify()
+            }
+            identity = key
+            settings = nil
+        }
+        do {
+            var desired = profile
+            desired.lines = lines
+            if settings != desired {
+                try await session.configure(profile, lines: lines)
+                settings = desired
+            }
+            let result = try await operation(session)
+            try Task.checkCancellation()
+            idle = session
+            return result
+        } catch {
+            if error is CancellationError, await session.recoverCancellation() {
+                idle = session
+            } else {
+                session.close()
+            }
+            throw error
+        }
+    }
+}
+
+extension UCISession {
+    func configure(_ profile: AnalysisProfile, lines: Int = 1) async throws {
+        guard profile.valid else { throw Failure.invalidRequest }
+        if batch != nil {
+            guard lines == 1, profile.threads == 1 else { throw Failure.invalidRequest }
+            batchMemory = profile.memory
+            return
+        }
+        guard options.contains("UCI_ShowWDL") else { throw Failure.invalidResponse }
+        try await send("setoption name UCI_ShowWDL value true")
+        for (name, value, baseline) in [("Threads", profile.threads, 1), ("Hash", profile.memory, 16), ("MultiPV", lines, 1)] {
+            if options.contains(name) {
+                try await send("setoption name \(name) value \(value)")
+            } else if value != baseline { throw Failure.invalidResponse }
+        }
+    }
+
+    func search(_ position: String, nodes: Int, only move: String? = nil, among moves: [String] = []) async throws -> SearchLine {
+        let allowed = move.map { [$0] } ?? moves
+        let request: BatchPosition?
+        if let batch {
+            guard let validate = BatchWorker.validateTicket else { throw Failure.invalidRequest }
+            try await validate()
+            let root = try BatchPosition(position)
+            try await startSearch(root.request(for: batch, nodes: nodes, hashMB: batchMemory, allowed: allowed))
+            request = root
+        } else {
+            request = nil
+            try await send("ucinewgame")
+            try await ready()
+            let restriction = allowed.isEmpty ? "" : " searchmoves " + allowed.joined(separator: " ")
+            try await startSearch("\(position)\ngo nodes \(nodes)\(restriction)")
+        }
+        var latest: SearchLine?
+        while true {
+            let message = try await line()
+            if message.hasPrefix("bestmove ") {
+                finishSearch()
+                let root = message.split(separator: " ").dropFirst().first
+                guard let latest, move == nil || move == latest.root else { throw Failure.invalidResponse }
+                // A node cutoff can return a new bound-only root. Use the last complete search
+                // iteration for discovery, and require exact root agreement when validating.
+                guard let root, EngineAnalysis.validMove(String(root)), move == nil || root == latest.root
+                else { throw Failure.invalidResponse }
+                try request?.validate(latest, bestMove: String(root), allowed: allowed)
+                return latest
+            }
+            if let parsed = SearchLine(message) { latest = parsed }
+        }
+    }
+}
+
+/// Stockfish can publish a final truncated PV with a bound at the node limit.
+/// Use only complete, exact-score UCI records with a valid WDL triple.
+struct SearchLine: Codable, Sendable {
+    let wins, draws, losses: Int
+    let moves: [String]
+    let centipawns: Int?
+    let mate: Int?
+    // WDL sums to 1,000. Use half-point units to compare the 3% and 10% boundaries exactly.
+    let expected: Int
+    var root: String { moves[0] }
+
+    init?(_ message: String) {
+        guard message.hasPrefix("info depth ") else { return nil }
+        let parts = message.split(separator: " ")
+        guard parts.count > 2, let depth = Int(parts[2]), depth > 0,
+              !parts.contains("upperbound"), !parts.contains("lowerbound"),
+              let score = parts.firstIndex(of: "score"), score + 2 < parts.count,
+              let value = Int(parts[score + 2]), (-100_000...100_000).contains(value),
+              let wdl = parts.firstIndex(of: "wdl"), wdl + 3 < parts.count,
+              let wins = Int(parts[wdl + 1]), let draws = Int(parts[wdl + 2]), let losses = Int(parts[wdl + 3]),
+              [wins, draws, losses].allSatisfy({ (0...1000).contains($0) }), wins + draws + losses == 1000,
+              let pv = parts.firstIndex(of: "pv"), pv + 1 < parts.count
+        else { return nil }
+        switch parts[score + 1] {
+        case "mate" where value != 0:
+            mate = value
+            centipawns = nil
+        case "cp":
+            centipawns = value
+            mate = nil
+        default: return nil
+        }
+        self.wins = wins
+        self.draws = draws
+        self.losses = losses
+        expected = 2 * wins + draws
+        moves = parts[(pv + 1)...].map(String.init)
+        guard moves.allSatisfy(EngineAnalysis.validMove) else { return nil }
+    }
+
+    func preferred(to other: Self) -> Bool {
+        if let mate, let theirs = other.mate {
+            if mate.signum() != theirs.signum() { return mate > theirs }
+            return mate < theirs
+        }
+        if let mate { return mate > 0 }
+        if let theirs = other.mate { return theirs < 0 }
+        if expected != other.expected { return expected > other.expected }
+        return (centipawns ?? 0) > (other.centipawns ?? 0)
+    }
+
+    func agrees(with other: Self) -> Bool {
+        mate?.signum() == other.mate?.signum() && abs(expected - other.expected) <= 300
+    }
+}
+
+struct Comparison {
+    let best: SearchLine
+    let played: SearchLine
+    let practiceTolerance: Bool
+
+    enum Outcome {
+        case allowsMate, findsMate, unclear, close, loss
+    }
+
+    var smallLoss: Bool {
+        guard let top = best.centipawns, let actual = played.centipawns else { return false }
+        return (61...200).contains(best.expected - played.expected) && (1..<100).contains(top - actual)
+    }
+
+    var outcome: Outcome {
+        if let mate = played.mate {
+            if mate > 0 { return .findsMate }
+            return (best.mate ?? 0) < 0 ? .unclear : .allowsMate
+        }
+        let gap = best.expected - played.expected
+        if gap > 200 { return .loss }
+        if best.mate != nil { return .unclear }
+        // At lopsided positions WDL rounds to 0 or 1 even after a material concession.
+        if abs((best.centipawns ?? 0) - (played.centipawns ?? 0)) >= 100 { return .unclear }
+        // Broader credit for an attempted solution or game review. Historical
+        // grades and the initial screening of drills keep the 3% band.
+        return practiceTolerance || gap <= 60 ? .close : .unclear
+    }
+
+    func assessment(earlier: Self) -> Assessment {
+        let agrees = best.agrees(with: earlier.best) && played.agrees(with: earlier.played)
+            && outcome == earlier.outcome
+        let decision = agrees ? outcome : .unclear
+        let verdict: String
+        let detail: String
+        switch decision {
+        case .findsMate:
+            verdict = "Forced mate"
+            detail = "Stockfish finds a forced mate for you after this move."
+        case .allowsMate:
+            verdict = "Mate threat"
+            detail = "Your move allows a forced mate. Compare the alternative to see how the attack can be met."
+        case .loss:
+            verdict = "Better move available"
+            detail = "Both checks found a stronger option. Compare your opponent’s replies in the two lines."
+        case .close:
+            verdict = practiceTolerance && best.root != played.root ? "Good alternative" : "Sound choice"
+            detail = best.root == played.root
+                ? "Both checks support this move. Follow the line to see the opponent’s response."
+                : "Your move held up alongside the engine’s preferred move in both checks."
+        case .unclear:
+            verdict = "Worth reviewing"
+            detail = "The searches do not support a clear grade. Explore the lines without counting this as a miss."
+        }
+        return Assessment(best: best.root, bestLine: best.moves, playedLine: played.moves,
+                          verdict: verdict, detail: detail, stable: decision != .unclear,
+                          grade: decision == .unclear ? nil : (decision == .loss || decision == .allowsMate ? .miss : .sound),
+                          firstMove: .compare(earlier, self),
+                          puzzleFeedback: puzzleFeedback(earlier: earlier, decision: decision))
+    }
+}

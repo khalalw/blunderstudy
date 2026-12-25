@@ -1,0 +1,230 @@
+# Blunderstudy player guide
+
+[Install and run](../README.md#install) · [Import](#import-a-game-or-paste-a-position) · [Sync](#sync-completed-games) · [Chessnut](#practice-with-chessnut) · [Resources](#resources) · [Backups](#backup-and-restore)
+
+| Shortcut | Open | Try this |
+| --- | --- | --- |
+| ⌘1 | [Today](#your-daily-session) | Start or resume daily practice. |
+| ⌘2 | [Games](#review-a-game) | Replay a game and find a turning point. |
+| ⌘3 | [Library](#study-notebook) | Annotate a lesson, prepare openings or search [reference games](#local-reference-games). |
+| ⌘4 | [Progress](#explore-your-games) | Review first attempts, recall and later games separately. |
+| ⌘5 | [Analyze](#free-analysis) | Set up a position and try variations. |
+| ⌘6 | [Puzzles](#practice-by-skill) | Solve a mix or focus on one skill. |
+| ⌘7 | [Play](#play-online) | Play on Lichess or [spar offline](#sparring). |
+| ⌘8 | [Choose practice](#choose-practice) | Train calculation or play an [ending](#offline-endgames). |
+
+Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. **⌘,** opens Settings. Use **⌘F** to find a setting.
+
+## First session
+
+1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
+2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
+3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
+4. On a miss, **Try again** keeps the solution hidden. Choose **Show solution** and step through the reply with ← and →. **Compare** shows what changes after another move. After solving, try playing the opponent’s reply yourself. Escape returns from analysis.
+5. Choose **Next**, press **⌘P** to pause or use the checkered flag to finish. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
+
+### Read the feedback
+
+- **Good alternative** earns credit. In personal exercises, saved checks work offline. [Stockfish](#optional-stockfish) can verify a new move. A sound alternative can end a combination early.
+- **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
+- **Ungraded** means there wasn’t enough evidence. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
+
+When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
+
+Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies, then choose **Back to feedback**. Your result and review date stay the same.
+
+For a mistake from your game, **A common choice** offers Maia’s first pick when it differs from your move and the solution. Stockfish checks it. When you reveal a solution during a retry, **…** opens **Analyze from here** and **Original attempt**.
+
+## Your daily session
+
+**Change** sets a target, initially ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines or full Endgame Lab games. Turning either off preserves review dates.
+
+Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target frequent misses or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
+
+The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. A review may wait if you’re clearly losing even with best play or another review uses the same board.
+
+Verified personal misses normally return the next day. If you solve a game mistake within 48 hours of playing, importing or reviewing it, a new review can follow three days later. FSRS-6 adjusts subsequent intervals. Early practice and inconclusive checks leave dates alone. Use the bookmark menu to save, reschedule or remove a review.
+
+## Practice by skill
+
+In **Puzzles**, press Return for **Start mix** across your games, Lichess and scanned collections. To narrow the selection, open **Focused practice**.
+
+- In **By skill → Match options**, pick a source or enable **Multi-move only**. Choose **Hanging pieces** to take an opponent’s loose piece or **Attacked pieces** to save your own. **Next puzzle** keeps the filters.
+- **Match my misses** checks up to 20 recent eligible games. A skill needs at least three misses and ten graded chances across three or more games. Until then, available skills are equally likely.
+- **Personal puzzles** offers sets of up to 3, 5 or 10 verified mistakes, one per game. Play through the opponent’s replies. One combination gets one result. Use **⌘←** to revisit the start and **⌘→** to return to your turn.
+- **Mixed decisions → Practical** includes positions with several sound moves. **Precision** and personal puzzles start with one verified solution per turn. Use **Flag this position** to set questionable feedback aside.
+
+### Add Lichess puzzles
+
+First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, follow the database link in **Settings → Resources → Lichess puzzles**. Install `zstd` with `brew install zstd` if needed. Use Terminal to decompress the file in your download folder.
+
+```sh
+zstd -d lichess_db_puzzle.csv.zst
+```
+
+In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the uncompressed CSV. Resume with the same file and range. Reimport after widening the range. Stockfish checks candidates from completed imports before practice. Set **Training → Ready per skill** to control automatic preparation.
+
+## Choose practice
+
+Finish any paused daily set, then press **⌘8** or choose **Practice something else…** on Today. **From my games** offers personal decisions. **Saved reviews** lets you practice bookmarks early.
+
+- **Punish my mistakes** asks you to find your opponent’s reply or prevent your mistake a turn earlier. If you play both sides together, the second board is guided and unscored. Choose **Compare both sides** afterward.
+- **Calculation** lets you keep up to three candidates. Enter your move and the reply, then continue up to three or five half-moves. Play both sides on **Board** or type notation in **Visualize** with the board fixed or hidden. Press **⌘Return** to commit. Finish checks in **Progress → Practice history → Thinking history**.
+- **Coordinates** offers 12 prompts or unlimited practice. **Mixed** combines three square finds with nine moves. Try **Squares**, **Moves** or **Trace** separately. In Trace, moving two squares right and one up from c3 reaches e4 with White below or a2 with Black below. The speaker repeats a prompt. Hold Option to peek at labels. Correct misses to advance. Quitting discards the round.
+
+### Offline endgames
+
+In **Endgame Lab**, convert a win or hold a draw. [Syzygy](#syzygy-endgames) gives exact results in supported endings with up to five pieces, counting both kings. Larger supported endings use local Stockfish estimates.
+
+1. Choose an opponent strength. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
+2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses and Today resumes the game.
+3. A first verified miss or hint schedules a review in 24 hours. Choose **Review due ending** to update it. Later exercises can vary the defense. Check conversions, holds and assisted attempts in **Progress → Practice history → Endgames**.
+
+Under **Positions… → Add study**, paste a six-field FEN diagram or open one completed PGN game. Set **Start after** to zero for FEN or the number of half-moves to replay for PGN. Add a title, then **Verify and save**. If draw history is missing, use a PGN starting earlier. You can also **Save to Endgame Lab** on your turn in Games.
+
+For an unscored game choose **Set up…**. Set **To move** and **Play as** independently. Local Stockfish supplies the replies.
+
+## Import a game or paste a position
+
+Use finished standard games and independent study only. Never use analysis or practice during an active human game.
+
+1. Press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
+2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
+3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
+
+Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens **Set position**. Both work offline. For a Lichess link, **Fetch game** sends only the public game ID to Lichess without signing in. Confirm import separately. Chess.com links show instructions only.
+
+### Sync completed games
+
+Open **Settings → Accounts → Add username** beside a site. **Save offline** remembers a name for file imports. **Connect and sync** sends your username to the provider’s public API without a password. On either site, confirm the account is yours and opt in to automatic sync while Blunderstudy is open.
+
+The first sync covers 90 days. Active accounts refresh about every 12 hours while the app is open. Use a username’s **…** menu to refresh, import all history, pause or disconnect. Only rated rapid and blitz games from sync enter automatic practice. File-only imports have no such restriction. You can manually schedule other formats.
+
+Disconnecting keeps your games. **Remove account and games…** deletes games unique to that account, including analyses, linked studies, notes, attempts and reviews. Independent imports and games synced through other accounts remain.
+
+## Review a game
+
+In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
+
+Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+
+The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
+
+**Learn from mistakes** and **Retry blind** hide the report while you play. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
+
+### Free analysis
+
+Press **⌘5** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
+
+Step back with ← and try another reply. Both lines stay under **Branches**. Select a Stockfish line to follow it. **Analyze from here** in review or feedback opens a separate board. Escape returns to the same move and discards that exploration.
+
+## Study notebook
+
+Use **Library → Studies → New study** to set up a diagram, import FEN or annotated PGN, or copy a Chessnut position. Choose **Save study…** and enter a title. Use **Collection** for a book and **Reference** for a chapter or page. Search by title, concept, tag, material or FEN. Finish paused practice if a related study is hidden.
+
+Choose **Study** at a move in Games to keep a link to that game. Deleting the game also deletes linked studies. Play both sides, step back with **⌘←** and try another move to branch. Notes follow that exact move order. **Lines** helps you navigate transpositions.
+
+Under **Train**, try **Tactical puzzle** or **Practical decision**. Local Stockfish or Syzygy checks the position independently of your notes and variations. **Reveal line** is ungraded. These checks leave review dates alone.
+
+### Share annotated games
+
+Use **Studies → PGN → Import games as studies** to preview a UTF-8 file or pasted PGN. Select records to keep. Independent analysis can end with `*`. A file accepts up to 256 records and 16 MiB, with 1 MiB per record. Each study allows 511 moves across all branches and 128 half-moves per line.
+
+In **Files**, edit annotations and headers or choose **Export PGN**. Preview the file and check permission before sharing. **Moves only** omits names but a game may still be recognizable. **Analysis with notes** includes comments. **Edited PGN** includes headers. **Original PGN** preserves the untouched source, including private fields. Export saves a local file.
+
+Use **Merge PGN** in the destination study to add returned branches and annotations while preserving branch order and headers. Check the game carefully. Unrelated analyses can start on the same board.
+
+### Repertoire
+
+Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
+
+For openings you actually face, use **Progress → Openings**. Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
+
+### Beyond preparation
+
+With local Stockfish, choose **Train → Beyond preparation** in a chapter where a branch ends with your move. You can also start from **Progress → Openings → Repertoire → Prepared**. Respond to an unfamiliar continuation from a completed game. The app checks your choice before showing the game example. **Another reply** looks for a different position. Seen boards and first answers remain recorded even after deleting a chapter or game. Recall dates stay unchanged.
+
+## Local reference games
+
+Choose **Library → Reference games → Add collection**. Import PGNs offline or run `brew install zstd` for optional Lichess downloads. Reference games stay separate from personal results. The club rapid sample covers limited ratings and dates.
+
+- **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes.
+- **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.
+- In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
+
+### Online opening explorer
+
+In **Reference games → Position**, start with **Local** or choose **Masters**, **Lichess** or **Player**. **Sign in to explorer** uses a separate Lichess login without OAuth scopes. Only **Look up position** shares the position and filters with Lichess. Player also shares the username you enter. A distinctive position can identify a game. Studies and local-only games stay in local search. Popularity has no effect on grades.
+
+## Explore your games
+
+- **Dashboard** filters results and analysis coverage by player, source and period. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
+- **Skills** groups graded decisions by themes that can overlap. Use **Misses only** or **Recurring decisions** to inspect examples. **This week’s habit** on Today suggests something to try when a pattern repeats. It can’t tell you why you missed a move.
+- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → Confidence**.
+- In **Reports**, browse calendar weeks or months. **Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
+
+## Play online
+
+1. Choose **Play → Lichess → Sign in with Lichess** and approve board play. Play and the explorer store separate logins in this Mac’s Keychain. Sign out of each separately. History sync is independent.
+2. Choose a rapid clock. The default casual **15+10** gives each side fifteen minutes plus ten seconds per move. Rated play needs confirmation.
+3. Make your own moves and wait for Lichess to confirm them. Analysis and training are unavailable until Lichess confirms the game has ended. **Online clocks keep running** while you copy moves, reconnect Bluetooth, close the window or put the Mac to sleep.
+4. If interrupted, reconnect with the same account or finish on Lichess. Clearing a pending game after restart can require internet access. The app verifies the finished game before saving it. Choose **Retry import** or Sync if export is delayed.
+
+### Sparring
+
+Choose **Play → Sparring** for an offline game against [Maia](#install-maia-once) or Stockfish. Select strength, color and clock. Use **Set position…** for a diagram or **Play this out** in game review. Untimed games allow takebacks and optional Stockfish feedback.
+
+For timed games press **Start clock** when ready. Switching apps keeps the clock running. Sleep pauses both local clocks. Takebacks, coaching and analysis are unavailable during timed play. **Resign and save** keeps a result. Discarding or quitting an unfinished game leaves nothing to resume. Find completed games in **Games → Source → Sparring**.
+
+## Customize the board
+
+Preview pieces and squares under **Settings → Board**. The defaults are Mellow and Dusk. Adjust coordinates, replay speed and arrow color. **Evaluation bar** shows available scores in Analyze and game review. **Move sounds** covers replay, Analyze and Sparring. Both start off. Use **Focus mode** on supported boards to hide panels.
+
+Right-drag and release to draw an arrow. **Auto** uses amber. Right-click to highlight a square in red, regardless of your arrow color. Hold Shift for blue, Command for red or both for amber. Repeat a mark to remove it. An ordinary click clears marks.
+
+### Practice with Chessnut
+
+Enable **Settings → Board → Chessnut**. On Today choose **Screen → Chessnut**, allow Bluetooth and match the diagram. The lights show differences. Check **Board options → Sensor layout** if the orientation looks wrong.
+
+Wait for **Your move on Chessnut**. Let your move settle. Castle king first and replace a promoted pawn with the chosen piece. Copy each reply before moving again. **Use screen** lets you continue after a disconnect. For a one-time diagram, use **Analyze → From board…** and confirm all rule settings yourself. The board supplies only piece placement.
+
+In Play, enable **Use Chessnut** before starting. Timed Sparring waits while you copy replies and pauses on disconnect. Online clocks keep running.
+
+For [hardware check alerts](architecture.md#chessnut-sound) in local Sparring, choose **Board sound · Off → Test buzzer**. Choose **Enable check alerts** only if you hear the board itself. Otherwise choose **No sound**. Switch **Beep on check** off to mute it. This Mac remembers the choice per board. Use **Test again** to recheck. Practice and online play never request check alerts.
+
+## Resources
+
+Open **Settings → Resources** to check installed tools. Choose **Refresh** after installing one.
+
+### Optional Stockfish
+
+For a source build, install Stockfish with `brew install stockfish`. Open **Settings → Resources**, click **Refresh**, expand **Stockfish** and choose **Use Homebrew copy…**. For another trusted installation use **Settings → Analysis → Choose Stockfish…** (under **Manage** if already connected).
+
+Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately. A packaged build with included Stockfish connects it automatically unless you saved another choice or disconnected.
+
+Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public puzzle scans require separate approval. Select **Use this Mac** to return pending work to local analysis.
+
+### Install Maia once
+
+For a source build on Apple silicon, run these commands from the project folder. Skip the first if you have `uv`. The installer downloads the model and its dependencies and tests a legal reply. A build with bundled Maia-3 5M needs no separate installation.
+
+```sh
+brew install uv
+bash Scripts/install-maia.sh
+```
+
+Choose **Settings → Resources → Refresh**, expand **Maia-3 5M** and click **Test Maia**. Open **Play → Sparring** and choose Maia. Rerun the installer to check a separate installation offline.
+
+### Syzygy endgames
+
+Choose **Resources → Syzygy endgames → Download**. Allow 1.2 GB free for the 984 MB download. Alternatively choose **Use local folder** with all 290 original files together. Keep Settings open. Cancellation preserves the prior selection. **Verify** checks the [local tables](architecture.md#syzygy).
+
+## Privacy and recovery
+
+Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Blunderstudy doesn’t encrypt them. Keep them private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.
+
+### Backup and restore
+
+Quit Blunderstudy before copying or restoring data. Back up `~/Library/Application Support/Blunderstudy/` to a private location on another drive. Keep **Library.sqlite**, its companion files and **References** together. Preserve paths and modification dates. PGN alone cannot restore grades or schedules.
+
+If recovery reports damage, preserve the current files and any automatic backup. Temporary sessions lose changes on quit. To restore, move the current folder aside intact and put a consistent backup at the original path. Never mix files from different copies. Open a compatible build and check games, notes, references, paused sessions and review dates. See [storage and recovery](architecture.md#storage-and-recovery) for details.

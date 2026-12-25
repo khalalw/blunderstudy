@@ -1,0 +1,146 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Blunderstudy
+@testable import TrainerCore
+
+@Suite(.serialized) @MainActor
+struct WorkspaceRestructureTests {
+    @Test func toolsRemainReachableWithoutMoreSidebarButtons() {
+        #expect(Page.rail == [.today, .games, .library, .progress])
+        #expect(Page.train.destination == .today && Page.puzzles.destination == .today)
+        #expect(Page.analyze.destination == nil)
+        #expect(Page.rail.map { $0.shortcut.commandLabel } == ["⌘1", "⌘2", "⌘3", "⌘4"])
+        #expect(Page.allCases == Page.rail + [.analyze, .puzzles, .play, .train])
+        #expect(AppCommand.matches("train").contains(.navigate(.train)))
+        let locked = CommandAccess(locked: true, fetching: false, inSettings: false, atRoot: true, canImport: false)
+        for page in Page.allCases {
+            #expect(AppCommand.all.contains(.navigate(page)))
+            #expect(!locked.allows(.navigate(page)))
+        }
+    }
+
+    @Test func discoverOnlyAnExecutableInsideThePackage() throws {
+        let files = FileManager.default
+        let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: dir) }
+        let app = dir.appendingPathComponent("Fixture.app")
+        let helpers = app.appendingPathComponent("Contents/Helpers")
+        let helper = helpers.appendingPathComponent("stockfish")
+        try files.createDirectory(at: helpers, withIntermediateDirectories: true)
+        #expect(IncludedStockfish.locate(in: app) == nil)
+        try Data().write(to: helper)
+        #expect(IncludedStockfish.locate(in: app) == nil)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        #expect(IncludedStockfish.locate(in: app)?.path == helper.resolvingSymlinksInPath().path)
+        let other = dir.appendingPathComponent("elsewhere")
+        try files.moveItem(at: helpers, to: other)
+        try files.createSymbolicLink(at: helpers, withDestinationURL: other)
+        #expect(IncludedStockfish.locate(in: app) == nil)
+    }
+
+    @MainActor @Observable final class Route {
+        var page: Page? = .today
+    }
+
+    private struct Shell: View {
+        let library: Library
+        let workspace: WorkspaceNavigation
+        @Bindable var route: Route
+        @State var training = false
+        @State var sync = SyncRequests()
+        @State var imports = GameImports()
+        var body: some View {
+            RootView(library: library, imports: imports, page: $route.page, sync: $sync, training: $training,
+                     workspace: workspace, resourceBoard: .constant(nil), analysis: nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func navigateAtMinimumSize(dark: Bool) async throws {
+        _ = NSApplication.shared
+        let id = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: id))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            store.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("test.sqlite"))
+        try #require(library.ready)
+        let workspace = WorkspaceNavigation()
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let route = Route()
+        let host = NSHostingView(rootView: Shell(library: library, workspace: workspace, route: route)
+            .defaultAppStorage(store).environment(LocalEngine(preferences: store))
+            .environment(OnlinePlay(defaults: store)).environment(ExplorerSession()).environment(PuzzleRefill())
+            .environment(\.accessibilityEnabled, true).tint(Desk.accent))
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        func button(_ title: String, in children: [Any]) -> AnyObject? {
+            for child in children {
+                let element = child as AnyObject
+                if let label = element.accessibilityLabel?(), label.hasPrefix(title),
+                   element.accessibilityRole?() != .staticText { return element }
+                if let items = element.accessibilityChildren?(), let found = button(title, in: items) { return found }
+            }
+            return nil
+        }
+        func button(_ title: String, inView view: NSView) -> AnyObject? {
+            if let match = button(title, in: view.accessibilityChildren() ?? []) { return match }
+            for child in view.subviews {
+                if let match = button(title, inView: child) { return match }
+            }
+            return nil
+        }
+        func find(_ title: String, press: Bool = false) async throws {
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                if let match = button(title, inView: host) {
+                    if press {
+                        try #require(match.accessibilityPerformPress?() == true, "Could not press \(title)")
+                        await Task.yield()
+                    }
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw MissingButton(title: title)
+        }
+        route.page = .puzzles
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53))
+        try #require(window.performKeyEquivalent(with: escape))
+        #expect(route.page == .train)
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        try await find("Library", press: true)
+        try await find("Reference games")
+        let study = try Study.importing("1.e4 e5 *", metadata: LabMetadata(title: "Quiet example"))
+        try #require(library.saveStudy(study))
+        try await find("Quiet example", press: true)
+        try await find("Back to studies")
+        #expect(!workspace.isEmpty)
+        try await find("Back to studies", press: true)
+        try await find("Reference games", press: true)
+        try await find("Puzzles")
+        #expect(!workspace.isEmpty)
+        try await find("Back", press: true)
+        try await find("Today", press: true)
+        #expect(route.page == .today)
+        #expect(workspace.isEmpty)
+        #expect(library.practice.studies.map(\.id) == [study.id])
+        #expect(library.practice.attempts.isEmpty)
+    }
+
+    private struct MissingButton: Error { let title: String }
+}

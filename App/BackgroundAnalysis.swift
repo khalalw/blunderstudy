@@ -1,0 +1,267 @@
+import AppKit
+import Combine
+import SwiftUI
+import TrainerCore
+
+private struct QueueSummary: Sendable {
+    var queued = [LibraryGame]()
+    var paused = [LibraryGame]()
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var queueSummary = QueueSummary()
+    @Entry var analysisHold: AnalysisHold? = .unknown
+}
+
+extension CommandAccess {
+    // A seek or local game starts from Play or a "Play this out" workspace.
+    // Block from setup onward, including root games that set training.
+    func allowsRanking(on page: Page?) -> Bool { !locked && atRoot && page != .play }
+}
+
+/// Coalesce changes while a single low-priority pass drains its snapshot.
+/// The owner outlives the training hierarchy so a rapid exit from online
+/// play cannot restart inference before cancellation has closed the process.
+@MainActor
+final class MaiaRankQueue {
+    private var latest: Int?
+    private var completed: Int?
+    private(set) var task: Task<Void, Never>?
+
+    func stop() {
+        latest = nil
+        task?.cancel()
+    }
+
+    func update(_ revision: Int?, run: @escaping @MainActor () async -> Void) {
+        guard let revision else { stop(); return }
+        latest = revision
+        guard revision != completed, task == nil || task?.isCancelled == true else { return }
+        task = Task(priority: .utility) { [previous = task] in
+            await previous?.value
+            while !Task.isCancelled, let requested = latest, requested != completed {
+                await run()
+                guard !Task.isCancelled else { return }
+                completed = requested
+            }
+            if !Task.isCancelled { task = nil }
+        }
+    }
+}
+
+/// Lives at the window root so changing pages does not abandon queued work.
+struct BackgroundAnalysis: ViewModifier {
+    let library: Library
+    let ranks: MaiaRankQueue
+    let canRank: Bool
+    @State private var maiaAvailable = false
+    @Environment(LocalEngine.self) private var engine
+    @State private var hold: AnalysisHold? = .unknown
+    @State private var sleeping = false
+    @State private var thermals = AnalysisThermals()
+    @State private var reduced = false
+
+    @State private var summary = QueueSummary()
+    @State private var pool = AnalysisPool()
+    @State private var scannedRevision: Int?
+    private struct Schedule: Equatable {
+        let epoch: UUID?
+        let revision, completions: Int
+        let reporting: Set<String>
+        let hold: AnalysisHold?
+        let reduced: Bool
+        let paused: [Bool]
+        let problems: [String?]
+        let ready: Bool
+        let now: Date
+    }
+    @AppStorage("episodes.paused") private var episodesPaused = false
+    @AppStorage("mixed.paused") private var mixedPaused = false
+    @AppStorage("puzzles.paused") private var puzzlesPaused = false
+    @State private var now = Date.now
+
+    private var needsEndings: Bool {
+        library.ready && library.busy == nil && !library.temporary && summary.queued.isEmpty &&
+            library.analysisProblem == nil && library.reportingGames.isEmpty && !engine.interactiveAnalysisActive && scannedRevision != library.changeNumber
+    }
+
+    func body(content: Content) -> some View {
+        let rankable = maiaAvailable && library.ready && !library.temporary && !library.analyses.isEmpty
+        let monitoring = engine.url != nil || needsEndings || rankable
+        let rankRevision = rankable && canRank && hold == nil ? library.changeNumber : nil
+        let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
+            completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
+            paused: [puzzlesPaused, mixedPaused, episodesPaused],
+            problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
+            ready: library.ready, now: now)
+        let workspace = NSWorkspace.shared.notificationCenter
+        let endingRevision = needsEndings && hold == nil ? library.changeNumber : nil
+        content
+            .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
+            .environment(\.analysisHold, hold)
+            .environment(\.queueSummary, summary)
+            .task(id: library.changeNumber) {
+                let worker = Task.detached(priority: .utility) { [games = library.games, analyses = library.analyses] in
+                    QueueSummary(queued: games.filter { analyses[$0.id]?.state == .queued },
+                                 paused: games.filter { analyses[$0.id]?.state == .paused })
+                }
+                let result = await worker.value
+                if !Task.isCancelled { summary = result }
+            }
+            .onAppear { maiaAvailable = MaiaOpponent.installed }
+            .onChange(of: rankRevision, initial: true) { _, revision in
+                ranks.update(revision) { await library.refreshMaiaRanks() }
+            }
+            .onReceive(workspace.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+                ranks.stop()
+                pool.stop()
+                sleeping = true
+                hold = .sleeping
+                engine.updatePool(hold: hold, reduced: reduced)
+            }
+            .onReceive(workspace.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                sleeping = false
+                refresh()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                maiaAvailable = MaiaOpponent.installed
+                // A table installation may have finished while the app was inactive.
+                scannedRevision = nil
+                library.retryTables()
+            }
+            .task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                    now = .now
+                }
+            }
+            .task(id: schedule, priority: .utility) {
+                if monitoring { refresh() }
+                await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
+                            mixed: !mixedPaused, episodes: !episodesPaused)
+            }
+            .onDisappear {
+                ranks.stop()
+                pool.stop()
+            }
+            .task(id: endingRevision, priority: .utility) {
+                guard let endingRevision else { return }
+                while !Task.isCancelled && endingRevision == library.changeNumber {
+                    refresh()
+                    guard hold == nil, needsEndings else { return }
+                    if let revision = await library.refreshEndings() {
+                        scannedRevision = revision
+                        return
+                    }
+                    // Retry transient disk problems without a busy loop.
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                }
+            }
+            .task(id: monitoring) {
+                guard monitoring else { hold = .unknown; return }
+                while !Task.isCancelled {
+                    refresh()
+                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                }
+            }
+    }
+
+    private func refresh() {
+        let info = ProcessInfo.processInfo
+        let thermal = info.thermalState
+        let state = thermals.update(warm: thermal == .fair, hot: thermal == .serious || thermal == .critical,
+                                    uptime: info.systemUptime)
+        reduced = state.reduced
+        hold = AnalysisHold.reason(lowPower: info.isLowPowerModeEnabled,
+                                   hot: state.hold, sleeping: sleeping)
+    }
+}
+
+struct AnalysisBar: View {
+    let library: Library
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.analysisHold) private var hold
+    @Environment(\.queueSummary) private var summary
+
+    var body: some View {
+        let queued = summary.queued, paused = summary.paused
+        if !queued.isEmpty || !paused.isEmpty || library.analysisProblem != nil {
+            HStack(spacing: 12) {
+                Image(systemName: "cpu").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    let route = engine.remoteScreening && !library.temporary ? "Remote game analysis" : "Local analysis"
+                    Text("\(route)  ·  \(queued.count) queued  ·  \(paused.count) paused")
+                        .font(.headline)
+                    if let issue = library.analysisProblem {
+                        Text(issue).font(.callout)
+                    } else if !queued.isEmpty {
+                        if engine.url == nil {
+                            AnalysisSettingsLink { Text("Connect Stockfish to continue") }
+                        } else {
+                            Text(hold?.rawValue ?? "\(engine.automatic.preset.rawValue) · Newest games first")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer()
+                if engine.remoteScreening && !library.temporary {
+                    Button("Use local") {
+                        engine.useLocalAnalysis()
+                        library.retryAnalysis()
+                    }
+                }
+                if library.analysisProblem != nil {
+                    Button("Retry") { library.retryAnalysis() }
+                }
+                if !queued.isEmpty {
+                    Button("Pause all") { library.setAnalysis(.paused, for: queued) }
+                } else if !paused.isEmpty {
+                    Button("Resume all") { library.setAnalysis(.queued, for: paused) }
+                }
+            }
+            .padding(12)
+            .background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+}
+
+struct GameAnalysisActions: View {
+    var primary = false
+    let item: LibraryGame
+    let library: Library
+
+    var body: some View {
+        let job = library.analyses[item.id]
+        let count = item.playerPlies.count - (job?.pending(in: item).count ?? item.playerPlies.count)
+        if count < item.playerPlies.count {
+            if job?.state == .queued {
+                Button("Pause analysis") { library.setAnalysis(.paused, for: [item]) }
+                    .buttonStyle(DeskButton())
+            } else {
+                Button(count > 0 || job?.state == .paused ? "Resume analysis" : "Analyze my moves") {
+                    library.setAnalysis(.queued, for: [item])
+                }.buttonStyle(DeskButton(primary: primary))
+            }
+            if job?.state == .queued || job?.state == .paused {
+                Button("Remove from queue", systemImage: "xmark.circle") { library.setAnalysis(.idle, for: [item]) }
+                    .buttonStyle(DeskButton(inset: 8)).labelStyle(.iconOnly).help("Remove from queue")
+            }
+        }
+    }
+}
+
+extension GameAnalysis {
+    var queueStatus: String {
+        switch state {
+        case .queued: "  ·  Queued"
+        case .paused: "  ·  Paused"
+        case .idle: ""
+        }
+    }
+
+    func progress(in item: LibraryGame) -> String {
+        let plies = item.playerPlies
+        let screened = plies.count { results[$0]?.assessment.material?.current == true }
+        return "\(screened)/\(plies.count) moves screened" + queueStatus
+    }
+}

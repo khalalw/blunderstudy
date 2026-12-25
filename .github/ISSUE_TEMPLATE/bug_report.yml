@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a problem with a position, a training session or the app.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use a made-up position and remove usernames, file paths and private game details. Never upload a library, credentials or worker configuration.
+        For security or privacy concerns, follow SECURITY.md instead.
+  - type: input
+    id: setup
+    attributes:
+      label: Which build and Mac are you using?
+      description: Include the Blunderstudy version or commit, macOS version and chip.
+      placeholder: Source build, macOS 15.6, Apple M2
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Start with the screen you opened. Include the controls you used and whether you played on screen or on a physical board.
+    validations:
+      required: true
+  - type: textarea
+    id: position
+    attributes:
+      label: Example position and moves
+      description: If relevant, give an original FEN, the moves in order and the engine version. A short example helps us write a test.
+      render: text
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened?
+      description: Include any error text after removing personal details.
+    validations:
+      required: true

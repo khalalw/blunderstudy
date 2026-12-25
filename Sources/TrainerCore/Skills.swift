@@ -1,0 +1,183 @@
+import Foundation
+
+public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
+    case opening = "Opening", middle = "Middlegame", end = "Endgame", check = "In check"
+    case fork = "Fork", pin = "Pin", skewer = "Skewer", mate = "Checkmate"
+
+    var materialTactic: Bool { self == .fork || self == .pin || self == .skewer }
+
+    public var explanation: String {
+        switch self {
+        case .opening: "First ten moves per side, excluding low material."
+        case .middle: "After move ten, before low material."
+        case .end: "Both sides together have at most 20 points of non-pawn material."
+        case .check: "You had a choice of moves to get out of check."
+        case .fork: "One piece threatens two non-pawn targets and wins material in both searches."
+        case .pin: "A piece shields its king or a more valuable piece. Both searches show a gain from the pin."
+        case .skewer: "A king or more valuable piece moves out of the way, exposing a piece behind it. Both searches show a gain."
+        case .mate: "Immediate mates and longer mating lines found by both unrestricted searches. Older analyses cover mate in one."
+        }
+    }
+}
+
+/// Geometry is fixed without access to the answer, PGN tags or engine grade.
+/// An available tactic might be unsound. Only recommend the checked engine line.
+struct TacticalProbe {
+    let options: [Skill: [Move]]
+    static func phase(_ board: Position, ply: Int) -> Skill {
+        let material = board.pieces.reduce(0) { sum, piece in
+            switch piece.uppercased() {
+            case "Q": sum + 9
+            case "R": sum + 5
+            case "B", "N": sum + 3
+            default: sum
+            }
+        }
+        return material <= 20 ? .end : (ply < 20 ? .opening : .middle)
+    }
+
+    init(_ board: Position, ply: Int, includeMotifs: Bool = true, candidate: String? = nil) {
+        let moves = board.legalMoves
+        guard moves.count > 1 else { options = [:]; return }
+        var result: [Skill: [Move]] = [Self.phase(board, ply: ply): []]
+        if board.inCheck { result[.check] = [] }
+        guard includeMotifs else { options = result; return }
+        for move in moves {
+            let next = board.playing(move)
+            if next.inCheck && next.legalMoves.isEmpty { result[.mate, default: []].append(move) }
+            // Reports need all exact mates but only the discovered move's other motifs.
+            if let candidate, move.uci != candidate { continue }
+            let shapes = TacticalShape.candidates(on: board, move: move, after: next, includeExisting: true)
+            for skill in Set(shapes.map(\.skill)) { result[skill, default: []].append(move) }
+        }
+        options = result
+    }
+}
+
+public struct SkillExample: Sendable, Identifiable {
+    public let moment: GameMoment
+    public let grade: Assessment.Grade?
+    public let option: String?
+    public let engineChoice: Bool
+    public let matingLine: [String]?
+    public let tactic: TacticResult?
+    public var id: Exercise { moment.id }
+}
+
+public struct SkillSummary: Sendable, Identifiable {
+    public let id: Skill
+    public let examples: [SkillExample]
+    public let sound: Int
+    public let misses: Int
+    public let distinctGames: Int
+    public var resolved: Int { sound + misses }
+    static func supportsRate(resolved: Int, distinctGames: Int) -> Bool {
+        resolved >= 10 && distinctGames >= 3
+    }
+    public var rate: Double? {
+        guard Self.supportsRate(resolved: resolved, distinctGames: distinctGames) else { return nil }
+        return Double(sound) / Double(resolved)
+    }
+
+    init(_ id: Skill, _ examples: [SkillExample]) {
+        self.id = id
+        self.examples = examples
+        sound = examples.filter { $0.grade == .sound }.count
+        misses = examples.filter { $0.grade == .miss }.count
+        distinctGames = Set(examples.filter { $0.grade != nil }.map { $0.moment.item.id }).count
+    }
+}
+
+public struct SkillReport: Sendable {
+    public let groups: [SkillSummary]
+    /// Suggest a review only after misses in independent games. The ranking
+    /// is local to a single player, clock, rated status, source and period.
+    public let recommendation: SkillSummary?
+    public let recurring: [SkillSummary]
+    public let patterns: [DecisionPattern]
+    private static func recurringGroups(_ groups: [SkillSummary]) -> [SkillSummary] {
+        groups.map { group in
+            var boards = Set<String>()
+            return SkillSummary(group.id, group.examples.reversed().filter {
+                ($0.option == nil || $0.engineChoice) && boards.insert($0.moment.position.practiceKey).inserted
+            })
+        }.filter { group in
+            guard group.rate != nil else { return false }
+            return Set(group.examples.filter { $0.grade == .miss }.map { $0.moment.item.id }).count >= 3
+        }.sorted { ($0.rate ?? 1) < ($1.rate ?? 1) }
+    }
+
+    public let total: Int
+    public let checked: Int
+    public let disputed: Int
+
+    /// Use the same evidence at feedback time and in Progress. Exact mating
+    /// moves can appear for inspection even without a graded engine choice.
+    static func examples(item: LibraryGame, ply: Int, analyses: [String: GameAnalysis],
+                         includeMotifs: Bool = true) -> [Skill: SkillExample] {
+        guard item.game.moves.indices.contains(ply), item.game.positions[ply].turn == item.side,
+              let job = analyses[item.id], !job.disputed(ply), let review = job.results[ply] else { return [:] }
+        let moment = GameMoment(item: item, ply: ply)
+        let board = moment.position
+        var options = TacticalProbe(board, ply: ply, includeMotifs: includeMotifs,
+                                    candidate: review.assessment.best).options
+        let line = review.assessment.mateOpportunity
+        if includeMotifs, !options.isEmpty, options[.mate] == nil, let line, board.isMatingLine(line),
+           let first = line.first, let move = board.parse(first) {
+            options[.mate] = [move]
+        }
+        let grade = moment.grade(in: analyses)
+        var rows = [Skill: SkillExample]()
+        for (skill, moves) in options {
+            let supported = moves.first { $0.uci == review.assessment.best }
+            // Candidate geometry alone is too noisy. Require the same
+            // move in discovery and both comparisons, or exact mate.
+            let verified = supported != nil && grade != nil && review.assessment.witness != nil
+            if !moves.isEmpty && !verified && skill != .mate { continue }
+            var tactic: TacticResult?
+            if skill.materialTactic {
+                guard let proof = TacticalOpportunity.confirmed(skill, in: moment, assessment: review.assessment) else { continue }
+                tactic = proof.result(in: moment, assessment: review.assessment)
+            }
+            let option = supported ?? moves.first
+            rows[skill] = SkillExample(moment: moment, grade: grade, option: option.map { board.san($0) },
+                                       engineChoice: verified,
+                                       matingLine: skill == .mate && line?.first == option?.uci ? line : nil, tactic: tactic)
+        }
+        return rows
+    }
+
+    public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice = Practice(),
+                confirmedEndings: Set<Exercise> = [], includeMotifs: Bool = true) {
+        var examples = [Skill: [SkillExample]]()
+        var checked = 0, total = 0, disputed = 0
+        var seen = Set<String>()
+        let distinct = items.filter { seen.insert($0.game.id).inserted }.sorted {
+            ($0.game.playedAt ?? .distantFuture, $0.id) < ($1.game.playedAt ?? .distantFuture, $1.id)
+        }
+        for item in distinct {
+            total += item.playerPlies.count
+            guard let job = analyses[item.id] else { continue }
+            for ply in item.playerPlies {
+                if Task.isCancelled { break }
+                guard job.results[ply] != nil else { continue }
+                checked += 1
+                if job.disputed(ply) { disputed += 1; continue }
+                for (skill, row) in Self.examples(item: item, ply: ply, analyses: analyses, includeMotifs: includeMotifs) {
+                    examples[skill, default: []].append(row)
+                }
+            }
+        }
+        self.checked = checked
+        self.total = total
+        self.disputed = disputed
+        let observed = Skill.allCases.map { SkillSummary($0, examples[$0] ?? []) }
+        patterns = DecisionPattern.build(items: distinct, groups: observed, analyses: analyses, practice: practice,
+                                         confirmedEndings: confirmedEndings)
+        groups = observed.map { group in
+            SkillSummary(group.id, group.examples.reversed().filter { !practice.contested(.skill(group.id), at: $0.id) })
+        }
+        recurring = patterns.isEmpty ? [] : Self.recurringGroups(groups)
+        recommendation = recurring.first
+    }
+}

@@ -1,0 +1,108 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+@Suite(.serialized) @MainActor
+struct LabCatalogTests {
+    let fen = "8/k1P5/2K5/8/8/8/8/8 w - - 0 1"
+
+    @Test func studyRequiresACompleteHistoryAndOfflineSource() async throws {
+        let study = try await LabStudy.parse(name: "  Composition  ", original: Data(fen.utf8), ply: 0)
+        #expect(study.source == .study("Composition"))
+        let prefix = "[SetUp \"1\"]\n[FEN \"5k2/8/8/3K4/8/8/8/R7 w - - 0 1\"]\n\n1.Ra2 Ke8 "
+        let raw = Data((prefix + "1-0\n").utf8)
+        let pgn = try await LabStudy.parse(name: "Club", original: raw, ply: 1)
+        #expect(pgn.line.clock == 1 && pgn.line.moves.count == 1 && pgn.original == raw)
+        for text in [prefix + "*", "8/k1P5/2K5/8/8/8/8/8 w - - 3 1", "unplayable", Position().fen] {
+            await #expect(throws: LabError.self) {
+                _ = try await LabStudy.parse(name: "Demo", original: Data(text.utf8), ply: 0)
+            }
+        }
+    }
+
+    @Test func differentHistoriesRemainDistinctAfterGrouping() throws {
+        let root = try LabLine(start: Position(fen: "5k2/8/8/3K4/8/8/8/R7 w - - 0 1"))
+        var second = root
+        for text in ["Ra2", "Ke8", "Ra1", "Kf8"] {
+            second.append(try #require(second.board.parse(text)))
+        }
+        var book = LabBook()
+        let a = LabExercise(source: .reference("a", 7, 0), line: root, goal: .win, evidence: "test")
+        let b = LabExercise(source: .reference("b", 8, 4), line: second, goal: .win, evidence: "test")
+        book.insert(a)
+        book.insert(a)
+        book.insert(b)
+        #expect(book.positions(linked: ["a", "b"]).count == 1)
+        #expect(book.positions(linked: ["a", "b"]).first?.choices.map { $0.line.clock } == [0,4])
+        #expect(book.positions(linked: ["b"]).first?.choices.first?.source == b.source)
+        #expect(book.positions(linked: ["c"]).isEmpty)
+        let personal = LabExercise(source: .personal("game", 0), line: root, goal: .win, evidence: "test")
+        book.insert(personal)
+        book.removeGame("game")
+        #expect(book.positions(linked: []).isEmpty)
+        #expect(book.positions(linked: ["a", "b"]).first?.choices.count == 2)
+    }
+
+    #if os(macOS)
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
+    func realScanCancellationRestartAndRelink() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func makeSource(_ name: String) async throws -> ReferenceSource {
+            let url = folder.appendingPathComponent(name + ".pgn")
+            let pgn = """
+                [Event "Opening \(name)"]
+
+                1. e4 1-0
+
+                [Event "Unfinished"]
+
+                1. e4 *
+
+                [Event "Ending"]
+                [SetUp "1"]
+                [FEN "\(fen)"]
+
+                1. c8=Q 1/2-1/2
+                """
+            try Data(pgn.utf8).write(to: url)
+            let source = try await ReferenceSource.importPGN(url, directory: folder)
+            #expect(source.count == 2 && source.skipped == 1)
+            return source
+        }
+        let a = try await makeSource("a")
+        let b = try await makeSource("b")
+        let file = folder.appendingPathComponent("lab.sqlite")
+        let initial = Library()
+        await initial.open(file: file)
+        #expect(try await initial.scanLab(a, limit: 1))
+        let first = initial.lab.scan(a.id)
+        #expect(first.checked == 1 && first.rejected == 0 && first.cursor == 1 && !first.complete)
+        let cancelled = Task { try await initial.scanLab(a) }
+        cancelled.cancel()
+        do { _ = try await cancelled.value; Issue.record("Cancelled work was published") }
+        catch is CancellationError {}
+        let resumed = Library()
+        await resumed.open(file: file)
+        #expect(resumed.lab.scan(a.id) == first)
+        #expect(try await resumed.scanLab(a))
+        #expect(resumed.lab.scan(a.id).complete && resumed.lab.scan(a.id).checked == 2)
+        #expect(resumed.lab.scan(a.id).cursor == 3 && resumed.lab.scan(a.id).rejected == 0)
+        #expect(resumed.lab.scan(b.id).checked == 0)
+        #expect(try await resumed.scanLab(b))
+        let both: Set<String> = [a.id,b.id]
+        #expect(resumed.lab.positions(linked: both).first?.choices.count == 2)
+        let study = try await LabStudy.parse(name: "Own", original: Data(fen.utf8), ply: 0)
+        try await resumed.saveStudy(study, using: LocalEngine())
+        try FileManager.default.removeItem(at: a.file)
+        #expect(throws: (any Error).self) { try a.checkFile() }
+        let final = Library()
+        await final.open(file: file)
+        let choices = final.lab.positions(linked: [b.id])
+        #expect(choices.count == 1 && choices.first?.choices.count == 2)
+        #expect(final.lab.catalog?.entries.last?.original == study.original)
+        #expect(final.games.isEmpty && final.lab.history.isEmpty && final.practice.schedule.isEmpty)
+    }
+    #endif
+}

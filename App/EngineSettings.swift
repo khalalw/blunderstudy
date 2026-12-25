@@ -1,0 +1,353 @@
+import AppKit
+import SwiftUI
+import TrainerCore
+import UniformTypeIdentifiers
+
+enum ResourceDestination {
+    case referenceGames, puzzles
+}
+
+struct ResourcesSettingsLink<Label: View>: View {
+    @Environment(\.showSettingsPage) private var showSettings
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button { showSettings(.resources) } label: { label() }
+        .help("Open Settings → Resources")
+    }
+}
+
+struct AnalysisSettingsLink<Label: View>: View {
+    @Environment(\.showSettingsPage) private var showSettings
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button { showSettings(.analysis) } label: { label() }
+        .help("Open Settings → Analysis")
+    }
+}
+
+struct EngineSettings: View {
+    let connection: EngineConnection
+    let library: Library
+    @Binding var sync: SyncRequests
+    @Binding var pane: SettingsPane
+    let back: () -> Void
+    let canOpenResources: Bool
+    let openResource: (ResourceDestination) -> Void
+    private struct Selection {
+        let url: URL
+        let resolved: URL
+    }
+
+    @State private var resources = ResourceSetup()
+    @State private var selected: Selection?
+    @State private var task: Task<Void, Never>?
+
+    var body: some View {
+        SettingsPage(pane: $pane, busy: pane == .resources && resources.busy, back: back) {
+            switch pane {
+            case .accounts:
+                SyncView(library: library, requests: $sync, canDeleteGames: canOpenResources)
+            case .board:
+                BoardSettings()
+            case .analysis:
+                engineSettings
+            case .training:
+                ReserveSettings().settingsTarget(.reserves)
+                Divider()
+                ExampleSettings().settingsTarget(.range)
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    ConfidenceSettings()
+                }.settingsTarget(.confidence)
+            case .resources:
+                ResourceSettings(setup: resources, connection: connection,
+                                 canOpen: canOpenResources, open: openResource) {
+                    connectionControls
+                }
+            }
+        }
+        .onDisappear {
+            task?.cancel()
+            resources.cancel()
+        }
+        .alert("Run this executable?", isPresented: Binding(
+            get: { selected != nil }, set: { if !$0 { selected = nil } }
+        ), presenting: selected) { selection in
+            Button("Trust and reconnect") { connect(selection, remember: true) }
+            Button("Run once") { connect(selection, remember: false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { selection in
+            Text("This program runs with your permissions. Trust and reconnect checks this copy on each launch and resumes eligible queued work.\n\n\(selection.resolved.path)")
+        }
+    }
+
+    private var engineSettings: some View {
+        @Bindable var engine = connection.engine
+        return VStack(alignment: .leading, spacing: 18) {
+            if let notice = engine.workerNotice { Text(notice).foregroundStyle(.secondary) }
+            if let issue = connection.workerConfigurationError {
+                Text(issue).foregroundStyle(.secondary)
+            }
+            if let worker = connection.availableWorker {
+                workerPanel(worker).settingsTarget(.worker)
+            }
+            connectionControls.settingsTarget(.stockfish)
+            if connection.availableWorker == nil {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Private worker", systemImage: "server.rack").font(.headline)
+                        Text("Optional background analysis on a computer you control over a private network.")
+                            .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    chooseWorker("Choose worker…")
+                }.settingsTarget(.worker)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                ProfileEditor(title: "Automatic analysis", profile: $engine.automatic, interactive: false)
+                Stepper("Local workers  \(engine.workerCount)", value: $engine.workerCount,
+                        in: 1...LocalEngine.workerLimit)
+                Text("One thread per local worker · up to \(engine.workerCount * engine.automatic.memory) MB of hash memory. Explore and practice have a separate process.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }.settingsTarget(.automatic)
+            Divider()
+            ProfileEditor(title: "Interactive analysis", profile: $engine.interactive, interactive: true)
+                .settingsTarget(.interactive)
+            Text("Presets adjust search work at full strength. Puzzle grading uses fixed verification settings.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        }
+    }
+
+    private func workerPanel(_ worker: String) -> some View {
+        let engine = connection.engine
+        let active = engine.remoteScreening || connection.workerRemembered
+        let state = engine.remoteScreening ? (engine.workerHold != nil ? "Paused" : "Enabled")
+            : "Reconnecting"
+        return VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 10) {
+                Image(systemName: "server.rack").font(.title2).foregroundStyle(Desk.accent).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Private worker").font(.headline)
+                    Text("\(worker) · \(Desk.count(connection.workerSlots, "slot"))" +
+                         (connection.workerRemembered ? " · Auto-reconnect" : ""))
+                        .font(.callout).foregroundStyle(Desk.muted)
+                }
+                Spacer()
+                if active {
+                    Label(state, systemImage: engine.remoteScreening && engine.workerHold == nil ? "checkmark.circle.fill" : "circle")
+                        .font(Desk.caption).foregroundStyle(engine.remoteScreening ? Desk.accent : Desk.muted)
+                } else {
+                    chooseWorker("Change worker…")
+                }
+            }
+            if active {
+                if engine.remoteScreening, let hold = engine.workerHold {
+                    Text(hold.rawValue).font(.callout).foregroundStyle(Desk.muted)
+                }
+                VStack(alignment: .leading, spacing: 11) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Game analysis").fontWeight(.medium)
+                            Text("\(engine.workerRunning) running · \(engine.workerReturned) returned · \(engine.workerVerified) saved")
+                                .font(.callout).monospacedDigit().foregroundStyle(Desk.muted)
+                        }
+                        Spacer()
+                        Text("First priority").font(Desk.caption).foregroundStyle(Desk.muted)
+                    }.accessibilityElement(children: .combine)
+                    Divider()
+                    Toggle(isOn: Binding(get: { connection.publicPuzzles }, set: { connection.setPublicPuzzles($0) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Public puzzle scans").fontWeight(.medium)
+                            Text(puzzleStatus).font(.callout).monospacedDigit().foregroundStyle(Desk.muted)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch).disabled(connection.checking)
+                    .accessibilityLabel("Public puzzle scans")
+                    .accessibilityHint("\(puzzleStatus). Use the private worker for public Lichess CSV checks when the game queue is empty.")
+                }.padding(14).background(Desk.inset, in: RoundedRectangle(cornerRadius: 9))
+                if !connection.publicPuzzles {
+                    Text(puzzleConsent).font(.callout).foregroundStyle(Desk.muted)
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    DisclosureGroup("Connection & privacy") {
+                        workerDetails.padding(.top, 6)
+                    }
+                    Spacer()
+                    Button("Use this Mac") { engine.useLocalAnalysis() }
+                        .help("Switch to local analysis and turn off automatic reconnect")
+                        .accessibilityHint("Stops remote checks and turns off automatic reconnect.")
+                }
+            } else {
+                Text("Off · Review before connecting").font(Desk.caption).foregroundStyle(Desk.muted)
+                workerDetails
+                if connection.persistentPlan {
+                    Button("Use remote worker and reconnect automatically") {
+                        task = Task { await connection.usePersistentWorker() }
+                    }
+                    .disabled(!connection.remembered || engine.url == nil || connection.checking)
+                    if !connection.remembered {
+                        Text("Choose Trust and reconnect for the local Stockfish copy first.").font(.callout)
+                    }
+                } else {
+                    Button("Use remote worker for this launch") {
+                        task = Task { await connection.useWorkerForThisLaunch() }
+                    }.disabled(engine.url == nil || connection.checking)
+                }
+            }
+        }
+    }
+
+    private var puzzleStatus: String {
+        let engine = connection.engine
+        guard connection.publicPuzzles, engine.remoteScreening else { return "On this Mac" }
+        let activity = engine.workerPuzzleRunning ? "Checking" : (engine.workerRunning > 0 ? "Waiting for games" : "Uses idle time")
+        return "\(activity) · \(engine.workerPuzzlesReturned) returned"
+    }
+
+    private var puzzleConsent: String {
+        "Includes existing and future puzzle CSVs with Lichess game links. Only use public exports. Choose Scan on worker separately for each public collection batch."
+    }
+
+    private var workerDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(connection.workerSummary ?? "")
+            Text("Positions and recent moves can identify a game. Practice, reports and storage stay on this Mac.")
+            if connection.publicPuzzles { Text(puzzleConsent) }
+        }.font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var connectionControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "laptopcomputer").font(.title2).foregroundStyle(Desk.accent).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(connection.engine.name.map { "\($0) on this Mac" } ?? "Stockfish on this Mac").font(.headline)
+                    if !connection.checking { Text(status).font(.callout).foregroundStyle(Desk.muted) }
+                }
+                Spacer()
+                if !connection.checking && (connection.engine.url != nil || connection.remembered) {
+                    Menu("Manage") {
+                        useIncludedEngine
+                        chooseEngine
+                        Button(connection.remembered ? "Disconnect and forget" : "Disconnect") {
+                            connection.disconnect()
+                        }
+                    }.fixedSize()
+                } else if !connection.checking && pane == .analysis && IncludedStockfish.url == nil {
+                    chooseEngine.fixedSize()
+                }
+            }
+            if connection.checking {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Checking Stockfish…")
+                    if let task { Button("Cancel") { task.cancel() } }
+                }
+            } else if connection.engine.url == nil && !connection.remembered &&
+                        (pane == .resources || IncludedStockfish.url != nil) {
+                HStack {
+                    useIncludedEngine
+                    if pane == .resources, let path = resources.stockfishPath {
+                        Button("Use Homebrew copy…") {
+                            let url = URL(fileURLWithPath: path)
+                            selected = Selection(url: url, resolved: url.resolvingSymlinksInPath())
+                        }
+                    }
+                    chooseEngine
+                }
+            }
+        }
+    }
+
+    private func chooseWorker(_ title: String) -> some View {
+        Button(title) {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.message = "Choose your worker configuration (worker.json). You’ll confirm before any positions are sent."
+            panel.prompt = "Review"
+            if panel.runModal() == .OK, let url = panel.url {
+                connection.selectWorker(configuration: url)
+            }
+        }
+        .disabled(connection.checking)
+        .accessibilityHint("Review an SSH worker configuration without connecting.")
+    }
+
+    @ViewBuilder private var useIncludedEngine: some View {
+        if let url = IncludedStockfish.url, connection.usingIncluded || url != connection.engine.url {
+            Button(connection.usingIncluded ? "Trust included Stockfish…" : "Use included Stockfish…") {
+                selected = Selection(url: url, resolved: url)
+            }
+        }
+    }
+
+    private var chooseEngine: some View {
+        Button("Choose Stockfish…") {
+            let panel = NSOpenPanel()
+            panel.prompt = "Choose"
+            if panel.runModal() == .OK, let url = panel.url {
+                selected = Selection(url: url, resolved: url.resolvingSymlinksInPath())
+            }
+        }
+    }
+
+    private var status: String {
+        if let message = connection.message { return message }
+        if connection.engine.url == nil { return "Choose a trusted local copy to check moves and analyze completed games." }
+        if connection.usingIncluded { return "Included with the app. Connects automatically on launch." }
+        return connection.remembered ? "Reconnects on launch while this copy is unchanged." : "Connected for this launch only."
+    }
+
+    private func connect(_ selection: Selection, remember: Bool) {
+        task = Task {
+            defer { task = nil }
+            await connection.approve(selection.url, resolved: selection.resolved, remember: remember)
+        }
+    }
+}
+
+struct ProfileEditor: View {
+    let title: String
+    @Binding var profile: AnalysisProfile
+    let interactive: Bool
+    @State private var advanced = false
+    @Environment(\.settingsFocus) private var settingsFocus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Picker(title, selection: Binding(get: { profile.preset }, set: {
+                    profile = AnalysisProfile($0, interactive: interactive)
+                })) {
+                    ForEach(AnalysisProfile.Preset.allCases, id: \.self) { Text($0.rawValue) }
+                }.labelsHidden().fixedSize()
+            }
+            let nodes = profile.preset.nodes
+            Text(interactive ? "\(nodes.formatted()) nodes · \(profile.lines) candidate \(profile.lines == 1 ? "line" : "lines")" :
+                    "\(nodes.formatted()) discovery nodes · up to \((6 * nodes).formatted()) per comparison search")
+                .foregroundStyle(Desk.muted).font(.callout).monospacedDigit()
+            DisclosureGroup("Advanced · \(profile.threads) CPU \(profile.threads == 1 ? "thread" : "threads") · \(profile.memory) MB", isExpanded: $advanced) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if interactive {
+                        Stepper("CPU threads  \(profile.threads)", value: $profile.threads, in: 1...AnalysisProfile.threadLimit)
+                    }
+                    Picker("Hash memory", selection: $profile.memory) {
+                        ForEach(AnalysisProfile.memoryChoices, id: \.self) { Text("\($0) MB") }
+                    }
+                    if interactive {
+                        Stepper("Candidate lines  \(profile.lines)", value: $profile.lines, in: 1...5)
+                    }
+                    Button("Reset preset") { profile = AnalysisProfile(profile.preset, interactive: interactive) }
+                }.padding(.top, 8)
+            }
+        }
+        .onChange(of: settingsFocus, initial: true) {
+            if settingsFocus == (interactive ? .interactive : .automatic) { advanced = true }
+        }
+    }
+}

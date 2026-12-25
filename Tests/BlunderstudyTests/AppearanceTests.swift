@@ -1,0 +1,85 @@
+import SwiftUI
+import Testing
+import TrainerCore
+@testable import Blunderstudy
+
+@MainActor
+struct AppearanceTests {
+    private func sample(_ pixels: NSBitmapImageRep, x: Int) throws -> Color {
+        // ImageRenderer writes sRGB. Avoid converting the calibrated colorAt tag a second time.
+        let value = try #require(pixels.colorAt(x: x, y: 10))
+        return Color(.sRGB, red: value.redComponent, green: value.greenComponent, blue: value.blueComponent)
+    }
+
+    private func contrast(_ a: Color, _ b: Color, in environment: EnvironmentValues) -> Float {
+        func luminance(_ color: Color) -> Float {
+            let rgb = color.resolve(in: environment)
+            return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+        }
+        let x = luminance(a), y = luminance(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark])
+    func textAndControlsRemainLegible(_ scheme: ColorScheme) {
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        for surface in [Desk.base, Desk.surface, Desk.inset] {
+            for ink in [Desk.accent, Desk.muted, Desk.rose, Desk.mint, Desk.cyan, Desk.warning] {
+                #expect(contrast(ink, surface, in: environment) >= 4.5)
+            }
+        }
+        #expect(contrast(Desk.actionLabel, Desk.actionFill, in: environment) >= 4.5)
+        #expect(contrast(.white, Desk.segmentFill, in: environment) >= 4.5)
+        #expect(contrast(Desk.lavender, Desk.coal, in: environment) >= 4.5)
+        #expect(BoardTheme.action.resolve(in: environment) == Desk.lavender.resolve(in: environment))
+    }
+
+    @Test func duskSquaresAndInsideCoordinatesStayDistinct() throws {
+        let theme = BoardTheme.defaultTheme
+        #expect(theme == .dusk)
+        #expect(BoardTheme(rawValue: "Slate") == .slate)
+        let renderer = ImageRenderer(content: theme.surface(size: 20))
+        let pixels = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        let environment = EnvironmentValues()
+        let light = try sample(pixels, x: 10)
+        let dark = try sample(pixels, x: 30)
+        #expect(contrast(light, dark, in: environment) >= 3)
+        for increased in [false, true] {
+            let rank = theme.coordinateInk(cell: 0, increasedContrast: increased)
+            let file = theme.coordinateInk(cell: 56, increasedContrast: increased)
+            #expect(contrast(rank, light, in: environment) >= 4.5)
+            #expect(contrast(file, dark, in: environment) >= 4.5)
+        }
+    }
+
+    @Test func duskLastMoveAndAnnotationsUseDifferentColors() throws {
+        let theme = BoardTheme.dusk
+        #expect(BoardAnnotations.Ink.defaultArrow == .amber)
+        let environment = EnvironmentValues()
+        let lilac = Color(red: 212/255, green: 166/255, blue: 1)
+        #expect(theme.highlight.resolve(in: environment) == lilac.resolve(in: environment))
+        let board = theme.surface(size: 20, lastMove: (0, 1, theme.lastMoveHighlight))
+        let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: board).cgImage))
+        for cell in 0...1 {
+            let square = try sample(pixels, x: 10 + 20 * cell)
+            let label = theme.coordinateInk(cell: cell, increasedContrast: false, lastMove: true)
+            #expect(contrast(label, square, in: environment) >= 4.5)
+        }
+    }
+
+    @Test func quietTargetsAreSmallDiscsAndCapturesLeaveAClearCenter() {
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 120)
+        let dot = LegalMoveMarker(target: .quiet).path(in: rect)
+        #expect(dot.boundingRect == CGRect(x: 40, y: 40, width: 40, height: 40))
+        #expect(dot.contains(CGPoint(x: 60, y: 60)))
+        let corners = LegalMoveMarker(target: .capture).path(in: rect)
+        #expect(corners.boundingRect == rect)
+        #expect(!corners.contains(CGPoint(x: 60, y: 60), eoFill: true))
+        #expect(!corners.contains(CGPoint(x: 60, y: 7), eoFill: true))
+        #expect(corners.contains(CGPoint(x: 60, y: 4), eoFill: true))
+        #expect(corners.contains(CGPoint(x: 12, y: 12), eoFill: true))
+        #expect(BoardTheme.dusk.targetInk(cell: 0) == .black)
+        #expect(BoardTheme.dusk.targetInk(cell: 1) == .white)
+    }
+}

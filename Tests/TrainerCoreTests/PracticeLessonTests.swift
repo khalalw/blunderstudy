@@ -1,0 +1,207 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+struct PracticeLessonTests {
+    @Test func namesTargetsOnlyWithConfirmedPayoff() throws {
+        let text = """
+        [SetUp "1"]
+        [FEN "rk6/5ppp/1p2p3/3q4/8/P3P1P1/4QP1P/5BK1 w - - 0 1"]
+
+        1.Bg2 Qd6 2.Bxa8 Kxa8 1-0
+        """
+        let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 0)
+        let decision = try #require(Decision(exercise, library: [item]))
+        let line = ["f1g2", "d5c5", "g2a8", "b8a8"]
+        let early = game.moves.map(\.uci)
+        var answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: line[0], san: "Bg2")
+        answer.assessment = Assessment(best: line[0], bestLine: line, playedLine: line, verdict: "Best",
+                                       detail: "", stable: true, grade: .sound,
+                                       witness: SearchWitness(discovery: line[0], best: early, played: early))
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "Bg2 skewers the queen on d5 with the rook on a8 behind it.")
+        answer.assessment?.witness = SearchWitness(discovery: line[0], best: [line[0]], played: early)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "After Bg2 Qc5, Bxa8 takes the rook.")
+        answer.assessment?.grade = nil
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) == nil)
+    }
+
+    @Test func describesAnActualReplyOnlyForTheSubmittedMove() throws {
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        let decision = try #require(Decision(exercise, library: [item]))
+        var answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "g2g4", san: "g4")
+        answer.assessment = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                                       verdict: "Missed", detail: "", stable: true, grade: .miss)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "After g4, Qh4# is checkmate.")
+        let other = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "b1c3", san: "Nc3",
+                            assessment: answer.assessment)
+        #expect(PracticeLesson.idea(for: other, decision: decision, analyses: [:]) == nil)
+    }
+
+    @Test func offlineExampleAndLaterDecisions() throws {
+        let exercise = Exercise.sample("sample-03")
+        let decision = try #require(Decision(exercise, library: [LibraryGame]()))
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "d5e7", san: "Ne7+")
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) == decision.note)
+        #expect(answer.score == nil)
+        let line = ["d5e7", "g8h8", "e7c8"]
+        #expect(PracticeLesson.line(from: decision.position, moves: line) == "Ne7+ leaves only one legal reply, Kh8.")
+        #expect(PracticeLesson.line(from: decision.position, moves: line, at: 2) == "Nxc8 takes the queen.")
+        for ply in [-2, 1, 4] {
+            #expect(PracticeLesson.line(from: decision.position, moves: line, at: ply) == nil)
+        }
+        #expect(PracticeLesson.line(from: decision.position, moves: line + ["a1a2"]) == nil)
+    }
+
+    @Test func describesThePlayedAlternativeInsteadOfAnUnplayedSolution() throws {
+        let exercise = Exercise.sample("sample-11")
+        let decision = try #require(Decision(exercise, library: [LibraryGame]()))
+        #expect(PracticeLesson.line(from: decision.position, moves: ["c7c8r"]) ==
+                "c8=R promotes the pawn to a rook.")
+        let assessment = Assessment(best: "c6d6", bestLine: ["c6d6"], playedLine: ["c7c8r"],
+                                    verdict: "", detail: "", stable: true, grade: .sound)
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "c7c8r", san: "c8=R",
+                             assessment: assessment)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "c8=R promotes the pawn to a rook.")
+    }
+}
+
+extension PracticeLessonTests {
+    private func lesson(_ played: [String], best: [String], feedback: PuzzleFeedback? = nil,
+                        fen: String? = nil, history: String = "1.Rd2 Ra1+ 2.Rd1 Rxd1# 0-1", stable: Bool = true,
+                        witnessed: Bool = false) throws -> String? {
+        let source = fen.map { "[SetUp \"1\"]\n[FEN \"\($0)\"]\n\n\(history)" } ?? "1.d4 d5 1-0"
+        let game = try #require(PGN.parse(Data(source.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 0)
+        let decision = try #require(Decision(exercise, library: [item]))
+        var result = Assessment(best: best[0], bestLine: best, playedLine: played, verdict: "", detail: "",
+                                stable: stable, grade: .miss, puzzleFeedback: feedback)
+        if witnessed { result.witness = SearchWitness(discovery: best[0], best: best, played: played) }
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: played[0], san: "", assessment: result)
+        return PracticeLesson.idea(for: answer, decision: decision, analyses: [:])
+    }
+
+    @Test func namesOnlyTheFirstMateReply() throws {
+        let fen = "r3k3/8/8/8/8/8/5PPP/3R2K1 w - - 0 1"
+        let line = ["d1d2", "a8a1", "d2d1", "a1d1"]
+        #expect(try lesson(line, best: ["h2h3"], feedback: .allowsMate, fen: fen) ==
+                "Rd2 allows forced mate starting with Ra1+.")
+        #expect(try lesson(Array(line.prefix(2)), best: ["h2h3"], feedback: .allowsMate, fen: fen) ==
+                "Rd2 allows forced mate starting with Ra1+.")
+        #expect(try lesson(line, best: ["h2h3"], fen: fen) == "Rd2 allows Ra1+, which gives check.")
+    }
+
+    @Test func missedMatePrecedesAnOpposingPromotion() throws {
+        let fen = "6k1/5ppp/8/8/8/8/3p4/4R1K1 w - - 0 1"
+        #expect(try lesson(["e1f1", "d2d1q"], best: ["e1e8"], fen: fen, history: "1.Re8# 1-0")
+                == "You missed checkmate with Re8#.")
+    }
+
+    @Test func stopsAtTheThirdPlyOfEitherLine() throws {
+        let capture = ["e2e4", "d7d5", "g1f3", "d5e4", "d2d3", "e4f3"]
+        #expect(try lesson(capture, best: ["d2d4"]) == "After e4, your opponent’s best reply is d5.")
+        #expect(try lesson(["e2e4", "e7e5", "f2f4", "d8h4"], best: ["d2d4"]) ==
+                "After e4, your opponent’s best reply is e5.")
+        #expect(try lesson(["f1e1", "d3d2", "e1f1", "d2d1q"], best: ["f1a1"],
+                           fen: "7k/8/8/8/8/3p4/8/5RK1 w - - 0 1", history: "1.Re1 d2 2.Rf1 d1=Q 0-1") ==
+                "After Re1, your opponent’s best reply is d2.")
+        #expect(try lesson(["d2d4", "g8f6"], best: ["e2e4", "a7a6", "h2h3", "f7f5", "e4f5"]) ==
+                "After d4, your opponent’s best reply is Nf6.")
+        #expect(try lesson(["d2d4"], best: ["e2e4", "f7f5", "e4f5"]) ==
+                "You missed e4, setting up exf5, which takes the pawn in this line.")
+        #expect(try lesson(["d2d4"], best: ["e2e4", "d7d5"]) == nil)
+        #expect(try lesson(capture, best: ["d2d4"], stable: false) == nil)
+        #expect(try lesson(capture + ["f3f7"], best: ["d2d4"]) == nil)
+    }
+
+    @Test func aLaterPayoffDoesNotReplaceTheReplyWithTacticArrows() throws {
+        let text = """
+        [SetUp "1"]
+        [FEN "4k3/7p/8/4n3/8/8/7P/R6K w - - 0 1"]
+
+        1.Rb1 h6 1-0
+        """
+        let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 0)
+        let decision = try #require(Decision(exercise, library: [item]))
+        let best = ["a1e1", "h7h6", "h2h3", "h6h5", "e1e5"]
+        let played = game.moves.map(\.uci)
+        let result = Assessment(best: best[0], bestLine: best, playedLine: played, verdict: "Miss",
+                                detail: "", stable: true, grade: .miss,
+                                witness: SearchWitness(discovery: best[0], best: best, played: played))
+        let history = try decision.replayLine()
+        try #require(TacticalOpportunity.confirmed(.pin, history: history, assessment: result)?.capture == 4)
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: played[0], san: "Rb1",
+                             assessment: result)
+        #expect(PracticeLesson.tactic(for: answer, decision: decision, analyses: [:]) == nil)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "After Rb1, your opponent’s best reply is h6.")
+    }
+
+    @Test func queenTradesAreNeitherLossesNorMissedGains() throws {
+        let fen = "3qk3/8/8/8/8/8/8/3QK3 w - - 0 1"
+        let game = "1.Qxd8+ Kxd8 1/2-1/2"
+        let trade = ["d1d8", "e8d8"]
+        #expect(try lesson(trade, best: ["e1f2"], fen: fen, history: game, witnessed: true) ==
+                "After Qxd8+, your opponent’s best reply is Kxd8.")
+        #expect(try lesson(["e1e2", "d8d1", "e2d1"], best: trade, fen: fen, history: game) ==
+                "After Ke2, your opponent’s best reply is Qxd1+.")
+        #expect(try lesson(["e1f2"], best: trade, fen: fen, history: game) == nil)
+    }
+
+    @Test func recapturesCountEvenAcrossSquaresOrBeyondATruncatedLine() throws {
+        let fen = "1r5k/8/8/8/8/qQ6/8/R5K1 w - - 0 1"
+        #expect(try lesson(["g1f1", "b8b3", "a1a3"], best: ["g1h1"], fen: fen,
+                           history: "1.Kf1 Rxb3 2.Rxa3 1-0", witnessed: true) ==
+                "After Kf1, your opponent’s best reply is Rxb3.")
+        // Black can answer exd5 with Qxd5, even when the saved line stops.
+        #expect(try lesson(["d2d4", "g8f6"], best: ["e2e4", "d7d5", "e4d5"]) ==
+                "After d4, your opponent’s best reply is Nf6.")
+        // A later refund still matters when the original capture is in range.
+        #expect(try lesson(["d2d4", "g8f6"], best: ["e2e4", "f7f5", "e4f5", "d7d5", "a2a3", "c8f5"]) ==
+                "After d4, your opponent’s best reply is Nf6.")
+    }
+
+    @Test func queenForRookStillCostsMaterialAfterRecapture() throws {
+        #expect(try lesson(["e1e2", "d8d1", "e2d1"], best: ["e1f2"],
+                           fen: "3rk3/8/8/8/8/8/8/3QK3 w - - 0 1", history: "1.Ke2 Rxd1 2.Kxd1 0-1") ==
+                "Ke2 allows Rxd1, which takes the queen.")
+        #expect(try lesson(["e1f2", "e8f7"], best: ["d1d8", "e8d8"],
+                           fen: "3qk3/8/8/8/8/8/8/3RK3 w - - 0 1", history: "1.Rxd8+ Kxd8 1-0") ==
+                "You missed Rxd8+, which takes the queen with check.")
+    }
+
+    @Test func usesTheActualMissedTurnInACombination() throws {
+        let exercise = Exercise.sample("sample-03")
+        let decision = try #require(Decision(exercise, library: [LibraryGame]()))
+        let line = ["d5e7", "g8h8", "e7c8"]
+        let plan = try #require(PuzzlePlan(root: decision.position, best: line, earlier: line))
+        var run = PuzzleRun(line: line, ply: 2)
+        run.pending = "e7d5"
+        let puzzle = PuzzleResult(run: run, plan: plan, root: decision.position, retry: false)
+        var answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: line[0], san: "Nd5", puzzle: puzzle)
+        answer.assessment = Assessment(best: line[0], bestLine: line, playedLine: puzzle.moves,
+                                       verdict: "", detail: "", stable: true, grade: .miss)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "You missed Nxc8, which takes the queen.")
+    }
+
+    @Test func namesAnUnderpromotion() throws {
+        let exercise = Exercise.sample("sample-11")
+        let decision = try #require(Decision(exercise, library: [LibraryGame]()))
+        let result = Assessment(best: "c7c8r", bestLine: ["c7c8r"], playedLine: ["c7c8q"],
+                                verdict: "", detail: "", stable: true, grade: .miss)
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "c7c8q", san: "c8=Q", assessment: result)
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
+                "You missed c8=R, which promotes to a rook.")
+    }
+}

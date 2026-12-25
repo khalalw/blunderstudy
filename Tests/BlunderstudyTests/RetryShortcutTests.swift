@@ -1,0 +1,131 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Blunderstudy
+@testable import TrainerCore
+
+@MainActor
+struct RetryShortcutTests {
+    private func press(_ key: String, code: UInt16, in view: some View) throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: view)
+        defer { window.contentView = nil }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+        try #require(window.performKeyEquivalent(with: event))
+    }
+
+    private func pressReturn(_ view: some View) throws {
+        try press("\r", code: 36, in: view)
+    }
+
+    @Test func practiceLettersUseOnlyTheVisibleAction() throws {
+        var hints = 0, skips = 0, advances = 0, reveals = 0, retries = 0
+        let prompt = MixPrompt(turn: .white, hint: { hints += 1 }, skip: { skips += 1 })
+        try press("h", code: 4, in: prompt)
+        #expect(hints == 1 && skips == 0)
+        try press("s", code: 1, in: prompt)
+        #expect(hints == 1 && skips == 1)
+        let actions = PuzzleMissActions(retry: { retries += 1 }, show: { reveals += 1 },
+                                        nextTitle: "Next", next: { advances += 1 }) { EmptyView() }
+        try press("n", code: 45, in: actions)
+        #expect(advances == 1 && reveals == 0 && retries == 0)
+        try press("r", code: 15, in: actions)
+        #expect(retries == 1 && reveals == 0)
+        try press("v", code: 9, in: actions)
+        #expect(retries == 1 && reveals == 1)
+        let reviewed = Button("Next") { advances += 1 }
+            .keyboardShortcut(.defaultAction).practiceKey("n") { advances += 1 }
+        try press("n", code: 45, in: reviewed)
+        try pressReturn(reviewed)
+        #expect(advances == 3)
+    }
+
+    @Test func returnRetriesPersonalMissThenAdvancesAfterReview() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) }
+        library.displayExercise(exercise, rate: 0)
+        library.edit { $0.submit(game.moves[2], library: [item]) }
+        let id = try #require(library.practice.answer?.id)
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "Missed", detail: "", stable: true, grade: .miss)
+        library.edit { $0.record(miss, for: id, library: [item]) }
+        let due = try #require(library.practice.dueDate(exercise))
+        let initial = try #require(library.practice.active)
+        #expect(initial.retry == nil)
+        var advances = 0
+        func press(_ session: PracticeSet) throws {
+            try pressReturn(SessionView(library: library, session: session, mixNext: { advances += 1 }, close: {})
+                .environment(library).environment(LocalEngine()))
+        }
+        try press(initial)
+        let retry = try #require(library.practice.active?.retry)
+        #expect(advances == 0 && retry.outcome == nil && !retry.showingHint)
+        let correction = try #require(game.positions[2].parse("e4"))
+        library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) }
+        let reviewed = try #require(library.practice.active)
+        #expect(reviewed.retry?.outcome == .matched)
+        try press(reviewed)
+        #expect(advances == 1)
+        #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
+        #expect(library.practice.answer?.score == .miss)
+        #expect(library.practice.dueDate(exercise) == due)
+    }
+
+    @Test func returnOnUnfamiliarMissDoesNotRevealOrAdvance() throws {
+        var retried = false
+        var revealed = false
+        var advanced = false
+        try pressReturn(VStack {
+            PuzzleVerdict(feedback: .publishedMiss(at: 0, cached: nil), san: "g4")
+            PuzzleMissActions(retry: { retried = true }, show: { revealed = true },
+                              nextTitle: "Next puzzle", next: { advanced = true }) { EmptyView() }
+        })
+        #expect(retried && !revealed && !advanced)
+    }
+
+    @Test func retryQuestionDoesNotInventAThreat() {
+        for cause in [PuzzleFeedback.strongerMove, .differentSolution, .winToDraw] {
+            #expect(cause.retryQuestion == "What would you try instead?")
+        }
+        for cause in [PuzzleFeedback.allowsMate, .losingReply, .winToLoss, .drawToLoss] {
+            #expect(cause.retryQuestion == "What’s your opponent’s best reply?")
+        }
+        #expect(PuzzleFeedback.goodAlternative.retryQuestion == nil && PuzzleFeedback.stillWinning.retryQuestion == nil)
+    }
+
+    @Test func feedbackSeparatesLineMatchingFromCheckedMoves() {
+        let line = PuzzleFeedback.publishedMiss(at: 0, cached: nil)
+        #expect(line.title == "Miss")
+        #expect(line.explanation(graded: true) == "Your move differs from the published line.")
+        let miss = Assessment(best: "d2d4", bestLine: ["d2d4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "", detail: "", stable: true, grade: .miss, puzzleFeedback: .losingReply)
+        #expect(PuzzleFeedback.publishedMiss(at: 0, cached: miss) == .losingReply)
+        #expect(PuzzleFeedback.publishedMiss(at: 2, cached: miss) == line)
+        #expect(PuzzleFeedback.miss(nil) == .strongerMove)
+        #expect(PuzzleFeedback.miss(nil).title == "Miss")
+        #expect(miss.practiceTitle == "Miss")
+        #expect(miss.practiceDetail.contains("winning position"))
+        #expect(PuzzleFeedback.miss(.allowsMate).title == "Miss")
+        #expect(PuzzleFeedback.miss(.winToDraw).title == "Miss")
+        let move = Assessment(best: "d2d4", bestLine: ["d2d4"], playedLine: ["e2e4"],
+                              verdict: "", detail: "", stable: true, grade: .sound)
+        #expect(move.practiceTitle == "Good alternative")
+        #expect(PuzzleFeedback.publishedMiss(at: 0, cached: move) == line)
+        let ungraded = Assessment(best: "d2d4", bestLine: ["d2d4"], playedLine: ["e2e4"],
+                                  verdict: "Ungraded", detail: "", stable: false, puzzleFeedback: .stillWinning)
+        #expect(ungraded.practiceTitle == "Still winning")
+        #expect(PuzzleFeedback.publishedMiss(at: 0, cached: ungraded) == line)
+        #expect(ungraded.practiceFeedback?.explanation(graded: false)?.contains("ungraded") == true)
+    }
+}

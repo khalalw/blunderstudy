@@ -1,0 +1,136 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import TrainerCore
+@testable import Blunderstudy
+
+@MainActor
+struct TodayStartTests {
+    /// Dispatch Return through the real SwiftUI shortcut before yielding to its preview task.
+    private func pressReturn(_ view: some View) throws -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        try #require(window.performKeyEquivalent(with: event))
+        return window
+    }
+
+    @Test func immediateReturnResolvesEligibilityAndHonorsPreferences() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        let game = try #require(PGN.parse(Data("[Result \"1-0\"]\n\n1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        for samples in [false, true] {
+            let library = Library()
+            library.useTemporaryLibrary()
+            library.confirmImport([item])
+            var started = false
+            let options = TodayOptions(minutes: 7, unlimited: samples, samples: samples)
+            let session = TodayStart(library: library, options: options, now: .now,
+                                     training: Binding(get: { started }, set: { started = $0 }),
+                                     duration: .constant(samples ? nil : 7), store: store)
+                .environment(\.reviewBadge, ReviewBadge(decisions: 1, endings: 1, puzzles: 1))
+            let window = try pressReturn(session)
+            defer { window.contentView = nil }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !started, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let current = try #require(library.practice.active)
+            let daily = try #require(library.practice.daily)
+            #expect(started && daily.unlimited == samples)
+            #expect(daily.minutes == (samples ? 0 : 7))
+            #expect(current.minutes == 0)
+            #expect(current.current?.gameID == (samples ? nil : item.id))
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func dueEndingLaunchChecksEligibilityAndPreservesTheCard() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let date = Date.now.addingTimeInterval(-172800)
+        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
+            Position(fen: "4k3/pp6/8/8/4P3/8/P6P/4K3 w - - 0 1")), goal: .draw, evidence: "Fixture")
+        try #require(library.edit { practice in
+            practice.editLab {
+                $0.schedule(seed, success: false, at: date, in: LabRun(seed: seed, selection: .fresh, now: date))
+            }
+        })
+        await #expect(throws: LabError.self) {
+            try await library.startReviewedEnding(settings: LabSettings()) { false }
+        }
+        #expect(library.lab.current == nil)
+        try await library.startReviewedEnding(settings: LabSettings()) { true }
+        let run = try #require(library.lab.current)
+        #expect(run.seed.key == seed.key && run.selection == .due)
+        #expect(library.lab.cards[seed.key]?.card.due == date.addingTimeInterval(86400))
+        #expect(library.practice.attempts.isEmpty)
+    }
+
+    @Test func pausedPracticeTakesPrecedenceWithoutReplacingAnEnding() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
+            Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")), goal: .win, evidence: EndgameTables.catalog)
+        try #require(library.startLab(seed))
+        let id = try #require(library.lab.current?.id)
+        for both in [true, false] {
+            library.edit {
+                if both { $0.start(items: [.sample("sample-01")], minutes: 5) }
+                else { $0.finish() }
+            }
+            let revision = library.changeNumber
+            var session = false
+            var ending = false
+            let view = StartView(library: library, manual: false,
+                                 training: Binding(get: { session }, set: { session = $0 }),
+                                 page: .constant(.today), startCoordinates: { _ in })
+                .environment(\.openLab, { ending = true })
+            let window = try pressReturn(view)
+            defer { window.contentView = nil }
+            #expect(session == both)
+            #expect(ending != both)
+            #expect(library.lab.current?.id == id && library.changeNumber == revision)
+        }
+    }
+
+    @Test func pauseShortcutAfterAHintSavesTheCurrentAttempt() throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let position = try Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")
+        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start: position),
+                               goal: .win, evidence: EndgameTables.catalog)
+        try #require(library.startLab(seed))
+        let original = try #require(library.lab.current)
+        var closed = false
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        // Exercise the shortcut registered before the hint changed the run token.
+        let view = LabSession(library: library, run: original) { closed = true }.environment(LocalEngine())
+        window.contentView = NSHostingView(rootView: view)
+        defer { window.contentView = nil }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let promotion = try #require(position.parse("c7c8r"))
+        try #require(library.revealLabHint(promotion, token: original.token))
+        let hinted = try #require(library.lab.current)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "p", charactersIgnoringModifiers: "p",
+            isARepeat: false, keyCode: 35))
+        try #require(window.performKeyEquivalent(with: event))
+        let paused = try #require(library.lab.current)
+        #expect(closed && paused.id == original.id && paused.assisted)
+        #expect(original.token != hinted.token && hinted.token != paused.token)
+        #expect(library.lab.history.isEmpty)
+    }
+}

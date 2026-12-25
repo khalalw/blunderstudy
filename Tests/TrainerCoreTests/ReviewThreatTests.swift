@@ -1,0 +1,166 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+struct ReviewThreatTests {
+    private let mateGame = "1.e4 e5 2.Bc4 a6 3.Qh5 Nf6 4.Qxf7# 1-0"
+
+    private func item(_ pgn: String) throws -> LibraryGame {
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        return LibraryGame(game: game, side: .white, imported: .distantPast)
+    }
+
+    private func assessment(_ pv: String, best: String? = nil) throws -> Assessment {
+        let played = try #require(SearchLine("info depth 18 score cp 7 wdl 24 959 17 pv \(pv)"))
+        let top = try best.map { moves in
+            try #require(SearchLine("info depth 18 score cp 37 wdl 70 920 10 pv \(moves)"))
+        } ?? played
+        let pair = Comparison(best: top, played: played, practiceTolerance: false)
+        var result = pair.assessment(earlier: pair)
+        result.witness = SearchWitness(discovery: top.root, best: top.moves, played: played.moves)
+        result.scores = MatchedScores(earlyBest: top.expected, earlyPlayed: played.expected,
+                                      best: top.expected, played: played.expected, agreed: true)
+        let standing = ReviewStanding(pair)
+        result.reviewEvidence = ReviewEvidence(early: standing, late: standing, playedWasBest: top.root == played.root)
+        return result
+    }
+
+    private func review(_ result: Assessment, at ply: Int, in item: LibraryGame) throws -> GameAnalysis {
+        var job = GameAnalysis(item)
+        try job.record(ReviewedMove(assessment: result, engine: "Fixture", checked: .now), at: ply, in: item)
+        return job
+    }
+
+    @Test func mateThreatNamesAnAvailableDefenseEvenWhenTheOpponentMissedIt() throws {
+        let entry = try item(mateGame)
+        let result = try assessment("d1h5 d8e7 h5e2", best: "g1f3 d7d6")
+        let job = try review(result, at: 4, in: entry)
+        let text = try #require(entry.game.reviewThreat(at: 4, analysis: job))
+        #expect(text.contains("Qh5") && text.contains("Qxf7#") && text.contains("Qe7"))
+        #expect(!text.localizedCaseInsensitiveContains("only"))
+        #expect(entry.game.reviewExplanation(at: 4, analysis: job) == text)
+        #expect(entry.game.quality(at: 4, analysis: job) == .good)
+        #expect(job.results[4]?.assessment.grade == .sound)
+    }
+
+    @Test func onlyDefenseRequiresEveryOtherReplyToAllowMate() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "7k/5n1p/5K2/8/8/P2P4/5Q2/8 w - - 0 1"]
+
+        1.Qg1 Ng5 1-0
+        """)
+        let job = try review(assessment("f2g1 f7g5"), at: 0, in: entry)
+        let text = try #require(entry.game.reviewThreat(at: 0, analysis: job))
+        #expect(text.contains("Qg7#") && text.contains("Only Ng5"))
+        let neglect = try review(assessment("f2g1 h7h6"), at: 0, in: entry)
+        #expect(entry.game.reviewThreat(at: 0, analysis: neglect) == nil)
+    }
+
+    @Test func blackInaccuracyKeepsItsMarkInAnOpponentReport() throws {
+        let entry = try item("1.a3 e5 2.e4 Bc5 3.Nc3 Qh4 4.Nf3 Qxf2# 0-1")
+        let played = try #require(SearchLine("info depth 18 score cp 7 wdl 24 959 17 pv d8h4 d1e2"))
+        let top = try #require(SearchLine("info depth 18 score cp 80 wdl 270 730 0 pv g8f6"))
+        let pair = Comparison(best: top, played: played, practiceTolerance: false)
+        var result = pair.assessment(earlier: pair)
+        result.scores = MatchedScores(earlyBest: top.expected, earlyPlayed: played.expected,
+                                      best: top.expected, played: played.expected, agreed: true)
+        let standing = ReviewStanding(pair)
+        result.reviewEvidence = ReviewEvidence(early: standing, late: standing, playedWasBest: false)
+        var job = GameAnalysis(entry)
+        try job.recordReply(ReviewedMove(assessment: result, engine: "Fixture", checked: .now), at: 5, in: entry)
+        let text = try #require(entry.game.reviewThreat(at: 5, analysis: job))
+        #expect(text.contains("Qh4") && text.contains("Qxf2#") && text.contains("Qe2"))
+        #expect(entry.game.quality(at: 5, analysis: job) == .inaccuracy)
+        #expect(job.results.isEmpty)
+    }
+
+    @Test func missedMateAndPreexistingThreatsTakePriority() throws {
+        let entry = try item("1.e4 e5 2.Bc4 a6 3.Qh5 Nf6 4.Nc3 Qe7 1/2-1/2")
+        var result = try assessment("b1c3 d8e7", best: "h5f7")
+        let preexisting = try review(result, at: 6, in: entry)
+        #expect(entry.game.reviewThreat(at: 6, analysis: preexisting) == nil)
+        result.mateOpportunity = ["h5f7"]
+        let missed = try review(result, at: 6, in: entry)
+        #expect(entry.game.reviewThreat(at: 6, analysis: missed) == nil)
+    }
+
+    @Test func theSamePositionWithADrawClaimDoesNotGetAThreatNote() throws {
+        let entry = try item("1.e4 e5 2.Bc4 a6 3.Qh5 Qe7 4.Qd1 Qd8 5.Qh5 Qe7 6.Qd1 Qd8 7.Qh5 1/2-1/2")
+        let result = try assessment("d1h5 d8e7", best: "g1f3")
+        let first = try review(result, at: 4, in: entry)
+        let repeated = try review(result, at: 12, in: entry)
+        #expect(entry.game.reviewThreat(at: 4, analysis: first) != nil)
+        #expect(entry.game.quality(at: 12, analysis: repeated) == .good)
+        #expect(entry.game.reviewThreat(at: 12, analysis: repeated) == nil)
+    }
+
+    @Test func aForkCanBeDefusedByOpeningTheSquareToRecapture() throws {
+        let entry = try item("1.e4 e5 2.Nf3 Nf6 3.Bc4 Nc6 4.Ng5 d5 5.exd5 Na5 1/2-1/2")
+        let job = try review(assessment("f3g5 d7d5"), at: 6, in: entry)
+        let text = try #require(entry.game.reviewThreat(at: 6, analysis: job))
+        #expect(text.contains("Nxf7") && text.contains("queen") && text.contains("rook"))
+        #expect(text.contains("d5") && text.contains("Kxf7"))
+        // Without the bishop on c4 the king can take the knight from the outset.
+        let unprotected = try item("1.e4 e5 2.Nf3 Nf6 3.Nc3 Nc6 4.Ng5 d5 1/2-1/2")
+        let other = try review(assessment("f3g5 d7d5"), at: 6, in: unprotected)
+        #expect(unprotected.game.reviewThreat(at: 6, analysis: other) == nil)
+    }
+
+    @Test func knightThreatNamesTheCheckingForkAndRookEscape() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "r3k3/pp3ppp/5n2/8/8/2N5/PP3PPP/2R3K1 w - - 0 1"]
+
+        1.Nb5 h6 2.Nc7+ Kd7 3.Nxa8 1-0
+        """)
+        let job = try review(assessment("c3b5 a8d8 b5a7"), at: 0, in: entry)
+        let text = try #require(entry.game.reviewThreat(at: 0, analysis: job))
+        #expect(text.contains("Nb5") && text.contains("Nc7+") && text.contains("Rd8"))
+        #expect(text.localizedCaseInsensitiveContains("fork"))
+        #expect(entry.game.quality(at: 0, analysis: job) == .best)
+    }
+
+    @Test func missingConflictingAndIllegalEvidenceStayOut() throws {
+        let entry = try item(mateGame)
+        var result = try assessment("d1h5 d8e7", best: "g1f3")
+        result.witness = SearchWitness(discovery: "g1f3", best: ["g1f3"], played: ["d1h5", "d8f6"])
+        let conflicting = try review(result, at: 4, in: entry)
+        #expect(entry.game.reviewThreat(at: 4, analysis: conflicting) == nil)
+        result.witness = nil
+        result.scores = nil
+        let missing = try review(result, at: 4, in: entry)
+        #expect(entry.game.reviewThreat(at: 4, analysis: missing) == nil)
+        result.scores = MatchedScores(earlyBest: 1060, earlyPlayed: 1007, best: 1060, played: 1007, agreed: false)
+        let unmatched = try review(result, at: 4, in: entry)
+        #expect(entry.game.reviewThreat(at: 4, analysis: unmatched) == nil)
+        let illegal = try assessment("d1h5 d8d6", best: "g1f3")
+        #expect(throws: EngineProbe.Failure.self) { try review(illegal, at: 4, in: entry) }
+    }
+
+    @Test func aDisputeHidesTheExplanation() throws {
+        let entry = try item("1.e4 e5 2.Bc4 a6 3.Nc3 Bb4 4.Qh5 Nf6 5.Qxf7# 1-0")
+        var result = try assessment("d1h5 d8e7", best: "g1f3")
+        result.material = MaterialReview([18], .uncertain, "Knight on c3")
+        var job = try review(result, at: 6, in: entry)
+        #expect(entry.game.reviewThreat(at: 6, analysis: job) != nil)
+        job.toggleDispute(6)
+        #expect(job.disputed(6))
+        #expect(entry.game.reviewThreat(at: 6, analysis: job) == nil)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func realStockfishMateThreatSurvivesOfflineReplay() async throws {
+        let file = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        let entry = try item(mateGame)
+        let decision = try #require(Decision(.game(entry.id, 4), library: [entry]))
+        let result = try await EngineAnalysis.review(executable: URL(fileURLWithPath: file),
+                                                     decision: decision, verify: {})
+        let job = try review(result, at: 4, in: entry)
+        let restored = try JSONDecoder().decode(GameAnalysis.self, from: JSONEncoder().encode(job))
+        #expect(restored.validate(in: entry))
+        let text = try #require(entry.game.reviewThreat(at: 4, analysis: restored))
+        let defense = try #require(decision.position.replay(result.playedLine)?.dropFirst().first)
+        #expect(text.contains("Qxf7#") && text.contains(defense.san))
+    }
+}

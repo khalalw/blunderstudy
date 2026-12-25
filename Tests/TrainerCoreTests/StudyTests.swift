@@ -1,0 +1,85 @@
+import Testing
+import Foundation
+@testable import TrainerCore
+
+struct StudyTests {
+    let fixture = ThinkingTests()
+
+    func play(_ line: String, _ study: inout Study, _ item: LibraryGame) throws {
+        for san in line.split(separator: " ") {
+            let move = try #require(study.position(in: item)?.parse(String(san)))
+            try study.add(move, in: item)
+        }
+    }
+
+    @Test func transpositionsKeepPathsAndNotesThroughPGN() throws {
+        let item = try fixture.timed()
+        var study = try #require(Study(item: item, ply: 0, title: "Center"))
+        let original = item.game.raw
+        study.note = "Initial {idea} 75% · %7B"
+        try play("Nf3 d5 g3", &study, item)
+        study.note = "Knight first"
+        let first = study.path
+        let board = try #require(study.position(in: item))
+        study.go([])
+        try play("g3 d5 Nf3", &study, item)
+        study.note = "Pawn first\nOther order"
+        let second = study.path
+        #expect(second != first && study.position(in: item)?.practiceKey == board.practiceKey)
+        study.go(["g2g3"])
+        try play("e5", &study, item)
+        study.promoteBranch()
+        let text = try study.annotatedPGN(in: item)
+        var copy = try #require(Study(item: item, ply: 0, title: "Imported"))
+        try copy.mergePGN(text, in: item)
+        #expect(try copy.annotatedPGN(in: item) == text)
+        #expect(copy.note == "Initial {idea} 75% · %7B")
+        copy.go(first)
+        #expect(copy.note == "Knight first")
+        copy.go(second)
+        #expect(copy.note == "Pawn first\nOther order")
+        copy.removeBranch()
+        #expect(copy.nodes.contains { $0.id == first } && !copy.nodes.contains { $0.id == second })
+        #expect(item.game.raw == original)
+    }
+
+    @Test func wrongSourceIllegalAndPartialImportsAreAtomic() throws {
+        let item = try fixture.timed()
+        var study = try #require(Study(item: item, ply: 1, title: "Black"))
+        try play("e6 d4 d5", &study, item)
+        let text = try study.annotatedPGN(in: item)
+        #expect(text.contains("1... e6"))
+        #expect(!study.canPractice(item))
+        #expect(study.matches(try #require(study.position(in: item)), in: item).contains(4))
+        for invalid in [text.replacingOccurrences(of: "e6", with: "Qa9"), text + " (",
+                        text.replacingOccurrences(of: "FEN", with: "X")] {
+            do { try study.mergePGN(invalid, in: item); Issue.record("Bad study accepted") } catch {}
+            #expect(try study.annotatedPGN(in: item) == text)
+        }
+    }
+
+    @MainActor @Test func restoreCollectionsAndRemoveSource() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("test.sqlite")
+        let library = Library()
+        await library.open(file: file)
+        let item = try fixture.timed()
+        library.confirmImport([item])
+        var study = try #require(Study(item: item, ply: 4, title: "French"))
+        study.collection = "Opening"
+        try play("e5", &study, item)
+        study.note = "Try closing"
+        #expect(library.saveStudy(study))
+        #expect(library.saveStudy(study, resumeSeconds: 3))
+        let restored = Library()
+        await restored.open(file: file)
+        let prior = try #require(restored.practice.studies.first)
+        #expect(prior.returns == 1 && prior.note == "Try closing" && prior.path == study.path)
+        restored.edit { $0.removeCollection("Opening") }
+        #expect(restored.practice.studies.first?.collection == "" && restored.games.count == 1)
+        #expect(restored.practice.attempts.isEmpty && restored.practice.schedule.isEmpty)
+        restored.remove(item)
+        #expect(restored.practice.studies.isEmpty && restored.practice.measurements?.studyViews?.isEmpty == true)
+    }
+}

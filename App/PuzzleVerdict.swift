@@ -1,0 +1,185 @@
+import SwiftUI
+import TrainerCore
+
+extension PuzzleFeedback {
+    /// Only the first decision has an independent comparison. The published
+    /// line grades the puzzle even when there's no evidence about the move.
+    static func publishedMiss(at ply: Int, cached: Assessment?) -> Self {
+        guard ply == 0, let cached, cached.stable, cached.grade == .miss else { return .differentSolution }
+        let result = miss(cached.puzzleFeedback)
+        return result == .strongerMove ? .differentSolution : result
+    }
+
+    static func miss(_ evidence: Self?) -> Self {
+        guard let evidence else { return .strongerMove }
+        switch evidence {
+        case .allowsMate, .losingReply, .winToDraw, .winToLoss, .drawToLoss: return evidence
+        default: return .strongerMove
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .allowsMate, .losingReply, .winToDraw, .winToLoss, .drawToLoss, .strongerMove, .differentSolution:
+            "Miss"
+        case .stillWinning: "Still winning"
+        case .goodAlternative: "Good alternative"
+        }
+    }
+
+    var retryQuestion: String? {
+        switch self {
+        case .allowsMate, .losingReply, .winToLoss, .drawToLoss: "What’s your opponent’s best reply?"
+        case .strongerMove, .differentSolution, .winToDraw: "What would you try instead?"
+        case .stillWinning, .goodAlternative: nil
+        }
+    }
+
+    func explanation(graded: Bool) -> String? {
+        switch self {
+        case .allowsMate: "Stockfish found a forced mate for your opponent."
+        case .losingReply: "Stockfish gives your opponent a winning position after this move."
+        case .winToDraw: "The tablebase shows a win becomes a draw."
+        case .winToLoss: "The tablebase shows a win becomes a loss."
+        case .drawToLoss: "The tablebase shows a draw becomes a loss."
+        case .strongerMove, .goodAlternative: nil
+        case .stillWinning:
+            graded ? "Stockfish still sees a win after your move." :
+                "Stockfish still sees a win. The puzzle comparison was inconclusive, so this move is ungraded."
+        case .differentSolution: "Your move differs from the published line."
+        }
+    }
+}
+
+extension Assessment {
+    var practiceFeedback: PuzzleFeedback? {
+        if stable, grade == .miss { return .miss(puzzleFeedback) }
+        if puzzleFeedback == .stillWinning { return .stillWinning }
+        if stable, grade == .sound, best != playedLine.first { return .goodAlternative }
+        return nil
+    }
+
+    var practiceTitle: String { practiceFeedback?.title ?? verdict }
+    var practiceDetail: String { practiceFeedback?.explanation(graded: grade != nil) ?? detail }
+}
+
+/// Keep the submitted move visible without naming the solution or the reply.
+struct PuzzleVerdict: View {
+    let feedback: PuzzleFeedback
+    let san: String
+    var graded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(feedback.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Text(san).font(.title3.monospacedDigit().bold()).foregroundStyle(Desk.accent)
+                    .fixedSize().accessibilityLabel("Your move \(san)")
+            }
+            if let detail = feedback.retryQuestion ?? feedback.explanation(graded: graded) {
+                Text(detail).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Mount only in the revealed review. Derive the lesson once per answer,
+/// outside SwiftUI's board/replay updates, without launching an engine.
+struct PracticeIdea: View {
+    let library: Library
+    let decision: Decision
+    let answer: Attempt
+    let fallback: String
+    @State private var savedIdea: (id: UUID, text: String)?
+
+    var body: some View {
+        let excluded = library.isDisputed(answer.exercise) ||
+            (answer.mixed != nil && library.practice.mixedDisputed(answer.exercise))
+        let idea = savedIdea?.id == answer.id ? savedIdea?.text : nil
+        Text(excluded ? "This position was flagged for review." : idea ?? fallback)
+            .fixedSize(horizontal: false, vertical: true)
+            .task(id: answer.id) {
+                guard !excluded else { return }
+                let note = await Self.lesson(answer, decision, library.analyses)
+                guard !Task.isCancelled else { return }
+                savedIdea = note.map { (answer.id, $0) }
+            }
+    }
+
+    private nonisolated static func lesson(_ answer: Attempt, _ decision: Decision,
+                                           _ analyses: [String: GameAnalysis]) async -> String? {
+        PracticeLesson.idea(for: answer, decision: decision, analyses: analyses)
+    }
+}
+
+struct PracticeReflection: View {
+    let library: Library
+    let answer: Attempt
+    @Environment(\.practiceKeys) private var keys
+
+    var body: some View {
+        if let current = library.practice.answer, current.id == answer.id,
+           library.practice.active?.unscored != true, library.practice.confidencePrompt == nil {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("What happened?").font(.headline)
+                    Spacer()
+                    if current.reflection == nil {
+                        Text("Optional").font(.callout).foregroundStyle(Desk.muted)
+                    } else {
+                        Button("Clear") { save(nil) }
+                            .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                            .accessibilityLabel("Clear reflection")
+                    }
+                }
+                if let previous = current.reflection, PracticeReason(rawValue: previous) == nil {
+                    Text(previous).font(.callout).foregroundStyle(Desk.muted)
+                }
+                HStack(spacing: 6) {
+                    choice(.unseen, key: "1", selected: current.reflection)
+                    choice(.misjudged, key: "2", selected: current.reflection)
+                }
+                HStack(spacing: 6) {
+                    choice(.rushed, key: "3", selected: current.reflection)
+                    choice(.plan, key: "4", selected: current.reflection)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Reflection")
+        }
+    }
+
+    private func choice(_ value: PracticeReason, key: Character, selected: String?) -> some View {
+        let reason = value.rawValue
+        let chosen = selected == reason
+        return Button { save(reason) } label: {
+            HStack(spacing: 4) {
+                if chosen {
+                    Image(systemName: "checkmark").font(Desk.caption)
+                } else {
+                    // A held piece pauses the shortcut, not its label.
+                    Text(String(key)).monospacedDigit().foregroundStyle(Desk.muted)
+                }
+                Text(reason)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(chosen ? Desk.accent : Color.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 30)
+            .background(chosen ? Desk.accent.opacity(0.15) : Desk.inset, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(reason)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityHint(keys ? "Press \(String(key)) to choose" : "")
+        .practiceKey(KeyEquivalent(key)) { save(reason) }
+    }
+
+    private func save(_ reason: String?) {
+        guard let current = library.practice.answer, current.id == answer.id,
+              current.reflection != reason, library.practice.confidencePrompt == nil else { return }
+        library.edit { $0.update(answer.id) { $0.reflection = reason } }
+    }
+}

@@ -1,0 +1,472 @@
+import SwiftUI
+import TrainerCore
+
+struct GameReportView: View {
+    let library: Library
+    let item: LibraryGame
+    let ply: Int
+    let go: (Int) -> Void
+    @Binding var line: [String]?
+    @Binding var step: Int
+    @Binding var blind: [Int]
+    @Binding var whyNot: WhyNotQuestion?
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.analysisHold) private var hold
+    @State private var section = 0
+    @State private var request: UUID?
+    @State private var draft = [Int: Double]()
+    @State private var drafting = false
+    @State private var error: String?
+
+    private var game: Game { item.game }
+    private var report: GameReport { GameReport(item: item, analysis: library.analyses[item.id]) }
+
+    var body: some View {
+        let report = report
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Game report").font(.headline)
+                Spacer()
+                Text("\(report.measured) / \(game.moves.count) scored").monospacedDigit().foregroundStyle(.secondary)
+            }
+            if library.showsOpeningNames, let name = game.openingName {
+                Text(name).font(.callout).lineLimit(3)
+            }
+            Picker("Report section", selection: $section) {
+                Text("Moves").tag(0)
+                Text("Time use").tag(1)
+                Text("Decisions").tag(2)
+            }.labelsHidden().deskSegments().disabled(request != nil)
+            .onChange(of: section) { line = nil }
+            if section == 2 {
+                MomentView(library: library, item: item, ply: ply, go: go, line: $line, step: $step)
+            } else if section == 1 {
+                TimeUseView(item: item, ply: ply, go: go)
+            } else {
+                moves(report)
+            }
+        }
+        .deskPanel(14).frame(width: 312)
+    }
+
+    @ViewBuilder private func moves(_ report: GameReport) -> some View {
+        let graph = ReportPreview(report: report, draft: draft)
+        let mistakes = report.mistakes(in: item, practice: library.practice).filter {
+            Exercise.game(item.id, $0).eligibleForStudy(in: library.gamesByID, analyses: library.analyses)
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if request != nil {
+                HStack {
+                    if let hold {
+                        Text(hold.rawValue).font(.callout)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(drafting ? "Drawing a draft…" : "Verifying both sides…")
+                    }
+                    Spacer()
+                    Button("Stop") { request = nil; draft.removeAll(); drafting = false }
+                }
+            } else if !report.missing.isEmpty {
+                if engine.url == nil {
+                    AnalysisSettingsLink { Text("Connect Stockfish to fill gaps") }
+                } else {
+                    Button(report.missing.count == game.moves.count ? "Build report" : "Complete report") {
+                        error = nil
+                        draft.removeAll()
+                        drafting = true
+                        request = UUID()
+                    }.buttonStyle(DeskButton(primary: mistakes.isEmpty, wide: true))
+                }
+            }
+            if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
+            if !mistakes.isEmpty {
+                Button("Learn from mistakes (\(mistakes.count))", systemImage: "arrow.counterclockwise") {
+                    line = nil
+                    blind = mistakes
+                }
+                .buttonStyle(DeskButton(primary: true, wide: true))
+                .disabled(request != nil)
+            }
+            ScoreGraph(points: graph.points, provisional: graph.provisional, ply: ply, go: go)
+            if !graph.provisional.isEmpty {
+                Text("Draft · \(graph.provisional.count) unverified points. Dashed segments show estimates.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if ply > 0 {
+                        let index = ply - 1
+                        HStack {
+                            Text(moveLabel(index)).font(.system(size: 16, weight: .semibold))
+                            if let mark = game.quality(at: index, analysis: library.analyses[item.id]) {
+                                QualityMark(quality: mark).accessibilityHidden(true)
+                                Text(mark.rawValue).font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                        if let job = library.analyses[item.id], let threat = game.reviewThreat(at: index, analysis: job) {
+                            Text(threat).font(.callout)
+                        }
+                        if let job = library.analyses[item.id], job.hasEnding(at: index) {
+                            EndingComparison(item: item, job: job, index: index)
+                                .id("\(index)-\(job.generation)")
+                        }
+                        if library.analyses[item.id]?.results[index]?.assessment.grade == .miss {
+                            GameAccountButton(library: library, exercise: .game(item.id, index))
+                        }
+                        if let episode = library.analyses[item.id]?.episode(at: index) {
+                            EpisodeButton(library: library, episode: episode)
+                        }
+                        if let row = report.moves[index] {
+                            comparison(row, index: index, report: report)
+                        } else if graph.provisional.contains(ply) {
+                            Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
+                        } else {
+                            Text("No agreed Stockfish score for this move.").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Select a move on the graph or use ← and → to replay.").foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    if !graph.possibleTurns.isEmpty {
+                        Text("Possible turning points · Draft").font(Desk.caption).foregroundStyle(.secondary)
+                        ForEach(graph.possibleTurns, id: \.self) { index in
+                            Button(moveLabel(index)) { go(index + 1) }.buttonStyle(.plain)
+                        }
+                    }
+                    Text("Key moments").font(.headline).accessibilityAddTraits(.isHeader)
+                    if report.turningPoints.isEmpty {
+                        Text("No confirmed swings over 10 points in the moves checked so far.").foregroundStyle(.secondary)
+                    }
+                    ForEach(report.turningPoints, id: \.self) { index in
+                        if let score = report.moves[index]?.assessment.scores {
+                            Button { go(index + 1) } label: {
+                                HStack {
+                                    Text(moveLabel(index)).fontWeight(.semibold)
+                                    Spacer()
+                                    let mine = game.positions[index].turn == item.side
+                                    Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
+                                    Text("−\(score.loss, specifier: "%.1f")").monospacedDigit()
+                                }
+                                .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    Text("Scores are Stockfish estimates from your side. Gaps indicate missing, disputed or inconsistent analysis. Losses compare each mover with their best option.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: request) {
+            guard let id = request else { return }
+            do {
+                try await library.buildReport(for: item, using: engine, onVerifying: {
+                    if request == id { drafting = false }
+                }) { index, score in
+                    guard request == id else { return }
+                    draft[index] = score
+                }
+            }
+            catch is CancellationError {
+                if !Task.isCancelled && request == id { error = "Analysis changed. Resume to fill the remaining gaps." }
+            }
+            catch { if !Task.isCancelled && request == id { self.error = error.localizedDescription } }
+            if request == id { request = nil; draft.removeAll(); drafting = false }
+        }
+    }
+
+    private func moveLabel(_ index: Int) -> String {
+        let board = game.positions[index]
+        return String(board.fen.split(separator: " ").last ?? "1") + (board.turn == .white ? ". " : "… ") + game.san[index]
+    }
+
+    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport) -> some View {
+        let result = row.assessment
+        ForEach([false, true], id: \.self) { best in
+            let moves = best ? result.bestLine : result.playedLine
+            if let steps = game.positions[index].replay(Array(moves.prefix(5))) {
+                Button {
+                    line = moves
+                    step = 1
+                } label: {
+                    HStack {
+                        Text(best ? "Best" : "Played").font(Desk.caption).frame(width: 44, alignment: .leading)
+                        Text(steps.map(\.san).joined(separator: " ")).font(.callout.monospaced()).lineLimit(2)
+                        Spacer()
+                        Image(systemName: "play.fill").font(.caption)
+                    }.padding(8).background(line == moves ? Desk.accent.opacity(0.13) : Desk.inset)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .onChange(of: index, initial: true) { _, index in
+                    if best, game.positions[index].turn == item.side {
+                        library.revealedSolution(.game(item.id, index))
+                    }
+                }
+            }
+        }
+        if line != nil { Button("Back to game") { line = nil } }
+        if let decision = Decision(.game(item.id, index), library: [item]) {
+            ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
+                .disabled(request != nil)
+            if library.analyses[item.id]?.disputed(index) == false,
+               let lesson = result.exchangeLesson(for: decision) {
+                DisclosureGroup(lesson.title) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(lesson.detail).font(.callout)
+                        Text("This counts exchanges on one square. The full line also considers counterplay.")
+                            .font(.caption).foregroundStyle(Desk.muted)
+                        Button("See capture", systemImage: "play.fill") {
+                            line = result.playedLine
+                            step = 2
+                        }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    }.padding(.top, 4)
+                }.id(index)
+            }
+            let notes = result.tacticalNotes(for: decision)
+            if !notes.isEmpty {
+                Text("IN THE BEST LINE").font(Desk.caption).foregroundStyle(.secondary)
+                ForEach(notes, id: \.self) { Text($0).font(.callout) }
+            }
+        }
+        let manual = library.practice.dueDate(.game(item.id, index)) != nil
+        if report.canPractice(index, item: item), item.automaticPractice || manual {
+            Button("Retry blind") {
+                request = nil
+                line = nil
+                blind = [index]
+            }.buttonStyle(DeskButton(wide: true))
+        }
+    }
+}
+
+/// Rebuild the prefix only on demand. The displayed board may be several
+/// moves into a variation, but the question always starts at the decision.
+struct ReportWhyNotButton: View {
+    let decision: Decision
+    let solution: Assessment
+    var submitted: Move?
+    let open: (WhyNotQuestion) -> Void
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        if solution.stable, solution.bestLine.first == solution.best,
+           decision.position.legalMoves.count > 1 {
+            WhyNotButton {
+                guard let line = try? decision.replayLine(),
+                      let question = WhyNotQuestion.after(line: line, solution: solution.bestLine,
+                                                          ply: 0, revealed: true) else { return }
+                open(question.offeringCommon(in: library, for: decision.exercise, excluding: [submitted?.uci]))
+            }
+        }
+    }
+}
+
+private struct ScoreGraph: View {
+    let points: [Double?]
+    let provisional: Set<Int>
+    let ply: Int
+    let go: (Int) -> Void
+
+    private var value: String {
+        guard points.indices.contains(ply), let score = points[ply] else { return "—" }
+        return (provisional.contains(ply) ? "Draft · " : "") + String(format: "%.1f%%", score)
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack {
+                Text("YOUR EXPECTED SCORE").font(Desk.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text(value).font(.headline.monospacedDigit())
+            }
+            GeometryReader { bounds in
+                let width = max(1, bounds.size.width)
+                let last = max(1, points.count - 1)
+                Canvas { context, size in
+                    let edge: CGFloat = 5
+                    let dx = (width - edge * 2) / CGFloat(last)
+                    func x(_ i: Int) -> CGFloat { edge + CGFloat(i) * dx }
+                    func y(_ score: Double) -> CGFloat { edge + (1 - score / 100) * (size.height - edge * 2) }
+                    var middle = Path()
+                    middle.move(to: CGPoint(x: 0, y: y(50)))
+                    middle.addLine(to: CGPoint(x: width, y: y(50)))
+                    context.stroke(middle, with: .color(.secondary), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    for (i, score) in points.enumerated() {
+                        guard let score else { continue }
+                        let point = CGPoint(x: x(i), y: y(score))
+                        if i > 0, let previous = points[i - 1] {
+                            let draft = provisional.contains(i) || provisional.contains(i - 1)
+                            var path = Path()
+                            path.move(to: CGPoint(x: x(i - 1), y: y(previous)))
+                            path.addLine(to: point)
+                            context.stroke(path, with: .color(draft ? .secondary : Desk.accent),
+                                           style: StrokeStyle(lineWidth: 1.7, dash: draft ? [4, 3] : []))
+                        }
+                        let r: CGFloat = i == ply ? 4 : 1.75
+                        context.fill(Path(ellipseIn: CGRect(x: point.x-r, y: point.y-r, width: r*2, height: r*2)),
+                                     with: .color(provisional.contains(i) ? .secondary : Desk.accent))
+                    }
+                    context.fill(Path(CGRect(x: x(ply)-0.5, y: 0, width: 1, height: size.height)),
+                                 with: .color(.primary.opacity(0.65)))
+                }
+                .background(Desk.inset).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    let relative = (value.location.x - 5) / max(1, width - 10)
+                    go(min(last, max(0, Int((relative * CGFloat(last)).rounded()))))
+                })
+            }.frame(height: 76)
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("Your expected score")
+        .accessibilityValue("Position \(ply), \(value)")
+        .accessibilityAdjustableAction { direction in go(ply + (direction == .increment ? 1 : -1)) }
+    }
+}
+
+/// Replaces the report, including its accessibility tree, while solving.
+/// This is exploratory replay. It never writes an attempt or a reminder.
+struct BlindReportRetry: View {
+    let decision: Decision
+    let solution: Assessment
+    let reveal: () -> Void
+    @State private var playback: UUID?
+    let next: (() -> Void)?
+    let close: () -> Void
+    @Environment(LocalEngine.self) private var engine
+    @State private var submitted: Move?
+    @State private var hint = false
+    @State private var error: String?
+    @State private var answer: Assessment?
+    @State private var comparing = false
+    @State private var whyNot: WhyNotQuestion?
+    @State private var step = 1
+    @State private var request = UUID()
+    private var board: Position { decision.position }
+
+    var body: some View {
+        let moves = comparing ? solution.bestLine : answer?.playedLine ?? [submitted?.uci].compactMap { $0 }
+        let replay = Replay(position: board, line: moves, step: step, limit: 255, comparisonFrom: 0)
+        TrainingLayout(inspectorWidth: 288) {
+            ChessBoard(position: replay.position, side: board.turn,
+                       highlight: submitted == nil ? decision.previousMove : replay.highlight,
+                       replayPly: replay.current,
+                       hintSquare: hint && submitted == nil ? board.parse(solution.best)?.from : nil,
+                       inspectPieces: submitted != nil, play: submitted == nil ? { play($0) } : nil)
+                .environment(\.playingSolution, playback != nil)
+        } inspector: {
+            VStack(alignment: .leading, spacing: 14) {
+                if let move = submitted {
+                    let solutionVisible = comparing || (answer?.grade == .sound && move.uci == solution.best)
+                    Text("YOUR MOVE    \(board.san(move))").font(.headline)
+                    if let answer {
+                        Label(answer.practiceTitle, systemImage: answer.grade == .sound ? "checkmark.circle.fill" :
+                              answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(answer.grade == .sound ? Desk.accent : Color.primary)
+                        Text(answer.practiceDetail)
+                    } else if engine.url == nil && !board.smallEnding {
+                        Text("Your move is ungraded. Connect Stockfish to check it.").foregroundStyle(.secondary)
+                        AnalysisSettingsLink { Text("Set up Stockfish") }
+                    } else if let error {
+                        Text(error)
+                        Button("Retry check") { request = UUID() }
+                    } else {
+                        MoveCheckProgress()
+                    }
+                    if comparing, let best = board.parse(solution.best) {
+                        Text("Solution · \(board.san(best))").font(.headline)
+                    }
+                    if solutionVisible,
+                       let idea = solution.tacticalNotes(for: decision).first
+                           ?? PracticeLesson.line(from: board, moves: solution.bestLine) {
+                        Text(idea).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    replay.controls($step, playback: $playback)
+                    HStack(spacing: 8) {
+                        Button("Try again") {
+                            playback = nil
+                            request = UUID()
+                            submitted = nil
+                            answer = nil
+                            error = nil
+                            hint = false
+                            comparing = false
+                            step = 1
+                        }
+                        Button(comparing ? "Your line" : "Show solution") {
+                            comparing.toggle()
+                            if comparing { reveal() }
+                            step = 0
+                            playback = UUID()
+                        }
+                    }.buttonStyle(DeskButton(wide: true))
+                    if solutionVisible {
+                        ReportWhyNotButton(decision: decision, solution: solution, submitted: move) {
+                            playback = nil
+                            whyNot = $0
+                        }
+                        .disabled(answer == nil && error == nil && (engine.url != nil || board.smallEnding))
+                    }
+                    if let next {
+                        Button("Next mistake", action: next).buttonStyle(DeskButton(primary: true, wide: true))
+                    }
+                } else {
+                    TurnHeading(turn: board.turn)
+                    Text("What would you play here?").foregroundStyle(.secondary)
+                    if let error { Text(error) }
+                    HintButton(scored: false) { hint = true }
+                        .buttonStyle(DeskButton(wide: true)).disabled(hint)
+                }
+            }.buttonStyle(DeskButton())
+        } header: {
+            VStack(alignment: .leading, spacing: 14) {
+                WorkspaceBackButton("Back to report", wide: true) { close() }
+                Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.muted)
+            }.padding(.top, 24)
+        }
+        .task(id: "\(request)-\(engine.url?.path ?? "")") {
+            guard let move = submitted, answer == nil, engine.url != nil || board.smallEnding else { return }
+            error = nil
+            do {
+                let checked = try await engine.checkReview(solution, decision: decision, move: move)
+                guard !Task.isCancelled, submitted == move else { return }
+                answer = checked
+            } catch {
+                if !Task.isCancelled && submitted == move { self.error = error.localizedDescription }
+            }
+        }
+        .whyNot($whyNot)
+    }
+
+    private func play(_ move: Move) {
+        guard submitted == nil else { return }
+        error = nil
+        submitted = move
+        answer = solution.matchingSolution(move)
+        request = UUID()
+    }
+}
+
+struct EndingComparison: View {
+    let item: LibraryGame
+    let job: GameAnalysis
+    let index: Int
+    @State private var summary: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let summary {
+                Label("SYZYGY", systemImage: "checkmark.seal.fill")
+                    .font(Desk.caption).foregroundStyle(Desk.accent)
+                Text(summary).font(.callout)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                let checked = await EndgameTables.shared.comparison(item: item, job: job, index: index)
+                guard !Task.isCancelled else { return }
+                summary = checked
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
+    }
+}

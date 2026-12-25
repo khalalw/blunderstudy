@@ -1,0 +1,98 @@
+#!/bin/bash
+# Package a fresh public build. Only --notarize contacts Apple's service.
+set -euo pipefail
+
+fail() { echo "$1" >&2; exit 1; }
+if [[ $# != 2 && $# != 5 ]]; then
+    fail "Usage: bash Scripts/package-mac.sh ENGINE_INPUTS PUBLIC_APP [--notarize 'Developer ID Application: ...' KEYCHAIN_PROFILE]"
+fi
+identity=-
+timestamp=--timestamp=none
+suffix=-local
+if [[ $# = 5 ]]; then
+    [[ "$3" = --notarize && "$4" = 'Developer ID Application: '?* && -n "$5" && "$5" != -* ]] ||
+        fail "Notarization requires an explicit Developer ID Application identity and Keychain profile."
+    identity="$4"
+    timestamp=--timestamp
+    suffix=
+fi
+
+inputs="$(cd "$1" && pwd -P)"
+base="$(cd "$2" && pwd -P)"
+cd "$(dirname "$0")/.."
+root="$(pwd -P)"
+[[ "$base" = "$root"/.build/public.????????/Blunderstudy.app ]] ||
+    fail "Use the output from BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only."
+cmp -s Packaging/Info.plist "$base/Contents/Info.plist" ||
+    fail "The app must have the unmodified public Info.plist."
+[[ -z "$(find "$base" -type l -print -quit)" ]] || fail "Unexpected symlink in the app."
+
+archive=Stockfish-sf_19.tar.gz
+network=nn-1a298aa575a0.nnue
+work="$(mktemp -d "${TMPDIR:-/tmp}/blunderstudy-package.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+cp "$inputs/$archive" "$inputs/$network" "$work/"
+(cd "$work" && shasum -a 256 -c - <<'HASHES'
+519b653d0d1ffb96531d982ccbe5c6a19425e8388e0e3c2f70f34b424ab32d76  Stockfish-sf_19.tar.gz
+1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2  nn-1a298aa575a0.nnue
+HASHES
+)
+[[ "$(uname -s)" = Darwin && "$(uname -m)" = arm64 ]] || fail "Packaging requires an Apple silicon Mac."
+codesign --verify --strict --deep "$base"
+app="$work/Blunderstudy.app"
+ditto --noextattr --norsrc --noqtn "$base" "$app"
+contents="$app/Contents"
+resources="$contents/Resources"
+engine="$contents/Helpers/stockfish"
+mkdir "$contents/Helpers" "$resources/Stockfish"
+install -m 644 THIRD_PARTY_NOTICES.md "$resources/"
+
+# Build the pinned engine outside the checkout. 'all' uses the verified
+# network directly and bypasses the upstream make target that can download it.
+tar -xzf "$work/$archive" -C "$work"
+source_dir="$work/Stockfish-sf_19"
+mv "$work/$network" "$source_dir/src/"
+env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$work" MACOSX_DEPLOYMENT_TARGET=15.0 \
+    make -C "$source_dir/src" -j4 all ARCH=apple-silicon COMP=clang
+install -m 755 "$source_dir/src/stockfish" "$engine"
+install -m 644 "$source_dir/AUTHORS" "$source_dir/Copying.txt" "$source_dir/README.md" "$work/$archive" "$resources/Stockfish/"
+for executable in "$contents/MacOS/Blunderstudy" "$engine"; do
+    lipo "$executable" -verify_arch arm64
+    if LC_ALL=C grep -aFq -e "$HOME/" -e "$root/" "$executable"; then
+        fail "Private build path found in an executable."
+    fi
+done
+
+bash Scripts/package-maia.sh "$inputs" "$resources/Maia" "$identity" "$timestamp"
+
+for target in "$engine" "$app"; do
+    codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
+    codesign --verify --strict --deep "$target"
+done
+# Test the embedded net away from the source and input directories.
+(cd "$work" && "$engine" go depth 1 > smoke.txt)
+grep -q '^Stockfish 19 ' "$work/smoke.txt"
+grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smoke.txt"
+
+if [[ "$identity" != - ]]; then
+    ditto -c -k --keepParent "$app" "$work/submit.zip"
+    xcrun notarytool submit "$work/submit.zip" --keychain-profile "$5" --wait --output-format plist > "$work/result.plist"
+    plutil -extract id raw "$work/result.plist"
+    [[ "$(plutil -extract status raw "$work/result.plist")" = Accepted ]] || fail "Apple did not accept this submission."
+    xcrun stapler staple "$app"
+fi
+
+version="$(plutil -extract CFBundleShortVersionString raw Packaging/Info.plist)"
+zip="Blunderstudy-$version-arm64$suffix.zip"
+ditto -c -k --keepParent "$app" "$work/$zip"
+ditto -x -k "$work/$zip" "$work/verify"
+verified="$work/verify/Blunderstudy.app"
+codesign --verify --strict --deep "$verified"
+if [[ "$identity" != - ]]; then
+    xcrun stapler validate "$verified"
+    spctl --assess --type execute "$verified"
+fi
+output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
+mv "$work/$zip" "$output/"
+(cd "$output" && shasum -a 256 "$zip" > SHA256SUMS)
+echo "Verified $output/$zip"

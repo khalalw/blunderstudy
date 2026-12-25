@@ -1,0 +1,45 @@
+Blunderstudy • Piece sets and board textures
+
+Sahne
+Copyright 2026 BarioIsCoding. MIT No Attribution. See sahne/LICENSE.txt.
+Only filename capitalization changed.
+https://github.com/BarioIsCoding/Sahne-Chess-Checkers-Pieces/tree/62468b3105af26a571fbb0119a5f8aca48966ace/chess
+
+Kosal
+Kosal by Philatype, licensed under CC BY 4.0. See kosal/LICENSE.txt.
+Blunderstudy normalized filenames and whitespace and removed a hidden alternate
+layer from the black pawn that AppKit rendered over the visible artwork.
+https://github.com/philatype/kosal/tree/fea676adb94de83e19834a2160b9f19ab94fd104
+https://creativecommons.org/licenses/by/4.0/
+
+Classic Staunton and Modern Staunton
+Artwork adapted by Slate Chess. chessmen copyright 2026 Linu Alex.
+Blunderstudy wraps each SVG body and viewBox from the piece data in a standalone SVG.
+https://github.com/slate-chess/chessmen/tree/28d6d16755411319abce1387ec4fd1cfddc9e66b/src/pieces
+https://github.com/slate-chess/chessmen/blob/28d6d16755411319abce1387ec4fd1cfddc9e66b/THIRD-PARTY-NOTICES.md
+
+Classic Staunton
+After Chess Mérida by Armando Hernández Marroquín (1998) via chess_merida_unicode.
+The Unlicense. See classic-staunton/LICENSE.txt.
+
+Modern Staunton
+After the chess pieces by Colin M. L. Burnett (2006).
+BSD 3-Clause. See modern-staunton/LICENSE.txt.
+
+Meridian Shaded
+Martin Sedlák. Public domain dedication. See meridian-shaded/LICENSE.txt.
+Based on a 1952 German newspaper design. Only filename capitalization changed.
+https://github.com/kmar/chess_svg_piece_sets/tree/af40ea51e87eddee1ae7ee35ae312893a1271233/meridian_shaded
+
+MindTheCheck and MTC Staunton
+Chess pieces by Massimo Quagliani (MindTheCheck), CC BY-SA 4.0.
+Original SVGs unchanged. See MindTheCheck-LICENSE.md.
+https://www.mindthecheck.com
+https://creativecommons.org/licenses/by-sa/4.0/
+https://github.com/maxqua72/mtc-pieces/tree/0e94ea48db99012a4055a7c34b268e82d9df47aa/svg/mindthecheck
+https://github.com/maxqua72/mtc-pieces/tree/0e94ea48db99012a4055a7c34b268e82d9df47aa/svg/mindthecheck-staunton
+
+Mellow and the eight board textures
+Copyright (c) 2026 Théophile Wallez. MIT. See LichessNeo-LICENSE.txt.
+Original WebP files from LichessNeo v0.2.537.
+https://github.com/theophile-wallez/LichessNeo/tree/d9f1ca20037cb295eb2db6da43faf04a9792ec67/public/img

@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a change to how you play, study or practice.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For questions and early ideas, try Discussions. Keep personal games, usernames, account details and private screenshots out of public posts.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to do?
+      description: Describe a moment in your routine and what made it difficult.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What would you change?
+      description: Tell us where the change would fit and how you would know it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: What do you do today?
+      description: Mention any workarounds or alternatives you tried.

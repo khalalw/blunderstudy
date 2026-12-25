@@ -1,0 +1,20 @@
+[package]
+name = "blunderstudy"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+shakmaty = "=0.30.3"
+pgn-reader = "=0.29.2"
+shakmaty-syzygy = "=0.28.1"
+sha2 = "=0.10.9"
+
+[dev-dependencies]
+# Cross-check local exchange proofs in tests only.
+gigachess = { version = "=0.6.0", default-features = false }

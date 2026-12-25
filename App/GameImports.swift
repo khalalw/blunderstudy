@@ -1,0 +1,228 @@
+import AppKit
+import SwiftUI
+import TrainerCore
+
+/// File URLs can arrive before the library opens or while the online room
+/// owns the window. Keep them in memory, unread, until review is available.
+@MainActor @Observable
+final class GameImports: NSObject, NSApplicationDelegate {
+    private(set) var files = [URL]()
+    var position: Position?
+    var offer: String?
+    private(set) var task: Task<Void, Never>?
+
+    // A single Finder event can carry several files. SwiftUI’s onOpenURL
+    // delivered only the first one to our single Window at launch.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        enqueue(urls)
+    }
+
+    @discardableResult
+    func enqueue(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty, urls.allSatisfy({ url in
+            url.isFileURL && ["", "localhost"].contains(url.host?.lowercased() ?? "") &&
+                url.pathExtension.lowercased() == "pgn"
+        }) else { return false }
+        files.append(contentsOf: urls)
+        return true
+    }
+
+    func reviewNext(in library: Library) {
+        guard let url = files.first, task == nil, library.ready, library.busy == nil,
+              library.pending == nil, library.problem == nil else { return }
+        task = Task {
+            defer { task = nil }
+            await library.reviewImport(url)
+            if !Task.isCancelled, library.pending != nil || library.problem != nil {
+                files.removeFirst()
+            }
+        }
+    }
+
+    func paste(_ text: String, in library: Library) {
+        guard task == nil else { return }
+        guard text.utf8.count <= PGN.maximumBytes else {
+            library.problem = "Paste up to 16 MiB of PGN at a time."
+            return
+        }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = value.prefix(6).lowercased()
+        if let board = try? Position(fen: value) {
+            position = board
+        } else if prefix == "https:" || prefix.hasPrefix("http:") {
+            guard !value.contains(where: \.isWhitespace), let url = URLComponents(string: value),
+                  let host = url.host?.lowercased() else {
+                library.problem = Self.pasteHelp
+                return
+            }
+            if host == "chess.com" || host.hasSuffix(".chess.com") {
+                library.problem = "For Chess.com games, use Sync or import a completed PGN file with ⌘O."
+            } else if let id = Self.gameID(url) {
+                offer = id
+            } else {
+                library.problem = Self.pasteHelp
+            }
+        } else if !value.isEmpty {
+            // Never trim, normalize line endings or follow a URL inside a PGN.
+            task = Task {
+                defer { task = nil }
+                await library.reviewImport(Data(text.utf8))
+            }
+        } else {
+            library.problem = Self.pasteHelp
+        }
+    }
+
+    private static let pasteHelp = "Copy a completed PGN, a six-field FEN or a Lichess game link, then paste again."
+
+    private static func gameID(_ url: URLComponents) -> String? {
+        guard url.host?.lowercased() == "lichess.org", url.user == nil, url.password == nil, url.port == nil
+        else { return nil }
+        let parts = url.percentEncodedPath.split(separator: "/")
+        let route = parts.first == "game" ? parts.dropFirst() : parts[...]
+        guard let code = route.first, [8, 12].contains(code.utf8.count),
+              code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              !["analysis", "training", "practice", "features"].contains(code),
+              route.count == 1 || (route.count == 2 && ["white", "black"].contains(route.last ?? ""))
+        else { return nil }
+        // A player link appends a private four-character suffix.
+        return String(code.prefix(8))
+    }
+
+    func fetch(_ id: String, in library: Library) {
+        guard task == nil else { return }
+        task = Task {
+            defer { task = nil }
+            do {
+                let game = try await library.fetchLichessGame(id: id)
+                try Task.checkCancellation()
+                library.pending = ImportBatch(game: game, existing: library.games)
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                switch error as? SyncFailure {
+                case .invalid: library.problem = "Couldn’t verify a completed standard game. Check the link and wait until the game ends."
+                case .limited: library.problem = "Lichess requested a pause. Wait at least a minute before trying again."
+                case .missing: library.problem = "Game not found. Check the Lichess link."
+                case .denied: library.problem = "Lichess denied access to this game."
+                case .storage: library.problem = "Wait for sync to finish and try again in your saved library."
+                case .server: library.problem = "Lichess is unavailable. Try again later."
+                default: library.problem = "Couldn’t reach Lichess. Check your connection or import a PGN file."
+                }
+            }
+        }
+    }
+}
+
+struct GameImportHost: ViewModifier {
+    let imports: GameImports
+    let library: Library
+    let analysis: AnalysisSession?
+    @Binding var page: Page?
+    @Binding var training: Bool
+    @Environment(OnlinePlay.self) private var online
+    @Environment(\.isEnabled) private var enabled
+
+    private var available: Bool {
+        enabled && !training && !online.locked && !online.importingResult && library.ready
+    }
+
+    private var idle: Bool {
+        available && imports.position == nil && imports.offer == nil && imports.task == nil &&
+            library.busy == nil && library.pending == nil && library.problem == nil
+    }
+
+    private func openNext() {
+        guard idle, NSApp.modalWindow == nil, NSApp.mainWindow?.attachedSheet == nil else { return }
+        imports.reviewNext(in: library)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(imports.task != nil)
+            .overlay {
+                if imports.task != nil, library.busy == nil, let progress = library.lichessProgress {
+                    VStack(spacing: 12) {
+                        ProgressView(progress)
+                        Button("Cancel") { imports.task?.cancel() }.keyboardShortcut(.cancelAction)
+                    }.padding(24).background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .background {
+                PasteShortcut {
+                    guard idle else { return false }
+                    let board = NSPasteboard.general
+                    imports.paste(board.string(forType: .string) ?? board.string(forType: .URL) ?? "", in: library)
+                    return true
+                }
+            }
+            .onChange(of: idle && !imports.files.isEmpty, initial: true) { openNext() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in openNext() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in openNext() }
+            .onChange(of: available) { if !available { imports.task?.cancel() } }
+            .onDisappear { imports.task?.cancel() }
+            .alert("Fetch this game from Lichess?", isPresented: Binding(
+                get: { imports.offer != nil }, set: { if !$0 { imports.offer = nil } }
+            ), presenting: imports.offer) { id in
+                Button("Cancel", role: .cancel) {}
+                Button("Fetch game") {
+                    guard available else { return }
+                    imports.fetch(id, in: library)
+                }
+            } message: { id in
+                Text("Send the public game ID \(id) to Lichess without signing in. Only completed games can be reviewed. You’ll choose whether to import it.")
+            }
+            .workspaceDestination(isPresented: Binding(
+                get: { imports.position != nil }, set: { if !$0 { imports.position = nil } }
+            )) {
+                if let initial = imports.position {
+                    PositionEditor(initial: initial, flipped: analysis?.flipped ?? false) { board, side in
+                        do {
+                            guard let analysis else { throw LabError.invalid }
+                            try analysis.reset(to: board, side: side)
+                            page = .analyze
+                        } catch { library.problem = error.localizedDescription }
+                        imports.position = nil
+                    }
+                }
+            }
+    }
+}
+
+/// Leave native text editing, sheets and the position editor’s own shortcut alone.
+private struct PasteShortcut: NSViewRepresentable {
+    let paste: () -> Bool
+
+    func makeNSView(context: Context) -> Listener { Listener() }
+    func updateNSView(_ view: Listener, context: Context) { view.paste = paste }
+
+    static func dismantleNSView(_ view: Listener, coordinator: ()) { view.stopListening() }
+
+    final class Listener: NSView {
+        var paste: (() -> Bool)?
+        private var monitor: Any?
+
+        func stopListening() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopListening()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let handled = MainActor.assumeIsolated { self?.handle(event) ?? false }
+                return handled ? nil : event
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            guard event.charactersIgnoringModifiers?.lowercased() == "v",
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+                  let window, event.window === window, window.isKeyWindow, window.attachedSheet == nil,
+                  NSApp.modalWindow == nil, !(window.firstResponder is NSText),
+                  !(window.firstResponder is NSTextField) else { return false }
+            return paste?() ?? false
+        }
+    }
+}

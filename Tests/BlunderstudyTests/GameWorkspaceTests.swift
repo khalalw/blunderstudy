@@ -1,0 +1,450 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Blunderstudy
+@testable import TrainerCore
+
+@Suite(.serialized) @MainActor
+struct GameWorkspaceTests {
+    private let pgn = """
+    [White "Alpha"]
+    [Black "Beta"]
+    [WhiteElo "1786"]
+    [BlackElo "1817"]
+    [Opening "Fool's Mate"]
+    [TimeControl "600+0"]
+    [Result "0-1"]
+
+    1.f3 {[%clk 0:09:55]} e5 {[%clk 0:09:51]} 2.g4 {[%clk 0:09:47]} Qh4# {[%clk 0:09:45]} 0-1
+    """
+
+    private func mounted(_ view: some View, library: Library, run: (NSWindow) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 760),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: view.defaultAppStorage(defaults)
+            .environment(\.accessibilityEnabled, true)
+            .environment(LocalEngine(preferences: defaults)).environment(library))
+        defer { window.contentView = nil }
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await run(window)
+    }
+
+    private func key(_ window: NSWindow, _ text: String, code: UInt16) async throws -> Bool {
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+            isARepeat: false, keyCode: code))
+        let handled = window.performKeyEquivalent(with: event)
+        await refresh(window)
+        return handled
+    }
+
+    // SwiftUI hosts the list rows separately. Ask their native views for the
+    // same accessible controls as the root, without exposing a window onscreen.
+    private func controls(_ window: NSWindow) -> [String: AnyObject] {
+        var result: [String: AnyObject] = [:]
+        func collect(_ view: NSView) {
+            for child in view.accessibilityChildren() ?? [] {
+                let element = child as AnyObject
+                guard let role = element.accessibilityRole?() else { continue }
+                if role == .button || role == .checkBox || role == .unknown,
+                   let label = element.accessibilityLabel?() {
+                    result[label] = element
+                }
+            }
+        }
+        if let host = window.contentView {
+            collect(host)
+            if let list = input(NSTableView.self, in: host) {
+                for row in 0..<list.numberOfRows {
+                    if let cell = list.view(atColumn: 0, row: row, makeIfNecessary: true) { collect(cell) }
+                }
+            }
+        }
+        return result
+    }
+
+    private func press(_ window: NSWindow, _ label: String) async throws {
+        let element = try #require(controls(window)[label], "Missing \(label)")
+        try #require(element.accessibilityPerformPress?() == true)
+        await refresh(window)
+    }
+
+    private func refresh(_ window: NSWindow) async {
+        window.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func input<T: NSControl>(_ type: T.Type, in view: NSView?) -> T? {
+        guard let view else { return nil }
+        if let control = view as? T, (control as? NSTextField)?.isEditable != false { return control }
+        for child in view.subviews {
+            if let control = input(type, in: child) { return control }
+        }
+        return nil
+    }
+
+    private func select(_ label: String, in window: NSWindow) async throws {
+        let picker = try #require(input(NSSegmentedControl.self, in: window.contentView))
+        picker.selectedSegment = try #require((0..<picker.segmentCount).first { picker.label(forSegment: $0) == label })
+        try #require(picker.sendAction(picker.action, to: picker.target))
+        await refresh(window)
+    }
+
+    private func enter(_ value: String, in window: NSWindow) async throws {
+        let text = try #require(input(NSTextField.self, in: window.contentView))
+        text.stringValue = value
+        text.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: text))
+        await refresh(window)
+    }
+
+    private func expectBottom(_ side: BoardPerspective, in controls: [String: AnyObject]) throws {
+        // Accessibility frames use AppKit's screen coordinates, increasing upward.
+        let white = try #require(controls["h1, White Rook"]?.accessibilityFrame?())
+        let black = try #require(controls["h8, Black Rook"]?.accessibilityFrame?())
+        #expect(side == .white ? white.midY < black.midY : black.midY < white.midY)
+    }
+
+    @Test(arguments: [BoardPerspective.black, .white])
+    func reviewTracksOnlyThePlayersDecisions(side: BoardPerspective) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: side, imported: .distantPast)
+        library.confirmImport([item])
+        var closed = false
+        let review = GameReview(item: item, library: library) { closed = true }
+        try await mounted(review, library: library) { window in
+            #expect(try await !key(window, "\u{f702}", code: 123))
+            for ply in 0...game.moves.count {
+                if ply > 0 { try #require(try await key(window, "\u{f703}", code: 124)) }
+                let visible = controls(window)
+                try expectBottom(side, in: visible)
+                if ply == game.moves.count {
+                    #expect(visible["e1, White King, checkmate"] != nil)
+                    #expect(visible["e8, Black King, winner by checkmate"] != nil)
+                }
+                let decisions = item.playerPlies.filter { $0 <= ply }.map { Exercise.game(item.id, $0) }
+                #expect((library.practice.mixedViews ?? []).map(\.exercise) == decisions)
+            }
+            #expect(try await !key(window, "\u{f703}", code: 124))
+            for _ in game.moves { try #require(try await key(window, "\u{f702}", code: 123)) }
+            #expect(try await !key(window, "\u{f702}", code: 123))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(closed)
+            #expect(library.practice.mixedViews?.count == 2)
+            #expect(library.practice.attempts.isEmpty)
+            #expect(library.practice.measurements?.reveals.isEmpty != false)
+        }
+    }
+
+    @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = Library()
+        await library.open(file: dir.appendingPathComponent("Library.sqlite"))
+        try #require(library.addOfflineAccount("Beta", lichess: true))
+        try #require(library.addOfflineAccount("Alpha", lichess: false))
+        let first = "[Site \"https://lichess.org/abcDE123\"]\n" + pgn
+        let second = "[Link \"https://www.chess.com/game/live/123\"]\n" + pgn
+        for (raw, expected) in [(first, "Beta"), (second, "Alpha"), (pgn, ""), (first + "\n\n" + second, "")] {
+            let batch = ImportBatch(report: PGN.parse(Data(raw.utf8)), existing: [])
+            try #require(!batch.games.isEmpty)
+            try await mounted(ImportView(batch: batch, library: library), library: library) { window in
+                await refresh(window)
+                #expect(input(NSTextField.self, in: window.contentView)?.stringValue == expected)
+            }
+        }
+    }
+
+    @Test func changingPlayerRequiresFreshConfirmation() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let batch = ImportBatch(report: PGN.parse(Data(pgn.utf8)), existing: [])
+        library.pending = batch
+        let form = ImportView(batch: batch, library: library)
+        try await mounted(form, library: library) { window in
+            try await press(window, "These are my completed games and the side is correct.")
+            try await enter(" bETA ", in: window)
+            _ = try await key(window, "\r", code: 36)
+            try #require(library.games.isEmpty && library.pending != nil)
+            try await press(window, "Queue my moves for Stockfish analysis")
+            try await press(window, "These are my completed games and the side is correct.")
+            try #require(try await key(window, "\r", code: 36))
+            #expect(library.games.first?.side == .black)
+            #expect(library.games.first?.game.raw == batch.games.first?.raw)
+            #expect(library.analyses.isEmpty && library.pending == nil)
+        }
+    }
+
+    @Test func switchingToFixedSideRequiresConfirmationAndQueuesByDefault() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let batch = ImportBatch(report: PGN.parse(Data(pgn.utf8)), existing: [])
+        let form = ImportView(batch: batch, library: library)
+        try await mounted(form, library: library) { window in
+            try await enter("Beta", in: window)
+            try await press(window, "These are my completed games and the side is correct.")
+            try await select("Same color in every game", in: window)
+            _ = try await key(window, "\r", code: 36)
+            try #require(library.games.isEmpty)
+            try await press(window, "These are my completed games and the side is correct.")
+            try #require(try await key(window, "\r", code: 36))
+            let item = try #require(library.games.first)
+            #expect(item.side == .white)
+            #expect(library.analyses[item.id]?.state == .queued)
+        }
+    }
+
+    @Test func unfinishedGamesCannotBeConfirmed() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let batch = ImportBatch(report: PGN.parse(Data("1.e4 e5 *".utf8)), existing: [])
+        try #require(batch.games.isEmpty && !batch.issues.isEmpty)
+        try await mounted(ImportView(batch: batch, library: library), library: library) { window in
+            #expect(controls(window)["Import 0"] == nil)
+            let handled = try await key(window, "\r", code: 36)
+            #expect(!handled)
+            #expect(library.games.isEmpty && library.analyses.isEmpty)
+        }
+    }
+
+    @Test func filteredLibraryRestoresTheSearchAndQueuesOnlyTheSelectedGame() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let other = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
+        let second = LibraryGame(game: other, side: .white, imported: .distantPast)
+        library.confirmImport([item, second])
+        try await mounted(GamesView(library: library), library: library) { window in
+            @MainActor func row(_ game: LibraryGame) -> String? {
+                controls(window).keys.first { $0.hasPrefix(game.title) }
+            }
+            try #require(row(second) != nil)
+            try await enter("barnes A00", in: window)
+            #expect(row(item)?.contains("Barnes Opening: Fool's Mate") == true)
+            #expect(row(second) == nil)
+            try await enter("beTA 10+0 mate", in: window)
+            let match = try #require(row(item))
+            #expect(!match.contains("1786") && !match.contains("1817"))
+            #expect(row(second) == nil)
+            try await press(window, match)
+            try await press(window, "Analyze my moves")
+            #expect(library.analyses[item.id]?.state == .queued)
+            try await press(window, "Pause analysis")
+            #expect(library.analyses[item.id]?.state == .paused)
+            try await press(window, "Resume analysis")
+            #expect(library.analyses[item.id]?.state == .queued)
+            try await press(window, "Remove from queue")
+            #expect(library.analyses[item.id]?.state == .idle)
+            #expect(library.analyses[second.id] == nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(row(item) != nil && row(second) == nil)
+            try await enter("beta gambit", in: window)
+            #expect(row(item) == nil && row(second) == nil)
+            try await press(window, "Clear filters")
+            #expect(row(item) != nil && row(second) != nil)
+        }
+    }
+
+    @Test func openingsFromMovesAppearInProviderAndMaiaRowsWithoutPGNTags() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = """
+        [Site "https://www.chess.com/game/live/123456"]
+        [White "Alpha"]
+        [Black "Beta"]
+
+        1.d4 d5 2.c4 1-0
+
+        [Site "https://lichess.org/Abcd1234"]
+        [White "Delta"]
+        [Black "Echo"]
+
+        1.c4 d5 2.d4 0-1
+        """
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: .now) }
+        try #require(games.map(\.source) == ["Chess.com", "Lichess"])
+        library.confirmImport(games)
+        let line = try LabLine(start: Position(), moves: games[0].game.moves)
+        let maia = try LibraryGame.sparring(line: line, plies: line.moves.count, side: .black,
+            opponent: "Maia", level: 1200, coached: false, assisted: false, ending: .resigned, id: UUID(),
+            started: Date.now.addingTimeInterval(-60), finished: .now)
+        try library.saveSparring(maia)
+        try await mounted(GamesView(library: library), library: library) { window in
+            window.setContentSize(NSSize(width: 780, height: 540))
+            try await enter("D06 gambit", in: window)
+            let rows = controls(window).keys
+            for item in games + [maia] {
+                #expect(rows.contains { $0.hasPrefix(item.title) && $0.contains("D06 · Queen's Gambit") })
+            }
+        }
+    }
+
+    @Test func openingSearchRespectsPausedPracticeAndCustomStarts() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = """
+        [White "Alpha"]
+        [Opening "Source alias"]
+        [ECO "E99"]
+
+        1.h4 1-0
+
+        [White "Other"]
+        [Opening "Source alias"]
+        [ECO "E99"]
+        [FEN "7k/8/8/8/8/8/P7/K7 w - - 0 1"]
+
+        1.a3 1-0
+        """
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: .distantPast) }
+        try #require(games.count == 2)
+        library.confirmImport(games)
+        try await mounted(GamesView(library: library), library: library) { window in
+            for term in ["kadas", "alias", "E99"] {
+                try await enter(term, in: window)
+                #expect(controls(window).keys.contains { $0.hasPrefix("Alpha") && $0.contains("Kádas") })
+                #expect(!controls(window).keys.contains { $0.hasPrefix("Other") })
+            }
+            try #require(library.edit { $0.start(items: [.game(games[0].id, 0)], minutes: 0) })
+            try #require(!library.showsOpeningNames)
+            for term in ["kadas", "alias", "E99"] {
+                try await enter(term, in: window)
+                #expect(controls(window)["Clear filters"] != nil)
+            }
+            try await press(window, "Clear filters")
+            #expect(!controls(window).keys.contains { $0.contains("Kádas") })
+        }
+    }
+
+    @Test func replayCountsAsExposureOnlyAfterNavigating() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        library.confirmImport([item])
+        try await mounted(RecentBoard(item: item, library: library), library: library) { window in
+            #expect(library.practice.mixedViews?.isEmpty != false)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            try #require(try await key(window, "\u{f703}", code: 124))
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(library.practice.mixedViews?.map(\.exercise) == [.game(item.id, 0), .game(item.id, 2)])
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func calendarDatesStaySearchableAcrossLocales() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = #"[Date "2026.12.21"]"# + "\n" + pgn
+        let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let day = Date(timeIntervalSince1970: 1_797_811_200)
+        #expect(item.date == day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt)))
+        library.confirmImport([item])
+        try await mounted(GamesView(library: library), library: library) { window in
+            try await enter("2026.12.21", in: window)
+            #expect(controls(window).keys.contains { $0.hasPrefix(item.title) && $0.contains(item.date) })
+        }
+        let partial = raw.replacingOccurrences(of: "2026.12.21", with: "2026.12.??")
+        let undated = try #require(PGN.parse(Data(partial.utf8)).games.first)
+        #expect(LibraryGame(game: undated, side: .white, imported: .distantPast).date == "2026.12.??")
+    }
+
+    @Test func blindRetryRemovesTheReportNameFromAccessibility() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        let assessment = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["f2f3"],
+                                    verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                    witness: SearchWitness(discovery: "e2e4", best: ["e2e4"], played: ["f2f3"]),
+                                    scores: MatchedScores(earlyBest: 1100, earlyPlayed: 800, best: 1100, played: 800, agreed: true))
+        try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 0, in: item)
+        library.checkpoint([job])
+        try await mounted(GamesView(library: library), library: library) { window in
+            let row = try #require(controls(window).keys.first { $0.hasPrefix(item.title) })
+            #expect(row.contains("1 key moment") && !row.contains("moves screened"))
+        }
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            // The retry inspector is nested inside a scroll area.
+            @MainActor func labels(_ view: NSView) -> [String] {
+                let text = (view.accessibilityChildren() ?? []).compactMap { child -> String? in
+                    let element = child as AnyObject
+                    if element.accessibilityRole?() == .staticText { return element.accessibilityValue?() }
+                    return element.accessibilityLabel?()
+                }
+                return text + view.subviews.flatMap { labels($0) }
+            }
+            let host = try #require(window.contentView)
+            try await press(window, "Game report")
+            #expect(labels(host).contains { $0.contains("A00 · Barnes Opening: Fool's Mate") })
+            try await press(window, "Learn from mistakes (1)")
+            await refresh(window)
+            let retry = labels(host)
+            #expect(retry.contains("e2, White Pawn"))
+            #expect(retry.contains("UNSCORED REVIEW"))
+            #expect(!retry.contains { $0.contains("Key moments") || $0.contains("Solution") })
+            #expect(!retry.contains { $0.contains("Barnes") || $0.contains("A00") || $0.contains("Alpha") })
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(labels(host).contains { $0.contains("A00 · Barnes Opening: Fool's Mate") })
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func reportAndExplorationPreserveTheSelectedAlternative() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        let assessment = Assessment(best: "e2e4", bestLine: ["e2e4", "g8f6"], playedLine: ["g2g4", "d8h4"],
+                                    verdict: "Miss", detail: "Check the diagonal", stable: true, grade: .miss)
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            try await press(window, "Next alternative (1)")
+            #expect(controls(window).keys.contains { $0.hasPrefix("g4, White Pawn") })
+            let disclosure = try #require(library.practice.measurements?.reveals.last)
+            #expect(disclosure.exercise == .game(item.id, 2))
+            #expect(disclosure.board == game.positions[2].practiceKey)
+
+            try await press(window, "Game report")
+            #expect(controls(window)["Connect Stockfish to fill gaps"] != nil)
+            try await select("Time use", in: window)
+            #expect(controls(window)["Your expected score"] == nil)
+            try await select("Decisions", in: window)
+            #expect(controls(window)["Connect Stockfish to compare moves"] != nil)
+            try await press(window, "Explore")
+            try await press(window, "Moves")
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["e1, White King, checkmate"] != nil)
+            #expect(library.analyses[item.id]?.generation == job.generation)
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func emptyLibraryCanExploreWithoutCreatingAGame() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try await mounted(GamesView(library: library), library: library) { window in
+            try await press(window, "Analysis board")
+            try expectBottom(.white, in: controls(window))
+            try await press(window, "Flip")
+            try expectBottom(.black, in: controls(window))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(controls(window)["Analysis board"] != nil)
+            #expect(library.games.isEmpty && library.practice.attempts.isEmpty)
+        }
+    }
+}

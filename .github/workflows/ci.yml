@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    name: Conventional Commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 Scripts/check-commits.py
+
+  source:
+    name: Source and Python tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check public source and repository safeguards
+        run: |
+          python3 Scripts/check-public-source.py
+          python3 -B -m unittest discover -s Scripts/tests -p 'test_*.py'
+      - name: Test the worker with local simulations
+        run: python3 -B -m unittest discover -s Scripts/worker
+      - name: Test detector validation with the pinned chess library
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validation"
+          echo 'chess==1.11.2 --hash=sha256:a8b43e5678fdb3000695bdaa573117ad683761e5ca38e591c4826eba6d25bb39' > "$RUNNER_TEMP/validation.txt"
+          "$RUNNER_TEMP/validation/bin/python" -m pip install --require-hashes -r "$RUNNER_TEMP/validation.txt"
+          "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s Scripts/validation
+
+  macos:
+    name: macOS build, tests and coverage
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show toolchain versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          rustc --version
+          cargo --version
+      - name: Check Rust formatting and test ChessCore with coverage
+        working-directory: ChessCore
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '15.0'
+          RUSTFLAGS: -C instrument-coverage
+          LLVM_PROFILE_FILE: ${{ runner.temp }}/rust-%m-%p.profraw
+        run: |
+          cargo fmt --check
+          rustup component add llvm-tools-preview
+          cargo test --release --locked
+          # Ask Cargo for the test executable instead of guessing its hashed path.
+          binary=$(cargo test --release --locked --no-run --message-format=json |
+            jq -r 'select(.profile.test and .executable) | .executable')
+          llvm="$(rustc --print target-libdir)/../bin"
+          "$llvm/llvm-profdata" merge -sparse "$RUNNER_TEMP"/rust-*.profraw -o "$RUNNER_TEMP/rust.profdata"
+          "$llvm/llvm-cov" export -summary-only "$binary" -instr-profile="$RUNNER_TEMP/rust.profdata" "$PWD/src" > "$RUNNER_TEMP/rust.json"
+      - name: Build the static library and test Swift with coverage
+        run: |
+          bash Scripts/build-core.sh
+          swift test --disable-automatic-resolution --no-parallel --enable-code-coverage
+      - name: Check line coverage
+        id: coverage
+        shell: bash
+        run: |
+          python3 Scripts/ci-coverage.py "$(swift test --show-codecov-path)" "$RUNNER_TEMP/rust.json" "$RUNNER_TEMP/coverage.json" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save per-file coverage
+        if: ${{ !cancelled() && steps.coverage.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: line-coverage
+          path: ${{ runner.temp }}/coverage.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package and verify the ad hoc signed release
+        run: |
+          bash run-mac.sh --build-only
+          cmp Packaging/Info.plist .build/Blunderstudy.app/Contents/Info.plist
+          resources=.build/Blunderstudy.app/Contents/Resources
+          cmp Sources/TrainerCore/OpeningNames.txt "$resources/OpeningNames.txt"
+          cmp Sources/TrainerCore/StarterPuzzles.txt "$resources/StarterPuzzles.txt"
+          cmp LICENSE "$resources/LICENSE"
+          cmp THIRD_PARTY_NOTICES.md "$resources/THIRD_PARTY_NOTICES.md"
+          diff -rq Licenses "$resources/Licenses"
+          diff -rq App/Pieces "$resources/Pieces"
+          git diff --exit-code -- Package.resolved ChessCore/Cargo.lock

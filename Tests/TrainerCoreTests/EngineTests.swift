@@ -1,0 +1,650 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+struct EngineTests {
+    private let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+    private func fixture(_ searches: String) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let script = """
+        #!/bin/sh
+        while IFS= read -r line; do
+            case "$line" in
+                uci)
+                    echo "id name Stockfish fixture"
+                    echo "option name UCI_ShowWDL type check default false"
+                    echo "option name MultiPV type spin default 1 min 1 max 5"
+                    echo uciok ;;
+                isready) echo readyok ;;
+                go*) \(searches) ;;
+                quit) exit 0 ;;
+            esac
+        done
+        """
+        // A parallel engine launch must not inherit this writer and cause ETXTBSY.
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o700)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let writer = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try writer.write(contentsOf: Data(script.utf8))
+        try writer.close()
+        return file
+    }
+
+    @Test func localStockfishGetsOnlyTheEngineEnvironment() async throws {
+        let file = try fixture("""
+            [ "$PATH" = /usr/bin:/bin ] && [ "$LC_ALL" = C ] || exit 1
+            [ -z "$BLUNDERSTUDY_TEST_SECRET$SSH_AUTH_SOCK$CFFIXED_USER_HOME" ] || exit 1
+            echo "info depth 1 score cp 0 pv e2e4"
+            echo "bestmove e2e4"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try await EngineProbe.check(file) == "Stockfish fixture")
+    }
+
+    @Test @MainActor func explorationPublishesWholeLegalDepthsOnly() async throws {
+        let file = try fixture("""
+            echo "info depth 1 multipv 1 score cp 50 wdl 40 950 10 pv g1f3"
+            echo "info depth 2 multipv 2 score cp 22 wdl 40 950 10 pv c2c4"
+            echo "info depth 3 multipv 1 score cp 25 wdl 40 950 10 pv e2e4"
+            echo "info depth 3 multipv 2 score cp 20 wdl 40 950 10 pv e2e4"
+            echo "info depth 4 multipv 1 score cp 22 wdl 40 950 10 pv e2e4 e7e5"
+            echo "info depth 4 multipv 2 score cp 14 wdl 40 950 10 pv d2d4 d7d5"
+            echo "info depth 5 multipv 1 score cp 19 lowerbound wdl 40 950 10 pv b1c3"
+            echo "bestmove e2e4"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var profile = AnalysisProfile(.quick)
+        profile.lines = 2
+        var updates = [[CandidateLine]]()
+        let rows = try await EngineAnalysis.explore(executable: file, line: LabLine(start: Position()), profile: profile) {
+            updates.append($0)
+        }
+        #expect(updates.count == 1)
+        #expect(updates.first?.map(\.depth) == [4, 4])
+        #expect(updates.first?.map(\.san) == [["e4", "e5"], ["d4", "d5"]])
+        #expect(rows.map(\.moves) == updates.first?.map(\.moves))
+        #expect(rows.map(\.score) == ["+0.22", "+0.14"])
+    }
+
+    @Test @MainActor func blackRootUsesWhiteScoresInLiveAndFinalLines() async throws {
+        let file = try fixture("""
+            echo "info depth 4 multipv 1 score mate 3 wdl 1000 0 0 pv e7e5"
+            echo "info depth 4 multipv 2 score cp 748 wdl 999 1 0 pv c7c5 g1f3"
+            echo "info depth 4 multipv 3 score cp 0 wdl 0 1000 0 pv e7e6"
+            echo "info depth 4 multipv 4 score cp -42 wdl 5 950 45 pv c7c6"
+            echo "info depth 4 multipv 5 score mate -2 wdl 0 0 1000 pv d7d6"
+            echo "bestmove e7e5"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var profile = AnalysisProfile(.quick)
+        profile.lines = 5
+        let line = try LabLine(initialFEN: initial, prefix: ["e2e4"])
+        var updates = [[String]]()
+        let rows = try await EngineAnalysis.explore(executable: file, line: line, profile: profile) {
+            updates.append($0.map(\.score))
+        }
+        let expected = ["−M3", "-7.48", "0.00", "+0.42", "M2"]
+        #expect(updates == [expected])
+        #expect(rows.map(\.score) == expected)
+        #expect(rows.first?.moves.first == "e7e5")
+    }
+
+    @Test @MainActor func illegalIntermediateVariationNeverReachesTheBoard() async throws {
+        let file = try fixture("""
+            echo "info depth 1 score cp 19 wdl 40 950 10 pv e2e4 e2e3"
+            echo "info depth 2 score cp 18 wdl 40 950 10 pv d2d4"
+            echo "bestmove d2d4"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            _ = try await EngineAnalysis.explore(executable: file, line: LabLine(start: Position()), profile: .init(.quick)) { _ in
+                Issue.record("Published an invalid variation")
+            }
+            Issue.record("An illegal intermediate line was accepted")
+        } catch EngineProbe.Failure.invalidResponse {}
+    }
+
+    @Test func validatesAlternativeAndCachesByHistory() async throws {
+        let file = try fixture("""
+            case "$line" in
+                *searchmoves*d2d4) root=d2d4 ;;
+                *) root=e2e4 ;;
+            esac
+            echo "$line" >> "$0.log"
+            echo "info depth 12 score cp 20 wdl 40 950 10 nodes 2000 pv $root e7e5"
+            echo "info depth 13 score cp -800 upperbound wdl 0 0 1000 nodes 3000 pv $root d7d5"
+            echo "bestmove $root"
+        """)
+        let log = file.appendingPathExtension("log")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: log)
+        }
+        let result = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4")
+        #expect(result.stable)
+        #expect(result.verdict == "Sound choice")
+        #expect(result.playedLine == ["d2d4", "e7e5"])
+        let replay = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4")
+        #expect(result == replay)
+        let requests = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(requests.count == 6)
+        for budget in [200_000, 600_000] {
+            for root in ["d2d4", "e2e4"] {
+                #expect(requests.contains("go nodes \(budget) searchmoves \(root)"))
+            }
+        }
+        _ = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: ["g1f3", "g8f6", "f3g1", "f6g8"], move: "d2d4")
+        let after = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(after.count == 12)
+        _ = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4", refresh: true)
+        let refreshed = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(refreshed.count == 18)
+    }
+
+    private func reviewFixture() throws -> URL {
+        try fixture("""
+            if test "$line" = "go infinite"; then
+                echo 'info depth 1'
+                read -r stop
+                echo 'bestmove e2e4'
+            else
+                echo 1 >> "$0.log"
+                case "$line" in
+                    *searchmoves*d2d4) root=d2d4; score='-300 wdl 0 50 950' ;;
+                    *) root=e2e4; score='100 wdl 600 400 0' ;;
+                esac
+                echo "info depth 12 score cp $score nodes 2000 pv $root e7e5"
+                echo "bestmove $root"
+            fi
+        """).resolvingSymlinksInPath()
+    }
+
+    private func reviewDecision(_ history: String) throws -> Decision {
+        let pgn = Data("\(history) 3.e4 e5 1-0".utf8)
+        let game = try #require(PGN.parse(pgn).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        return try #require(Decision(.game(item.id, 4), library: [item]))
+    }
+
+    @MainActor @Test func repeatReviewMissRequiresTheSameHistory() async throws {
+        let file = try reviewFixture()
+        let log = file.appendingPathExtension("log")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [file, log] { try? FileManager.default.removeItem(at: url) }
+        }
+        try await engine.connect(file)
+        let first = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        let other = try reviewDecision("1.Nc3 Nc6 2.Nb1 Nb8")
+        #expect(first.position.fen == other.position.fen && first.prefix != other.prefix)
+        let move = try #require(first.position.parse("d4"))
+        let miss = try await engine.checkReview(nil, decision: first, move: move)
+        #expect(miss.stable && miss.grade == .miss)
+        let searches = try String(contentsOf: log, encoding: .utf8)
+        #expect(!searches.isEmpty)
+        let repeated = try await engine.checkReview(nil, decision: first, move: move)
+        #expect(repeated == miss)
+        #expect(try String(contentsOf: log, encoding: .utf8) == searches)
+        _ = try await engine.checkReview(nil, decision: other, move: move)
+        #expect(try String(contentsOf: log, encoding: .utf8) == searches + searches)
+    }
+
+    @Test func expectedScoreBandsAndDisagreement() async throws {
+        for (first, second, verdict) in [
+            (60, 60, "Sound choice"), (200, 200, "Worth reviewing"),
+            (201, 201, "Better move available"), (201, 60, "Worth reviewing")
+        ] {
+            let file = try fixture("""
+                case "$line" in
+                    *searchmoves*d2d4) root=d2d4; gap=0 ;;
+                    *600000*) root=e2e4; gap=\(second) ;;
+                    *) root=e2e4; gap=\(first) ;;
+                esac
+                echo "info depth 10 score cp 15 wdl $gap $((1000-gap)) 0 pv $root"
+                echo "bestmove $root"
+            """)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let result = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4")
+            #expect(result.verdict == verdict)
+            #expect(result.stable == (verdict != "Worth reviewing"))
+        }
+    }
+
+    @Test func puzzleAlternativesUseSavedCandidateAndSeparateTolerance() async throws {
+        for (gap, cp, grade) in [(200, 45, Assessment.Grade.sound), (201, 45, .miss), (80, 120, nil)] {
+            let file = try fixture("""
+                echo "$line" >> "$0.log"
+                case "$line" in
+                    *searchmoves*d2d4) root=d2d4; gap=0; cp=0 ;;
+                    *) root=e2e4; gap=\(gap); cp=\(cp) ;;
+                esac
+                echo "info depth 10 score cp $cp wdl $gap $((1000-gap)) 0 pv $root"
+                echo "bestmove $root"
+            """)
+            let log = file.appendingPathExtension("log")
+            defer {
+                try? FileManager.default.removeItem(at: file)
+                try? FileManager.default.removeItem(at: log)
+            }
+            let result = try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [],
+                                                        move: "d2d4", puzzleSolution: "e2e4")
+            #expect(result.grade == grade && result.stable == (grade != nil))
+            let searches = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+            #expect(searches.count == (grade == nil ? 8 : 4))
+            #expect(searches.allSatisfy { $0.contains("searchmoves") })
+            if grade == .sound {
+                #expect(result.verdict == "Good alternative")
+                let ordinary = try await EngineAnalysis.check(executable: file, initialFEN: initial,
+                                                              prefix: [], move: "d2d4")
+                #expect(ordinary.grade == nil)
+            }
+        }
+    }
+
+    @Test func rejectsMalformedResponses() async throws {
+        for record in [
+            "info depth 8 score cp -20 lowerbound wdl 10 950 40 pv e2e4",
+            "info depth 8 score cp -20 wdl 999 999 40 pv e2e4",
+            "info depth 8 score cp -20 wdl 10 950 40 pv e2e4 illegal",
+            "info depth 8 score cp -20 wdl 10 950 40 pv e2e4"
+        ] {
+            let file = try fixture("echo '\(record)'; echo 'bestmove e2e4'")
+            defer { try? FileManager.default.removeItem(at: file) }
+            // The last fixture ignores searchmoves, so even though its first line parses it must fail.
+            await #expect(throws: EngineProbe.Failure.invalidResponse) {
+                try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4")
+            }
+        }
+    }
+
+    @Test func refusesCommandInjection() async {
+        let file = URL(fileURLWithPath: "/missing")
+        await #expect(throws: EngineProbe.Failure.invalidRequest) {
+            try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: ["e2e4\nquit"], move: "e7e5")
+        }
+        await #expect(throws: EngineProbe.Failure.invalidRequest) {
+            try await EngineAnalysis.check(executable: file, initialFEN: initial + "\nquit", prefix: [], move: "e2e4")
+        }
+    }
+
+    @Test func survivesEngineExitDuringSearch() async throws {
+        let file = try fixture("exit 2")
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: EngineProbe.Failure.disconnected) {
+            try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [], move: "d2d4")
+        }
+    }
+
+    @MainActor @Test func whyNotLeavingMidSearchCancelsWithoutAnAnswer() async throws {
+        let file = try fixture("""
+            echo 'info depth 1 score cp 30 wdl 40 950 10 pv e2e4 e7e5'
+            if test "$line" != 'go infinite'; then : > "$0.search"; fi
+            read -r stop
+            echo 'bestmove e2e4'
+        """)
+        let marker = file.appendingPathExtension("search")
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let engine = LocalEngine(preferences: defaults)
+        defer {
+            engine.disconnect()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: marker)
+        }
+        try await engine.connect(file)
+        let line = try LabLine(start: Position())
+        let best = try #require(line.board.parse("e2e4"))
+        let move = try #require(line.board.parse("d2d4"))
+        let search = Task { try await engine.whyNot(line, move: move, best: best) }
+        defer { search.cancel() }
+        for _ in 0..<200 {
+            if FileManager.default.fileExists(atPath: marker.path) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path))
+        search.cancel()
+        await #expect(throws: CancellationError.self) { try await search.value }
+        #expect(engine.url != nil)
+    }
+
+    @Test func cancelAndRestart() async throws {
+        let worker = EngineWorker()
+        let cycles = ProcessInfo.processInfo.environment["ENGINE_STRESS"] == "1" ? 100 : 1
+        let file = try fixture("""
+            echo $$ >> "$0.pids"
+            if test -f "$0.search"; then
+                echo 'info depth 12 score cp 20 wdl 40 950 10 nodes 2000 pv e2e4 e7e5'
+                echo 'bestmove e2e4'
+            else
+                echo 'info depth 12 score cp 20 wdl 40 950 10 nodes 2000 pv d2d4 d7d5'
+                : > "$0.search"
+                read -r stop
+                echo 'bestmove d2d4'
+            fi
+        """)
+        let log = file.appendingPathExtension("pids")
+        let marker = file.appendingPathExtension("search")
+        defer {
+            try? FileManager.default.removeItem(at: log)
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: marker)
+        }
+        for cycle in 0..<cycles {
+            // Different fullmove counters keep every new request out of the result cache.
+            let fen = String(initial.dropLast(1)) + String(cycle + 1)
+            let check = Task {
+                try await EngineAnalysis.grade(executable: file, initialFEN: fen, prefix: [], move: "e2e4", worker: worker)
+            }
+            defer { check.cancel() }
+            let limit = ContinuousClock.now + .seconds(3)
+            while !FileManager.default.fileExists(atPath: marker.path), ContinuousClock.now < limit {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            if !FileManager.default.fileExists(atPath: marker.path) {
+                check.cancel()
+                _ = try await check.value
+                Issue.record("No in-flight marker at cycle \(cycle)")
+                return
+            }
+            check.cancel()
+            await #expect(throws: CancellationError.self) { try await check.value }
+            let recovered = try await EngineAnalysis.grade(executable: file, initialFEN: fen, prefix: [], move: "e2e4", worker: worker)
+            #expect(recovered.best == "e2e4")
+            try FileManager.default.removeItem(at: marker)
+        }
+        let pids = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(Set(pids).count == 1)
+    }
+
+    @Test func discardsUnresponsiveProcessAfterCancelledSearch() async throws {
+        let file = try fixture("""
+            if ! test -f "$0.search"; then
+                : > "$0.search"
+                read -r stop
+                exit 1
+            fi
+            echo 'info depth 10 score cp 2 wdl 1 998 1 pv e2e4'
+            echo 'bestmove e2e4'
+        """)
+        let worker = EngineWorker()
+        let marker = file.appendingPathExtension("search")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: marker)
+        }
+        let task = Task {
+            try await EngineAnalysis.grade(executable: file, initialFEN: initial, prefix: [], move: "e2e4", worker: worker)
+        }
+        defer { task.cancel() }
+        let limit = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: marker.path), ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        let result = try await EngineAnalysis.grade(executable: file, initialFEN: initial, prefix: [], move: "e2e4", worker: worker)
+        #expect(result.best == "e2e4")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func realStockfishChecksBothPerspectives() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        let file = URL(fileURLWithPath: path)
+        let black = try await EngineAnalysis.check(
+            executable: file, initialFEN: initial, prefix: ["f2f3", "e7e5", "g2g4"], move: "d8h4"
+        )
+        #expect(black.bestLine == ["d8h4"])
+        #expect(black.playedLine == black.bestLine)
+        #expect(black.verdict == "Forced mate")
+        #expect(black.grade == .sound)
+        #expect(black.searchProfile == AnalysisProfile(.standard))
+        #expect(black.comparisonBudgets == [200_000, 600_000])
+        let white = try await EngineAnalysis.check(
+            executable: file, initialFEN: initial, prefix: ["f2f3", "e7e5"], move: "g2g4"
+        )
+        #expect(white.playedLine.prefix(2) == ["g2g4", "d8h4"])
+        #expect(white.best != "g2g4")
+        #expect(white.verdict == "Mate threat")
+        #expect(white.grade == .miss)
+        #expect(black.stable && white.stable)
+    }
+}
+
+extension EngineTests {
+    @MainActor @Test func interactiveCheckRunsBesideBlockedWorkerAndInvalidatesStaleMove() async throws {
+        let file = try fixture("""
+            if test "$line" != "go infinite" && ! test -f "$0.search"; then
+                : > "$0.search"
+                read -r stop
+            fi
+            echo 'info depth 12 score cp 20 wdl 40 950 10 nodes 2000 pv e2e4 e7e5'
+            echo 'bestmove e2e4'
+        """)
+        let marker = file.appendingPathExtension("search")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: marker)
+        }
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item], analyze: true)
+        let engine = LocalEngine()
+        try await engine.connect(file)
+        let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        let background = Task { await library.analyze(ticket, using: engine) }
+        defer { background.cancel() }
+        let limit = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: marker.path), ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path))
+        let epoch = engine.backgroundSession
+        try await library.checkMove(0, in: item, using: engine)
+        #expect(epoch == engine.backgroundSession)
+        background.cancel()
+        await background.value
+        #expect(library.analysisProblem == nil)
+        #expect(library.analyses[item.id]?.results.count == 1)
+        let next = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        #expect(next.ply == 2)
+        engine.disconnect()
+        await library.analyze(next, using: engine)
+        #expect(library.analysisProblem == nil)
+        #expect(library.analyses[item.id]?.results.count == 1)
+    }
+}
+
+#if os(macOS)
+extension EngineTests {
+    @MainActor @Test func includedEngineFollowsPackageAndHonorsDisconnect() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let first = try reviewFixture()
+        let updated = try reviewFixture()
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            for file in [first, updated] { try? FileManager.default.removeItem(at: file) }
+        }
+        let source = EngineConnection(preferences: prefs)
+        await source.restore(included: nil) { Issue.record("No package to verify") }
+        #expect(source.engine.url == nil && source.message == nil)
+
+        let packaged = EngineConnection(preferences: prefs)
+        var checked = 0
+        await packaged.restore(included: first) { checked += 1 }
+        await packaged.restore(included: first) { checked += 1 }
+        #expect(checked == 1 && packaged.engine.url == first)
+        #expect(packaged.usingIncluded && !packaged.remembered && !packaged.engine.remoteScreening)
+
+        let next = EngineConnection(preferences: prefs)
+        await next.restore(included: updated) { checked += 1 }
+        #expect(checked == 2 && next.engine.url == updated)
+        next.disconnect()
+        await next.approve(first, resolved: first, remember: false)
+        #expect(next.engine.url == first && !next.usingIncluded)
+        let after = EngineConnection(preferences: prefs)
+        await after.restore(included: updated) { Issue.record("Reconnected after disconnect") }
+        #expect(after.engine.url == nil && !after.remembered)
+    }
+
+    @MainActor @Test func savedChoiceWinsEvenIfMissing() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let selected = try reviewFixture()
+        let included = try reviewFixture()
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            for file in [selected, included] { try? FileManager.default.removeItem(at: file) }
+        }
+        let first = EngineConnection(preferences: prefs)
+        await first.approve(selected, resolved: selected, remember: true)
+        let next = EngineConnection(preferences: prefs)
+        await next.restore(included: included) { Issue.record("Overrode the selected engine") }
+        #expect(next.engine.url == selected && !next.usingIncluded)
+        try FileManager.default.removeItem(at: selected)
+        let missing = EngineConnection(preferences: prefs)
+        await missing.restore(included: included) { Issue.record("Replaced a missing engine") }
+        #expect(missing.engine.url == nil && missing.remembered && missing.message != nil)
+    }
+
+    @MainActor @Test func includedEngineRejectsInvalidPackageAndRetriesCanceledLaunch() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let included = try reviewFixture()
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: included)
+        }
+        let invalid = EngineConnection(preferences: prefs)
+        await invalid.restore(included: included) {
+            try await IncludedStockfish.verify(in: included)
+        }
+        #expect(invalid.engine.url == nil && invalid.message != nil)
+        let launch = EngineConnection(preferences: prefs)
+        let task = Task {
+            await launch.restore(included: included) {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await task.value
+        #expect(launch.engine.url == nil && launch.message == nil && !launch.checking)
+        await launch.restore(included: included) {}
+        #expect(launch.engine.url == included && launch.usingIncluded)
+    }
+
+    @MainActor @Test func rememberedEngineReusesAMissAfterReopening() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let file = try reviewFixture()
+        let log = file.appendingPathExtension("log")
+        let directory = file.appendingPathExtension("cache")
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            for url in [file, log, directory] { try? FileManager.default.removeItem(at: url) }
+        }
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        let move = try #require(decision.position.parse("d4"))
+        let miss: Assessment
+        do {
+            let first = EngineConnection(preferences: prefs, missCacheDirectory: directory)
+            await first.approve(file, resolved: file, remember: true)
+            try #require(first.remembered)
+            miss = try await first.engine.checkReview(nil, decision: decision, move: move)
+            #expect(miss.stable && miss.grade == .miss)
+        }
+        let searches = try String(contentsOf: log, encoding: .utf8)
+        #expect(!searches.isEmpty)
+        let reopened = EngineConnection(preferences: prefs, missCacheDirectory: directory)
+        await reopened.restore()
+        try #require(reopened.engine.url == file)
+        let repeated = try await reopened.engine.checkReview(nil, decision: decision, move: move)
+        #expect(repeated == miss)
+        #expect(try String(contentsOf: log, encoding: .utf8) == searches)
+    }
+
+    @MainActor @Test func remembersOnlyApprovedExecutable() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let file = try fixture("""
+            echo 'info depth 1'
+            read -r stop
+            echo 'bestmove e2e4'
+        """).resolvingSymlinksInPath()
+        let link = file.appendingPathExtension("link")
+        let marker = file.appendingPathExtension("unexpected")
+        let manager = FileManager.default
+        defer {
+            for url in [file, link, marker] { try? manager.removeItem(at: url) }
+        }
+        try manager.createSymbolicLink(at: link, withDestinationURL: file)
+        let first = EngineConnection(preferences: prefs)
+        await first.approve(link, resolved: file, remember: false)
+        #expect(first.engine.url == file)
+        let once = EngineConnection(preferences: prefs)
+        await once.restore()
+        #expect(once.engine.url == nil)
+
+        await first.approve(link, resolved: file, remember: true)
+        let next = EngineConnection(preferences: prefs)
+        await next.restore()
+        #expect(next.engine.url == file)
+        #expect(next.remembered)
+        next.disconnect()
+        let forgotten = EngineConnection(preferences: prefs)
+        await forgotten.restore()
+        #expect(forgotten.engine.url == nil)
+        #expect(!forgotten.remembered)
+
+        await first.approve(link, resolved: file, remember: true)
+        let replacement = try fixture("touch '\(marker.path)'\nexit 1")
+        defer { try? manager.removeItem(at: replacement) }
+        try manager.removeItem(at: link)
+        try manager.createSymbolicLink(at: link, withDestinationURL: replacement)
+        let redirected = EngineConnection(preferences: prefs)
+        await redirected.restore()
+        #expect(redirected.engine.url == nil && redirected.message != nil)
+        try manager.removeItem(at: link)
+        try manager.createSymbolicLink(at: link, withDestinationURL: file)
+        try Data(contentsOf: replacement).write(to: file)
+        let changed = EngineConnection(preferences: prefs)
+        await changed.restore()
+        #expect(changed.engine.url == nil && changed.message != nil)
+        #expect(!manager.fileExists(atPath: marker.path))
+        try manager.removeItem(at: file)
+        let missing = EngineConnection(preferences: prefs)
+        await missing.restore()
+        #expect(missing.engine.url == nil && missing.message != nil)
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func restoresRealStockfishFromSavedSelection() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        defer { prefs.removePersistentDomain(forName: domain) }
+        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        let file = URL(fileURLWithPath: path)
+        let initial = EngineConnection(preferences: prefs)
+        await initial.approve(file, resolved: file.resolvingSymlinksInPath(), remember: true)
+        try #require(initial.engine.name != nil)
+        let reopened = EngineConnection(preferences: prefs)
+        await reopened.restore()
+        #expect(reopened.engine.name == initial.engine.name)
+        #expect(reopened.engine.url == file.resolvingSymlinksInPath())
+        await reopened.approve(file, resolved: file.resolvingSymlinksInPath(), remember: false)
+        #expect(!reopened.remembered)
+        #expect(!EngineConnection(preferences: prefs).remembered)
+    }
+}
+#endif

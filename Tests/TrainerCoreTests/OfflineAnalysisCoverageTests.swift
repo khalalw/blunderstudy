@@ -1,0 +1,184 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+@MainActor
+struct OfflineAnalysisCoverageTests {
+    private func example(_ side: BoardPerspective) throws -> LibraryGame {
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
+        return LibraryGame(game: game, side: side, imported: .distantPast)
+    }
+
+    // Synthetic UCI scores exercise legal replay and publication rules.
+    // These scores provide no evidence of actual move quality.
+    private func withEngine(_ test: (LocalEngine, URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let domain = "OfflineAnalysis-" + UUID().uuidString
+        let preferences = try #require(UserDefaults(suiteName: domain))
+        let engine = LocalEngine(preferences: preferences)
+        defer {
+            engine.disconnect()
+            preferences.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let file = folder.appendingPathComponent("simulator")
+        let script = """
+        #!/bin/sh
+        while IFS= read -r line; do
+            case "$line" in
+                uci)
+                    echo 'id name Stockfish simulation'
+                    echo 'option name UCI_ShowWDL type check default false'
+                    echo 'option name MultiPV type spin default 1 min 1 max 5'
+                    echo uciok ;;
+                isready) echo readyok ;;
+                "go infinite") echo 'info depth 1' ;;
+                stop) echo 'bestmove e2e4' ;;
+                position*7k/8/6p1*) best=a1a2 ;;
+                position*" moves e2e4 e7e5") best=g1f3 ;;
+                position*" moves e2e4") best=e7e5 ;;
+                position*) best=e2e4 ;;
+                go*)
+                    root=$best
+                    case "$line" in
+                        *searchmoves*" a1a4"*) root=a1a4 ;;
+                        *searchmoves*) set -- ${line#*searchmoves }; root=$1 ;;
+                    esac
+                    case "$root" in
+                        a1a3) score='-400 wdl 0 0 1000' ;;
+                        a1*) score='0 wdl 0 1000 0' ;;
+                        "$best") score='100 wdl 500 500 0' ;;
+                        *) score='0 wdl 0 1000 0' ;;
+                    esac
+                    echo "info depth 12 score cp $score pv $root"
+                    echo "bestmove $root" ;;
+                quit) exit 0 ;;
+            esac
+        done
+        """
+        try Data(script.utf8).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        try await engine.connect(file)
+        try await test(engine, folder)
+    }
+
+    @Test func cancelledDraftReleasesItsReservationAndReopenedReportNeedsNoSearch() async throws {
+        try await withEngine { engine, folder in
+            let file = folder.appendingPathComponent("test.sqlite")
+            let library = Library()
+            await library.open(file: file)
+            let item = try example(.black)
+            library.confirmImport([item], analyze: true)
+            engine.workerCount = 1
+            let task = Task {
+                try await library.buildReport(for: item, using: engine, onVerifying: {}) { ply, score in
+                    #expect(ply == 0 && score == 25)
+                    #expect(library.nextAnalysis(engine: engine, hold: nil) == nil)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(library.reportingGames.isEmpty)
+            #expect(library.nextAnalysis(engine: engine, hold: nil)?.ply == 1)
+            #expect(library.analyses[item.id]?.reportMove(at: 0) == nil)
+            var preview = [Int: Double]()
+            try await library.buildReport(for: item, using: engine, onVerifying: {
+                #expect(preview == [0: 25, 1: 75, 2: 25])
+            }) { ply, score in preview[ply] = score }
+            let reopened = Library()
+            await reopened.open(file: file)
+            let job = try #require(reopened.analyses[item.id])
+            #expect(Set(job.results.keys) == [1])
+            #expect(GameReport(item: item, analysis: job).missing.isEmpty)
+            let revision = reopened.changeNumber
+            try await reopened.buildReport(for: item, using: engine, onVerifying: {}) { _, _ in
+                Issue.record("A verified move was drafted twice")
+            }
+            #expect(reopened.changeNumber == revision)
+        }
+    }
+
+    @Test func poolReleasesCancelledSlotsAndSleepDefersResumption() async throws {
+        try await withEngine { engine, _ in
+            let library = Library()
+            library.useTemporaryLibrary()
+            let item = try example(.white)
+            library.confirmImport([item], analyze: true)
+            let pool = AnalysisPool()
+            defer { pool.stop() }
+            engine.workerCount = 1
+            await pool.update(library: library, engine: engine, hold: nil)
+            let cancelled = try #require(pool.running[0])
+            #expect(cancelled.ticket.ply == 0)
+            await pool.update(library: library, engine: engine, hold: .sleeping)
+            await cancelled.task.value
+            #expect(pool.running.isEmpty && pool.completions == 0)
+            #expect(library.analyses[item.id]?.results.isEmpty == true)
+            for ply in [0, 2] {
+                await pool.update(library: library, engine: engine, hold: nil, reduced: true)
+                let current = try #require(pool.running[0])
+                #expect(current.ticket.ply == ply)
+                await current.task.value
+                #expect(library.analysisProblem == nil)
+            }
+            #expect(pool.completions == 2 && pool.running.isEmpty)
+            let analysis = try #require(library.analyses[item.id])
+            #expect(Set(analysis.results.keys) == [0, 2])
+            #expect(!library.hasQueuedAnalysis)
+        }
+    }
+
+    @Test func puzzleCheckRequiresAnIndependentGapAndLegalHistory() async throws {
+        try await withEngine { engine, _ in
+            let root = Position()
+            let line = try LabLine(start: root)
+            let plan = try #require(PuzzlePlan(root: root, best: ["e2e4"], earlier: ["e2e4"]))
+            let proof = try await engine.verifyPuzzle(line, plan: plan)
+            #expect(proof.accepted && proof.valid(at: root, plan: plan))
+            let second = try #require(PuzzlePlan(root: root, best: ["d2d4"], earlier: ["d2d4"]))
+            let withheld = try await engine.verifyPuzzle(line, plan: second)
+            #expect(!withheld.accepted)
+            let item = try example(.white)
+            let decision = try #require(Decision(.game(item.id, 0), library: [item]))
+            await #expect(throws: LabError.self) {
+                try await engine.checkPrediction(decision, line: ["e2e4", "e2e3"], at: 1)
+            }
+            let reply = try await engine.checkPrediction(decision, line: ["e2e4", "e7e5"], at: 1)
+            #expect(reply.grade == .sound && reply.best == "e7e5")
+        }
+    }
+
+    @Test func savedEndingEstimatesRemainProvisionalAndRejectDuplicateStudies() async throws {
+        try await withEngine { engine, _ in
+            let library = Library()
+            library.useTemporaryLibrary()
+            let fen = "7k/8/6p1/8/8/8/1PP5/R5K1 w - - 0 1"
+            let study = try await LabStudy.parse(name: "Rook", original: Data(fen.utf8), ply: 0)
+            try await library.saveStudy(study, using: engine)
+            await #expect(throws: StorageError.self) { try await library.saveStudy(study, using: engine) }
+            let entries = try #require(library.lab.catalog?.entries)
+            #expect(entries.count == 1 && entries.first?.original == study.original)
+            let seed = try #require(entries.first?.seed)
+            #expect(seed.goal == .draw && seed.savedByPlayer == true)
+            #expect(library.startLab(seed))
+            let run = try #require(library.lab.current)
+            let hint = try await engine.labHint(run)
+            #expect(hint.uci == "a1a2")
+            let played = try #require(study.line.board.parse("Ra3"))
+            #expect(library.playLab(played, token: run.token))
+            let pending = try #require(library.lab.current)
+            let check = try #require(pending.waiting)
+            let verdict = try await engine.checkLab(pending)
+            #expect(!verdict.exact && verdict.before == .draw && verdict.after == .loss)
+            #expect(verdict.kept(seed.goal) == false && verdict.best == hint.uci)
+            #expect(library.finishLabCheck(verdict, id: check.id))
+            #expect(!library.finishLabCheck(verdict, id: check.id))
+            #expect(library.lab.current?.decisions.count == 1)
+            let alternative = try await engine.opponentMove(in: study.line, settings: .init(), avoiding: [hint.uci])
+            #expect(alternative != hint && study.line.board.legalMoves.contains(alternative))
+            let maximum = try await engine.opponentMove(in: study.line, settings: .init(difficulty: .maximum))
+            #expect(maximum == hint)
+        }
+    }
+}

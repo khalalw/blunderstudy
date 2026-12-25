@@ -1,0 +1,122 @@
+import SwiftUI
+import TrainerCore
+
+/// Keep the comparison beside the verdict and distinguish it from advancing
+/// the session. Return still advances and arrows still scrub the visible line.
+struct CompareMoves: View {
+    let move: String
+    let compare: () -> Void
+    let yourLine: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: compare) {
+                Label("Compare \(move)", systemImage: "arrow.left.arrow.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Desk.accent)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(Desk.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Desk.accent.opacity(0.8)) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Play the line starting with \(move)")
+            Button("Your line", action: yourLine)
+                .buttonStyle(DeskButton(wide: true)).fixedSize()
+                .help("Return to your move")
+        }
+    }
+}
+
+
+extension ComparisonReplay {
+    func summary(opponent: Bool) -> String {
+        let gain = opponent ? -materialChange : materialChange
+        if isExchange { return gain > 0 ? "Gained the exchange" : "Lost the exchange" }
+        return gain > 0 ? "Gained \(gain) material points" : "Lost \(-gain) material points"
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var playingSolution = false
+}
+
+extension ReplaySpeed {
+    // One continuous slide per ply. Keep the shorter manual scrub timing.
+    var solutionDuration: Double {
+        switch self {
+        case .fast: 0.15
+        case .normal: 0.24
+        case .slow: 0.38
+        case .off: 0.4
+        }
+    }
+}
+
+/// A manual step always takes over. The task belongs to the visible replay,
+/// so closing it, changing the line or moving on cancels the sequence.
+struct ReplayControls: View {
+    let replay: Replay
+    @Binding var step: Int
+    let playback: Binding<UUID?>?
+    let onReplaySolution: (() -> Void)?
+    @AppStorage("replaySpeed") private var speed = ReplaySpeed.normal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button("Previous", systemImage: "chevron.left") { seek(replay.current - 1) }
+                .disabled(replay.current == 0).keyboardShortcut(.leftArrow, modifiers: [])
+            Text(replay.label).monospacedDigit()
+                .frame(maxWidth: .infinity)
+            Button("Next move", systemImage: "chevron.right") { seek(replay.current + 1) }
+                .disabled(replay.current == replay.count).keyboardShortcut(.rightArrow, modifiers: [])
+            if let playback, replay.count > 1 || onReplaySolution != nil {
+                if playback.wrappedValue == nil {
+                    Button(onReplaySolution == nil ? "Replay line" : "Replay solution", systemImage: "play.fill") {
+                        onReplaySolution?()
+                        step = 0
+                        playback.wrappedValue = UUID()
+                    }.help(onReplaySolution == nil ? "Replay the line from the start" : "Replay solution")
+                } else {
+                    Button("Stop replay", systemImage: "stop.fill") { playback.wrappedValue = nil }
+                        .help("Stop on this move")
+                }
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(DeskButton())
+        .task(id: playback?.wrappedValue) {
+            guard let playback, let id = playback.wrappedValue else { return }
+            do {
+                // Mount the position before its first animated transition.
+                try await Task.sleep(for: .milliseconds(70))
+                let end = replay.playbackEnd(from: step)
+                while playback.wrappedValue == id && step < end {
+                    try Task.checkCancellation()
+                    step += 1
+                    let duration = reduceMotion ? 0.4 : speed.solutionDuration
+                    try await Task.sleep(for: .seconds(duration + 0.025))
+                }
+                if playback.wrappedValue == id { playback.wrappedValue = nil }
+            } catch { return }
+        }
+        if let playback, playback.wrappedValue == nil, replay.current == replay.previewEnd, replay.current < replay.count {
+            HStack(spacing: 6) {
+                if let pause = replay.pause {
+                    Text(pause.summary(opponent: replay.opponentComparison)).font(.callout.weight(.medium))
+                }
+                Spacer(minLength: 0)
+                Button("Play rest", systemImage: "play.fill") { playback.wrappedValue = UUID() }
+                    .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    .help("Continue to the end of this line")
+            }
+        }
+    }
+
+    private func seek(_ index: Int) {
+        playback?.wrappedValue = nil
+        step = index
+    }
+}

@@ -1,0 +1,241 @@
+import SwiftUI
+import TrainerCore
+
+struct ReportScope: Hashable {
+    var pool: MaterialPool
+    var days: Int
+}
+
+struct ReportsView: View {
+    enum Section { case openings, skills, reports }
+
+    let library: Library
+    let section: Section
+    @State private var selection: MaterialPool?
+    @State private var days = 0
+    @State private var transfer = false
+
+    var body: some View {
+        ReportSnapshot(revision: library.changeNumber, filter: section) { [games = library.games] in
+            let groups = Dictionary(grouping: games, by: MaterialPool.init)
+            return groups.keys.sorted {
+                (-(groups[$0]?.count ?? 0), $0.label) < (-(groups[$1]?.count ?? 0), $1.label)
+            }
+        } content: { pools in
+            reports(pools)
+        }
+    }
+
+    @ViewBuilder private func reports(_ pools: [MaterialPool]) -> some View {
+        if let current = selection.flatMap({ pools.contains($0) ? $0 : nil }) ?? pools.first {
+            let scope = ReportScope(pool: current, days: section == .reports ? 0 : days)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Picker("Games", selection: Binding(get: { current }, set: { selection = $0 })) {
+                        ForEach(pools, id: \.self) { Text($0.label).tag($0) }
+                    }.labelsHidden()
+                    Spacer()
+                    if section == .reports {
+                        Button("Transfer · Experimental") { transfer = true }
+                            .workspaceDestination(isPresented: $transfer) {
+                                TransferPage(library: library)
+                            }
+                    } else {
+                        Picker("Period", selection: $days) {
+                            ForEach([7, 30, 90], id: \.self) { Text("\($0) days").tag($0) }
+                            Text("All time").tag(0)
+                        }.labelsHidden().fixedSize()
+                    }
+                }
+                Group {
+                    switch section {
+                    case .reports:
+                        PeriodReportView(library: library, pool: current)
+                    case .openings:
+                        OpeningsView(library: library, scope: scope)
+                    case .skills:
+                        ReportBody(library: library, scope: scope)
+                    }
+                }.id(scope).id(section)
+            }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if section == .skills {
+            ExampleResults(standalone: true).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            EmptyPane("No completed games", systemImage: section == .reports ? "doc.text" : "arrow.triangle.branch",
+                description: Text(section == .reports ? "Import or sync your games to see weekly and monthly reports." : "Import or sync your games to explore the openings you play.")) {
+                if section == .reports { ConfidenceLink(library: library) }
+            }
+        }
+    }
+}
+
+struct OpeningsView: View {
+    let library: Library
+    let scope: ReportScope
+    @State private var path = [Move]()
+    @State private var side = BoardPerspective.white
+    @State private var selected: GameMoment?
+    @State private var message: String?
+    @State private var expanded: Move?
+    @State private var repertoire = false
+
+    private struct Selection: Equatable {
+        let scope: ReportScope
+        let path: [Move]
+        let side: BoardPerspective
+    }
+
+    var body: some View {
+        let selection = Selection(scope: scope, path: path, side: side)
+        ReportSnapshot(revision: library.changeNumber, filter: selection) { [games = library.games, analyses = library.analyses] in
+            OpeningExplorer(games: games, analyses: analyses, pool: selection.scope.pool, side: selection.side,
+                            days: selection.scope.days == 0 ? nil : selection.scope.days, path: selection.path)
+        } content: { node in
+            explorer(node)
+        }
+    }
+
+    private func explorer(_ node: OpeningExplorer) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Your openings").font(.displayTitle)
+                Spacer()
+                ReferenceLink(side: side, personal: node) { [path] in
+                    // Matching games can reach this opening with different draw clocks.
+                    let line = try LabLine(start: Position(), moves: path)
+                    guard line.board == node.position else { throw LabError.invalid }
+                    return try AnalysisBoard(line: line)
+                }
+                Button("Repertoire", systemImage: "square.stack.3d.up") { repertoire = true }
+                    .buttonStyle(DeskButton(primary: true))
+                Picker("Played as", selection: Binding(get: { side }, set: { side = $0; reset() })) {
+                    Text("White").tag(BoardPerspective.white)
+                    Text("Black").tag(BoardPerspective.black)
+                }.deskSegments().frame(width: 200).labelsHidden()
+            }
+            HStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    ChessBoard(position: node.position, side: side, highlight: path.last) { move in
+                        if node.branches.contains(where: { $0.move == move }) { follow(move) }
+                        else { message = "No matching games with \(node.position.san(move))." }
+                    }.id(path)
+                    HStack {
+                        Button("Start", systemImage: "backward.end", action: reset).disabled(path.isEmpty)
+                        Button("Back", systemImage: "chevron.left") {
+                            if !path.isEmpty { path.removeLast() }
+                            expanded = nil
+                            message = nil
+                        }.disabled(path.isEmpty).keyboardShortcut("[", modifiers: .command)
+                        Spacer()
+                        Text(node.reached == 1 ? "1 game here" : "\(node.reached) games here").monospacedDigit()
+                    }
+                    Text(message ?? (node.ended > 0 ? "\(node.ended) ended here." : "Play a move on the board or choose a reply."))
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(node.notation.isEmpty ? "Starting position" : node.notation.enumerated().map {
+                        $0.offset.isMultiple(of: 2) ? "\($0.offset / 2 + 1). \($0.element)" : $0.element
+                    }.joined(separator: " ")).font(.headline).lineLimit(2).truncationMode(.head)
+                    if library.showsOpeningNames, let name = node.openingName {
+                        Text(name).lineLimit(3)
+                    }
+                    Text(node.position.turn == side ? "Your moves" : "Opponent replies").font(.system(size: 16, weight: .semibold))
+                    Text("Your results    •    Win / Draw / Loss").font(.caption).foregroundStyle(.secondary)
+                    if node.branches.isEmpty {
+                        EmptyPane(node.reached == 0 ? "No matching games" : "End of line", systemImage: "arrow.triangle.branch",
+                            description: Text(path.isEmpty ? "Switch sides or widen the period." : "Go back to try another move."))
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 9) {
+                                ForEach(node.branches) { row in
+                                    branch(row, total: node.reached - node.ended, ours: node.position.turn == side)
+                                }
+                            }
+                        }.id(path)
+                    }
+                }.frame(minWidth: 278, maxWidth: 354, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .workspaceDestination(isPresented: $repertoire) {
+            RepertoireView(library: library, scope: scope, side: side) { moves in
+                reset()
+                path = moves
+                repertoire = false
+            }
+        }
+        .workspaceDestination(item: $selected) { MomentReview(library: library, moment: $0, title: "Openings") }
+    }
+
+    private func reset() { path = []; expanded = nil; message = nil }
+    private func follow(_ move: Move) { path.append(move); expanded = nil; message = nil }
+
+    private func branch(_ row: OpeningBranch, total: Int, ours: Bool) -> some View {
+        let n = row.games.count
+        let result = [row.wins, row.draws, row.losses].map { "\(Int((100 * Double($0) / Double(n)).rounded()))%" }
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { follow(row.move) } label: {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text(row.san).font(.system(size: 16, weight: .semibold))
+                        Spacer()
+                        Text("\(n) of \(total)  ·  \(Int((100 * Double(n) / Double(total)).rounded()))%").monospacedDigit()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    GeometryReader { bounds in
+                        HStack(spacing: 0) {
+                            ForEach(0..<3, id: \.self) { index in
+                                [Desk.mint, .gray, Desk.rose][index]
+                                    .frame(width: bounds.size.width * CGFloat([row.wins, row.draws, row.losses][index]) / CGFloat(n))
+                            }
+                        }.clipShape(Capsule())
+                    }.frame(height: 7).accessibilityHidden(true)
+                    Text("\(row.wins)W \(result[0])    \(row.draws)D \(result[1])    \(row.losses)L \(result[2])")
+                        .font(.caption).monospacedDigit()
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Follow this move")
+            if ours {
+                Text("\(row.checked) checked  ·  \(row.sound) sound  ·  \(row.misses) missed")
+                    .font(.caption).foregroundStyle(.secondary)
+                if row.misses >= 3 && row.misses + row.sound >= 10 {
+                    Label("Recurring misses", systemImage: "arrow.triangle.2.circlepath").font(.caption.bold())
+                }
+            }
+            Button(expanded == row.move ? "Hide games" : "Show games (\(n))") {
+                expanded = expanded == row.move ? nil : row.move
+            }.buttonStyle(.link)
+            if expanded == row.move {
+                ForEach(row.games) { moment in
+                    Divider()
+                    HStack {
+                        Button { selected = moment } label: {
+                            VStack(alignment: .leading) {
+                                Text("vs. \(moment.item.opponent)").lineLimit(1)
+                                if library.showsOpeningNames, let name = moment.item.game.openingName {
+                                    Text(name).font(.callout).lineLimit(3)
+                                }
+                                Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(.plain).help("Open the original move")
+                        Spacer()
+                        if ours {
+                            ReviewMenu(library: library, exercise: moment.id).labelStyle(.iconOnly).fixedSize()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(11).background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+struct MomentReview: View {
+    let library: Library
+    let moment: GameMoment
+    let title: String
+    @Environment(\.closeWorkspace) private var dismiss
+
+    var body: some View {
+        GameReview(item: moment.item, library: library, startPly: moment.ply + 1, backTitle: title) { dismiss() }
+    }
+}

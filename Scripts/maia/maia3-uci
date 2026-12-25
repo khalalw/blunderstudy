@@ -1,0 +1,15 @@
+#!/bin/bash
+# Fixed offline entry point. Inputs are UCI commands on stdin only.
+set -euo pipefail
+export PATH=/usr/bin:/bin
+cd "$(dirname "$0")"
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+export TORCH_FORCE_WEIGHTS_ONLY_LOAD=1
+echo 'ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f  maia3-5m.pt' |
+    shasum -a 256 -c - >/dev/null
+
+# Upstream's fixed default seed repeats the opening on each process launch.
+exec "$PWD/venv/bin/python" -I -u -m maia3.uci \
+    --model maia3-5m --checkpoint-path "$PWD/maia3-5m.pt" --local-files-only \
+    --device cpu --no-use-amp --use-uci-history --multipv 1 --seed "$(((RANDOM << 15) | RANDOM))"

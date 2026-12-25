@@ -1,0 +1,842 @@
+import SwiftUI
+import TrainerCore
+
+struct ReferencePuzzles: View {
+    let sources: [ReferenceSource]
+    let source: ReferenceSource?
+    let rows: [ReferenceSummary]
+    let fromGame: Bool
+    var startFocused = false
+    let close: () -> Void
+    @Environment(LocalEngine.self) private var engine
+    @Environment(PuzzleRefill.self) private var refill
+    @Environment(\.analysisHold) private var hold
+    @Environment(Library.self) private var library
+    @State private var deck: ReferenceDeck?
+    @State private var recall = PuzzleRecall()
+    @State private var round = [ReferencePuzzle]()
+    @State private var unfamiliar = Set<String>()
+    @State private var progress: ReferenceBatch?
+    @State private var work: Task<Void, Never>?
+    @State private var scanningOnWorker = false
+    @State private var notice: String?
+    @State private var scoped = false
+    @State private var completed = 0
+    @State private var history: ReferenceExposure?
+    @State private var reasons = [String: String]()
+    @State private var requested = false
+    private var busy: Bool { library.practice.daily != nil || library.practice.active?.current != nil || library.lab.current != nil }
+    private var canUseWorker: Bool { engine.remotePuzzles && !library.temporary && !library.hasQueuedAnalysis }
+    private let store = ReferencePuzzleStore.shared
+
+    var body: some View {
+        Group {
+            if let puzzle = round.first {
+                let selectedGame = fromGame && puzzle.origins.contains { $0.digest == source?.id && $0.row == rows.first?.id }
+                ReferenceTurn(seed: puzzle, sources: sources, remaining: round.count,
+                              directed: scoped || selectedGame || !unfamiliar.contains(puzzle.id),
+                              reason: reasons[puzzle.id], leave: {
+                    round.removeAll()
+                }, next: { previous in
+                    if let previous { recall.previous = previous }
+                    completed += 1
+                    round.removeFirst()
+                }).id(puzzle.id)
+                    .onDisappear { refill.inventoryChanged() }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("Reference puzzles").font(.displayTitle)
+                        Spacer()
+                        Button("Done", action: close).keyboardShortcut(.cancelAction)
+                    }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 15) {
+                            if let notice { Text(notice).foregroundStyle(Desk.accent) }
+                            if let deck {
+                                if deck.unreadable > 0 {
+                                    Text("Skipped \(deck.unreadable) unreadable records. Saved data is unchanged.")
+                                }
+                                practice(deck)
+                                if work != nil || progress != nil { status }
+                                if !rows.isEmpty || sources.isEmpty { generator }
+                            } else if notice == nil {
+                                ProgressView("Loading saved puzzles…")
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(24).frame(maxWidth: 1040)
+                .task {
+                    await reload()
+                    if startFocused && !requested && deck != nil && !Task.isCancelled {
+                        requested = true
+                        match()
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Desk.base)
+        .analysisHost("Back to puzzles")
+        .puzzleRecallHost(recall)
+        .onChange(of: canUseWorker) {
+            if scanningOnWorker && !canUseWorker { work?.cancel() }
+        }
+        .onDisappear { work?.cancel() }
+    }
+
+    private func practice(_ deck: ReferenceDeck) -> some View {
+        let ids = Set(rows.map(\.id))
+        let ready = deck.ready().filter { puzzle in
+            !scoped || puzzle.origins.contains { $0.digest == source?.id && ids.contains($0.row) }
+        }
+        let due = ready.filter { $0.due != nil }.count
+        let grades = deck.blindGrades
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Saved on this Mac").font(.title3.bold())
+                Spacer()
+                if !rows.isEmpty {
+                    Picker("Selection", selection: $scoped) {
+                        Text("All collections").tag(false)
+                        Text(fromGame ? "This game" : "This page").tag(true)
+                    }.labelsHidden().deskSegments().frame(width: 260).disabled(work != nil)
+                }
+            }
+            Text("\(ready.count - due) new  ·  \(due) due now  ·  \(deck.puzzles.count) saved across all collections")
+            if !grades.isEmpty {
+                Text("First blind attempts across all collections · \(grades.filter { $0 == .sound }.count) solved / \(grades.count) graded")
+            }
+            Text("Hints count as misses. Retries are unscored. Reviews here have their own schedule.")
+                .foregroundStyle(Desk.muted)
+            HStack {
+                Button("Practice up to 5", systemImage: "play.fill") {
+                    start(deck.practiceRound(ready))
+                }
+                .buttonStyle(DeskButton(primary: true)).disabled(ready.isEmpty || work != nil || busy)
+                if !scoped {
+                    Button("Match my misses", systemImage: "scope", action: match)
+                        .buttonStyle(DeskButton()).disabled(work != nil || busy)
+                        .help("Find up to three unfamiliar examples. Search saved positions before running local Stockfish.")
+                }
+                if busy {
+                    Text("Finish the active session to practice here.")
+                } else if completed > 0 { Text("\(completed) completed this round") }
+            }
+            if !scoped {
+                Text("Find up to three new examples of decisions you’ve missed across several games. Searches saved puzzles first, then a small batch with Stockfish if needed.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
+        }.deskPanel()
+    }
+
+    private var status: some View {
+        HStack(spacing: 12) {
+            if let work {
+                if hold == nil { ProgressView().controlSize(.small) }
+                Button("Pause") { work.cancel() }
+            }
+            if work != nil, let hold {
+                Text(hold.rawValue)
+            } else if let progress {
+                Text("\(progress.games) games  ·  \(progress.examined) checked  ·  \(progress.added) new  ·  \(progress.linked) linked  ·  \(progress.skipped) unavailable")
+                    .monospacedDigit()
+            } else { Text("Checking positions…") }
+        }.font(.callout)
+    }
+
+    private var generator: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Find new puzzles").font(.title3.bold())
+            if let source, !rows.isEmpty {
+                Text(fromGame ? "Scan this completed game for both sides." :
+                    "Scan both sides of \(Desk.count(rows.count, "game")) on this results page.")
+                Text("Stockfish checks up to 12 candidates per batch and saves up to 5 with one verified move. Each completed check is saved automatically.")
+                    .foregroundStyle(Desk.muted)
+                if engine.url == nil {
+                    AnalysisSettingsLink { Text("Set up Stockfish to generate puzzles") }
+                } else {
+                    HStack {
+                        Button("Scan \(fromGame ? "game" : "page")", systemImage: "magnifyingglass") { scan(source) }
+                        if engine.remotePuzzles && !library.temporary {
+                            Button("Scan on worker", systemImage: "server.rack") { scan(source, publicScan: true) }
+                                .disabled(library.hasQueuedAnalysis)
+                        }
+                    }.buttonStyle(DeskButton()).disabled(work != nil)
+                    if engine.remotePuzzles && !library.temporary {
+                        Text(library.hasQueuedAnalysis ? "Game analysis has priority. Local scans are available." :
+                            "Use the worker only for public games. It receives positions and recent moves for this scan.")
+                            .font(.callout).foregroundStyle(Desk.muted)
+                    }
+                }
+            } else {
+                Text("Open a completed game or filter the game list in a linked collection. Saved puzzles work offline.")
+                    .foregroundStyle(Desk.muted)
+            }
+        }.deskPanel()
+    }
+
+    private func reload() async {
+        do {
+            history = try await store.exposure(games: library.games, practice: library.practice)
+            deck = try await store.load()
+        }
+        catch { if !Task.isCancelled { notice = error.localizedDescription } }
+    }
+
+    private func start(_ puzzles: [ReferencePuzzle], reasons: [String: String] = [:]) {
+        recall = PuzzleRecall()
+        completed = 0
+        self.reasons = reasons
+        unfamiliar = Set(puzzles.filter { deck?.isFresh($0, excluding: history) == true }.map(\.id))
+        round = puzzles
+        deck = nil
+        notice = nil
+        progress = nil
+    }
+
+    private func match() {
+        guard !busy && !scoped else { return }
+        run {
+            let selected = try await store.personalized(games: library.games, analyses: library.analyses,
+                practice: library.practice, sources: sources, engine: engine) { progress = $0 }
+            try Task.checkCancellation()
+            if !selected.puzzles.isEmpty && !busy { start(selected.puzzles, reasons: selected.reasons) }
+            else { notice = selected.message }
+        }
+    }
+
+    private func scan(_ source: ReferenceSource, publicScan: Bool = false) {
+        run(publicScan: publicScan) {
+            guard !publicScan || canUseWorker else { throw CancellationError() }
+            let result = try await store.generate(source: source, rows: rows, engine: engine, publicScan: publicScan) { progress = $0 }
+            progress = result
+            notice = result.more ? "Batch complete. Scan again to continue." : "Scan complete. Choose another page for more positions."
+        }
+    }
+
+    private func run(publicScan: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
+        guard work == nil else { return }
+        scanningOnWorker = publicScan
+        progress = nil
+        notice = nil
+        work = Task {
+            if publicScan { await refill.pauseForManualWork() }
+            defer {
+                work = nil
+                scanningOnWorker = false
+                if publicScan { refill.resumeAfterManualWork() } else { refill.inventoryChanged() }
+            }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+            }
+            catch is CancellationError {
+                if publicScan && library.hasQueuedAnalysis {
+                    notice = "Paused for game analysis. Scan again to continue from saved checks."
+                } else if publicScan, let message = engine.workerNotice {
+                    notice = "\(message) Scan again to continue from saved checks."
+                } else {
+                    notice = Task.isCancelled ? "Paused. Completed checks are saved." : "Analysis changed. Scan again to continue."
+                }
+            }
+            catch { notice = error.localizedDescription }
+            if round.isEmpty { await Task { await reload() }.value }
+        }
+    }
+}
+
+struct ReferenceTurn: View {
+    let seed: ReferencePuzzle
+    let sources: [ReferenceSource]
+    let remaining: Int
+    let directed: Bool
+    let reason: String?
+    let leave: () -> Void
+    let next: (PreviousPuzzle?) -> Void
+    var invitation: ExampleInvitation? = nil
+    var cancelWait: (() -> Void)? = nil
+    var nextNotice: String? = nil
+    var daily: DailyReference? = nil
+    var turnID: UUID? = nil
+    var answered: (() -> Void)? = nil
+    var checking: ((Bool) -> Void)? = nil
+    var solutionShown: (() -> Void)? = nil
+    @State private var rewind = PuzzleRewind()
+    @State private var attemptID = UUID()
+    @Environment(\.trainingBoard) private var trainingBoard
+    @Environment(Library.self) private var library
+    @Environment(\.blindMix) private var blindMix
+    @Environment(\.linkedAnalysis) private var destination
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("replaySpeed") private var speed = ReplaySpeed.normal
+    @State private var intro = PuzzleLeadIn()
+    @State private var ply = 0
+    @State private var replying = false
+    @State private var solvedLine: [String]?
+    @State private var saved: ReferencePuzzle?
+    @State private var blind: Bool?
+    @State private var notice: String?
+    @State private var work: Task<Void, Never>?
+    @State private var retry = false
+    @State private var hinted = false
+    @State private var review = false
+    @State private var submitted: Move?
+    @State private var attempt: Move?
+    @State private var checked: Assessment?
+    @State private var step = 0
+    @State private var played = false
+    @State private var idea: String?
+    @State private var playback: UUID?
+    @State private var whyNot: WhyNotQuestion?
+    @State private var original: ReferenceGame?
+    @State private var originalPly = 0
+    private let store = ReferencePuzzleStore.shared
+    private var puzzle: ReferencePuzzle { saved ?? seed }
+    private var board: Position { puzzle.board }
+    private var previous: Position? { puzzle.line.boards.dropLast().last }
+    private var solution: [String]? { invitation?.example.solution }
+    private var focused: Bool { invitation != nil && daily == nil && !blindMix }
+    private var advanceTitle: String {
+        if daily != nil { return "Next" }
+        if invitation != nil { return "Next puzzle" }
+        return remaining == 1 ? "Finish" : "Next position"
+    }
+    private var opening: Bool {
+        previous != nil && daily?.cursor.displayed != true && daily?.cursor.pending == nil && ply == 0 && !review && !retry
+    }
+    private var leading: Bool { intro.active && blind != nil && opening }
+    private var locked: Bool { work != nil || replying || leading || rewind.locked }
+    private var visibleOutcome: UUID? {
+        guard blind != nil, !locked, original == nil, cancelWait == nil, review || retry else { return nil }
+        return invitation?.id
+    }
+    private var solved: Bool { solvedLine != nil || (checked?.stable == true && checked?.grade == .sound) }
+    private var canExplore: Bool {
+        review && solved && !locked && playback == nil && cancelWait == nil && original == nil &&
+            destination != nil && destination?.wrappedValue == nil && (try? analysis(at: replay).canPlay) == true
+    }
+    private var history: PuzzleHistory {
+        // The published solution also contains replies the player hasn't seen.
+        let shown = max(0, ply - (replying ? 1 : 0))
+        return PuzzleHistory(root: board, previous: previous, setup: puzzle.line.moves.last,
+                             moves: Array((solution ?? []).prefix(shown)))
+    }
+    private var replay: Replay {
+        Replay(position: board, line: reviewLine, step: step, limit: 255, comparisonFrom: solution == nil ? 0 : nil)
+    }
+
+    private func displayedFrame(_ history: PuzzleHistory, before: Bool) -> ReplayFrame {
+        if review {
+            let frame = replay
+            return ReplayFrame(position: frame.position, ply: frame.current, lastMove: frame.highlight)
+        }
+        if let submitted {
+            let current = history.frame()
+            return ReplayFrame(position: current.position.playing(submitted), ply: current.ply + 1, lastMove: submitted)
+        }
+        return history.frame(stepsBack: before ? 1 : rewind.distance)
+    }
+
+    var body: some View {
+        let history = self.history
+        let before = intro.showsPrevious(enabled: opening, speed: speed, reduceMotion: reduceMotion)
+        let frame = displayedFrame(history, before: before)
+        let answering = blind != nil && original == nil && !review && submitted == nil && !locked && cancelWait == nil
+        let action: ((Move) -> Void)? = answering ? { commit($0) } : nil
+        let physical = TrainingTurn(id: "\(attemptID)-\(ply)", position: frame.position,
+                                    phase: answering ? .answer : replying ? .reply : leading || rewind.locked ? .leadIn :
+                                        work != nil && !review ? .checking : .feedback,
+                                    previous: answering ? history.prior : nil,
+                                    lastMove: answering ? frame.lastMove : nil,
+                                    showingHint: answering && hinted, play: action)
+        let active = blind != nil && original == nil && cancelWait == nil
+        TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
+            if let original {
+                ChessBoard(position: original.positions[originalPly], side: board.turn,
+                           highlight: originalPly > 0 ? original.moves[originalPly - 1] : nil,
+                           replayPly: originalPly, inspectPieces: true)
+                    .onChange(of: originalPly, initial: true) { _, index in
+                        Task { _ = try? await store.expose(original.positions[index]) }
+                    }
+            } else if blind != nil {
+                playingBoard(frame: frame, before: before, answerMove: action)
+                    .disabled(cancelWait != nil)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } inspector: {
+            VStack(alignment: .leading, spacing: 14) {
+                if let cancelWait {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Preparing the next puzzle…").font(.headline)
+                    }
+                    Text("Checking up to 15 candidates with your current filters.").foregroundStyle(Desk.muted)
+                    HStack(spacing: 8) {
+                        Button("Cancel", action: cancelWait).keyboardShortcut(.cancelAction)
+                        Button("Finish", action: leave)
+                    }.buttonStyle(DeskButton(wide: true))
+                } else if let original {
+                    sourceControls(original)
+                } else {
+                    if invitation == nil && daily == nil { Text("\(remaining) remaining").foregroundStyle(Desk.muted) }
+                    if leading {
+                        Text("Opponent’s move").font(focused ? .displayTitle : .title3.bold())
+                    } else if rewind.locked {
+                        PuzzleHistoryHeading(rewind: rewind, count: history.count,
+                                             font: focused ? .displayTitle : .title3.bold())
+                        if !focused && ply > 0 { hintActions }
+                    } else if review {
+                        feedback
+                    } else if let submitted, !locked {
+                        missVerdict(submitted)
+                        PuzzleMissActions(retry: { self.submitted = nil; attemptID = UUID() },
+                                          show: showSolution, nextTitle: advanceTitle, next: advance) {
+                            AnalysisLink(title: "Analyze from here", side: board.turn, reference: true, inline: true) {
+                                let shown = Array((solution ?? []).prefix(ply)) + [submitted.uci]
+                                return try AnalysisBoard(line: puzzle.line, continuation: shown)
+                            }
+                        }
+                        Text("First miss kept · Retries are unscored").foregroundStyle(Desk.muted)
+                    } else if submitted == nil && blindMix && ply == 0 && !retry {
+                        MixPrompt(turn: board.turn, hint: { commit(nil) }, skip: { next(nil) })
+                            .disabled(locked || blind == nil)
+                    } else if submitted == nil {
+                        entry
+                        if !focused { hintActions }
+                    } else {
+                        MoveCheckProgress()
+                    }
+                    if !review, submitted == nil, !replying, !leading, work == nil, blind != nil {
+                        if history.count > 0 {
+                            PuzzleMoveControls(rewind: rewind, count: history.count)
+                        }
+                        if focused {
+                            Divider()
+                            hintActions
+                        }
+                        if !retry { PreviousPuzzleButton(position: board, current: history.frame().position) }
+                    }
+                    if let notice { Text(notice).foregroundStyle(Desk.accent) }
+                    // Hints and source-game lookups run without the move-check row.
+                    if work != nil, submitted == nil || review { ProgressView().controlSize(.small) }
+                    if daily == nil, invitation != nil, !blindMix || review || retry {
+                        if let nextNotice { Text(nextNotice).foregroundStyle(Desk.muted) }
+                    }
+                    if review || (retry && submitted == nil) {
+                        Button(advanceTitle, action: advance)
+                            .buttonStyle(DeskButton(primary: review, wide: true))
+                            .keyboardShortcut(review ? .defaultAction : nil)
+                            .practiceKey(review ? "n" : "s", action: advance)
+                            .help(advanceTitle + (review ? " (N)" : " (S)"))
+                            .disabled(locked)
+                    }
+                    if review, !leading, !rewind.locked {
+                        DisclosureGroup("Details") {
+                            VStack(alignment: .leading, spacing: 10) { sourceDetails }
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        }
+                    }
+                    if focused {
+                        Spacer(minLength: 12)
+                        Divider()
+                        Button(action: leave) {
+                            Label("Finish", systemImage: "flag.checkered")
+                                .fontWeight(.medium).frame(minHeight: 32).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Desk.muted)
+                        .help("Finish practice (Esc)")
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(locked)
+                    } else if invitation == nil && daily == nil {
+                        Divider()
+                        Button("End set", action: leave).disabled(locked).keyboardShortcut(.cancelAction)
+                    }
+                }
+            }
+            .buttonStyle(DeskButton())
+        }
+        .navigationTitle(original == nil ? "Practice" : "Source game")
+        .onChange(of: visibleOutcome, initial: true) { _, id in
+            guard let id, let invitation, invitation.id == id else { return }
+            // Capture display time here, even if the reference store is busy.
+            // A fast Next must not cancel a feedback write already earned.
+            let shown = Date.now
+            Task {
+                do {
+                    if let event = try await store.recordExampleFeedback(invitation, at: shown), event.qualifies {
+                        try await library.registerExampleFeedback([event], from: store)
+                    }
+                } catch {
+                    library.problem = "Couldn’t save when puzzle feedback appeared. Your original result is unchanged."
+                }
+            }
+        }
+        .toolbar {
+            if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: leave) }
+        }
+        .whyNot($whyNot, physical: active ? physical : nil)
+        .onChange(of: seed.id) { whyNot = nil }
+        .onChange(of: attemptID) { whyNot = nil }
+        .task {
+            if let daily {
+                guard blind == nil else { return }
+                restore(daily.cursor)
+                blind = invitation != nil
+                if let pending = daily.cursor.pending, let move = board.parse(pending) { commit(move, resuming: true) }
+                return
+            }
+            if invitation != nil { blind = true; return }
+            do { blind = try await store.expose(board) && !directed }
+            catch { notice = error.localizedDescription }
+        }
+        .task(id: review) {
+            guard review else { return }
+            let note = await Self.lesson(puzzle, solvedLine ?? solution, ply, checked)
+            if !Task.isCancelled { idea = note }
+        }
+        .task(id: replying) {
+            guard replying else { return }
+            do { try await Task.sleep(for: .milliseconds(reduceMotion || speed == .off ? 0 : 180)) }
+            catch { return }
+            replying = false
+        }
+        .onDisappear { work?.cancel() }
+    }
+
+    private nonisolated static func lesson(_ puzzle: ReferencePuzzle, _ published: [String]?,
+                                           _ ply: Int, _ checked: Assessment?) async -> String? {
+        PracticeLesson.idea(for: puzzle, published: published, at: ply, checked: checked)
+    }
+
+    private func restore(_ state: ReferenceCursor) {
+        ply = state.ply
+        retry = state.retry
+        guard state.pending == nil, state.answered else { return }
+        attempt = state.move.flatMap(history.frame().position.parse)
+        checked = state.checked
+        if state.solved, let solution, let move = state.move {
+            solvedLine = Array(solution.prefix(ply)) + [move]
+        }
+        if !state.missedLatest(inCombination: solution != nil) {
+            review = true
+            played = state.move != puzzle.proof.best
+            step = ply + 1
+        } else {
+            submitted = attempt
+            hinted = attempt == nil
+        }
+    }
+
+    private func advance() {
+        guard review || retry else { next(nil); return }
+        let prefix = Array((solution ?? []).prefix(ply))
+        let moves = solvedLine ?? (prefix + [attempt?.uci].compactMap { $0 })
+        next(PreviousPuzzle(root: puzzle.line, played: moves,
+                            solution: solvedLine ?? solution ?? puzzle.proof.choices[0].bestLine,
+                            reference: true, puzzleLine: solution != nil))
+    }
+
+    private var reviewLine: [String] {
+        if let solvedLine { return solvedLine }
+        if let solution {
+            if played, let attempt { return Array(solution.prefix(ply)) + [attempt.uci] }
+            return solution
+        }
+        if played { return checked?.playedLine ?? [attempt?.uci].compactMap { $0 } }
+        return puzzle.proof.choices[0].bestLine
+    }
+
+    private func playingBoard(frame: ReplayFrame, before: Bool, answerMove: ((Move) -> Void)?) -> some View {
+        // Keep the same board and ply through grading. Remounting for review
+        // interrupts a final capture and loses the drag's animation suppression.
+        let hint = answerMove != nil && hinted ? (solution.flatMap { $0.indices.contains(ply) ? frame.position.parse($0[ply]) : nil } ?? puzzle.solution) : nil
+        let play: ((Move) -> Void)? = answerMove != nil ? answerMove :
+            canExplore ? { explore($0, from: frame.position) } : nil
+        return ChessBoard(position: frame.position, side: board.turn, highlight: frame.lastMove,
+                   replayPly: frame.ply, immediateDrops: true,
+                   hintSquare: hint?.from, inspectPieces: review, play: play)
+            .environment(\.playingSolution, playback != nil)
+            .task {
+                guard intro.active else { return }
+                if before, let previous { _ = try? await store.expose(previous) }
+                await intro.start(from: previous, move: puzzle.line.moves.last, to: board,
+                                  enabled: opening, speed: speed, reduceMotion: reduceMotion)
+                if let turnID, daily?.cursor.displayed == false {
+                    try? await store.displayDailyReference(turnID)
+                }
+            }
+            .onChange(of: frame.position) { _, shown in
+                if review || submitted != nil { Task { _ = try? await store.expose(shown) } }
+            }
+    }
+
+    // A move on a solved board belongs only to the temporary analysis tree.
+    private func explore(_ move: Move, from position: Position) {
+        let frame = replay
+        guard canExplore, frame.position == position else { return }
+        do {
+            try destination?.openAnalysis(try analysis(at: frame), adding: move, from: position,
+                                          side: board.turn, reference: true)
+        } catch { notice = "Couldn’t replay this position." }
+    }
+
+    private func analysis(at frame: Replay) throws -> AnalysisBoard {
+        try AnalysisBoard(line: puzzle.line, continuation: Array(reviewLine.prefix(frame.current)))
+    }
+
+    @ViewBuilder private var entry: some View {
+        if focused && !replying {
+            TurnHeading(turn: board.turn).accessibilityAddTraits(.isHeader)
+        } else {
+            Text(replying ? "Good move" : "\(board.turn.rawValue.capitalized) to move").font(.title3.bold())
+        }
+    }
+
+    @ViewBuilder private var hintActions: some View {
+        if ply > 0 && !replying && !retry {
+            if rewind.locked {
+                Text("Return to your turn to play.").foregroundStyle(Desk.muted)
+            } else {
+                Label("Keep going", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+        }
+        if retry {
+            Text(invitation == nil ? "First miss kept · Review date unchanged" : "First miss kept · Retries are unscored")
+                .foregroundStyle(Desk.muted)
+        }
+        HStack(spacing: 8) {
+            HintButton(scored: !retry) {
+                if retry { hinted = true } else { commit(nil) }
+            }.disabled(locked || blind == nil || hinted)
+            if retry {
+                Button("Show solution", action: showSolution).disabled(locked)
+            }
+        }.buttonStyle(DeskButton(wide: true, inset: 6))
+    }
+
+    private func showSolution() {
+        notice = nil
+        played = false
+        review = true
+        step = ply
+        playback = UUID()
+    }
+
+    private func commit(_ move: Move?, resuming: Bool = false) {
+        guard let blind, !locked, !review, submitted == nil, original == nil, cancelWait == nil else { return }
+        let context = resuming ? nil : trainingBoard?.interaction
+        submitted = move
+        notice = nil
+        checking?(true)
+        work = Task {
+            defer { work = nil; checking?(false) }
+            do {
+                if let invitation, let solution {
+                    let progress = try await store.playExample(invitation, at: ply, move: move, context: context)
+                    if progress != .reply { answered?() }
+                    switch progress {
+                    case .reply:
+                        attempt = nil
+                        submitted = nil
+                        hinted = false
+                        replying = true
+                        ply += 2
+                    case .missed:
+                        attempt = move
+                        retry = true
+                        hinted = move == nil
+                        if hinted { attemptID = UUID() }
+                    case .solved:
+                        guard let move else { return }
+                        solvedLine = Array(solution.prefix(ply)) + [move.uci]
+                        step = ply + 1
+                        review = true
+                    }
+                    return
+                }
+                let result: Assessment?
+                if let move {
+                    if let turnID { try await store.submitDailyReference(turnID, move: move, context: context) }
+                    do { result = try await engine.checkReference(puzzle, move: move) }
+                    catch {
+                        try Task.checkCancellation()
+                        result = nil
+                        notice = "Engine check unavailable. This move stays ungraded."
+                    }
+                } else { result = nil }
+                try Task.checkCancellation()
+                let update: ReferencePuzzle
+                if let invitation {
+                    update = try await store.answerExample(invitation, move: move, result: result, retry: retry, context: context)
+                } else {
+                    update = try await store.answer(puzzle, move: move, result: result, blind: blind, retry: retry,
+                                                    turnID: turnID, context: context)
+                    NotificationCenter.default.post(name: .referenceReviewsChanged, object: nil)
+                }
+                answered?()
+                saved = update
+                attempt = move
+                checked = result
+                if move == nil || (result?.stable == true && result?.grade == .miss) {
+                    hinted = move == nil
+                    retry = true
+                    if hinted { attemptID = UUID() }
+                } else {
+                    played = move?.uci != puzzle.proof.best
+                    review = true
+                    step = 1
+                }
+            } catch {
+                submitted = nil
+                notice = error.localizedDescription
+            }
+        }
+    }
+
+    private func missVerdict(_ move: Move) -> PuzzleVerdict {
+        let reason: PuzzleFeedback = solution == nil
+            ? .miss(checked?.puzzleFeedback)
+            : .publishedMiss(at: ply, cached: puzzle.cached(move))
+        return PuzzleVerdict(feedback: reason, san: history.frame().position.san(move))
+    }
+
+    // For an imported puzzle, compare at the missed decision. The saved
+    // engine proof belongs to the root and may have a different reply.
+    private var comparison: String? {
+        guard let attempt, solvedLine == nil else { return nil }
+        if let solution {
+            guard solution.indices.contains(ply), solution[ply] != attempt.uci,
+                  let frames = board.replay(solution) else { return nil }
+            return frames[ply].san
+        }
+        guard let best = puzzle.solution, attempt != best, checked != nil else { return nil }
+        return board.san(best)
+    }
+
+    // A Lichess line can advance past the decision covered by the stored root proof.
+    static func question(_ puzzle: ReferencePuzzle, published: [String]?, ply: Int, revealed: Bool,
+                         replayStep: Int? = nil, solved: Bool = false) -> WhyNotQuestion? {
+        WhyNotQuestion.after(line: puzzle.line, solution: published ?? [puzzle.proof.best], ply: ply,
+                             revealed: revealed, replayStep: replayStep, solved: solved)
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if solvedLine != nil {
+            Text(retry ? "Solved on retry" : "Puzzle solved").font(.title3.bold())
+            if retry { Text("The first miss is saved.").foregroundStyle(Desk.muted) }
+        } else if let attempt, retry, solution != nil || checked?.grade == .miss {
+            missVerdict(attempt)
+        } else if let attempt, checked?.practiceFeedback == .stillWinning {
+            PuzzleVerdict(feedback: .stillWinning, san: board.san(attempt), graded: solved)
+        } else if solved {
+            Text(attempt?.uci == puzzle.proof.best ? "Best move" : PuzzleFeedback.goodAlternative.title)
+                .font(.title3.bold())
+        } else if retry {
+            Text("First attempt missed").font(.title3.bold())
+            if let attempt, checked?.stable != true, solution == nil {
+                Text("Your retry \(board.san(attempt)) was ungraded.").foregroundStyle(Desk.muted)
+            }
+        } else {
+            Text("Ungraded").font(.title3.bold())
+            Text("There was no verified comparison for this move.").foregroundStyle(Desk.muted)
+        }
+        // A missing comparison can also mean the engine failed. Never attach
+        // the saved lesson to an ungraded move on the player's branch.
+        let describesAlternative = solution == nil && solved && attempt?.uci != puzzle.proof.best
+        if let idea, solvedLine != nil || played == describesAlternative {
+            Text(idea).fixedSize(horizontal: false, vertical: true)
+                .onAppear {
+                    if retry, !played, solvedLine == nil || solvedLine == solution { solutionShown?() }
+                }
+        }
+        if let comparison {
+            CompareMoves(move: comparison) {
+                played = false
+                step = ply
+                playback = UUID()
+            } yourLine: {
+                played = true
+                step = ply + 1
+                playback = nil
+            }
+        }
+        // An alternate mate can end a published combination early.
+        let shown = solvedLine ?? solution
+        if let question = Self.question(puzzle, published: shown, ply: ply,
+                                        revealed: review && (!played || comparison != nil || solvedLine != nil),
+                                        replayStep: reviewLine == shown ? step : nil, solved: solvedLine != nil) {
+            WhyNotButton {
+                playback = nil
+                whyNot = question
+            }.disabled(locked)
+        }
+        AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
+            try analysis(at: replay)
+        }
+        .disabled(locked || playback != nil)
+        if canExplore {
+            Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
+        }
+        if retry && solvedLine == nil && solved { Text("Unscored retry · first miss kept") }
+        if puzzle.retired { Text("Another move works. This position has left the set.") }
+        if solution != nil, reviewLine.count > 1, let frames = board.replay(reviewLine) {
+            Text(frames.map(\.san).joined(separator: "  ")).font(.headline)
+        } else if solution == nil {
+            if let best = puzzle.solution { Text("Solution · \(board.san(best))").font(.headline) }
+        }
+        if solution == nil, let attempt, attempt.uci != puzzle.proof.best,
+           checked?.grade != .miss, checked?.practiceFeedback != .stillWinning {
+            Text("Your move · \(board.san(attempt))")
+        }
+        replay.controls($step, playback: $playback)
+    }
+
+    @ViewBuilder private var sourceDetails: some View {
+        if solution == nil, idea != puzzle.explanation {
+            Text(puzzle.explanation).foregroundStyle(Desk.muted)
+        }
+        if let reason {
+            Text("Why this position").font(.headline)
+            Text(reason).foregroundStyle(Desk.muted)
+        }
+        Text(puzzle.proof.exact ? "Local tables" : puzzle.engine).font(.caption).foregroundStyle(Desk.muted)
+        if invitation?.example.fromCSV == true { Text(puzzle.origins[0].label).foregroundStyle(Desk.muted) }
+        ForEach(invitation?.example.fromCSV == true ? [] : puzzle.origins, id: \.self) { origin in
+            let source = sources.first { $0.id == origin.digest }
+            Button {
+                guard let source else { return }
+                work = Task {
+                    defer { work = nil }
+                    do {
+                        playback = nil
+                        originalPly = origin.ply
+                        original = try await source.replay(origin, matching: board)
+                    } catch { notice = error.localizedDescription }
+                }
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(origin.label)
+                    Text("\(source?.name ?? "Offline") · game \(origin.row) · ply \(origin.ply)").font(.caption)
+                }
+            }.disabled(source == nil || work != nil)
+        }
+    }
+
+    @ViewBuilder private func sourceControls(_ game: ReferenceGame) -> some View {
+        WorkspaceBackButton("Back to solution", wide: true) { original = nil }
+        Text("Source game").font(.title3.bold())
+        HStack {
+            Button("Previous") { originalPly -= 1 }.disabled(originalPly == 0).keyboardShortcut(.leftArrow, modifiers: [])
+            Spacer()
+            Text("\(originalPly) / \(game.moves.count)").monospacedDigit()
+            Spacer()
+            Button("Next") { originalPly += 1 }.disabled(originalPly == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
+        }
+        AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
+            try AnalysisBoard(line: LabLine.reference(game, at: originalPly))
+        }
+    }
+}

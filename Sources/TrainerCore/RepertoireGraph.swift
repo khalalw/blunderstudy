@@ -1,0 +1,145 @@
+import Foundation
+
+/// A chapter is a finite tree of occurrences. Equal positions provide jump
+/// links only. Following a link selects the target's own notes and legal prefix.
+public struct StudyLineGraph: Sendable {
+    public struct Node: Identifiable, Sendable {
+        public let id: [String]
+        public let label: String
+        public let main: Bool
+        public let children: [[String]]
+        fileprivate let key: String
+    }
+
+    public struct Placement: Identifiable, Sendable {
+        public var id: [String] { node.id }
+        public let node: Node
+        public let row: Int
+        public let parentRow: Int
+    }
+
+    private var nodes = [[String]: Node]()
+    private var occurrences = [String: [[String]]]()
+    public var positionCount: Int { occurrences.count }
+
+    public init(study: Study, item: LibraryGame?, hidden: Set<String> = []) throws {
+        try self.init(study: study, item: item, hidden: hidden) { _, _, _ in }
+    }
+
+    // Inspect each legal occurrence during replay without keeping a history per node.
+    init(study: Study, item: LibraryGame?, hidden: Set<String>,
+         inspect: (_ line: LabLine, _ key: String, _ leaf: Bool) -> Void) throws {
+        try Task.checkCancellation()
+        let root = try study.legalLine(in: item, at: [])
+        var branches = [[String]: [[String]]]()
+        for node in study.nodes where !node.id.isEmpty {
+            branches[Array(node.id.dropLast()), default: []].append(node.id)
+        }
+        func visit(_ path: [String], _ line: LabLine, label: String, main: Bool) throws {
+            try Task.checkCancellation()
+            let key = line.board.practiceKey
+            guard nodes[path] == nil, !hidden.contains(key) else { throw LabError.invalid }
+            let children = branches[path] ?? []
+            inspect(line, key, children.isEmpty)
+            nodes[path] = Node(id: path, label: label, main: main, children: children, key: key)
+            occurrences[key, default: []].append(path)
+            for (i, child) in children.enumerated() {
+                guard line.ended == nil, let token = child.last,
+                      let move = line.board.parse(token), move.uci == token else { throw LabError.invalid }
+                let number = String(line.board.fullmoveNumber) + (line.board.turn == .white ? "." : "…")
+                var next = line
+                next.append(move)
+                try visit(child, next, label: number + line.board.san(move), main: main && i == 0)
+            }
+        }
+        try visit([], root, label: "Start", main: true)
+        guard nodes.count == study.nodes.count else { throw LabError.invalid }
+    }
+
+    public func otherPaths(to path: [String]) -> [[String]] {
+        guard let node = nodes[path] else { return [] }
+        return occurrences[node.key, default: []].filter { $0 != path }
+    }
+
+    public func notation(_ path: [String]) -> String {
+        guard !path.isEmpty else { return "Start" }
+        return path.indices.compactMap { nodes[Array(path.prefix($0 + 1))]?.label }.joined(separator: " ")
+    }
+
+    /// A main continuation stays on its parent's row. A sibling starts just
+    /// below the preceding subtree, including all of that subtree's sidelines.
+    public func layout(folded: Set<[String]> = []) -> [Placement] {
+        var result = [Placement]()
+        var row = 0
+        func place(_ path: [String], parent: Int) {
+            guard let node = nodes[path] else { return }
+            let here = row
+            result.append(Placement(node: node, row: here, parentRow: parent))
+            guard !folded.contains(path) else { return }
+            for (i, child) in node.children.enumerated() {
+                if i > 0 { row += 1 }
+                place(child, parent: here)
+            }
+        }
+        place([], parent: 0)
+        return result
+    }
+}
+
+/// Look up chapter continuations without converting them into game-based
+/// preparations. The same board may have distinct replies by move order.
+public struct OpeningChapters: Sendable {
+    public struct Match: Hashable, Sendable {
+        public let studyID: UUID
+        public let path: [String]
+        public let notation: String
+        public let replies: [Move]
+    }
+
+    public private(set) var matches = [OpeningID: [Match]]()
+
+    public init(entries: [OpeningEntry], studies: [Study], games: [String: LibraryGame],
+                side: BoardPerspective, pool: MaterialPool, hidden: Set<String>) throws {
+        let targets = Dictionary(entries.filter { $0.id.pool == pool && $0.position.turn == side }.map { ($0.id.key, $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        guard !targets.isEmpty else { return }
+        for study in studies where study.repertoireSide == side {
+            try Task.checkCancellation()
+            let source = study.gameID.flatMap { games[$0] }
+            if let source, MaterialPool(source) != pool { continue }
+            guard let graph = try? StudyLineGraph(study: study, item: source, hidden: hidden) else {
+                try Task.checkCancellation()
+                continue
+            }
+            for point in graph.layout() {
+                guard let entry = targets[point.node.key] else { continue }
+                let replies = point.node.children.compactMap { $0.last.flatMap(entry.position.parse) }
+                let match = Match(studyID: study.id, path: point.id, notation: graph.notation(point.id), replies: replies)
+                matches[entry.id, default: []].append(match)
+            }
+        }
+    }
+}
+
+public extension OpeningEntry {
+    func overlaps(_ hidden: Set<String>) -> Bool {
+        guard !hidden.isEmpty else { return false }
+        return example.item.game.positions.prefix(example.ply + 1).contains { hidden.contains($0.practiceKey) }
+    }
+
+    /// Retain the completed game link and every move leading to this decision.
+    /// A prepared reply is a proposed branch, never an assertion it was played.
+    func makeChapter(adding response: Move? = nil) throws -> Study {
+        let source = example.item
+        guard var study = Study(item: source, ply: 0, title: String(notation.prefix(160))) else { throw LabError.invalid }
+        study.repertoireSide = source.side
+        study.metadata.phase = .opening
+        for move in path { try study.add(move, in: source) }
+        if let reply = response ?? prepared {
+            let decision = study.path
+            try study.add(reply, in: source)
+            study.go(decision)
+        }
+        return study
+    }
+}

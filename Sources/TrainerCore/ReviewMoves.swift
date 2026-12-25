@@ -1,0 +1,118 @@
+import Foundation
+
+extension Decision {
+    /// Review works on any undisputed player decision with saved evidence,
+    /// including positions deliberately excluded from single-solution drills.
+    public func savedReview(in analyses: [String: GameAnalysis]) -> Assessment? {
+        guard case let .game(id, ply) = exercise, let job = analyses[id], job.gameID == id,
+              !job.disputed(ply), let saved = job.results[ply]?.assessment,
+              acceptsReview(saved) else { return nil }
+        return saved
+    }
+
+    func acceptsReview(_ saved: Assessment) -> Bool {
+        saved.stable && saved.grade != nil && saved.witness != nil && validate(saved, for: example)
+    }
+
+    public func replayLine() throws -> LabLine {
+        try LabLine(initialFEN: initialFEN, prefix: prefix)
+    }
+}
+
+extension LabLine {
+    init(initialFEN: String, prefix: [String]) throws {
+        let start = try Position(fen: initialFEN)
+        guard let frames = start.replay(prefix) else { throw LabError.invalid }
+        try self.init(start: start, moves: frames.map(\.move))
+    }
+}
+
+extension Assessment {
+    /// The historical move, grade and search witness belong to the original game.
+    /// Matching the saved best move creates a fresh, independent answer.
+    private var verifiedBest: Soundness? {
+        guard let scores, scores.usable, min(scores.earlyBest, scores.best) >= 900 else { return nil }
+        return Soundness(.saved, .sound)
+    }
+
+    public func matchingSolution(_ move: Move) -> Assessment? {
+        guard stable, grade != nil, witness != nil, move.uci == best else { return nil }
+        return Assessment(best: best, bestLine: bestLine, playedLine: bestLine, verdict: "Best move",
+                          detail: "You found the saved Stockfish move.", stable: true, grade: .sound,
+                          firstMove: verifiedBest)
+    }
+}
+
+extension GameReport {
+    public func mistakes(in item: LibraryGame, practice: Practice) -> [Int] {
+        let schedule = practice.schedule
+        return item.playerPlies.filter { index in
+            guard canPractice(index, item: item),
+                  let result = moves[index]?.assessment, result.grade == .miss,
+                  result.best != item.game.moves[index].uci else { return false }
+            return item.automaticPractice || schedule[.game(item.id, index)]?.manual == true
+        }
+    }
+}
+
+extension Comparison {
+    /// A practice tolerance only. The historical game retains its original grade.
+    func reviewAnswer(earlier: Self, saved: String?) -> Assessment {
+        let evaluated = assessment(earlier: earlier)
+        let winning = LabEstimate.consensus([earlier.best, best]) == .win &&
+            LabEstimate.consensus([earlier.played, played]) == .win
+        let losing = LabEstimate.consensus([earlier.played, played]) == .loss
+        var grade = evaluated.grade
+        if winning { grade = .sound }
+        if losing && grade == .sound { grade = nil }
+        let verdict, detail: String
+        switch grade {
+        case .sound:
+            if saved == nil && best.root == played.root && earlier.best.root == played.root {
+                verdict = "Best move"
+            } else {
+                verdict = "Good alternative"
+            }
+            if winning {
+                detail = "Both checks still give you a winning position."
+            } else if best.root == played.root {
+                detail = saved == nil ? "Both checks support your move." :
+                    "Your move holds up in both checks. Stockfish now prefers it."
+            } else {
+                detail = "Your move holds up in both checks. Compare the replies to see the difference."
+            }
+        case .miss:
+            verdict = evaluated.verdict
+            detail = evaluated.detail
+        case nil:
+            verdict = "Inconclusive"
+            detail = "The checks don’t establish a reliable difference. This move stays ungraded."
+        }
+        var answer = Assessment(best: best.root, bestLine: best.moves, playedLine: played.moves,
+                                verdict: verdict, detail: detail, stable: grade != nil, grade: grade)
+        answer.firstMove = evaluated.firstMove
+        answer.puzzleFeedback = evaluated.puzzleFeedback
+        answer.scores = MatchedScores(earlyBest: earlier.best.expected, earlyPlayed: earlier.played.expected,
+                                      best: best.expected, played: played.expected,
+                                      agreed: grade != nil && earlier.best.root == best.root)
+        return answer
+    }
+}
+
+extension LabChoices {
+    func reviewAnswer(move: Move, saved: String?) throws -> Assessment {
+        guard let goal = before, let outcome = results[move], let best else { throw LabError.unavailable }
+        let preferred = saved.flatMap { uci in
+            results.first { $0.key.uci == uci && $0.value.preserves(goal) }?.key
+        } ?? best
+        let held = outcome.preserves(goal)
+        let grade: Assessment.Grade? = goal == .loss ? nil : held ? .sound : .miss
+        let verdict = grade == nil ? "Inconclusive" : !held ? "Result changed" :
+            move == preferred ? "Best move" : "Good alternative"
+        let detail = goal == .loss ? "Local tables show a loss even with best play." :
+            "Local tables · \(goal.rawValue) before, \(outcome.rawValue.lowercased()) after your move."
+        return Assessment(best: preferred.uci, bestLine: [preferred.uci], playedLine: [move.uci],
+                          verdict: verdict, detail: detail, stable: grade != nil, grade: grade, exactReview: true,
+                          firstMove: .exact(goal, outcome), puzzleFeedback: .exact(goal, outcome))
+    }
+}

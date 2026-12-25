@@ -1,0 +1,251 @@
+import Foundation
+
+/// Jobs read live state again after engine work. Library owns reservations,
+/// publication and the revision checked by each checkpoint.
+@MainActor
+struct AnalysisJobs {
+    let library: Library
+
+    func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        guard engine.backgroundSession == ticket.engineSession, let item = library.gamesByID[ticket.gameID],
+              let name = engine.name else { return }
+        let worker = library.temporary ? nil : engine.remoteName(for: item)
+        await analyze(ticket, engineName: worker ?? name, engine: engine, remote: worker != nil) { decision in
+            let result = try await engine.evaluateInBackground(decision, completedGame: worker == nil ? nil : item) {
+                library.validScreen(ticket, engine)
+            }
+            guard engine.backgroundSession == ticket.engineSession,
+                  worker == nil || engine.remoteName(for: item) == worker else { throw CancellationError() }
+            return result
+        }
+    }
+
+    func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine?,
+                 remote: Bool, evaluate: (Decision) async throws -> Assessment) async {
+        guard library.validScreen(ticket, engine),
+              let item = library.gamesByID[ticket.gameID],
+              let decision = Decision(.game(item.id, ticket.ply), library: [item]) else { return }
+        do {
+            let result: Assessment
+            do {
+                result = try await evaluate(decision)
+            } catch EngineProbe.Failure.timedOut where !remote {
+                // Retry one interrupted unit, never a superseded job.
+                try await Task.sleep(for: .seconds(1))
+                guard library.validScreen(ticket, engine) else { return }
+                result = try await evaluate(decision)
+            }
+            try Task.checkCancellation()
+            guard library.validScreen(ticket, engine), var job = library.analyses[item.id] else { return }
+            let source = remote && result.grade == .miss ? engineName + " · verified locally" : engineName
+            let review = ReviewedMove(assessment: result, engine: source, checked: .now)
+            try job.record(review, at: ticket.ply, in: item, screening: true)
+            library.checkpoint([job])
+            if remote, library.analysisProblem == nil { engine?.acceptedRemoteMove() }
+        } catch is CancellationError {
+            // A suspended unit stays pending. The next task starts from its last committed move.
+        } catch {
+            guard library.validScreen(ticket, engine) else { return }
+            if remote {
+                engine?.workerFailed(error)
+                return
+            }
+            library.analysisFailed(error, during: .screen, ticket: ticket)
+        }
+    }
+
+    func prepareEpisode(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        guard library.validPreparation(ticket, engine),
+              let item = library.gamesByID[ticket.gameID],
+              let source = library.analyses[item.id]?.results[ticket.ply] else { return }
+        let game = item.game, ply = ticket.ply
+        do {
+            let prefix = try LabLine(start: game.positions[0], moves: Array(game.moves.prefix(ply)))
+            let check = try await engine.checkEpisode(source, prefix: prefix, played: game.moves[ply],
+                reply: game.moves.indices.contains(ply + 1) ? game.moves[ply + 1] : nil, gameID: item.id)
+            try Task.checkCancellation()
+            guard library.validPreparation(ticket, engine),
+                  var job = library.analyses[item.id], job.generation == ticket.generation else { return }
+            try job.recordEpisode(check, at: ply, in: item)
+            library.checkpoint([job])
+        } catch is CancellationError {
+            // Uncommitted work remains pending.
+        } catch {
+            guard library.validPreparation(ticket, engine) else { return }
+            library.analysisFailed(error, during: .episode, ticket: ticket)
+        }
+    }
+
+    func preparePuzzle(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        guard library.validPreparation(ticket, engine),
+              let item = library.gamesByID[ticket.gameID],
+              let solution = library.analyses[item.id]?.results[ticket.ply]?.assessment,
+              let plan = PuzzlePlan(root: item.game.positions[ticket.ply], solution: solution) else { return }
+        do {
+            let line = try LabLine(start: item.game.positions[0], moves: Array(item.game.moves.prefix(ticket.ply)))
+            let apply: (inout GameAnalysis) throws -> Void
+            if let check = library.analyses[item.id]?.puzzleChecks?[ticket.ply] {
+                guard check.accepted, library.analyses[item.id]?.puzzleFollowUps?[ticket.ply] == nil else { return }
+                let steps = try await engine.puzzleFollowUps(line, base: plan, solution: solution)
+                apply = { try $0.recordFollowUps(steps, at: ticket.ply, in: item) }
+            } else {
+                let result = try await engine.verifyPuzzle(line, plan: plan)
+                apply = { try $0.recordPuzzle(result, at: ticket.ply, in: item) }
+            }
+            guard library.validPreparation(ticket, engine), var job = library.analyses[item.id] else { return }
+            try apply(&job)
+            library.checkpoint([job])
+        } catch is CancellationError {
+            // Uncommitted work remains pending.
+        } catch {
+            guard library.validPreparation(ticket, engine) else { return }
+            library.analysisFailed(error, during: .puzzle, ticket: ticket)
+        }
+    }
+
+    func prepareMixed(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        guard let name = engine.name, library.validPreparation(ticket, engine) else { return }
+        await prepareMixed(ticket, name: name, engine: engine) { prefix in
+            let result = try await engine.detectMixed(prefix)
+            guard engine.backgroundSession == ticket.engineSession else { throw CancellationError() }
+            return result
+        }
+    }
+
+    func prepareMixed(_ ticket: AnalysisTicket, name: String, engine: LocalEngine?,
+                      detect: (LabLine) async throws -> MixedProof?) async {
+        guard library.validPreparation(ticket, engine), let item = library.gamesByID[ticket.gameID],
+              let job = library.analyses[item.id], job.generation == ticket.generation,
+              let source = job.results[ticket.ply] else { return }
+        do {
+            let line = try LabLine(start: item.game.positions[0], moves: Array(item.game.moves.prefix(ticket.ply)))
+            var proof = try await detect(line)
+            try Task.checkCancellation()
+            guard library.validPreparation(ticket, engine),
+                  var current = library.analyses[item.id], current.generation == ticket.generation else { return }
+            // Only after discovery may the original move or report enter the sample.
+            // A second verified answer in the report vetoes a single-answer drill.
+            let saved = source.assessment
+            if let candidate = proof, candidate.uniqueness != nil, !candidate.exact, saved.stable, saved.witness != nil,
+               saved.best != candidate.best ||
+                (saved.grade == .sound && item.game.moves[ticket.ply].uci != candidate.best) {
+                proof = nil
+            }
+            // A broad training tolerance never rewrites the original game's grade.
+            let original = proof?.exact == true ? proof?.match(item.game.moves[ticket.ply])?.grade
+                : (saved.stable ? saved.grade : nil)
+            let review = MixedReview(proof: proof, original: proof == nil ? nil : original,
+                                     engine: name, checked: .now)
+            try current.recordMixed(review, at: ticket.ply, in: item)
+            library.checkpoint([current])
+        } catch is CancellationError {
+            // Uncommitted work remains pending.
+        } catch {
+            guard library.validPreparation(ticket, engine) else { return }
+            library.analysisFailed(error, during: .mixed, ticket: ticket)
+        }
+    }
+
+    func checkMoment(_ exercise: Exercise, using engine: LocalEngine) async throws -> MomentStudy {
+        guard library.ready, library.busy == nil, case let .game(id, ply) = exercise,
+              let item = library.gamesByID[id],
+              let decision = Decision(exercise, library: [item]), !library.isDisputed(exercise) else { throw CancellationError() }
+        if let saved = library.analyses[id]?.moment(at: ply) { return saved }
+        let start = library.analyses[id]?.generation
+        let study = try await engine.studyMoment(decision.replayLine())
+        try Task.checkCancellation()
+        guard library.busy == nil, library.analyses[id]?.generation == start, let current = library.gamesByID[id],
+              current.imported == item.imported, current.game.raw == item.game.raw else { throw CancellationError() }
+        var job = library.analyses[id] ?? GameAnalysis(item)
+        try job.recordMoment(study, decision: decision)
+        library.checkpoint([job])
+        guard library.analyses[id]?.generation == job.generation else { throw SyncFailure.storage }
+        return study
+    }
+
+    func buildReport(for item: LibraryGame, using engine: LocalEngine, name: String, epoch: UUID,
+                     ownsReservation: () -> Bool, onVerifying: () -> Void, draft: ((Int, Double) -> Void)?) async throws {
+        var generation = library.analyses[item.id]?.generation
+        func checkCurrent() throws {
+            try Task.checkCancellation()
+            guard engine.backgroundSession == epoch, ownsReservation(),
+                  library.gamesByID[item.id]?.imported == item.imported, library.analyses[item.id]?.generation == generation
+            else { throw CancellationError() }
+        }
+
+        let missing = GameReport(item: item, analysis: library.analyses[item.id]).missing
+        if let draft {
+            do {
+                try await reportPass(missing, limit: engine.workerCount) { ply in
+                    try await engine.draftScore(item.game, ply: ply)
+                } commit: { ply, score in
+                    try checkCurrent()
+                    draft(ply, item.game.positions[ply].turn == item.side ? score : 100 - score)
+                }
+            } catch EngineProbe.Failure.invalidResponse {
+                // The preview is optional. Continue with the full comparisons.
+            } catch EngineProbe.Failure.timedOut {}
+        }
+        try checkCurrent()
+        onVerifying()
+        try checkCurrent()
+        try await reportPass(missing, limit: engine.workerCount) { ply in
+            try await engine.reportMove(item, ply: ply)
+        } commit: { ply, result in
+            try checkCurrent()
+            var job = library.analyses[item.id] ?? GameAnalysis(item)
+            guard !job.disputed(ply), job.reportMove(at: ply)?.assessment.scores == nil else { throw CancellationError() }
+            let review = ReviewedMove(assessment: result, engine: name, checked: .now)
+            if item.game.positions[ply].turn == item.side {
+                guard job.results[ply] == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
+                    throw CancellationError()
+                }
+                try job.record(review, at: ply, in: item)
+            } else {
+                try job.recordReply(review, at: ply, in: item)
+            }
+            library.checkpoint([job])
+            guard library.analyses[item.id]?.reportMove(at: ply)?.assessment.scores != nil else {
+                throw StorageError("Couldn’t save the report. Retry to continue from the last saved move.")
+            }
+            generation = job.generation
+        }
+    }
+
+    /// A sliding window bounds queued work even for very long games. Results
+    /// can finish out of order, but always belong to their original ply.
+    private func reportPass<Value: Sendable>(_ missing: [Int], limit: Int,
+        search: @escaping @Sendable (Int) async throws -> Value, commit: (Int, Value) throws -> Void) async throws {
+        try await withThrowingTaskGroup(of: (Int, Value).self) { group in
+            var pending = missing.makeIterator()
+            for _ in 0..<min(limit, missing.count) {
+                if let ply = pending.next() { group.addTask { (ply, try await search(ply)) } }
+            }
+            while let (ply, value) = try await group.next() {
+                try commit(ply, value)
+                try Task.checkCancellation()
+                if let next = pending.next() { group.addTask { (next, try await search(next)) } }
+            }
+        }
+    }
+
+    func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
+        guard let name = engine.name,
+              let current = library.gamesByID[item.id], current.imported == item.imported,
+              let decision = Decision(.game(item.id, ply), library: [current]) else {
+            throw EngineProbe.Failure.invalidRequest
+        }
+        // Report completion requests missing scores only. Reserve the extra
+        // matched pair for an explicit recheck of an already scored move.
+        let recheck = library.analyses[item.id]?.results[ply]?.assessment.scores != nil
+        let result = try await engine.review(decision, recheck: recheck)
+        try Task.checkCancellation()
+        guard library.gamesByID[item.id]?.imported == item.imported else { return }
+        var job = library.analyses[item.id] ?? GameAnalysis(item)
+        guard job.results[ply] == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
+            throw CancellationError()
+        }
+        try job.record(ReviewedMove(assessment: result, engine: name, checked: .now), at: ply, in: current)
+        library.checkpoint([job])
+    }
+}

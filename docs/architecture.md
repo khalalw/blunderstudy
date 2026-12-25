@@ -1,0 +1,228 @@
+# How Blunderstudy works
+
+A game, an exercise and a position answer different questions. A game records what happened. An exercise asks a particular player to make a decision with a particular history. Several exercises can reach the same board. That overlap matters for hiding familiar positions, but it must never merge their sources, grades or review dates.
+
+## From game to practice
+
+1. [SwiftUI and AppKit](../App) own the window, input and playback. [TrainerCore](../Sources/TrainerCore) owns legal histories, import, analysis jobs, evidence, practice and SQLite. The [Rust core](../ChessCore) links statically through the C boundary. It supplies legal moves, notation, replay, position comparisons and tablebase probes. Engines run separately.
+2. Import only completed, supported games. Keep original PGN bytes, provider IDs, player side, start, move sequence and source links. [PGN](../Sources/TrainerCore/PGN.swift) validates a main line before use. Allow 16 MiB per file and 2,048 half-moves per game. Stop before starting another record after 5,000 records including errors or at least 150,000 accepted half-moves. Reference archives use a streaming reader. Variations in the source are never extra personal games.
+3. Sync serializes requests by site, shares rate limits across accounts and checks for cancellation and stale generations after waits. Commit a page’s records, queue changes and cursor together. Match a file copy and provider record only with compatible identity and replay. A second account cannot flip an existing game’s player. Disconnecting retains imports. Removing synced data must respect independent file copies.
+4. Replay from the real start with the legal prefix. A placement alone cannot tell us turn, rights, move counters or repetition. Transposition matching can ignore counters, while a draw claim, proof or search may depend on them. Keep player perspective fixed through practice and review. Turns can change without rotating the board.
+5. Background analysis produces evidence for individual decisions. Preserve partial progress. A covering screen, cancellation, replacement game, changed engine or late callback must never commit a stale result. The library publishes a mutation only after a successful transaction.
+
+Synced games qualify for automatic practice in rated rapid or blitz. File-only games have broader eligibility. Keep manual reviews. [Automatic selection](../Sources/TrainerCore/StudySelection.swift) screens out positions already lost with best play for the solver. With a material deficit of three points or more, require evidence of a credible save or a verified task. Exclusion preserves the source and review date. Local Sparring can supply practice, but stays separate from human results and opponent timing data. Reference games, notebook studies and repertoire lines have their own histories.
+
+## Grading
+
+### Search and comparison
+
+[EngineAnalysis](../Sources/TrainerCore/EngineAnalysis.swift) speaks UCI over bounded process pipes. Check identity, options, readiness and search completion. Reject malformed or bounded scores, invalid win/draw/loss triples, unavailable moves and illegal continuations. Stop and drain interrupted searches or discard the process. Never interpret a timeout as a miss.
+
+[Profiles](../Sources/TrainerCore/AnalysisProfile.swift) set base budgets of 40,000, 200,000, 800,000 or 2,000,000 nodes for Quick through Max. Hash choices span 16–512 MiB. Interactive exploration supports 1–5 lines and up to 16 threads, leaving one active processor free where possible. Automatic analysis parallelizes independent work with one thread per search. Sleep, Low Power Mode, heat and user pauses can limit work on either power source.
+
+For an ordinary comparison at budget B, discover candidates at B/10 and B. Freeze opportunities before inspecting the played answer. Search candidate roots and the actual move separately with matched budgets B and 3B, clearing search state. A deeper comparison uses discovery at B and 3B, then checks at 3B and 6B. Recheck proposed misses from non-Standard automatic profiles with Standard. Preserve the profile, engine and evidence behind the result. The best move here means best among moves checked.
+
+For the mover, W + D + L = 1,000. Compare scores as `2W + D`. Twenty units equal one percentage point of expected score. These are Stockfish estimates, not a player’s personal winning chances.
+
+- Require the same verdict at both budgets. Each of the best and played scores must agree on mate direction or absence and differ by at most 300 units across budgets.
+- A played forced win by mate earns credit. Allowing mate when the alternative avoids it is a miss. Mate against the player on both lines is inconclusive.
+- Otherwise a gap over 200 units is a miss. Within that limit, a mating best line or an absolute difference of at least 100 centipawns leaves the comparison unclear. Historical screening credits gaps through 60 units. The broader practice tolerance can credit through 200.
+- [Review answers](../Sources/TrainerCore/ReviewMoves.swift) can still earn credit when both lines remain clearly winning across budgets. Suppress sound credit on a consensus loss. With exact table evidence, test whether a win or draw was preserved. An already lost root stays ungraded.
+- Keep [first-move soundness](../Sources/TrainerCore/Soundness.swift) separate from exercise completion and scheduling. Exclude forced, already lost and uncertain decisions from this measure. Never promote a visual badge into a stored grade.
+
+### What an explanation can say
+
+Use saved, legally verified lines. Distinguish an opportunity missed from a reply allowed. [Practice lessons](../Sources/TrainerCore/PracticeLesson.swift) look for a concrete event in the first three half-moves. For a capture, check whether the material gain survives the exchange. Name the first move of a forced mate. Otherwise show a supported reply or retain a generic explanation. The line is an example, and the actual opponent may have chosen differently.
+
+After reveal, **Compare a move** reconstructs the legal history up to the chosen turn. A puzzle solution offers each player turn with a choice. Engine variations only illustrate the original decision. Switching turns cancels the previous search. The comparison stays in memory, bypasses grading writes, tablebases and remote workers, and accepts only screen input while Chessnut holds the feedback position.
+
+Local Stockfish uses both practice search budgets and review tolerances. After sound alternatives and allowed mates, show a missed checkmate within nine half-moves. Quote material only if the solution stays ahead at every half-move from four through eight in both searches. Use the smallest gap in the displayed lines and count both changes from the question position.
+
+Count opportunities before scoring the response. A fork, pin or skewer needs a new threat and material support in both saved comparisons. Include newly opened lines and the rook in castling. Keep separate whether the opportunity existed, whether the player initiated it and whether a later capture realized the gain. Another defense, a truncated game or an unresolved exchange may leave that last question open.
+
+[Attacked-piece evidence](../Sources/TrainerCore/Material.swift) compares a plausible neglect with a defense. A geometric attack alone is insufficient. Preserve the detector revision, target, proof type, exclusions and dispute state. Recheck old examples under their recorded rules. Hold stale or disputed examples out where current evidence is required without deleting their reviews.
+
+Revision 15 identified the agreed target in 183 of 224 opportunities over 30 consecutive games and 121 of 138 on an enriched holdout. Two automated reviewers supplied labels without human adjudication. Shared engine errors remain possible. The consecutive-game recall interval extends below 80%. There were 45 unscored positive calls across both sets. Zero scored false alarms cannot settle those cases. A material line can overlook mate. These checks concern opportunity detection only. They establish neither response accuracy nor transfer to play.
+
+### Exercise boundaries
+
+- Personal exercises accept verified alternatives and can finish a line early for a sound alternative. Separate the first decision from completion of a combination. Keep a submitted move when the engine is unavailable. A later check must still belong to that answer.
+- Lichess puzzles use the published continuation or an immediate legal mate. A different move misses that solution. This alone says nothing about its objective strength. Only relevant saved evidence can support a stronger explanation. Scanned reference games use their own verified decisions.
+- In Calculation, check each submitted move against its position. Omit ungraded moves from soundness counts. Keep display, line length and recorded peeks separate. Missing historical peek data means unknown.
+- A notebook’s authored line supports playback or recall. Require independent verification for a scored objective. Preserve the original tree, comments, source and UUID through metadata edits. Repertoire recall measures a remembered line. Coordinates measure square identification. Neither establishes move quality.
+- In Endgame Lab distinguish exact table objectives from engine estimates. Stop a scored run at a verified loss of its objective. Preserve earlier decisions and retries. A free exploration or an unsupported position supplies no exact result.
+
+## How Today chooses positions
+
+[DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. Resolve collisions with related positions, unavailable proofs, disputes and session history. Reserve time for about one third new positions when possible. Unlimited practice uses rolling thirds. Require enough time for a whole Lab offer. The estimates are planning aids.
+
+For **new** work, shuffle seven personal, two targeted and one variety draw per ten. Independently shuffle four original mistakes and one sound move per five personal draws. Among eligible mistakes prefer the Stockfish solution ranked 1–3 by local Maia, then 4–8 or unscored, then lower or outside its top 20. Prefer weaker themes within each group. Decisions, practical positions and personal puzzles can fill personal draws. If they run out, prefer targeted puzzles, then other available skills. Enabled endings, short sessions and sparse data change the realized shares. Keep the seed and usage history across pauses. **Start mix** in Puzzles has its own source shuffle.
+
+A separate, serial Maia process runs outside play and training, under the existing power, thermal and sleep holds. Use the player’s PGN Elo clamped to 600–2400 (default 1500), a rough proxy across sites. Cache ranks and first moves separately from the library, keyed by the pinned launcher, history, level and solution. Without Maia, selection uses no ranks. Skip a failed position for the current pass and restart the process if necessary. A success resets the failure count. Stop after three consecutive failures and keep all completed ranks. Only the matching revealed decision can offer Maia’s first choice, and only Stockfish compares it.
+
+[ExampleFocus](../Sources/TrainerCore/Unfamiliar.swift) ranks misses per graded opportunity in up to 20 recent distinct eligible games with analysis. Use finish, then start, then a complete PGN day. Exclude undated games and disputed evidence. Require at least ten graded chances across three games and three misses per theme. Consider forks, pins, skewers, hanging pieces, attacked-piece defenses, mate and endgames. Target the leader and, when its rate exceeds half the leader’s, the runner-up. Below the evidence threshold, mix skills evenly. Puzzle performance can adjust difficulty and dates, never the weakness ranking.
+
+### First attempts and scheduling
+
+Conceal source, theme, prior result, evaluation, solution and selection reason before commitment and on a blind retry. Apply this to titles, accessibility, shortcuts, highlights, lights and sounds. Replaying an observed move reveals only history. Hint use can count as a miss without a fabricated chess move. Skipping can expose a position without answering it. Retry, replay and analysis cannot overwrite the first result. The recap distinguishes ungraded turns and withholds a missed solution the player has not seen.
+
+[PracticeScheduling](../Sources/TrainerCore/PracticeScheduling.swift) uses FSRS-6 default weights, 0.9 requested retention, no fuzz and no short-term steps. Exercise IDs own dates. Preserve manual overrides and future dates. Only the latest applicable attempt can update a card. A miss uses Again with a one-day interval. A sound due answer uses Good. An inconclusive answer leaves the schedule alone.
+
+A first sound answer normally creates no card. For an undisputed original game miss, schedule one three days later if the answer falls within 48 hours after game completion, import, a comparison or a qualifying earlier disclosure or feedback on that board. A background search or simple display does not qualify. This is a review rule. There is no import waiting period.
+
+Keep schedules with their original activities. A physical board, a second label or another collection must not create a second first attempt. Use source game links, legal position keys, family holds and prior exposure to protect unfamiliar tests. Reserve a new example before showing it. Keep unaided first tries, assisted answers, delayed recall and generalization separate.
+
+### Interpreting reports
+
+The [habit card](../Sources/TrainerCore/PracticeHabit.swift) uses a separate recurrence test. Select the largest eligible human group by player, provider, clock and rated status over 90 days. Require five games and use at most 20. Compare earlier distinct decisions with the newest fifth, keeping date ties together. Require ten earlier graded decisions, misses in three earlier games and a further miss in the recent group. The descriptive fallback needs a recurring, nonprovisional pattern with at least 11 graded decisions, misses in four games and an undisputed miss lacking a finish time. Never use an approximate date for a before-and-after result.
+
+Optional reflections can affect advice if one response accounts for at least half of five or more answers in 30 days. Confidence and reflections never grade moves or set dates. Separate facts, engine estimates, player corrections and hypotheses. Preserve coverage, abstentions, group boundaries and sample sizes.
+
+[Experimental Transfer](../Sources/TrainerCore/Transfer.swift) covers attacked-piece defense in synced rated rapid or blitz. Freeze the prior 90 days when the player first sees graded defense feedback. Compare games started after feedback and finished within 90 days. Match provider, player, exact clock, detector, engine, profile and budgets. Separate repeats from new positions. Keep [other skill baselines](../Sources/TrainerCore/SkillBaseline.swift) separate.
+
+To show an interval, require the complete window and, in **each** period, at least 30 resolved decisions across 20 games, both saves and misses, at least 90% coverage and at most 10% uncertain cases. Small or overlapping samples, selection and changing opponents limit interpretation. These reports cannot establish improvement or causation.
+
+## Trust and privacy
+
+Local practice, saved analysis and the bundled puzzles work offline. Keep personal data out of diagnostics, fixtures and commits, including names, PGNs, ratings, tokens, paths, custom puzzles and private timings. Ratings hidden in the interface still exist in source files. Keep optional services independent.
+
+| Boundary | What may cross it |
+| --- | --- |
+| Completed games | For Chess.com and Lichess, send the username only after the player confirms ownership and opts in to automatic sync. A confirmed Lichess link fetch uses the public game ID. Never scrape or import an ongoing game. |
+| Opening explorer | Explicit lookups send normalized position, filters and any requested player. Stay local by default. Exclude studies and local-only games. Cancel stale requests. Validate legal replies and totals. Cache completed responses in memory only and clear on sign-out. |
+| Human play | Use the official Lichess Board API and system browser OAuth with state, PKCE and `board:play`. Keep credentials in Keychain. Isolate the room from engines, coaching, analysis, practice and studies. Only the player chooses moves. Trust server state and clocks. Persist pending ownership through interruption until the server confirms completion or a complete account check clears the ticket. |
+| [Private worker](worker-setup.md) | Only with explicit approval. Positions, reversible histories and comparison moves can identify completed games. Approve public puzzle checks separately. Use restricted SSH, host and engine pins, limits and a matching parity receipt. Completed games preempt public scans. Keep decisions, persistence, interactive work and personal puzzle preparation local. Validate replies and confirm proposed misses locally. Fall back to the Mac on interruption. |
+| Executables | A user-selected engine runs with the user’s privileges. Require trust and check the saved executable on reconnect. Stockfish and worker commands get a minimal environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`). Maia gets its own offline environment. Packaged builds may connect included Stockfish automatically when there is no existing choice. Respect a disconnect. Keep worker consent separate. |
+
+## Play and physical input
+
+Stockfish and Maia choose local Sparring moves. Timed replies sample observed opponent clock charges from completed non-sparring games or the [public fallback](#public-timing-table). Use pre-move context only. Inference counts toward the delay. Instant replies skip extra waiting. Timing never selects a move or models time-pressure mistakes.
+
+[Sparring clocks](../App/SparringClock.swift) use a monotonic suspending clock. Switching apps keeps time running. Sleep and physical-board holds can overlap. Require all holds to clear. A flag wins a tie with an action. Add increment only for an accepted legal move. Store post-increment clocks and time forfeits in PGN. Resigning, restarting or flagging invalidates pending replies. Quitting discards unfinished Sparring. Disable takebacks, coaching and live analysis during timed play.
+
+Timeout draws require no possible opposing mate. [Rust](../ChessCore/src/tactics.rs) checks side-specific material and cooperative reachability. The search assumes mating potential after 2,048 improvements to reachable states and can miss rare dead positions. Repetition history beyond a branch is incomplete. A diagram cannot reconstruct earlier visits.
+
+[Chessnut](../Sources/TrainerCore/Chessnut.swift) supplies sensor observations. Keep the app’s legal position authoritative. Map physical orientation, allow manual correction and require a matching setup. Separate lead-in replay, waiting for an answer, verification, copying replies, feedback and mismatch recovery. Only a settled legal move during the answer phase reaches ordinary grading. Ignore lifts, duplicates and incomplete special moves. Require the actual promotion piece. On mismatch, guide restoration or switch safely to screen input. Keep setup, handling, Bluetooth interruption, reply and checking time apart from decision time.
+
+Neutral setup lights and known replies may guide copying. Never light the expected answer. Timed Sparring waits for the copied opponent move and pauses on disconnect. Online clocks continue. Explicit diagram capture supplies placement only. Confirm the turn, castling rights, en passant and counters. A home king and rook cannot prove they never moved.
+
+### Chessnut sound
+
+[Chessnut_eBoards](https://github.com/chessnutech/Chessnut_eBoards#1-bluetooth-connection) identifies the BLE service and characteristic. [EasyLinkSDK](https://github.com/chessnutech/EasyLinkSDK/blob/4554d17be976f746b8b1139a3b9a025e2b54c8ba/sdk/EasyLink.cpp#L140-L147) uses HID for writes. Bluetooth evidence comes from Chessnut's [Pro and Air model mapping](https://github.com/chessnutech/ChessnutNext/blob/6954f72e220dc61e52becc60a3fa4255a938e487/lib/services/physical_board_gateway.dart#L30-L43), [one-shot command](https://github.com/chessnutech/ChessnutNext/blob/6954f72e220dc61e52becc60a3fa4255a938e487/lib/services/physical_board_gateway.dart#L220-L236), [BLE write](https://github.com/chessnutech/ChessnutNext/blob/6954f72e220dc61e52becc60a3fa4255a938e487/lib/services/universal_ble_board_transport.dart#L685-L696) and [packet test](https://github.com/chessnutech/ChessnutNext/blob/6954f72e220dc61e52becc60a3fa4255a938e487/test/physical_board_protocol_test.dart#L105-L108).
+
+The Swift encoder sends only `0B 04 03 E8 00 C8`, a write without response on the operations characteristic. It never changes board-wide sound settings or bundles an SDK. Require a supported board and explicit audible test. Remember confirmation and mute locally by hashed Core Bluetooth identifier. A new identifier starts silent.
+
+Only an accepted local Sparring check by either side can trigger one alert, including mate. No gameplay alerts on setup, duplicate readings, copying, reconnect, undo, practice or online play. Decide the move and clock first. A busy connection may drop a tone. Never queue or retry it. Mac move effects are independent. Firmware may make its own sounds. Packet tests cannot verify [physical audibility](release.md#open-mac-and-chessnut-checks).
+
+## Storage and recovery
+
+[LocalStore](../Sources/TrainerCore/LocalStore.swift) opens `~/Library/Application Support/Blunderstudy/Library.sqlite`. SQLite transactions check the expected revision to reject stale writers. Keep original games, linked accounts, legal replay, analyses, drafts, attempts, schedules, observations and study identity consistent. Decode historical values even for retired modes. Keep schema, evidence and scheduling revisions independent.
+
+Current schema **26** rejects unrelated or newer libraries. Before upgrading an existing older library, make one backup. Its `Before-vN` number is the starting version plus one, at least 3. A new library needs none. Test migration with a closed disposable copy, including old answers, due dates and paused sessions. An older build needs a compatible pre-upgrade snapshot.
+
+Up to five damaged records and their dependencies can be isolated after a full `Before-recovery` backup. Stop persistent recovery on wider damage, loss of all games, unsafe history or unreadable sync state. Verify notebook count, order, IDs and replay. Bad structure or a wholly unreadable notebook blocks edits. Temporary changes do not persist. Preserve originals and backups when uncertain.
+
+Quit before copying. From the checkout root, create a consistent snapshot.
+
+```sh
+(
+folder="$(bash Scripts/support-path.sh library)" || exit 1
+cd "$folder" || exit 1
+umask 077
+sqlite3 -readonly Library.sqlite ".backup 'Manual-$(date +%Y%m%d-%H%M%S).sqlite'"
+)
+```
+
+Move a copy off the drive. Keep the unencrypted backup private. PGN alone omits practice and review data. Also preserve source files and the entire `References` folder, including both catalog versions if present, Collections, CSV and puzzle stores and replay-only archives. Search indexes can be rebuilt. Settings, trusted executable choices and installed resources live separately.
+
+To restore, quit and preserve the original database together with matching `-wal`, `-shm` and `-journal` files. Never mix sidecars. Copy a verified snapshot back as `Library.sqlite`. Changes after that snapshot will be absent. Restore reference files at their original absolute paths with timestamps intact. The app reads `collections-v2.json`. Its previous version needs the matching files. Verify games, studies, paused work, a reference review and dates before resuming sync.
+
+### History cleanup
+
+Old versions and inactive slots can survive deletion. With the app closed, build the core and inspect a disposable snapshot first.
+
+```sh
+bash Scripts/build-core.sh
+library="/path/to/snapshot.sqlite"
+swift run HistoryCleanup "$library"
+```
+
+`swift run HistoryCleanup --compact "$library"` modifies the selected file in place. Require the current schema, successful integrity and relationship checks and three times the database size free. Keep the verified `Before-cleanup` backup. Cleanup retains the newest live records, rechecks, commits, vacuums and reopens. An interruption can leave free pages. Preserve both files and inspect again. Stop on verification failure.
+
+First answers beyond preparation stay keyed to the position after deleting a game or chapter. Deleting an individual synced game retains its provider ID to prevent reimport. Deletion and compaction cannot guarantee secure erasure. Backups and caches can outlive a game. In `~/Library/Caches/Blunderstudy/`, `PracticeMisses` can contain moves and continuations, and `MaiaRanks.json` stores move choices and ranks under hashed keys. With the app closed you can discard either cache without affecting reviews.
+
+## Data and reproducibility
+
+[Third-party notices](../THIRD_PARTY_NOTICES.md) cover licenses, artwork, sound, dependencies and resource rights. Use the [release environment](release.md#reproduce-ci) and run commands from the checkout root. Keep external archives outside the tree. Check source pins before replacing generated data.
+
+### Opening names
+
+[OpeningNames](../Sources/TrainerCore/OpeningNames.swift) walks backward through completed positions to find the last matching placement, turn, castling and legal en passant key. Ignore counters. A matching position takes precedence over tags. Only a standard start without a match falls back to Opening and then ECO. Cache labels in memory on import or reload without rewriting PGN. In the explorer only the selected path can name a branch. Popularity gives no grade.
+
+The [Lichess CC0 index](https://github.com/lichess-org/chess-openings/tree/48a8c0e733facfdc9a3723fe882e51ec28014074) yields 3,865 EPD, ECO and English name records. Use the [validation environment](release.md#reproduce-ci) with `chess==1.11.2` and its absolute `$qa` path. The bundled text has SHA-256 `d905e2f32017df6e6bbdccefaee7d75b8fb0e3c048480abce4cdf61fa2b872cb`.
+
+```sh
+set -eu
+scratch="$(mktemp -d)"
+git clone https://github.com/lichess-org/chess-openings.git "$scratch/data"
+git -C "$scratch/data" checkout --detach 48a8c0e733facfdc9a3723fe882e51ec28014074
+cmp Licenses/CC0-1.0.txt "$scratch/data/COPYING.txt"
+(cd "$scratch/data" && "$qa/validation/bin/python" bin/gen.py a.tsv b.tsv c.tsv d.tsv e.tsv) > "$scratch/all.tsv"
+LC_ALL=C awk -F '\t' 'NR>1 { print $5 "|" $1 " · " $2 }' "$scratch/all.tsv" > "$scratch/OpeningNames.txt"
+cmp "$scratch/OpeningNames.txt" Sources/TrainerCore/OpeningNames.txt
+```
+
+### Included puzzles
+
+[StarterPuzzles.txt](../Sources/TrainerCore/StarterPuzzles.txt) contains 1,966 positions from the [Lichess puzzle export](https://database.lichess.org/#puzzles) under [CC0 1.0](../Licenses/CC0-1.0.txt). Selection from the December 24, 2026 snapshot covered six rating bands between 550 and 2,500. There are 300 each for forks, pins, skewers, checkmates, hanging pieces and endgames, plus 166 attacked-piece defenses. The default 1,000–1,600 rating window includes 1,268 before exposure and other filters.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `lichess_db_puzzle.csv.zst`, 311,006,374 bytes | `5ca83388981ff2f480ebc2e18f532bef820ec89312ec0583cd5c19a9d52ef12a` |
+| CSV, 1,182,147,689 bytes | `aed98374d5c2d043b5044cd4b165a13c67bd95597fafcea59449537235a9e533` |
+| Bundled text | `0b03a0476d807accca97da2b96498a52dff32bef3773cf82b2380cba866c5ddc` |
+
+These local fingerprints identify a changing export. The [download](https://database.lichess.org/lichess_db_puzzle.csv.zst) had no independent publisher checksum. To rebuild a selection, nominate by theme and band, replay the setup and require an unrestricted Stockfish 19 choice matching the published first move, a consistent challenger and a clear advantage at both 200,000 and 600,000 nodes per move. Validate the skill, replay the remaining published line and require mate for checkmate puzzles. Retain one entry per board and game with snapshot, row, ID, source game and rating. Later moves were checked for legality only, apart from the mate requirement.
+
+```sh
+zstd -d /path/to/lichess_db_puzzle.csv.zst
+python3 Scripts/check-starter-puzzles.py /path/to/lichess_db_puzzle.csv
+swift test --filter StarterPuzzleTests
+```
+
+The [offline checker](../Scripts/check-starter-puzzles.py) compares bundled records against the exact uncompressed CSV. Swift checks legal replay. Neither command resamples or repeats engine screening. There is no single command to regenerate the identical selection.
+
+Optional CSV imports checkpoint batches of 2,000 by file digest and rating bounds. Verify the digest again before publication. Incomplete imports supply nothing. Deduplicate IDs and positions without merging conflicting answers. Tags nominate candidates only. Preparation and manual checks can verify new rows locally.
+
+### Reference collections
+
+No game archive ships in the app. [ReferencePack](../Sources/TrainerCore/ReferencePack.swift) pins source URLs, byte limits and SHA-256 for both compressed data and complete PGN bytes. Use the Library importer with Homebrew zstd. Preserve original accepted bytes, record numbers, source digest, attribution and edits.
+
+- November 2026 Lichess broadcasts use CC BY-SA 4.0. Check the [published hashes](https://database.lichess.org/broadcast/sha256sums.txt). Broadcasts can include online events.
+- The CC0 January 2025 rated sample uses the first 16 MiB through the last complete record. Require the exact HTTP 206 range. Never substitute the entire month. Select eligible rapid games with public IDs, normal or time-forfeit endings and named players without BOT titles, both rated 1200–1799. Timing and rating filters bias the sample.
+- For local PGNs require permission, completed standard games and legal replay. Preserve the distinction between personal perspective and reference results counted for White.
+
+### Public timing table
+
+The same CC0 January prefix supplies fallback clock counts under separate clock filters. Its SHA-256 is `6420cf36861ef9b067e3e1af92126f3b9fef87931ef7425ec3aa91b723d6352d`. Use Python 3 and zstd. Omit `--write` to verify the existing table.
+
+```sh
+scratch="$(mktemp -d)" || exit 1
+curl --fail --location --range 0-16777215 --max-filesize 16777216 \
+    https://database.lichess.org/standard/lichess_db_standard_rated_2025-01.pgn.zst \
+    -o "$scratch/lichess-prefix.zst"
+python3 Scripts/validation/public_sparring_times.py "$scratch/lichess-prefix.zst" --write
+```
+
+Only aggregate counts ship. Observed charges can include server adjustments. The [held-out simulation](../Scripts/validation/sparring_timing.swift) splits by game and compares clock distributions with a fixed delay. It cannot validate playing strength.
+
+### Syzygy
+
+`bash Scripts/install-tablebases.sh` installs 290 WDL and DTZ files for 145 three- through five-piece material configurations from the [Lichess mirror](https://tablebase.lichess.ovh/tables/standard/). It can also take a local source folder. Ronald de Man permits redistribution of the generated files. The generator, upstream checksum catalog and linked probe have separate [terms](../THIRD_PARTY_NOTICES.md). Blunderstudy embeds names and digests. Verify the entire installation before switching `CURRENT` atomically. A failed probe cannot establish a win or draw.
+
+```sh
+base="$(bash Scripts/support-path.sh Syzygy)" || exit 1
+python3 -B Scripts/validation/table_catalog.py "$base/$(cat "$base/CURRENT")" | cmp - ChessCore/tables.sha256
+```
+
+The [generator](../Scripts/validation/table_catalog.py) recreates the ordered manifest. Its SHA-256 `c2cef5fb96fa674312773a2ff575a5df20f327be33bc3969f162c423bfaa5a18` identifies saved evidence. Investigate any mismatch before changing pins. Allow 983,957,920 bytes plus overhead and up to 290 open table files. Exact grades depend on supported positions, legal history and draw rules. Larger endings use bounded engine estimates.

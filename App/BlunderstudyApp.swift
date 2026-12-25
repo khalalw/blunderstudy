@@ -1,0 +1,458 @@
+import AppKit
+import SwiftUI
+import TrainerCore
+import UniformTypeIdentifiers
+
+@main
+struct BlunderstudyApp: App {
+    @State private var library = Library()
+    @NSApplicationDelegateAdaptor(GameImports.self) private var imports
+    @State private var connection = EngineConnection(
+        arguments: CommandLine.arguments,
+        missCacheDirectory: AppPaths.caches.appending(path: "PracticeMisses"))
+    @AppStorage("appearance") private var appearance = "System"
+    @State private var page: Page? = .today
+    @State private var training = false
+    @AppStorage(ChessnutPreference.key) private var chessnutEnabled = ChessnutPreference.enabled()
+    @State private var trainingBoard = TrainingBoard()
+    @State private var online = OnlinePlay()
+    @State private var ranks = MaiaRankQueue()
+    @State private var explorer = ExplorerSession()
+    @State private var workspace = WorkspaceNavigation()
+    @State private var analysis = try? AnalysisSession(AnalysisBoard())
+    @Environment(\.openWindow) private var openWindow
+    @State private var showingSettings = false
+    @State private var showingPalette = false
+    @State private var pendingCommand: AppCommand?
+    @State private var sync = SyncRequests()
+    @State private var settingsPane = SettingsPane.board
+    @State private var resourceBoard: AnalysisBoard?
+
+    private var canManageResources: Bool {
+        !online.locked && !training && workspace.isEmpty && library.ready && library.busy == nil && library.pending == nil
+    }
+
+    private var commandAccess: CommandAccess {
+        CommandAccess(locked: online.locked, fetching: imports.task != nil, inSettings: showingSettings,
+                      atRoot: !training && workspace.isEmpty, canImport: canManageResources && !online.importingResult)
+    }
+
+    private var canPresentPalette: Bool {
+        commandAccess.canOpenPalette && library.pending == nil && imports.offer == nil && library.problem == nil
+    }
+
+    // Give the running Dock tile the artwork directly, even when macOS
+    // still has a placeholder for a bundle rebuilt in place.
+    static let appIcon: NSImage? = {
+        let packaged = Bundle.main.bundleURL.pathExtension == "app"
+        let bundle = packaged ? Bundle.main : Bundle.module
+        let file = packaged ? bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String : "AppIcon.png"
+        guard let file, let url = bundle.url(forResource: file, withExtension: nil) else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+
+    var body: some Scene {
+        Window("Blunderstudy", id: "main") {
+            Group {
+                // Remove the whole training hierarchy, including background jobs
+                // and its keyboard handlers, while the provider owns a game.
+                if online.locked {
+                    OnlineRoom(play: online)
+                } else {
+                    RootView(library: library, imports: imports, page: $page, sync: $sync, training: $training,
+                             workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
+                             navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
+                        .modifier(ReviewBadges(library: library))
+                        .modifier(BackgroundAnalysis(library: library, ranks: ranks,
+                                                     canRank: commandAccess.allowsRanking(on: page)))
+                        .environment(connection.engine)
+                        .environment(online)
+                        .environment(explorer)
+                        .environment(\.trainingBoard, trainingBoard)
+                        .environment(\.showSettingsPage, showSettings)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transformEnvironment(\.scenePhase) { if showingSettings || showingPalette { $0 = .inactive } }
+                        .toolbarVisibility(showingSettings ? .hidden : .automatic, for: .windowToolbar)
+                        .workspaceCovered(showingSettings)
+                        .overlay {
+                            if showingSettings {
+                                EngineSettings(connection: connection, library: library, sync: $sync, pane: $settingsPane,
+                                               back: { showingSettings = false }, canOpenResources: canManageResources,
+                                               openResource: openResource)
+                            }
+                        }
+                        .disabled(showingPalette)
+                        .sheet(isPresented: $showingPalette, onDismiss: finishPalette) {
+                            CommandPalette(access: commandAccess) { command in
+                                pendingCommand = command
+                                showingPalette = false
+                            }
+                        }
+                        .task { await connection.restore() }
+                }
+            }
+                .dropDestination(for: URL.self) { urls, _ in imports.enqueue(urls) }
+                .environment(\.chessnutEnabled, chessnutEnabled)
+                .onChange(of: chessnutEnabled, initial: true) {
+                    if !chessnutEnabled { trainingBoard.select(false) }
+                }
+                .onChange(of: canPresentPalette) {
+                    if !canPresentPalette {
+                        pendingCommand = nil
+                        showingPalette = false
+                    }
+                }
+                .onChange(of: online.locked, initial: true) {
+                    if online.locked {
+                        ranks.stop()
+                        MoveSoundPlayer.shared.stop()
+                        imports.task?.cancel()
+                        explorer.cancel()
+                        showingSettings = false
+                        page = .play
+                        trainingBoard.sleep()
+                    }
+                }
+                .frame(minWidth: 860, minHeight: 570)
+                .tint(Desk.accent)
+                .onAppear {
+                    applyAppearance()
+                    NSApplication.shared.setActivationPolicy(.regular)
+                    if let icon = Self.appIcon { NSApplication.shared.applicationIconImage = icon }
+                    NSApplication.shared.activate()
+                }
+                .onChange(of: appearance) { _, _ in applyAppearance() }
+        }
+        .defaultSize(width: 1140, height: 760)
+        .windowToolbarStyle(.unifiedCompact)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                menuItem(.settings(nil))
+            }
+            CommandGroup(replacing: .newItem) {
+                menuItem(.importGames)
+            }
+            CommandMenu("Navigate") {
+                Button("Command palette…") {
+                    guard canPresentPalette, NSApp.modalWindow == nil,
+                          NSApp.mainWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+                    openWindow(id: "main")
+                    showingPalette = true
+                }
+                .keyboardShortcut("k")
+                .disabled(showingPalette || !canPresentPalette)
+                Divider()
+                ForEach(Page.allCases, id: \.self) { menuItem(.navigate($0)) }
+            }
+        }
+    }
+
+    private func menuItem(_ command: AppCommand) -> some View {
+        Button(command.title) { run(command) }
+            .keyboardShortcut(command.key.map { KeyboardShortcut($0) })
+            .disabled(showingPalette || !commandAccess.allows(command))
+    }
+
+    // Let the sheet close before opening a file panel. Recheck current state
+    // in case a game or another import started during dismissal.
+    private func finishPalette() {
+        guard let command = pendingCommand else { return }
+        pendingCommand = nil
+        if canPresentPalette { run(command) }
+    }
+
+    private func run(_ command: AppCommand) {
+        guard !showingPalette, commandAccess.allows(command) else { return }
+        switch command {
+        case .navigate(let item): page = item
+        case .importGames: library.chooseFile()
+        case .settings(let pane):
+            openWindow(id: "main")
+            showSettings(pane)
+        }
+    }
+
+    private func showSettings(_ pane: SettingsPane?) {
+        guard !online.locked else { return }
+        if let pane { settingsPane = pane }
+        showingSettings = true
+    }
+
+    private func openResource(_ destination: ResourceDestination) {
+        guard canManageResources else { return }
+        showingSettings = false
+        switch destination {
+        case .puzzles: page = .puzzles
+        case .referenceGames:
+            page = .library
+            resourceBoard = try? AnalysisBoard()
+        }
+    }
+
+    private func applyAppearance() {
+        switch appearance {
+        case "Light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case "Dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        default: NSApplication.shared.appearance = nil
+        }
+    }
+}
+
+extension Library {
+    func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Import completed games"
+        panel.message = "Choose a PGN or a Chess.com monthly archive (.json)."
+        panel.prompt = "Review"
+        panel.allowedContentTypes = [UTType(filenameExtension: "pgn") ?? .data, .plainText, .json]
+        if panel.runModal() == .OK, let file = panel.url {
+            Task { await reviewImport(file) }
+        }
+    }
+}
+
+enum Page: String, CaseIterable {
+    // The Navigate menu and command palette both use this order.
+    case today = "Today", games = "Games", library = "Library", progress = "Progress"
+    case analyze = "Analyze", puzzles = "Puzzles", play = "Play", train = "Choose practice"
+
+    // Menu commands can go directly to tools that live inside a destination.
+    static let rail: [Page] = [.today, .games, .library, .progress]
+    var destination: Page? {
+        switch self {
+        case .train, .puzzles: .today
+        case .analyze, .play: nil
+        default: self
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .today: "sun.max"
+        case .train: "square.grid.3x3"
+        case .play: "play.circle"
+        case .puzzles: "puzzlepiece.fill"
+        case .games: "list.bullet.rectangle"
+        case .library: "books.vertical"
+        case .progress: "chart.bar"
+        case .analyze: "arrow.triangle.branch"
+        }
+    }
+
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .today: "1"
+        case .games: "2"
+        case .library: "3"
+        case .progress: "4"
+        case .analyze: "5"
+        case .puzzles: "6"
+        case .play: "7"
+        case .train: "8"
+        }
+    }
+}
+
+struct RootView: View {
+    @Bindable var library: Library
+    let imports: GameImports
+    @Binding var page: Page?
+    @Binding var sync: SyncRequests
+    @Binding var training: Bool
+    let workspace: WorkspaceNavigation
+    @Binding var resourceBoard: AnalysisBoard?
+    @Environment(LocalEngine.self) private var engine
+
+    @Environment(\.showSettingsPage) private var showSettings
+    @State private var boardFocused = false
+    @State private var attemptedOpen = false
+    @State private var coordinates: CoordinateRound?
+    @State private var recall = PuzzleRecall()
+    @State private var showingExamples = false
+    @State private var todayMix: [Exercise]?
+    @State private var showingLab = false
+    @State private var customGame: LocalGame?
+    let analysis: AnalysisSession?
+    var navigate: ((Page) -> Void)?
+    @Environment(OnlinePlay.self) private var online
+
+    var body: some View {
+        ZStack {
+            if !library.ready {
+                if !attemptedOpen || library.busy != nil {
+                    ProgressView("Opening your library…")
+                } else {
+                    ContentUnavailableView {
+                        Label("Library unavailable", systemImage: "externaldrive.badge.exclamationmark")
+                    } description: {
+                        Text("Practice without saving or reopen the library.")
+                    } actions: {
+                        Button("Retry") { Task { await open() } }
+                        Button("Use temporary library") { library.useTemporaryLibrary() }
+                    }
+                }
+            } else if training, let customGame {
+                LocalGameView(game: customGame) {
+                    self.customGame = nil
+                    training = false
+                }
+            } else if training, let daily = library.practice.daily {
+                TodayPractice(library: library, session: daily) { training = false }
+                    .id(daily.id)
+            } else if training, let todayMix {
+                ExampleHub(library: library, playing: { active in
+                    if !active { self.todayMix = nil; training = false }
+                }, startPersonal: { training = true }, todayExclusions: todayMix)
+            } else if training, showingLab, let run = library.lab.current {
+                LabSession(library: library, run: run) { showingLab = false; training = false }
+                    .analysisHost("Back to endgame")
+            } else if training, let coordinates {
+                CoordinateView(round: coordinates) {
+                    self.coordinates = nil
+                    training = false
+                }
+            } else if training, !showingExamples, let session = library.practice.active, let set = session.thinking {
+                ThinkingSession(library: library, session: session, set: set) { training = false }
+            } else if training, !showingExamples, let session = library.practice.active {
+                SessionView(library: library, session: session) { training = false }
+            } else {
+                HStack(spacing: 0) {
+                    if !showingExamples && !boardFocused {
+                        WorkspaceRail(page: $page)
+                    }
+                    VStack(spacing: 0) {
+                        Group {
+                            switch page ?? .today {
+                            case .today, .train:
+                                StartView(library: library, manual: page == .train, training: $training, page: $page) { round in
+                                    coordinates = round
+                                    training = true
+                                }.id(page)
+                            case .play:
+                                PlayView(library: library, page: $page)
+                            case .puzzles:
+                                ExampleHub(library: library, playing: { active in
+                                    showingExamples = active
+                                    training = active
+                                }, startPersonal: { training = true }, backToPractice: { page = .train })
+                            case .games:
+                                GamesView(library: library)
+                            case .library:
+                                StudyLibraryPage(library: library)
+                            case .progress:
+                                ProgressPage(library: library)
+                            case .analyze:
+                                if let analysis {
+                                    AnalysisBoardView(session: analysis, library: library)
+                                } else {
+                                    ContentUnavailableView("Couldn’t open the starting position", systemImage: "exclamationmark.triangle")
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if !showingExamples && !boardFocused { WorkspaceStatus(library: library) }
+                    }
+                }
+                .background(Desk.base)
+                .navigationTitle("Blunderstudy")
+                .toolbar {
+                    if let navigate, !boardFocused, !showingExamples {
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            if page != .play {
+                                Button("Play", systemImage: Page.play.icon) { navigate(.play) }
+                                    .labelStyle(.titleAndIcon).help("Lichess and local sparring  \(Page.play.shortcut.commandLabel)")
+                            }
+                            if page != .analyze {
+                                Button("Analyze", systemImage: Page.analyze.icon) { navigate(.analyze) }
+                                    .labelStyle(.titleAndIcon).help("Open the analysis board  \(Page.analyze.shortcut.commandLabel)")
+                            }
+                        }
+                    }
+                }
+                .disabled(library.busy != nil)
+                .overlay {
+                    if let busy = library.busy {
+                        ProgressView(busy).padding(24).background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+            }
+        }
+        .modifier(GameImportHost(imports: imports, library: library, analysis: analysis, page: $page, training: $training))
+        .puzzleRecallHost(recall)
+        .onChange(of: training) { if !training { recall = PuzzleRecall() } }
+        .workspaceDestination(item: $resourceBoard) { root in
+            ReferenceBrowser(side: .white, personal: nil, gameID: nil, tree: root, mode: 0)
+        }
+        .workspaceHost(workspace)
+        .onPreferenceChange(BoardFocusKey.self) { boardFocused = $0 }
+        .environment(library)
+        .environment(\.openPractice, { training = true })
+        .environment(\.playLocalGame, { game in customGame = game; training = true })
+        .environment(\.openLab, { showingLab = true; training = true })
+        .environment(\.openTodayMix, { todayMix = $0; training = true })
+        .task {
+            guard !attemptedOpen, !library.ready else { return }
+            await open()
+            attemptedOpen = true
+        }
+        .task(id: library.chessAccounts.map(\.generation) + [sync.chessCom.id]) {
+            guard !Task.isCancelled else { return }
+            let request = sync.take(.chessCom)
+            let active = library.chessAccounts.filter { $0.authorized && !$0.paused }
+            guard !active.isEmpty else { return }
+            if active.contains(where: { $0.generation == request.generation }) {
+                await library.refreshSync(manual: true, allHistory: request.all, username: request.username)
+            }
+            while !Task.isCancelled {
+                await library.refreshSync()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+        .task(id: library.ready && online.phase == .finished ? online.gameID : nil) {
+            if library.ready, online.save == .waiting { await online.importFinished(into: library) }
+        }
+        .task(id: online.importingResult ? [] : library.lichessAccounts.map(\.generation) + [sync.lichess.id]) {
+            guard !Task.isCancelled, !online.importingResult else { return }
+            let request = sync.take(.lichess)
+            let active = library.lichessAccounts.filter { $0.connected && !$0.paused }
+            guard !active.isEmpty else { return }
+            if active.contains(where: { $0.generation == request.generation }) {
+                await library.refreshLichess(manual: true, allHistory: request.all, username: request.username)
+            }
+            while !Task.isCancelled {
+                await library.refreshLichess()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+        .sheet(item: $library.pending) { batch in
+            ImportView(batch: batch, library: library)
+        }
+        .alert("Blunderstudy", isPresented: Binding(
+            get: { library.problem != nil && library.pending == nil },
+            set: { if !$0 { library.problem = nil } }
+        )) {
+            Button("OK") { library.problem = nil }
+        } message: { Text(library.problem ?? "") }
+    }
+
+    private func open() async {
+        let folder = AppPaths.support
+        await library.open(file: folder.appendingPathComponent("Library.sqlite"))
+        if library.ready, !library.temporary {
+            do {
+                let events = try await ReferencePuzzleStore.shared.pendingExampleFeedback()
+                try await library.registerExampleFeedback(events, from: .shared, recovered: true)
+            } catch is CancellationError {
+                return
+            } catch {
+                library.problem = [library.problem, "Couldn’t check unfamiliar puzzle feedback. Saved games are unchanged."]
+                    .compactMap { $0 }.joined(separator: "\n")
+            }
+        }
+    }
+}
+
+extension Font {
+    static var trainingTitle: Font { .system(size: 16, weight: .semibold) }
+    static var displayTitle: Font { .system(size: 26, weight: .semibold) }
+}
