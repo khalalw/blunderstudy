@@ -92,7 +92,7 @@ For an unscored game choose **Set up…**. Set **To move** and **Play as** indep
 
 Use finished standard games and independent study only. Never use analysis or practice during an active human game.
 
-1. Choose **Games → Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
+1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
 3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
 

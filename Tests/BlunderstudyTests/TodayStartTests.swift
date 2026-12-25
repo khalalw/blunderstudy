@@ -22,6 +22,35 @@ struct TodayStartTests {
         return window
     }
 
+    @Test func emptyTodayOffersOneAddGamesMenu() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("Library.sqlite"))
+        try #require(library.ready && !library.temporary)
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()),
+                              options: TodayOptions(minutes: 10, unlimited: false, samples: false), now: .now,
+                              training: .constant(false),
+                              store: ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles")))
+            .environment(\.accessibilityEnabled, true)
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 292, height: 400),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let menus = (host.accessibilityChildren() ?? []).filter { ($0 as AnyObject).accessibilityRole?() == .menuButton }
+        try #require(menus.count == 1)
+        let menu = try #require(menus.first as? NSObject)
+        // A styled native menu can expose an attributed title on macOS 26.
+        let title = menu.responds(to: NSSelectorFromString("accessibilityTitle")) ? menu.value(forKey: "accessibilityTitle") : nil
+        let name = (title as? NSAttributedString)?.string ?? title as? String ?? (menu as AnyObject).accessibilityLabel?()
+        #expect(name == "Add games")
+        #expect(whyNotControl("Add username", in: host) == nil)
+        #expect(whyNotControl("Import games…", in: host) == nil)
+    }
+
     @Test func immediateReturnResolvesEligibilityAndHonorsPreferences() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -34,7 +63,7 @@ struct TodayStartTests {
             library.confirmImport([item])
             var started = false
             let options = TodayOptions(minutes: 7, unlimited: samples, samples: samples)
-            let session = TodayStart(library: library, options: options, now: .now,
+            let session = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
                                      training: Binding(get: { started }, set: { started = $0 }),
                                      store: store)
                 .environment(\.reviewBadge, ReviewBadge(decisions: 1, endings: 1, puzzles: 1))
@@ -183,7 +212,7 @@ struct TodayStartTests {
             let revision = library.changeNumber
             var session = false
             var ending = false
-            let view = StartView(library: library, manual: false,
+            let view = StartView(library: library, sync: .constant(SyncRequests()), manual: false,
                                  training: Binding(get: { session }, set: { session = $0 }),
                                  page: .constant(.today), focus: .constant(.games), startCoordinates: { _ in })
                 .environment(\.openLab, { ending = true })

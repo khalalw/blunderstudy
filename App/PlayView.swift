@@ -105,7 +105,15 @@ struct PlayView: View {
         } else {
             Text("Finished games are verified and saved for review.").font(.callout).foregroundStyle(Desk.muted)
         }
-        Link("Manage Lichess access", destination: URL(string: "https://lichess.org/account/oauth/token")!).font(.callout)
+        Link(destination: URL(string: "https://lichess.org/account/oauth/token")!) {
+            HStack(spacing: 4) {
+                Text("Manage Lichess access")
+                Image(systemName: "arrow.up.right.square").imageScale(.small).accessibilityHidden(true)
+            }
+            .foregroundStyle(Desk.accent)
+        }
+        .font(.callout).buttonStyle(.link).tint(Desk.accent)
+        .accessibilityHint("Opens the Lichess website")
     }
 
     @ViewBuilder private func finish(_ game: OnlineGame) -> some View {

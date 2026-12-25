@@ -3,6 +3,7 @@ import TrainerCore
 
 struct StartView: View {
     let library: Library
+    @Binding var sync: SyncRequests
     let manual: Bool
     @Binding var training: Bool
     @Binding var page: Page?
@@ -137,7 +138,7 @@ struct StartView: View {
                             .buttonStyle(QuietButton())
                     }.font(.callout)
                 }
-                TodayStart(library: library, options: options, now: now, training: $training)
+                TodayStart(library: library, sync: $sync, options: options, now: now, training: $training)
                     .id(options)
                     .disabled(showingOptions)
             }
