@@ -177,7 +177,6 @@ private struct WhyNotView: View {
             VStack(alignment: .leading, spacing: 14) {
                 WorkspaceBackButton("Back to feedback", wide: true, action: close)
                 Text("Compare a move").font(.title2.bold())
-                ThreatControls()
                 if question.turns.count > 1 {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Which move would you change?").font(.headline)
@@ -187,14 +186,17 @@ private struct WhyNotView: View {
                 if idle != nil, board?.enabled == true {
                     Text("Leave the pieces in place. Try moves on screen.").font(.callout).foregroundStyle(Desk.muted)
                 }
+                if let result, engine.url != nil {
+                    ExplanationText(result.text, at: root, lines: [result.bestLine, result.playedLine])
+                        .font(.headline).fixedSize(horizontal: false, vertical: true)
+                }
+                ThreatControls()
                 if engine.url == nil {
                     Text("Stockfish isn’t connected. Connect it to compare moves.")
                 } else if let move {
                     if move == question.best {
                         Text("That’s the solution. Try another move.")
-                    } else if let result, let showing {
-                        ExplanationText(result.text, at: root, lines: [result.bestLine, result.playedLine])
-                            .font(.headline).fixedSize(horizontal: false, vertical: true)
+                    } else if let showing {
                         CompareMoves(move: root.san(question.best), showingBest: bestLine) {
                             showBest(true)
                         } yourLine: { showBest(false) }

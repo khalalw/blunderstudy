@@ -311,7 +311,6 @@ struct DecisionView: View {
                     Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.accent)
                 }
                 if let answer, let replay {
-                    ThreatControls()
                     let missed = !history && answer.score == .miss
                     if missed && (!reviewingMiss || displayedAnswer != answer.id) {
                         if answer.hint != nil {
@@ -326,6 +325,7 @@ struct DecisionView: View {
                                           nextTitle: lastItem ? "Done" : "Next", next: next) {
                             analysisLink(answer, at: replay.current)
                         }
+                        ThreatControls()
                     } else {
                         let isSolution = (line ?? answer.moves) == answer.puzzle?.run.line
                         feedback(answer, replay: replay, solved: solved, canExplore: replyTree?.canPlay == true)
@@ -338,6 +338,7 @@ struct DecisionView: View {
                                 whyNot = question.offeringCommon(in: library, for: exercise, excluding: [answer.moves.first])
                             }
                         }
+                        ThreatControls()
                         if missed && !unscored {
                             Divider()
                             PracticeReflection(library: library, answer: answer)

@@ -13,6 +13,7 @@ struct GameReportView: View {
     @Environment(LocalEngine.self) private var engine
     @Environment(\.analysisHold) private var hold
     @State private var section = 0
+    @State private var moveScroll = ScrollPosition(edge: .top)
     @State private var request: UUID?
     @State private var draft = [Int: Double]()
     @State private var drafting = false
@@ -97,7 +98,6 @@ struct GameReportView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ThreatControls()
                     if ply > 0 {
                         let index = ply - 1
                         HStack {
@@ -110,23 +110,29 @@ struct GameReportView: View {
                         let note = library.showsOpeningNames ? library.analyses[item.id].flatMap {
                             game.reviewNote(at: index, analysis: $0, inReport: true)
                         } : nil
-                        if let text = note?.text, let result = report.moves[index]?.assessment {
+                        let row = report.moves[index]
+                        let decision = row == nil ? nil : Decision(.game(item.id, index), library: [item])
+                        if let text = note?.text, let result = row?.assessment {
                             ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
                                             fallback: result.reviewScore(mine: game.positions[index].turn == item.side))
                                 .font(.callout)
+                        }
+                        if note?.includeNotes == true, let row, let decision {
+                            notes(row.assessment, for: decision)
                         }
                         if let job = library.analyses[item.id], job.hasEnding(at: index) {
                             EndingComparison(item: item, job: job, index: index)
                                 .id("\(index)-\(job.generation)")
                         }
+                        ThreatControls()
                         if library.analyses[item.id]?.results[index]?.assessment.grade == .miss {
                             GameAccountButton(library: library, exercise: .game(item.id, index))
                         }
                         if let episode = library.analyses[item.id]?.episode(at: index) {
                             EpisodeButton(library: library, episode: episode)
                         }
-                        if let row = report.moves[index] {
-                            comparison(row, index: index, report: report, includeNotes: note?.includeNotes == true)
+                        if let row {
+                            comparison(row, index: index, report: report, decision: decision)
                         } else if graph.provisional.contains(ply) {
                             Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
                         } else {
@@ -134,12 +140,13 @@ struct GameReportView: View {
                         }
                     } else {
                         Text("Select a move on the graph or use ← and → to replay.").foregroundStyle(.secondary)
+                        ThreatControls()
                     }
                     Divider()
                     if !graph.possibleTurns.isEmpty {
                         Text("Possible turning points · Draft").font(Desk.caption).foregroundStyle(.secondary)
                         ForEach(graph.possibleTurns, id: \.self) { index in
-                            Button(moveLabel(index)) { go(index + 1) }.buttonStyle(.plain)
+                            Button(moveLabel(index)) { selectMoment(index) }.buttonStyle(.plain)
                         }
                     }
                     Text("Key moments").font(.headline).accessibilityAddTraits(.isHeader)
@@ -148,7 +155,7 @@ struct GameReportView: View {
                     }
                     ForEach(report.turningPoints, id: \.self) { index in
                         if let score = report.moves[index]?.assessment.scores {
-                            Button { go(index + 1) } label: {
+                            Button { selectMoment(index) } label: {
                                 HStack {
                                     Text(moveLabel(index)).fontWeight(.semibold)
                                     Spacer()
@@ -165,6 +172,7 @@ struct GameReportView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollPosition($moveScroll)
         }
         .task(id: request) {
             guard let id = request else { return }
@@ -184,12 +192,17 @@ struct GameReportView: View {
         }
     }
 
+    private func selectMoment(_ index: Int) {
+        go(index + 1)
+        moveScroll.scrollTo(edge: .top)
+    }
+
     private func moveLabel(_ index: Int) -> String {
         let board = game.positions[index]
         return String(board.fen.split(separator: " ").last ?? "1") + (board.turn == .white ? ". " : "… ") + game.san[index]
     }
 
-    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport, includeNotes: Bool) -> some View {
+    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport, decision: Decision?) -> some View {
         let result = row.assessment
         ForEach([false, true], id: \.self) { best in
             let moves = best ? result.bestLine : result.playedLine
@@ -214,26 +227,9 @@ struct GameReportView: View {
             }
         }
         if line != nil { Button("Back to game") { line = nil } }
-        if let decision = Decision(.game(item.id, index), library: [item]) {
+        if let decision {
             ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
                 .disabled(request != nil)
-            if includeNotes, let lesson = result.exchangeLesson(for: decision) {
-                DisclosureGroup(lesson.title) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
-                        Text("This counts exchanges on one square. The full line also considers counterplay.")
-                            .font(.caption).foregroundStyle(Desk.muted)
-                        Button("See capture", systemImage: "play.fill") {
-                            line = result.playedLine
-                            step = 2
-                        }.buttonStyle(QuietButton())
-                    }.padding(.top, 4)
-                }.id(index)
-            }
-            if includeNotes, let note = result.tacticalNotes(for: decision).first {
-                Text("IN THE BEST LINE").font(Desk.caption).foregroundStyle(.secondary)
-                ExplanationText(note, at: decision.position, lines: [result.bestLine]).font(.callout)
-            }
         }
         let manual = library.practice.dueDate(.game(item.id, index)) != nil
         if report.canPractice(index, item: item), item.automaticPractice || manual {
@@ -242,6 +238,26 @@ struct GameReportView: View {
                 line = nil
                 blind = [index]
             }.buttonStyle(DeskButton(wide: true))
+        }
+    }
+
+    @ViewBuilder private func notes(_ result: Assessment, for decision: Decision) -> some View {
+        if let lesson = result.exchangeLesson(for: decision) {
+            DisclosureGroup(lesson.title) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
+                    Text("This counts exchanges on one square. The full line also considers counterplay.")
+                        .font(.caption).foregroundStyle(Desk.muted)
+                    Button("See capture", systemImage: "play.fill") {
+                        line = result.playedLine
+                        step = 2
+                    }.buttonStyle(QuietButton())
+                }.padding(.top, 4)
+            }.id(decision.exercise)
+        }
+        if let note = result.tacticalNotes(for: decision).first {
+            Text("IN THE BEST LINE").font(Desk.caption).foregroundStyle(.secondary)
+            ExplanationText(note, at: decision.position, lines: [result.bestLine]).font(.callout)
         }
     }
 }
@@ -365,7 +381,6 @@ struct BlindReportRetry: View {
                 if let move = submitted {
                     let solutionVisible = comparing || (answer?.grade == .sound && move.uci == solution.best)
                     Text("YOUR MOVE    \(board.san(move))").font(.headline)
-                    ThreatControls()
                     if let answer {
                         Label(answer.practiceTitle, systemImage: answer.grade == .sound ? "checkmark.circle.fill" :
                               answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
@@ -389,6 +404,7 @@ struct BlindReportRetry: View {
                            ?? PracticeLesson.line(from: board, moves: solution.bestLine) {
                         Text(idea).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
+                    ThreatControls()
                     replay.controls($step, playback: $playback)
                     HStack(spacing: 8) {
                         Button("Try again") {

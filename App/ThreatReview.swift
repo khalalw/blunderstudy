@@ -103,6 +103,8 @@ struct ThreatDisplay {
     let selected: Int?
     let inspection: ThreatMap.Inspection?
     let select: (Int?) -> Void
+    let arrows: ArraySlice<ThreatMap.Threat>
+    private let checkmates: Set<Move>
 
     init(position: Position, map: ThreatMap, status: Status = .offline,
          selected: Int?, select: @escaping (Int?) -> Void) {
@@ -112,9 +114,22 @@ struct ThreatDisplay {
         self.selected = selected
         inspection = selected.flatMap(map.inspect)
         self.select = select
+        let mates = map.checkmates
+        checkmates = mates
+        // Keep the existing order within each group, including new threats first.
+        arrows = map.threats.sorted { mates.contains($0.move) && !mates.contains($1.move) }.prefix(3)
     }
 
-    var arrows: ArraySlice<ThreatMap.Threat> { map.threats.prefix(3) }
+    var visibleHypothetical: BoardPerspective? {
+        guard inspection == nil, let other = map.hypothetical,
+              arrows.contains(where: { position.pieces[$0.move.from].isUppercase == (other == .white) })
+        else { return nil }
+        return other
+    }
+
+    func outcome(_ threat: ThreatMap.Threat) -> String {
+        checkmates.contains(threat.move) ? "Checkmate" : "+\(threat.gain)"
+    }
 
     func inspect(_ square: Int) {
         select(square == selected || position.pieces[square] == " " ? nil : square)
@@ -135,6 +150,7 @@ struct ThreatDisplay {
             let hypothetical = position.pieces[square].isUppercase == (position.turn == .white)
             let turn = hypothetical ? " if it were their turn" : ""
             details.append("\(threat.isNew ? "new threat" : "threat") from \(piece(threat.move.from))\(turn)")
+            if checkmates.contains(threat.move) { details.append("checkmate") }
         }
         return details.map { ", " + $0 }.joined()
     }
@@ -201,12 +217,12 @@ struct ThreatControls: View {
                     Text("\(side)  \(display.piece(from)) → \(display.piece(threat.target))\(suffix)")
                     Spacer(minLength: 0)
                     if threat.isNew { Text("New").bold().foregroundStyle(Desk.warning) }
-                    Text("+\(threat.gain)").monospacedDigit().bold()
+                    Text(display.outcome(threat)).monospacedDigit().bold().fixedSize()
                 }
                 .font(.callout).accessibilityElement(children: .combine)
             }
             if map.threats.count > 3 {
-                Text("Showing 3 of \(map.threats.count) threats, new ones first.").font(.callout)
+                Text("Showing 3 of \(map.threats.count) threats.").font(.callout)
             }
         }
         let empty = display.selected == nil && map.threats.isEmpty && !map.incomplete
@@ -234,7 +250,7 @@ struct ThreatControls: View {
             }
         }
         if map.incomplete { Text("Some exchanges couldn’t be verified.").font(.callout) }
-        if let other = map.hypothetical, !map.threats.isEmpty || display.selected != nil {
+        if let other = display.visibleHypothetical {
             Text("\(other.rawValue.capitalized)’s threats show what they could win if it were their turn.")
                 .font(.callout).foregroundStyle(Desk.muted)
         } else if map.hypothetical == nil {

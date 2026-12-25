@@ -14,6 +14,55 @@ struct ThreatReviewTests {
         #expect(display.arrows.first?.move.uci == "h4h7")
     }
 
+    @Test func matingCaptureReplacesTheGainButCheckDoesNot() throws {
+        let start = try Position(fen: "2r3k1/5ppp/p7/3n4/2P1P3/1P6/5PPP/2N3K1 w - - 0 1")
+        let board = start.playing(try #require(start.parse("cxd5")))
+        let map = ThreatMap(board, previous: start)
+        let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
+        let mate = try #require(display.arrows.first)
+        #expect(mate.move.uci == "c8c1")
+        #expect(mate.isNew && mate.gain == 3)
+        #expect(display.outcome(mate) == "Checkmate")
+        #expect(display.label(at: mate.target).contains("checkmate"))
+        #expect(display.visibleHypothetical == nil)
+        #expect(map.keeping([]).checkmates.isEmpty)
+
+        // Without the h2 pawn, the king can escape the check.
+        let escape = try Position(fen: "2r3k1/5ppp/p7/3P4/4P3/1P6/5PP1/2N3K1 b - - 0 1")
+        let other = ThreatDisplay(position: escape, map: ThreatMap(escape), selected: nil) { _ in }
+        let check = try #require(other.arrows.first)
+        #expect(check.move.uci == "c8c1")
+        #expect(other.outcome(check) == "+3")
+    }
+
+    @Test func oldMateComesBeforeNewThreatsAndLargerGains() throws {
+        let start = try Position(fen: "2r3k1/p4ppp/1Q6/1p4p1/R7/7R/5PPP/2N3K1 w - - 0 1")
+        let board = start.playing(try #require(start.parse("Rhh4")))
+        let map = ThreatMap(board, previous: start)
+        let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
+        #expect(!map.threats.prefix(3).contains { $0.move.uci == "c8c1" })
+        #expect(display.arrows.map(\.move.uci) == ["c8c1", "g5h4", "a7b6"])
+        #expect(display.arrows.map(\.isNew) == [false, true, false])
+        #expect(map.threats.contains { board.pieces[$0.move.from].isUppercase })
+        #expect(display.visibleHypothetical == nil)
+    }
+
+    @Test func onlyVisibleHypotheticalCapturesGetTheTurnNote() throws {
+        for (fen, side) in [
+            ("2r3k1/5ppp/p7/3P4/4P3/1P6/5PPP/2N3K1 w - - 0 2", BoardPerspective.black),
+            ("2n3k1/5ppp/1p6/4p3/3p4/P7/5PPP/2R3K1 b - - 0 2", .white)
+        ] {
+            let board = try Position(fen: fen)
+            let map = ThreatMap(board)
+            let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
+            let mate = try #require(display.arrows.first)
+            #expect(display.outcome(mate) == "Checkmate")
+            #expect(display.visibleHypothetical == side)
+            let inspecting = ThreatDisplay(position: board, map: map, selected: mate.target) { _ in }
+            #expect(inspecting.visibleHypothetical == nil)
+        }
+    }
+
     @Test func playAndPausedPracticeHideTheWholeInspector() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

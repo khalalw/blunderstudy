@@ -153,8 +153,9 @@ struct WhyNotBoardTests {
         let reply = try #require(exposed.parse("c8c1"))
         #expect(layer.visibleArrows == .lesson([reply], .rose))
         try await press("Show threats")
-        _ = try await waitFor("c1, White Knight, new threat from Rook c8")
+        _ = try await waitFor("c1, White Knight, new threat from Rook c8, checkmate")
         #expect(layer.visibleArrows == .lesson([reply], .rose))
+        try checkExplanationOrder("cxd5 allows Rxc1#.", in: host)
         if let directory = ProcessInfo.processInfo.environment["THREAT_SCREENSHOTS"] {
             try await Task.sleep(for: .milliseconds(350))
             host.layoutSubtreeIfNeeded()

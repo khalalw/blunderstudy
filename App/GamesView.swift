@@ -577,7 +577,6 @@ struct GameReview: View {
                 }
                 if let finish = item.sparringFinish { Text(finish) }
                 Text(item.date).foregroundStyle(.secondary)
-                ThreatControls()
                 if line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }
@@ -586,6 +585,8 @@ struct GameReview: View {
                 if line != nil { Button("Back to game") { line = nil } }
                 if let index = decisionIndex {
                     moveDetails(at: index)
+                } else {
+                    ThreatControls()
                 }
             }
             .deskPanel(14).frame(width: 312)
@@ -601,14 +602,17 @@ struct GameReview: View {
                 if line == nil, ply == index, game.positions[ply].labEnding {
                     LabSaveButton(library: library, item: item, ply: ply).id(ply)
                 }
-                if checking {
-                    Button("Cancel analysis") { cancel() }
-                } else if let review = job?.results[index] {
+                if !checking, let review = job?.results[index] {
                     savedReview(review, at: index)
-                } else if engine.url != nil {
-                    Button("Check \(game.san[index])", action: evaluate)
                 } else {
-                    AnalysisSettingsLink { Text("Set up Stockfish to check moves") }
+                    if checking {
+                        Button("Cancel analysis") { cancel() }
+                    } else if engine.url != nil {
+                        Button("Check \(game.san[index])", action: evaluate)
+                    } else {
+                        AnalysisSettingsLink { Text("Set up Stockfish to check moves") }
+                    }
+                    ThreatControls()
                 }
                 if let error { Text(error).font(.caption) }
             }
@@ -656,6 +660,7 @@ struct GameReview: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
+            ThreatControls()
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
                 Button("Review attacked piece") { inspecting = true }
             }
