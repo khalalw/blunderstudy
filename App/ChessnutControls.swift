@@ -50,7 +50,7 @@ struct ChessnutCapture: View {
         } : nil
         VStack(alignment: .leading, spacing: 12) {
             Text("Arrange your pieces, then check the preview. Copying replaces this draft.").foregroundStyle(Desk.muted)
-            ChessnutControls(board: board, orientation: diagram?.layout, showsSound: false)
+            ChessnutControls(board: board, orientation: diagram?.layout, showsSound: false, primaryConnect: true)
             if let diagram {
                 Picker("Sensor layout", selection: $manual) {
                     Text("Auto").tag(nil as BoardPerspective?)
@@ -80,6 +80,7 @@ struct ChessnutControls: View {
     let board: ChessnutConnection
     let orientation: BoardPerspective?
     var showsSound = true
+    var primaryConnect = false
 
     var body: some View {
         switch board.state {
@@ -88,7 +89,7 @@ struct ChessnutControls: View {
                 Text(message).foregroundStyle(Desk.warning).fixedSize(horizontal: false, vertical: true)
             }
             Button("Connect Chessnut", systemImage: "square.grid.3x3", action: board.connect)
-                .buttonStyle(QuietButton())
+                .buttonStyle(DeskButton(primary: primaryConnect))
         case .searching, .connecting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
