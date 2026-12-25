@@ -58,29 +58,40 @@ struct ExplorerVisibilityTests {
             await Task.yield()
             host.layoutSubtreeIfNeeded()
         }
+        func openingHidden() -> Bool {
+            (host.accessibilityChildren() ?? []).contains { ($0 as AnyObject).accessibilityLabel?() == "Opening hidden" }
+        }
         await refresh()
         #expect(play.locked == (origin == .game))
         #expect(picker("Masters", in: host) == nil)
         #expect(picker("Rated", in: host) == nil)
-        guard origin == .game else { return }
-
-        play.confirmPreviousGameEnded()
-        await refresh()
-        let database = try #require(picker("Masters", in: host))
-        #expect((0..<database.segmentCount).compactMap { database.label(forSegment: $0) }
-                == ["Local", "Masters", "Lichess", "Player"])
-        #expect(database.selectedSegment == 0)
-        database.selectedSegment = 3
-        try #require(database.sendAction(database.action, to: database.target))
-        await refresh()
-        #expect(picker("Rated", in: host) != nil)
-        #expect(!session.connected && session.work == nil)
+        #expect(!openingHidden())
+        if origin == .game {
+            play.confirmPreviousGameEnded()
+            await refresh()
+            let database = try #require(picker("Masters", in: host))
+            #expect((0..<database.segmentCount).compactMap { database.label(forSegment: $0) }
+                    == ["Local", "Masters", "Lichess", "Player"])
+            #expect(database.selectedSegment == 0)
+            database.selectedSegment = 3
+            try #require(database.sendAction(database.action, to: database.target))
+            await refresh()
+            #expect(picker("Rated", in: host) != nil)
+            #expect(!session.connected && session.work == nil)
+        }
 
         try #require(library.edit { $0.start(items: [.game(item.id, 0)], minutes: 0) })
         await refresh()
         #expect(!library.showsOpeningNames)
+        #expect(openingHidden() == (origin == .game))
         #expect(picker("Masters", in: host) == nil)
         #expect(picker("Rated", in: host) == nil)
         #expect(!session.connected && session.work == nil)
+
+        try #require(library.finishPracticeSet())
+        await refresh()
+        #expect(!openingHidden())
+        #expect(picker("Masters", in: host)?.selectedSegment == (origin == .game ? 0 : nil))
+        #expect(picker("Rated", in: host) == nil)
     }
 }

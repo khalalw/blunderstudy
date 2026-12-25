@@ -53,7 +53,11 @@ struct StartView: View {
                             Spacer()
                             TrainingInputMenu()
                         }
-                        if library.practice.daily != nil {
+                        if manual && !choosing {
+                            Text("Open Today to return to your saved session.").foregroundStyle(Desk.muted)
+                            Button("Go to Today") { page = .today }
+                                .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
+                        } else if library.practice.daily != nil {
                             PausedPractice(library: library, training: $training)
                         } else if choosing {
                             chooser

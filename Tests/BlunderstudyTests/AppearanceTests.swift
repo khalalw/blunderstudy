@@ -29,6 +29,7 @@ struct AppearanceTests {
                 #expect(contrast(ink, surface, in: environment) >= 4.5)
             }
         }
+        #expect(contrast(Desk.actionLabel, Desk.primaryFill, in: environment) >= 4.5)
         #expect(contrast(Desk.actionLabel, Desk.actionFill, in: environment) >= 4.5)
         #expect(contrast(.white, Desk.segmentFill, in: environment) >= 4.5)
         #expect(contrast(Desk.lavender, Desk.coal, in: environment) >= 4.5)

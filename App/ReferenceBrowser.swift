@@ -248,12 +248,13 @@ struct ReferenceBrowser: View {
     @State private var confirmRemoval = false
     @Environment(\.closeWorkspace) private var dismiss
 
-    private var allowsExplorer: Bool {
-        guard !play.locked, library.showsOpeningNames, !localOnly, personal?.includesLocalOnly != true else { return false }
+    private var supportsExplorer: Bool {
+        guard !play.locked, !localOnly, personal?.includesLocalOnly != true else { return false }
         if let gameID { return library.gamesByID[gameID]?.requiresLocalAnalysis == false }
         return true
     }
 
+    private var allowsExplorer: Bool { library.showsOpeningNames && supportsExplorer }
     private var usingExplorer: Bool { mode == 1 && database != nil && allowsExplorer }
     private var position: Position { tree.position }
     private var path: ArraySlice<Move> { tree.history.moves.suffix(tree.ply) }
@@ -432,6 +433,8 @@ struct ReferenceBrowser: View {
                             Text(source.rawValue.capitalized).tag(Optional(source))
                         }
                     }.deskSegments().labelsHidden().disabled(shelf.busy || shelf.running)
+                } else if supportsExplorer {
+                    HiddenOpening(library: library)
                 }
                 if let personal, path.isEmpty, tree.canPlay, !personal.branches.isEmpty {
                     Text("Your \(personal.reached) games · Wins / Draws / Losses")

@@ -90,6 +90,7 @@ struct CoordinateView: View {
     let close: () -> Void
     @AppStorage("coordinateLabels") private var labels = false
     @State private var optionHeld = false
+    @State private var confirming = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.trainingBoard) private var trainingBoard
     @State private var speaker = AVSpeechSynthesizer()
@@ -114,10 +115,15 @@ struct CoordinateView: View {
             if round.current != nil {
                 TrainingToolbar(
                     canFinish: continuous && !round.paused, paused: round.paused,
-                    finish: { round.finish() },
+                    finish: { confirming = true },
                     togglePause: { round.pause(!round.paused) }
                 )
             }
+        }
+        .confirmSessionEnd(isPresented: $confirming, message: continuous
+                           ? "You can review your answers before closing this round."
+                           : "The current round and its answers will close.") {
+            if continuous { round.finish() } else { close() }
         }
         .onModifierKeysChanged(mask: .option) { _, keys in
             optionHeld = enabled && keys.contains(.option)
@@ -167,8 +173,8 @@ struct CoordinateView: View {
             } else if !round.solved { announce(prompt) }
         }
         .onDisappear { speaker.stopSpeaking(at: .immediate) }
-        .task(id: enabled && round.solved) {
-            guard enabled, round.solved else { return }
+        .task(id: enabled && !confirming && round.solved) {
+            guard enabled, !confirming, round.solved else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             if !Task.isCancelled { round.advance() }
         }
@@ -263,11 +269,7 @@ struct CoordinateView: View {
             Text(continuous ? "\(side) at bottom  ·  Prompt \(round.number)" :
                  "\(side) at bottom  ·  \(round.number) of \(round.prompts.count)").foregroundStyle(.secondary)
             HStack {
-                if continuous {
-                    Button("Finish") { round.finish() }
-                } else {
-                    Button("End round", action: close)
-                }
+                FinishSessionButton { confirming = true }
                 Button("Resume") { round.pause(false) }
                     .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
             }

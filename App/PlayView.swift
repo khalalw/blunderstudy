@@ -117,7 +117,7 @@ struct PlayView: View {
                 Label("Saved for review", systemImage: "checkmark.circle").foregroundStyle(Desk.mint)
                 Button("Open Games") { play.reset(); page = .games }.buttonStyle(DeskButton(wide: true))
             case .unavailable:
-                Text("The game finished on Lichess but couldn’t be saved here. Check the account and connection, then retry or use Sync.")
+                Text("The game finished on Lichess but couldn’t be saved here. Check the account and connection, then retry or choose Games → Add games → Sync now.")
                 Button("Retry import") { Task { await play.importFinished(into: library) } }
             }
         }

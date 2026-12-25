@@ -439,6 +439,13 @@ extension DailySessionTests {
         let prompt = try #require(library.practice.confidencePrompt)
         #expect(!library.advanceToday(session, seconds: 20, completed: false, finish: true))
         #expect(library.practice.confidencePrompt?.id == prompt.id && library.practice.daily?.current == session.current)
+
+        // Only the confirmed recovery action for this particular prompt can close it.
+        #expect(!library.endFailedConfidence(UUID()))
+        #expect(library.endFailedConfidence(prompt.id))
+        #expect(library.practice.daily?.finished == true && library.practice.daily?.completed == 0)
+        #expect(library.practice.measurements?.records.last?.invitation?.state == .abandoned)
+        #expect(library.practice.attempts.isEmpty && !library.endFailedConfidence(prompt.id))
     }
 
     @Test func measuredCostsStaySeparateAndDueReviewsPrecedeFocus() throws {

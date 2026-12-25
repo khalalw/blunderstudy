@@ -6,18 +6,37 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct WorkspaceRestructureTests {
-    @Test func toolsRemainReachableWithoutMoreSidebarButtons() {
-        #expect(Page.rail == [.today, .games, .library, .progress])
+    @Test func sidebarAndMenuUseTheSameShortcuts() {
+        #expect(Page.rail == [.today, .play, .games, .library, .progress])
         #expect(Page.train.destination == .today && Page.puzzles.destination == .today)
         #expect(Page.analyze.destination == nil)
-        #expect(Page.rail.map { $0.shortcut.commandLabel } == ["⌘1", "⌘2", "⌘3", "⌘4"])
-        #expect(Page.allCases == Page.rail + [.analyze, .puzzles, .play, .train])
+        #expect(Page.rail.map { $0.shortcut.commandLabel } == ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5"])
+        #expect(Page.allCases == Page.rail + [.analyze, .puzzles, .train])
         #expect(AppCommand.matches("train").contains(.navigate(.train)))
         let locked = CommandAccess(locked: true, fetching: false, inSettings: false, atRoot: true, canImport: false)
         for page in Page.allCases {
             #expect(AppCommand.all.contains(.navigate(page)))
             #expect(!locked.allows(.navigate(page)))
         }
+    }
+
+    @Test func pausedRailPreservesReviewCountAndRoutesToPlayAndToday() throws {
+        _ = NSApplication.shared
+        let route = Route()
+        let rail = WorkspaceRail(page: Binding(get: { route.page }, set: { route.page = $0 }), paused: true)
+            .environment(\.reviewBadge, ReviewBadge(decisions: 2))
+            .environment(\.accessibilityEnabled, true)
+        let host = NSHostingView(rootView: rail)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 500),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let play = try #require(whyNotControl("Play", in: host))
+        #expect(play.accessibilityPerformPress?() == true)
+        #expect(route.page?.destination == .play)
+        let today = try #require(whyNotControl("Today, Practice paused, 2 reviews due", in: host))
+        #expect(today.accessibilityPerformPress?() == true)
+        #expect(route.page == .today)
     }
 
     @Test func discoverOnlyAnExecutableInsideThePackage() throws {

@@ -68,6 +68,22 @@ struct GameWorkspaceTests {
         return result
     }
 
+    // Include static text and the inspectors inside native scroll areas.
+    private func labels(_ view: NSView) -> [String] {
+        let text = (view.accessibilityChildren() ?? []).compactMap { child -> String? in
+            let element = child as AnyObject
+            // A styled native menu exposes its title as attributed text on macOS 26.
+            if element.accessibilityRole?() == .menuButton, let menu = child as? NSObject,
+               menu.responds(to: NSSelectorFromString("accessibilityTitle")),
+               let title = menu.value(forKey: "accessibilityTitle") {
+                return (title as? NSAttributedString)?.string ?? title as? String
+            }
+            if element.accessibilityRole?() == .staticText { return element.accessibilityValue?() }
+            return element.accessibilityLabel?()
+        }
+        return text + view.subviews.flatMap { labels($0) }
+    }
+
     private func press(_ window: NSWindow, _ label: String) async throws {
         let element = try #require(controls(window)[label], "Missing \(label)")
         try #require(element.accessibilityPerformPress?() == true)
@@ -214,6 +230,41 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func addGamesActionsRespectConnectedAndPausedAccounts() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = Library()
+        await library.open(file: dir.appendingPathComponent("Library.sqlite"))
+        try #require(library.addOfflineAccount("student", lichess: false))
+        var sync = SyncRequests()
+        var settings: SettingsPane?
+        // Mount only the menu commands, without the root view's network workers.
+        let actions = AddGameActions(library: library, sync: Binding(get: { sync }, set: { sync = $0 }))
+            .environment(\.showSettingsPage, { settings = $0 })
+        try await mounted(VStack { actions }, library: library) { window in
+            #expect(controls(window)["Import a file"] != nil)
+            #expect(controls(window)["Sync now"] == nil)
+            try await press(window, "Manage accounts")
+            #expect(settings == .accounts)
+
+            try #require(library.addChessAccount("student", authorizationConfirmed: true))
+            try #require(library.addLichessAccount("practice", confirmed: true))
+            await refresh(window)
+            try await press(window, "Sync now")
+            #expect(sync.chessCom.generation == library.chessAccounts.first?.generation)
+            #expect(sync.lichess.generation == library.lichessAccounts.first?.generation)
+            #expect(!sync.chessCom.all && !sync.lichess.all)
+
+            try #require(library.setAccountPaused(true, username: "student", lichess: false, disconnect: true))
+            try #require(library.setAccountPaused(true, username: "practice", lichess: true))
+            await refresh(window)
+            #expect(controls(window)["Sync now"]?.isAccessibilityEnabled?() == false)
+            try #require(library.setAccountPaused(true, username: "practice", lichess: true, disconnect: true))
+            await refresh(window)
+            #expect(controls(window)["Sync now"] == nil)
+        }
+    }
+
     @Test func filteredLibraryRestoresTheSearchAndQueuesOnlyTheSelectedGame() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -222,10 +273,12 @@ struct GameWorkspaceTests {
         let other = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
         let second = LibraryGame(game: other, side: .white, imported: .distantPast)
         library.confirmImport([item, second])
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
             @MainActor func row(_ game: LibraryGame) -> String? {
                 controls(window).keys.first { $0.hasPrefix(game.title) }
             }
+            let host = try #require(window.contentView)
+            #expect(labels(host).contains("Add games"))
             try #require(row(second) != nil)
             try await enter("barnes A00", in: window)
             #expect(row(item)?.contains("Barnes Opening: Fool's Mate") == true)
@@ -277,7 +330,7 @@ struct GameWorkspaceTests {
             opponent: "Maia", level: 1200, coached: false, assisted: false, ending: .resigned, id: UUID(),
             started: Date.now.addingTimeInterval(-60), finished: .now)
         try library.saveSparring(maia)
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
             window.setContentSize(NSSize(width: 780, height: 540))
             try await enter("D06 gambit", in: window)
             let rows = controls(window).keys
@@ -307,7 +360,7 @@ struct GameWorkspaceTests {
         let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: .distantPast) }
         try #require(games.count == 2)
         library.confirmImport(games)
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
             for term in ["kadas", "alias", "E99"] {
                 try await enter(term, in: window)
                 #expect(controls(window).keys.contains { $0.hasPrefix("Alpha") && $0.contains("Kádas") })
@@ -315,12 +368,29 @@ struct GameWorkspaceTests {
             }
             try #require(library.edit { $0.start(items: [.game(games[0].id, 0)], minutes: 0) })
             try #require(!library.showsOpeningNames)
+            let host = try #require(window.contentView)
             for term in ["kadas", "alias", "E99"] {
                 try await enter(term, in: window)
                 #expect(controls(window)["Clear filters"] != nil)
             }
+            #expect(labels(host).contains("Openings hidden during practice"))
             try await press(window, "Clear filters")
             #expect(!controls(window).keys.contains { $0.contains("Kádas") })
+            // Both known and unnamed games get the same notice.
+            for game in games {
+                let row = try #require(controls(window).keys.first { $0.hasPrefix(game.title) })
+                for action in [row, "Game report"] {
+                    try await press(window, action)
+                    let detail = labels(host)
+                    #expect(detail.contains("Opening hidden"))
+                    #expect(!detail.contains { $0.contains("Kádas") || $0.contains("Source alias") || $0.contains("E99") })
+                }
+                try #require(try await key(window, "\u{1b}", code: 53))
+            }
+            try #require(library.finishPracticeSet())
+            await refresh(window)
+            #expect(!labels(host).contains("Openings hidden during practice"))
+            #expect(controls(window).keys.contains { $0.contains("Kádas") })
         }
     }
 
@@ -349,7 +419,7 @@ struct GameWorkspaceTests {
         let day = Date(timeIntervalSince1970: 1_797_811_200)
         #expect(item.date == day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt)))
         library.confirmImport([item])
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
             try await enter("2026.12.21", in: window)
             #expect(controls(window).keys.contains { $0.hasPrefix(item.title) && $0.contains(item.date) })
         }
@@ -371,20 +441,11 @@ struct GameWorkspaceTests {
                                     scores: MatchedScores(earlyBest: 1100, earlyPlayed: 800, best: 1100, played: 800, agreed: true))
         try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 0, in: item)
         library.checkpoint([job])
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
             let row = try #require(controls(window).keys.first { $0.hasPrefix(item.title) })
             #expect(row.contains("1 key moment") && !row.contains("moves screened"))
         }
         try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
-            // The retry inspector is nested inside a scroll area.
-            @MainActor func labels(_ view: NSView) -> [String] {
-                let text = (view.accessibilityChildren() ?? []).compactMap { child -> String? in
-                    let element = child as AnyObject
-                    if element.accessibilityRole?() == .staticText { return element.accessibilityValue?() }
-                    return element.accessibilityLabel?()
-                }
-                return text + view.subviews.flatMap { labels($0) }
-            }
             let host = try #require(window.contentView)
             try await press(window, "Game report")
             #expect(labels(host).contains { $0.contains("A00 · Barnes Opening: Fool's Mate") })
@@ -437,7 +498,9 @@ struct GameWorkspaceTests {
     @Test func emptyLibraryCanExploreWithoutCreatingAGame() async throws {
         let library = Library()
         library.useTemporaryLibrary()
-        try await mounted(GamesView(library: library), library: library) { window in
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
+            let host = try #require(window.contentView)
+            #expect(labels(host).contains("Add games"))
             try await press(window, "Analysis board")
             try expectBottom(.white, in: controls(window))
             try await press(window, "Flip")

@@ -57,6 +57,7 @@ struct GameImportTests {
         }
         imports.paste("https://www.chess.com/game/live/1234567", in: library)
         #expect(library.problem?.contains("Sync") == true && library.problem?.contains("PGN") == true)
+        #expect(library.problem?.contains("Games → Add games") == true)
         #expect(imports.task == nil && imports.offer == nil && library.pending == nil)
     }
 

@@ -42,15 +42,37 @@ extension Library {
         return advanceToday(session, seconds: 0, completed: dailyTurnComplete(session, referenceAnswered: answered),
                             finish: true, abandonPendingLab: labCheckPending)
     }
+
+    var hasPausedPractice: Bool {
+        if let daily = practice.daily { return !daily.finished }
+        return (practice.active != nil && !practiceSetAnswered) ||
+            (lab.current != nil && (lab.current?.finished == nil || labCheckPending))
+    }
 }
 
-/// On Today this replaces setup. Elsewhere keep it above the workspace so
-/// the reason for hidden openings and the way back to practice stay together.
+extension EnvironmentValues {
+    @Entry var savedPracticePresented: Binding<Bool> = .constant(false)
+}
+
+/// Shown for every game while the library gate is closed, even without a known name.
+struct HiddenOpening: View {
+    let library: Library
+    var games = false
+    @Environment(\.savedPracticePresented) private var presented
+
+    var body: some View {
+        PausedPractice(library: library, training: presented,
+                       openingLabel: games ? "Openings hidden during practice" : "Opening hidden")
+    }
+}
+
+/// Keep the confirmation and save task mounted after dismissing the popover.
 struct PausedPractice: View {
     let library: Library
     @Binding var training: Bool
-    var banner: Page?
+    var openingLabel: String?
     @Environment(\.openLab) private var openLab
+    @State private var showing = false
     @State private var confirming = false
     @State private var finishing = false
     @State private var failed = false
@@ -60,7 +82,7 @@ struct PausedPractice: View {
     private var ending: LabRun? { daily == nil && set == nil ? library.lab.current : nil }
     private var complete: Bool {
         if let daily { return daily.finished }
-        if let set { return set.current == nil && !set.needsMore }
+        if set != nil { return library.practiceSetAnswered }
         return ending?.finished != nil && !library.labCheckPending
     }
 
@@ -72,57 +94,59 @@ struct PausedPractice: View {
 
     private var resumeTitle: String {
         if ending != nil { return complete ? "View endgame review" : "Resume endgame" }
-        return complete ? "View summary" : "Resume practice"
+        if !complete { return "Resume practice" }
+        return set?.current == nil ? "View summary" : "View feedback"
+    }
+
+    private var reviewed: Int {
+        (set?.cursor ?? 0) + (library.practicePositionAnswered ? 1 : 0)
     }
 
     private var detail: String {
-        if banner == .games && !library.showsOpeningNames {
-            if set != nil, library.lab.current != nil { return "Close both sessions to see opening names." }
-            return complete ? "Choose Done to see opening names." : "Finish practice to see opening names."
-        }
         if let daily { return "\(Desk.count(daily.completed, "position")) completed" }
         if let set {
             if set.unlimited || set.ongoingPuzzles { return "\(Desk.count(set.reviewed, "decision")) reviewed" }
-            return "\(set.cursor) of \(set.items.count) reviewed"
+            return "\(reviewed) of \(set.items.count) reviewed"
         }
         return complete ? "Your ending is ready to review." : "Your board is saved."
     }
 
     var body: some View {
         Group {
-            if banner != nil {
-                HStack(spacing: 12) {
-                    heading
-                    Text(detail).foregroundStyle(Desk.muted)
-                    Spacer(minLength: 0)
-                    finishButton
-                    resume
+            if let openingLabel {
+                Button {
+                    showing = true
+                } label: {
+                    Label(openingLabel, systemImage: "eye.slash")
+                        .font(.callout).foregroundStyle(Desk.muted)
+                        .frame(minHeight: 22).contentShape(Rectangle())
                 }
-                .padding(.horizontal, 20).padding(.vertical, 9)
-                .background(Desk.accent.opacity(0.08))
-                .overlay(alignment: .bottom) { Divider() }
+                .buttonStyle(.plain)
+                .help("Why is the opening hidden?")
+                .popover(isPresented: $showing) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("You have practice in progress. Opening names stay hidden so they can't give away an answer.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        actions
+                    }
+                    .frame(width: 288).padding(16)
+                }
             } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    heading
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(title, systemImage: complete ? "checkmark.circle" : "pause.circle.fill")
+                        .font(.trainingTitle)
+                        .accessibilityAddTraits(.isHeader)
                     Text(detail).foregroundStyle(Desk.muted)
                     if let set, !set.unlimited, !set.ongoingPuzzles {
-                        ProgressView(value: Double(set.cursor), total: Double(max(1, set.items.count)))
+                        ProgressView(value: Double(reviewed), total: Double(max(1, set.items.count)))
                     }
-                    resume
-                    finishButton
+                    actions
                 }
             }
         }
         .disabled(finishing)
-        .alert("Finish this session?", isPresented: $confirming) {
-            Button("Cancel", role: .cancel) {}
-            Button("Finish session") { finishing = true }
-        } message: {
-            if ending != nil || (daily != nil && library.labCheckPending) {
-                Text("This ends the current game and stops any pending check. Your saved moves stay in history.")
-            } else {
-                Text("Saved answers stay in your history. Any unfinished position or draft will close.")
-            }
+        .confirmSessionEnd(isPresented: $confirming, endgame: ending != nil, pendingCheck: library.labCheckPending) {
+            finishing = true
         }
         .task(id: finishing) {
             guard finishing else { return }
@@ -136,6 +160,7 @@ struct PausedPractice: View {
             } else if set != nil {
                 failed = !library.finishPracticeSet()
             }
+            if !failed, daily == nil { training = false }
             finishing = false
         }
         .alert("Session still open", isPresented: $failed) {
@@ -145,25 +170,20 @@ struct PausedPractice: View {
         }
     }
 
-    private var heading: some View {
-        Label(title, systemImage: complete ? "checkmark.circle" : "pause.circle.fill")
-            .font(banner == nil ? .trainingTitle : .headline)
-            .foregroundStyle(Desk.accent)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var resume: some View {
-        Button(resumeTitle) {
-            if ending != nil { openLab() } else { training = true }
+    private var actions: some View {
+        VStack(spacing: 8) {
+            Button(resumeTitle) {
+                showing = false
+                if ending != nil && openingLabel == nil { openLab() } else { training = true }
+            }
+            .buttonStyle(DeskButton(primary: true, wide: true))
+            .keyboardShortcut(openingLabel == nil ? .defaultAction : nil)
+            FinishSessionButton(complete: complete, endgame: ending != nil) {
+                showing = false
+                if complete { finishing = true } else { confirming = true }
+            }
+            .fontWeight(.medium)
+            .foregroundStyle(Desk.muted)
         }
-        .buttonStyle(DeskButton(primary: true, wide: banner == nil))
-        .keyboardShortcut(banner == nil ? .defaultAction : nil)
-    }
-
-    private var finishButton: some View {
-        Button(complete ? "Done" : "Finish session…", systemImage: complete ? "checkmark" : "flag.checkered") {
-            if complete { finishing = true } else { confirming = true }
-        }
-        .buttonStyle(DeskButton(wide: banner == nil))
     }
 }

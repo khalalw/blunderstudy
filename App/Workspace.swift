@@ -23,10 +23,11 @@ enum Desk {
     static let rule = color(0xDBD9E9, 0x474A5F)
     static let muted = color(0x5C5C73, 0xB9BDD5)
 
-    // Inline labels and filled actions need different contrast against the panels.
-    static let accent = color(0x6741A5, 0xC8A6FF)
-    static let actionFill = color(0x7042AF, 0xBD93F9)
-    static let segmentFill = color(0x7042AF, 0x8056C3)
+    // Reserve lavender for the current page and the primary action.
+    static let accent = color(0x424452, 0xD9DBE4)
+    static let actionFill = color(0x474958, 0xD0D2DD)
+    static let primaryFill = color(0x7042AF, 0xBD93F9)
+    static let segmentFill = color(0x545665, 0x626574)
     static let actionLabel = color(0xFFFFFF, 0x1B1B27)
     static let cyan = color(0x006577, 0x8BE9FD)
     static let rose = color(0x9D2F65, 0xFF95C6)
@@ -101,7 +102,7 @@ struct DeskButton: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(primary ? Desk.actionLabel : Color.primary)
             .padding(.horizontal, inset).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 40 : 32)
-            .background(primary ? Desk.actionFill : Desk.inset, in: RoundedRectangle(cornerRadius: 6))
+            .background(primary ? Desk.primaryFill : Desk.inset, in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(primary ? .clear : Desk.rule) }
             .contentShape(Rectangle())
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.68 : 1)
@@ -146,38 +147,39 @@ extension ToolbarContent {
     }
 }
 
+extension View {
+    // Present on the board host so Chessnut and keyboard input pause with the screen controls.
+    func confirmSessionEnd(isPresented: Binding<Bool>, endgame: Bool = false, pendingCheck: Bool = false,
+                           message: String = "Your answers are saved. The current position will close.",
+                           finish: @escaping () -> Void) -> some View {
+        disabled(isPresented.wrappedValue)
+            .alert("End this session?", isPresented: isPresented) {
+                Button("Cancel", role: .cancel) {}
+                Button(endgame ? "End endgame" : "End session", action: finish)
+            } message: {
+                Text(pendingCheck ? message + " This stops the current check. Pause to continue checking later." : message)
+            }
+    }
+}
+
 struct FinishSessionButton: View {
-    var confirm = false
+    var complete = false
+    var endgame = false
     let finish: () -> Void
-    @State private var confirming = false
 
     var body: some View {
-        Button {
-            if confirm { confirming = true } else { finish() }
-        } label: {
-            Label("Finish session", systemImage: "flag.checkered")
-                .labelStyle(.titleAndIcon)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Desk.accent)
-                .padding(.horizontal, 10).frame(height: 26)
-                .background(Desk.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
+        Button(action: finish) {
+            Text(complete ? "Done" : endgame ? "End endgame" : "End session")
+                .padding(.horizontal, 6).frame(minHeight: 26).contentShape(Rectangle())
         }
         .buttonStyle(.plain).fixedSize()
-        .help("Finish this practice session")
-        .alert("Finish this session?", isPresented: $confirming) {
-            Button("Keep practicing", role: .cancel) {}
-            Button("Finish session", action: finish)
-        } message: {
-            Text("Saved answers stay in your history. Any unfinished position or draft will close.")
-        }
     }
 }
 
 struct TrainingToolbar: ToolbarContent {
     let canFinish: Bool
     var paused = false
-    var confirmFinish = false
+    var complete = false
     let finish: () -> Void
     let togglePause: () -> Void
 
@@ -188,7 +190,7 @@ struct TrainingToolbar: ToolbarContent {
                 .keyboardShortcut("p", modifiers: .command)
                 .help(paused ? "Resume  ⌘P" : "Pause  ⌘P")
             if canFinish {
-                FinishSessionButton(confirm: confirmFinish, finish: finish)
+                FinishSessionButton(complete: complete, finish: finish)
             }
         }
         .boardToolbarStyle()
@@ -231,27 +233,36 @@ struct WorkspaceRail: View {
     @Environment(\.showSettingsPage) private var showSettings
     @Environment(\.reviewBadge) private var badge
     @Binding var page: Page?
+    let paused: Bool
 
     var body: some View {
         VStack(spacing: 3) {
             if let logo = PieceSet.sahne.image("R") {
-                Image(nsImage: logo).renderingMode(.template).resizable().foregroundStyle(Desk.lavender)
+                Image(nsImage: logo).renderingMode(.template).resizable().foregroundStyle(.white.opacity(0.8))
                     .frame(width: 41, height: 41).padding(.vertical, 12).accessibilityHidden(true)
             }
             ForEach(Page.rail, id: \.self) { item in
                 let selected = item == page?.destination
                 let reviews = item == .today && badge.count > 0
-                let name = reviews ? "\(item.rawValue), \(badge.description)" : item.rawValue
+                let pausedHere = item == .today && paused
+                let name = [item.rawValue, pausedHere ? "Practice paused" : nil, reviews ? badge.description : nil]
+                    .compactMap { $0 }.joined(separator: ", ")
                 Button { page = item } label: {
                     symbol(item.rawValue, item.icon, selected: selected, shortcut: item.shortcut)
                         .overlay {
+                            if pausedHere {
+                                Image(systemName: "pause.fill").font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                    .offset(x: -23, y: -14)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                             if reviews, let label = badge.label {
                                 Text(label)
                                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                                     .foregroundStyle(Desk.coal)
                                     .padding(.horizontal, 3)
                                     .frame(minWidth: 16, minHeight: 16)
-                                    .background(Desk.lavender, in: Capsule())
+                                    .background(.white.opacity(0.8), in: Capsule())
                                     .offset(x: 23, y: -14)
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
@@ -304,7 +315,7 @@ struct WorkspaceStatus: View {
             }.buttonStyle(.plain)
             if library.hasQueuedAnalysis { Text("Analysis queued") }
             Spacer()
-            if library.temporary { Text("Temporary library").foregroundStyle(Desk.accent) }
+            if library.temporary { Text("Temporary library") }
             let chess = library.chessAccounts.filter(\.authorized)
             let lichess = library.lichessAccounts.filter(\.connected)
             if !chess.isEmpty {

@@ -100,5 +100,16 @@ struct WorkspaceNavigationTests {
         #expect(workspace.isEmpty)
         #expect(try await press("p", 35, modifiers: .command))
         #expect(trace.actions == ["game 1", "game 2", "practice", "pause"])
+
+        // Resume from a report can dismiss multiple nested destinations at once.
+        #expect(try await press("\r", 36))
+        #expect(try await press("\r", 36))
+        workspace.returnToRoot()
+        host.layoutSubtreeIfNeeded()
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        #expect(workspace.isEmpty)
+        #expect(try await press("p", 35, modifiers: .command))
+        #expect(trace.actions.suffix(2) == ["pause", "pause"])
     }
 }

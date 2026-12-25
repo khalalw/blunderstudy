@@ -1,6 +1,20 @@
 import SwiftUI
 import TrainerCore
 
+extension Library {
+    var practicePositionAnswered: Bool {
+        guard let set = practice.active, !practiceCheckPending else { return false }
+        if let retry = set.retry { return retry.outcome != nil }
+        return practice.answer != nil || set.thinking?.answer != nil
+    }
+
+    var practiceSetAnswered: Bool {
+        guard let set = practice.active, practice.daily == nil else { return false }
+        if set.current == nil { return !set.needsMore }
+        return !set.unlimited && !set.ongoingPuzzles && set.cursor + 1 == set.items.count && practicePositionAnswered
+    }
+}
+
 struct SessionView: View {
     let library: Library
     let session: PracticeSet
@@ -13,6 +27,7 @@ struct SessionView: View {
     @State private var reference = ReferenceShelf()
     @State private var matching = false
     @State private var refillFailed = false
+    @State private var confirming = false
 
     private func checkpoint(advance: Bool = false) -> Bool {
         let now = uptime
@@ -35,6 +50,25 @@ struct SessionView: View {
         if let previous, library.practice.answer?.id != answerID { recall?.previous = previous }
     }
 
+    private func requestFinish() {
+        if library.practiceSetAnswered { finish() }
+        else { confirming = true }
+    }
+
+    private func finish() {
+        guard library.practice.daily == nil, !library.practiceCheckPending else { return }
+        if mixNext != nil {
+            close()
+        } else if session.ongoingPuzzles {
+            library.edit { $0.finishSkillPuzzles() }
+        } else if session.unlimited && session.current != nil && session.run == nil {
+            library.edit { $0.finishUnlimited() }
+        } else {
+            let seconds = started.map { max(0, uptime - $0) } ?? 0
+            if library.finishPracticeSet(seconds: seconds) { close() }
+        }
+    }
+
     var body: some View {
         Group {
             if matching {
@@ -44,7 +78,7 @@ struct SessionView: View {
                 Group {
                     if let prompt = library.practice.confidencePrompt {
                         ConfidenceView(library: library, prompt: prompt, root: decision.position,
-                                       inspectorWidth: TrainingInspector.practice)
+                                       inspectorWidth: TrainingInspector.practice, close: close)
                     } else if session.mixed != nil, session.submitted == nil,
                        !library.practice.mixedAvailable(exercise, games: library.gamesByID, analyses: library.analyses) {
                         ProgressView("Updating session…").task(id: exercise) {
@@ -78,22 +112,12 @@ struct SessionView: View {
                     "Practice   ·   \(session.cursor + 1) of \(session.items.count)")
                 .toolbar {
                     if library.practice.daily == nil && mixNext != nil {
-                        MixFinish(disabled: library.practiceCheckPending, finish: close)
+                        MixFinish(disabled: library.practiceCheckPending, finish: requestFinish)
                     } else if library.practice.daily == nil {
                         TrainingToolbar(
                             canFinish: !library.practiceCheckPending,
-                            confirmFinish: !session.ongoingPuzzles && (!session.unlimited || session.run != nil),
-                            finish: {
-                                guard !library.practiceCheckPending else { return }
-                                if session.ongoingPuzzles {
-                                    library.edit { $0.finishSkillPuzzles() }
-                                } else if session.unlimited && session.run == nil {
-                                    library.edit { $0.finishUnlimited() }
-                                } else {
-                                    let seconds = started.map { max(0, uptime - $0) } ?? 0
-                                    if library.finishPracticeSet(seconds: seconds) { close() }
-                                }
-                            },
+                            complete: library.practiceSetAnswered,
+                            finish: requestFinish,
                             togglePause: { if checkpoint() { close() } }
                         )
                     }
@@ -146,10 +170,11 @@ struct SessionView: View {
                         Text("\(Desk.count(session.cursor, "decision")) reviewed. You can revisit your moves in Progress.")
                     }
                     HStack {
-                        Button("Done") {
-                            if library.edit({ $0.finish() }) { close() }
+                        if library.practiceSetAnswered {
+                            Button("Done", action: finish).keyboardShortcut(.defaultAction).buttonStyle(DeskButton(primary: true))
+                        } else {
+                            FinishSessionButton(finish: requestFinish)
                         }
-                        .keyboardShortcut(.defaultAction).buttonStyle(DeskButton(primary: true))
                         if session.minutes > 0 && session.current == nil {
                             TodayFollowUp(library: library, session: session, matching: $matching,
                                           hasReferences: !reference.sources.isEmpty)
@@ -164,6 +189,7 @@ struct SessionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Desk.base)
+        .confirmSessionEnd(isPresented: $confirming, finish: finish)
         .analysisHost("Back to practice", enabled: library.practice.daily == nil)
         .onChange(of: phase, initial: true) { _, value in
             if value == .active && library.practice.confidencePrompt == nil { started = uptime }
@@ -292,7 +318,7 @@ struct DecisionView: View {
                             .font(.callout).foregroundStyle(Desk.muted)
                         replay.controls($step, playback: $playback)
                         PuzzleMissActions(retry: { tryAgain(answer) }, show: { showSolution(answer) },
-                                          nextTitle: lastItem ? "Finish" : "Next", next: next) {
+                                          nextTitle: lastItem ? "Done" : "Next", next: next) {
                             analysisLink(answer, at: replay.current)
                         }
                     } else {
@@ -799,17 +825,14 @@ struct DecisionView: View {
     }
 
     private func advanceButton(_ attempt: Attempt) -> some View {
-        let title = blindMix ? "Next" : lastItem ? "Finish session" : (attempt.puzzleSet == nil ? "Next decision" : "Next puzzle")
+        let title = blindMix ? "Next" : lastItem ? "Done" : (attempt.puzzleSet == nil ? "Next decision" : "Next puzzle")
         return Button(title, action: next)
             .practiceKey("n", action: next).help("\(title) (N)")
             .disabled(attempt.puzzleSet != nil && attempt.puzzle == nil && engine.url != nil && attempt.assessment == nil && analysisError == nil)
             .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
     }
 
-    private var lastItem: Bool {
-        guard !blindMix, let session = library.practice.active else { return false }
-        return !session.unlimited && !session.ongoingPuzzles && session.cursor + 1 == session.items.count
-    }
+    private var lastItem: Bool { !blindMix && library.practiceSetAnswered }
 
     private func playSolution(_ moves: [String], from ply: Int = 0) {
         show(moves)

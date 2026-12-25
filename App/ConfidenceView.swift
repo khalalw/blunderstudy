@@ -9,10 +9,14 @@ struct ConfidenceView: View {
     let root: Position
     let inspectorWidth: CGFloat
     var draft: ThinkingDraft?
+    let close: () -> Void
     @State private var failed = false
+    @State private var confirming = false
     @AppStorage("confidence.reply") private var askReply = false
     @State private var reply: Int?
     @FocusState private var skipFocused: Bool
+
+    private var endgame: Bool { library.practice.labConfidencePrompt?.id == prompt.id }
 
     var body: some View {
         let line = draft?.line ?? [prompt.move]
@@ -68,16 +72,14 @@ struct ConfidenceView: View {
                         .keyboardShortcut(.escape, modifiers: [])
                 }
                 if failed {
-                    Text("Unable to save. Retry or end this attempt if the position changed.")
-                    Button("End attempt") {
-                        if library.practice.labConfidencePrompt?.id == prompt.id, let run = library.lab.current {
-                            library.leaveLab(run.token, end: true)
-                        } else if library.practice.confidencePrompt?.id == prompt.id {
-                            library.edit { $0.finish() }
-                        }
-                    }
+                    Text("Unable to save. Try again or end practice if the position changed.")
+                    FinishSessionButton(endgame: endgame) { confirming = true }
                 }
             }
+        }
+        .confirmSessionEnd(isPresented: $confirming, endgame: endgame,
+                           message: "Earlier answers are saved. The current position will close without saving this answer.") {
+            if library.endFailedConfidence(prompt.id), library.practice.daily == nil { close() }
         }
         .onAppear { library.displayedConfidence(prompt.id); skipFocused = true }
     }

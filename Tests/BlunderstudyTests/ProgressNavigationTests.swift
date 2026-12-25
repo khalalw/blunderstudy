@@ -136,6 +136,18 @@ struct ProgressNavigationTests {
         await Task.yield()
         host.layoutSubtreeIfNeeded()
         #expect(workspace.isEmpty)
+
+        if let game = library.games.first {
+            try #require(library.edit { $0.start(items: [.game(game.id, 0)], minutes: 0) })
+            try await press("Openings")
+            // Even a path with no opening name gets the same practice notice.
+            _ = try await require("Starting position")
+            _ = try await require("Opening hidden")
+            try #require(library.finishPracticeSet())
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+            #expect(find("Opening hidden", in: host.accessibilityChildren() ?? []) == nil)
+        }
     }
 
     private struct MissingElement: Error { let label: String }

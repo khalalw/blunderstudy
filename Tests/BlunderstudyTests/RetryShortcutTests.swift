@@ -24,6 +24,31 @@ struct RetryShortcutTests {
         try press("\r", code: 36, in: view)
     }
 
+    @Test func onlyTheFinalAnswerCompletesAFiniteSet() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let items = Sample.all.prefix(2).map { Exercise.sample($0.id) }
+        try #require(library.edit { $0.start(items: items, minutes: 5) })
+        for (index, item) in items.enumerated() {
+            #expect(!library.practicePositionAnswered && !library.practiceSetAnswered)
+            let decision = try #require(Decision(item, library: library.gamesByID))
+            try #require(library.edit { _ = $0.submit(decision.example, library: []) })
+            #expect(library.practicePositionAnswered)
+            #expect(library.practiceSetAnswered == (index == items.count - 1))
+            let session = try #require(library.practice.active)
+            try pressReturn(SessionView(library: library, session: session, close: {})
+                .environment(library).environment(LocalEngine()))
+        }
+        #expect(library.practiceSetAnswered)
+        #expect(library.practice.active?.current == nil)
+        let summary = try #require(library.practice.active)
+        var closed = false
+        try pressReturn(SessionView(library: library, session: summary) { closed = true }
+            .environment(library).environment(LocalEngine()))
+        #expect(closed && library.practice.active == nil)
+        #expect(library.practice.attempts.map(\.exercise) == items)
+    }
+
     @Test func practiceLettersUseOnlyTheVisibleAction() throws {
         var hints = 0, skips = 0, advances = 0, reveals = 0, retries = 0
         let prompt = MixPrompt(turn: .white, hint: { hints += 1 }, skip: { skips += 1 })
@@ -92,6 +117,7 @@ struct RetryShortcutTests {
         let due = try #require(library.practice.dueDate(exercise))
         let initial = try #require(library.practice.active)
         #expect(initial.retry == nil)
+        #expect(library.practiceSetAnswered)
         var advances = 0
         func press(_ session: PracticeSet) throws {
             try pressReturn(SessionView(library: library, session: session, mixNext: { advances += 1 }, close: {})
@@ -100,10 +126,12 @@ struct RetryShortcutTests {
         try press(initial)
         let retry = try #require(library.practice.active?.retry)
         #expect(advances == 0 && retry.outcome == nil && !retry.showingHint)
+        #expect(!library.practiceSetAnswered)
         let correction = try #require(game.positions[2].parse("e4"))
         library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) }
         let reviewed = try #require(library.practice.active)
         #expect(reviewed.retry?.outcome == .matched)
+        #expect(library.practiceSetAnswered)
         try press(reviewed)
         #expect(advances == 1)
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)

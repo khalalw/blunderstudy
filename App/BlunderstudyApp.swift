@@ -213,15 +213,15 @@ extension Library {
 
 enum Page: String, CaseIterable {
     // The Navigate menu and command palette both use this order.
-    case today = "Today", games = "Games", library = "Library", progress = "Progress"
-    case analyze = "Analyze", puzzles = "Puzzles", play = "Play", train = "Choose practice"
+    case today = "Today", play = "Play", games = "Games", library = "Library", progress = "Progress"
+    case analyze = "Analyze", puzzles = "Puzzles", train = "Choose practice"
 
     // Menu commands can go directly to tools that live inside a destination.
-    static let rail: [Page] = [.today, .games, .library, .progress]
+    static let rail: [Page] = [.today, .play, .games, .library, .progress]
     var destination: Page? {
         switch self {
         case .train, .puzzles: .today
-        case .analyze, .play: nil
+        case .analyze: nil
         default: self
         }
     }
@@ -242,12 +242,12 @@ enum Page: String, CaseIterable {
     var shortcut: KeyEquivalent {
         switch self {
         case .today: "1"
-        case .games: "2"
-        case .library: "3"
-        case .progress: "4"
-        case .analyze: "5"
-        case .puzzles: "6"
-        case .play: "7"
+        case .play: "2"
+        case .games: "3"
+        case .library: "4"
+        case .progress: "5"
+        case .analyze: "6"
+        case .puzzles: "7"
         case .train: "8"
         }
     }
@@ -276,15 +276,6 @@ struct RootView: View {
     let analysis: AnalysisSession?
     var navigate: ((Page) -> Void)?
     @Environment(OnlinePlay.self) private var online
-
-    // Today and the practice launcher already show the full resume panel.
-    private var practiceBanner: Page? {
-        guard !training, !boardFocused, workspace.isEmpty, let page, page != .today else { return nil }
-        if library.practice.daily != nil || library.practice.active != nil {
-            return page == .train ? nil : page
-        }
-        return library.lab.current == nil ? nil : page
-    }
 
     var body: some View {
         ZStack {
@@ -328,12 +319,9 @@ struct RootView: View {
             } else {
                 HStack(spacing: 0) {
                     if !showingExamples && !boardFocused {
-                        WorkspaceRail(page: $page)
+                        WorkspaceRail(page: $page, paused: library.hasPausedPractice)
                     }
                     VStack(spacing: 0) {
-                        if let practiceBanner {
-                            PausedPractice(library: library, training: $training, banner: practiceBanner)
-                        }
                         Group {
                             switch page ?? .today {
                             case .today, .train:
@@ -350,7 +338,7 @@ struct RootView: View {
                                     training = active
                                 }, startPersonal: { training = true }, backToPractice: { page = .train })
                             case .games:
-                                GamesView(library: library)
+                                GamesView(library: library, sync: $sync)
                             case .library:
                                 StudyLibraryPage(library: library)
                             case .progress:
@@ -370,17 +358,13 @@ struct RootView: View {
                 .background(Desk.base)
                 .navigationTitle("Blunderstudy")
                 .toolbar {
-                    if let navigate, !boardFocused, !showingExamples {
-                        ToolbarItemGroup(placement: .primaryAction) {
-                            if page != .play {
-                                Button("Play", systemImage: Page.play.icon) { navigate(.play) }
-                                    .labelStyle(.titleAndIcon).help("Lichess and local sparring  \(Page.play.shortcut.commandLabel)")
-                            }
-                            if page != .analyze {
-                                Button("Analyze", systemImage: Page.analyze.icon) { navigate(.analyze) }
-                                    .labelStyle(.titleAndIcon).help("Open the analysis board  \(Page.analyze.shortcut.commandLabel)")
-                            }
+                    if let navigate, page != .analyze, !boardFocused, !showingExamples {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Analyze", systemImage: Page.analyze.icon) { navigate(.analyze) }
+                                .labelStyle(.iconOnly).buttonStyle(.plain)
+                                .help("Analyze  \(Page.analyze.shortcut.commandLabel)")
                         }
+                        .boardToolbarStyle()
                     }
                 }
                 .disabled(library.busy != nil)
@@ -400,6 +384,14 @@ struct RootView: View {
         .workspaceHost(workspace)
         .onPreferenceChange(BoardFocusKey.self) { boardFocused = $0 }
         .environment(library)
+        .environment(\.savedPracticePresented, Binding(get: { training }, set: { showing in
+            // A game report can sit several levels above an already active board.
+            // Ending from a paused report should leave the player in that report.
+            guard showing || training else { return }
+            workspace.returnToRoot()
+            showingLab = showing && library.practice.daily == nil && library.practice.active == nil && library.lab.current != nil
+            training = showing
+        }))
         .environment(\.openPractice, { training = true })
         .environment(\.playLocalGame, { game in customGame = game; training = true })
         .environment(\.openLab, { showingLab = true; training = true })

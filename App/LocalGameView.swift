@@ -11,6 +11,7 @@ struct LocalGameView: View {
     @Environment(LocalEngine.self) private var engine
     @Environment(Library.self) private var library
     @State private var comparing = false
+    @State private var ending = false
     @State private var failure: String?
     @State private var retry = UUID()
 
@@ -130,8 +131,12 @@ struct LocalGameView: View {
             Divider()
             Text("This game ends when you leave. Your saved endgame and reviews stay in place.")
                 .font(.callout).foregroundStyle(Desk.muted)
-            Button("Finish", action: close).buttonStyle(DeskButton(wide: true))
+            FinishSessionButton(complete: game.finished, endgame: true) {
+                if game.finished { close() } else { ending = true }
+            }
         }
         .buttonStyle(DeskButton())
+        .confirmSessionEnd(isPresented: $ending, endgame: true,
+                           message: "This position will close. Your saved endgame and reviews stay in place.", finish: close)
     }
 }

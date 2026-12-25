@@ -73,19 +73,17 @@ struct ThinkingSession: View {
     let session: PracticeSet
     let set: ThinkingSet
     let close: () -> Void
+    @State private var confirming = false
 
     var body: some View {
         if let exercise = session.current, let decision = Decision(exercise, library: library.gamesByID) {
             Group {
-                if library.isDisputed(exercise) || library.practice.mixedDisputed(exercise) {
-                    VStack {
-                        Text("This position is under review.")
-                        Button("End session") { finish() }
-                    }
-                } else if let prompt = library.practice.confidencePrompt {
+                if let prompt = library.practice.confidencePrompt {
                     ConfidenceView(library: library, prompt: prompt, root: decision.position,
-                                   inspectorWidth: TrainingInspector.thinking, draft: set.draft)
+                                   inspectorWidth: TrainingInspector.thinking, draft: set.draft, close: close)
                         .toolbar { Button("Pause", systemImage: "pause", action: close).keyboardShortcut("p") }
+                } else if library.isDisputed(exercise) || library.practice.mixedDisputed(exercise) {
+                    Text("This position is under review.")
                 } else if let answer = library.practice.thoughts.last, set.answer == answer.id {
                     ThinkingFeedback(library: library, decision: decision, answer: answer) {
                         library.edit { $0.advanceThinking(answer.id) }
@@ -100,11 +98,12 @@ struct ThinkingSession: View {
             .toolbar {
                 if library.practice.confidencePrompt == nil {
                     ToolbarItem(placement: .primaryAction) {
-                        FinishSessionButton(confirm: true, finish: finish)
+                        FinishSessionButton(complete: library.practiceSetAnswered, finish: requestFinish)
                     }
                     .boardToolbarStyle()
                 }
             }
+            .confirmSessionEnd(isPresented: $confirming, finish: finish)
             .navigationTitle("\(set.mode.rawValue)   ·   \(session.cursor + 1) of \(session.items.count)")
         } else {
             VStack(alignment: .leading, spacing: 18) {
@@ -114,9 +113,19 @@ struct ThinkingSession: View {
                         $0.set == set.id && !library.isDisputed($0.exercise) && !library.practice.mixedDisputed($0.exercise)
                     }).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Button("Done") { finish() }.buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+                if library.practiceSetAnswered {
+                    Button("Done", action: finish)
+                        .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+                } else {
+                    FinishSessionButton(finish: requestFinish)
+                }
             }.deskPanel(28).frame(maxWidth: 540, maxHeight: 680).padding(24)
+                .confirmSessionEnd(isPresented: $confirming, finish: finish)
         }
+    }
+
+    private func requestFinish() {
+        if library.practiceSetAnswered { finish() } else { confirming = true }
     }
 
     private func finish() {

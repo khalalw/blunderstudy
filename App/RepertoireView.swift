@@ -208,6 +208,7 @@ private struct RecallView: View {
     @State private var played: Move?
     @State private var error: String?
     @State private var quality: String?
+    @State private var confirming = false
 
     var body: some View {
         let board = entry.drill?.position ?? entry.position
@@ -226,16 +227,20 @@ private struct RecallView: View {
                     Text("You played \(board.san(played)) · Saved \(board.san(saved))")
                     Text(quality ?? "Checking with Stockfish…").foregroundStyle(.secondary)
                     if saved != played { Text("The saved response returns tomorrow.").font(.callout) }
-                    Button(remaining == 1 ? "Finish" : "Next", action: next)
+                    Button(remaining == 1 ? "Done" : "Next", action: next)
                         .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
                 } else {
                     TurnHeading(turn: board.turn)
                     Text("Play your prepared move.")
                     if let error { Text(error) }
                 }
-                Button("End drill", action: end).keyboardShortcut(.cancelAction)
+                if played == nil || remaining > 1 {
+                    FinishSessionButton { confirming = true }.keyboardShortcut(.cancelAction)
+                }
             }
         }
+        .practiceKey(.escape, when: played != nil && remaining == 1, action: end)
+        .confirmSessionEnd(isPresented: $confirming, finish: end)
         .task(id: played) { await checkQuality() }
     }
 

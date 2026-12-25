@@ -58,6 +58,14 @@ struct ReflectionTests {
         let reflection = try #require(window.contentView?.accessibilityChildren()?.first { child in
             (child as AnyObject).accessibilityLabel?() == "Reflection"
         } as AnyObject?)
+        // The entire text choice remains clickable, including the space beyond the keycap.
+        let choice = try #require(reflection.accessibilityChildren?()?.first { child in
+            (child as AnyObject).accessibilityLabel?() == "Misjudged it"
+        } as AnyObject?)
+        let frame = try #require(choice.accessibilityFrame?())
+        #expect(frame.width >= 140 && frame.height >= 30)
+        try #require(choice.accessibilityPerformPress?() == true)
+        #expect(library.practice.answer?.reflection == "Misjudged it")
         let clear = try #require(reflection.accessibilityChildren?()?.first { child in
             (child as AnyObject).accessibilityLabel?() == "Clear reflection"
         } as AnyObject?)

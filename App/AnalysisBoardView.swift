@@ -191,6 +191,9 @@ struct AnalysisBoardView: View {
                             Text("Play either side.").font(.callout).foregroundStyle(Desk.muted)
                         }
                     }
+                    if (perspective == nil || gameReview), let library, !library.showsOpeningNames {
+                        HiddenOpening(library: library)
+                    }
                     navigation
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     if tree.canPlay && setup == nil {

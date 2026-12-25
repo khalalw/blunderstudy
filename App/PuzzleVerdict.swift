@@ -117,6 +117,7 @@ struct PracticeReflection: View {
     let library: Library
     let answer: Attempt
     @Environment(\.practiceKeys) private var keys
+    @State private var hovered: PracticeReason?
 
     var body: some View {
         if let current = library.practice.answer, current.id == answer.id,
@@ -154,23 +155,27 @@ struct PracticeReflection: View {
         let reason = value.rawValue
         let chosen = selected == reason
         return Button { save(reason) } label: {
-            HStack(spacing: 4) {
-                if chosen {
-                    Image(systemName: "checkmark").font(Desk.caption)
-                } else {
-                    // A held piece pauses the shortcut, not its label.
-                    Text(String(key)).monospacedDigit().foregroundStyle(Desk.muted)
+            HStack(spacing: 8) {
+                // Keep the key visible even when a held piece suspends shortcuts.
+                Group {
+                    if chosen { Image(systemName: "checkmark") }
+                    else { Text(String(key)).monospacedDigit() }
                 }
-                Text(reason)
+                .font(Desk.caption)
+                .foregroundStyle(chosen ? Desk.actionLabel : Desk.muted)
+                .frame(width: 20, height: 20)
+                .background(chosen ? Desk.actionFill : Desk.inset, in: RoundedRectangle(cornerRadius: 5))
+                Text(reason).fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(chosen ? Desk.accent : Color.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 30)
-            .background(chosen ? Desk.accent.opacity(0.15) : Desk.inset, in: Capsule())
-            .contentShape(Capsule())
+            .foregroundStyle(chosen || hovered == value ? Desk.accent : Color.primary)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = value }
+            else if hovered == value { hovered = nil }
+        }
         .accessibilityLabel(reason)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityHint(keys ? "Press \(String(key)) to choose" : "")

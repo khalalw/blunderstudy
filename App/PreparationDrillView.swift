@@ -55,6 +55,7 @@ struct PreparationDrillView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var intro = PuzzleLeadIn()
     @State private var problem: String?
+    @State private var confirming = false
 
     var body: some View {
         Group {
@@ -134,7 +135,9 @@ struct PreparationDrillView: View {
             ChessBoard(position: position, side: drill.side, highlight: before ? nil : (turn.played ?? turn.reply),
                        replayPly: before ? 0 : turn.feedback == nil ? 1 : 2, immediateDrops: true, play: action)
         } inspector: {
-            WorkspaceBackButton(action: close)
+            if turn.feedback == nil || drill.hasMore {
+                FinishSessionButton { confirming = true }.keyboardShortcut(.cancelAction)
+            }
             if let feedback = turn.feedback {
                 VerifiedFeedback(feedback: feedback.decision, source: feedback.verifier)
                 Divider()
@@ -147,8 +150,9 @@ struct PreparationDrillView: View {
                     Button("Another reply", action: next)
                         .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Finish", action: close)
+                    Button("Done", action: close)
                         .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
+                        .practiceKey(.escape, action: close)
                 }
             } else if leading {
                 Text("Opponent’s move").font(.headline)
@@ -165,6 +169,7 @@ struct PreparationDrillView: View {
                 if let problem { Text(problem).foregroundStyle(Desk.muted) }
             }
         }
+        .confirmSessionEnd(isPresented: $confirming, finish: close)
         .task(id: enabled ? turn.id : nil) {
             guard enabled, leading else { return }
             await intro.start(from: turn.before, move: turn.reply, to: turn.position, enabled: true,

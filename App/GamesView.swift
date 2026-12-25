@@ -164,19 +164,39 @@ extension LibraryGame {
     }
 }
 
-struct GamesView: View {
+struct AddGameActions: View {
     @Environment(\.showSettingsPage) private var showSettings
+    let library: Library
+    @Binding var sync: SyncRequests
+
+    var body: some View {
+        Button("Import a file", systemImage: "square.and.arrow.down") { library.chooseFile() }
+        if library.chessAccounts.contains(where: \.authorized) || library.lichessAccounts.contains(where: \.connected) {
+            Button("Sync now", systemImage: "arrow.triangle.2.circlepath") { sync.refresh(library) }
+                .disabled(!SyncProvider.allCases.contains { $0.refreshGeneration(in: library) != nil })
+        }
+        Divider()
+        Button("Manage accounts", systemImage: "person.crop.circle") { showSettings(.accounts) }
+    }
+}
+
+struct GamesView: View {
     @Environment(\.chessnutEnabled) private var chessnutEnabled
     let library: Library
+    @Binding var sync: SyncRequests
     @State private var query = ""
     @State private var color: BoardPerspective?
     @State private var filter = "All games"
     @State private var selected: LibraryGame?
     @State private var deletion: LibraryGame?
 
-    private var sync: some View {
-        Button("Sync", systemImage: "arrow.triangle.2.circlepath") { showSettings(.accounts) }
-            .buttonStyle(DeskButton()).help("Manage Chess.com and Lichess accounts")
+    private var addGames: some View {
+        Menu("Add games", systemImage: "plus") {
+            AddGameActions(library: library, sync: $sync)
+        }
+        .menuStyle(.button).buttonStyle(DeskButton()).fixedSize()
+        .tint(Desk.muted)
+        .accessibilityLabel("Add games")
     }
 
     @ViewBuilder private func openingLabel(_ name: String) -> some View {
@@ -184,9 +204,9 @@ struct GamesView: View {
         if let match = name.prefixMatch(of: #/([A-E][0-9]{2}) · /#) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(match.1).font(Desk.caption.monospaced()).fixedSize()
-                    .foregroundStyle(Desk.accent)
+                    .foregroundStyle(Desk.muted)
                     .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(Desk.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                    .background(Desk.inset, in: RoundedRectangle(cornerRadius: 4))
                 Text(name[match.range.upperBound...]).lineLimit(2)
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(name)
@@ -226,8 +246,7 @@ struct GamesView: View {
                 EmptyPane("Your games", systemImage: "books.vertical",
                     description: Text("Import completed standard games to review every move on this Mac.")) {
                     HStack(spacing: 10) {
-                        sync
-                        Button("Import games…") { library.chooseFile() }.buttonStyle(DeskButton(primary: true))
+                        addGames
                         AnalysisLink(library: library)
                     }
                 }
@@ -244,8 +263,7 @@ struct GamesView: View {
                             Text("Games").font(.displayTitle)
                         }
                         Spacer()
-                        sync
-                        Button("Import games…") { library.chooseFile() }.buttonStyle(DeskButton())
+                        addGames
                     }.padding(.horizontal, 22).padding(.top, 20)
                     AnalysisBar(library: library).padding(.horizontal)
                     HStack {
@@ -270,6 +288,11 @@ struct GamesView: View {
                         }.frame(width: 146)
                     }
                     .padding(.horizontal, 22)
+                    if !showNames {
+                        HiddenOpening(library: library, games: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 22)
+                    }
                     List(matching) { item in
                         HStack {
                             Button {
@@ -294,7 +317,7 @@ struct GamesView: View {
                                         let moments = showNames ? GameReport(item: item, analysis: job).turningPoints.count : 0
                                         if moments > 0 {
                                             Text(Desk.count(moments, "key moment") + job.queueStatus)
-                                                .font(Desk.caption).foregroundStyle(Desk.accent)
+                                                .font(Desk.caption).foregroundStyle(Desk.muted)
                                         } else if !job.results.isEmpty || job.state != .idle {
                                             Text(job.progress(in: item)).font(.caption).foregroundStyle(Desk.muted)
                                         }
@@ -305,8 +328,12 @@ struct GamesView: View {
                             Menu {
                                 GameAnalysisActions(item: item, library: library)
                                 Button("Delete game…", role: .destructive) { deletion = item }
-                            } label: { Image(systemName: "ellipsis.circle") }
-                            .menuStyle(.borderlessButton).fixedSize()
+                            } label: {
+                                Image(systemName: "ellipsis.circle").foregroundStyle(Desk.muted)
+                                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                            }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .tint(Desk.muted)
                             .accessibilityLabel("Game options")
                         }
                     }
@@ -510,7 +537,7 @@ struct GameReview: View {
                     if let first = choices.first {
                         Button("Next alternative (\(choices.count))") {
                             go((choices.first { $0 + 1 > ply } ?? first) + 1)
-                        }.buttonStyle(.plain).foregroundStyle(Desk.accent).lineLimit(1)
+                        }.buttonStyle(.plain).foregroundStyle(Desk.muted).lineLimit(1)
                     }
                 }
             }
@@ -529,7 +556,9 @@ struct GameReview: View {
                            blind: $blind, whyNot: $whyNot)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                if library.showsOpeningNames, let name = game.openingName {
+                if !library.showsOpeningNames {
+                    HiddenOpening(library: library)
+                } else if let name = game.openingName {
                     Text(name).font(.headline).lineLimit(3)
                 }
                 if let finish = item.sparringFinish { Text(finish) }
@@ -744,7 +773,7 @@ private struct EndgameLabel: View {
             if let outcome {
                 Label("Syzygy · " + outcome.description(turn: item.game.positions[ply].turn, side: item.side),
                       systemImage: "checkmark.seal.fill")
-                    .font(.callout.weight(.medium)).foregroundStyle(Desk.accent)
+                    .font(.callout.weight(.medium)).foregroundStyle(Desk.muted)
                     .help("Offline tablebase result with best play from this position.")
             }
         }

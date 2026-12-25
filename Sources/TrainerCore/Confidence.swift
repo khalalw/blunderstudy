@@ -146,6 +146,19 @@ public extension Library {
         edit { $0.measurements?.records[i].invitation?.displayed = now }
     }
 
+    /// Only after a failed response and explicit confirmation. A normal end
+    /// request must preserve the pending move. Closing marks its invitation
+    /// abandoned through the usual observation lifecycle.
+    func endFailedConfidence(_ id: UUID, now: Date = .now) -> Bool {
+        let ending = practice.labConfidencePrompt?.id == id
+        guard ending || practice.confidencePrompt?.id == id else { return false }
+        if practice.daily != nil {
+            return edit { $0.closeDailyTurn(completed: false, finish: true, now: now) }
+        }
+        if ending, let run = lab.current { return leaveLab(run.token, end: true, now: now) }
+        return edit { $0.finish() }
+    }
+
     @discardableResult
     func respondToConfidence(_ id: UUID, probability: Int?, reply: Int? = nil, now: Date = .now) -> Bool {
         let i: Int?

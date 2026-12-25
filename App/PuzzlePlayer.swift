@@ -33,6 +33,10 @@ struct PuzzlePlayer: View {
     @State private var playback: UUID?
 
     private var practiceBoard: ImmediateRetry? { library.practice.active?.retry }
+    private var nextTitle: String {
+        if !blindMix && library.practiceSetAnswered { return "Done" }
+        return library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Next"
+    }
 
     var body: some View {
         let guided = library.practice.active?.pair?.guided == true
@@ -104,7 +108,6 @@ struct PuzzlePlayer: View {
                         }
                         .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
                         .frame(width: 32, height: 32)
-                        .background(Desk.inset, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                         .help("Analyze from here or review your original attempt")
                     }
@@ -115,7 +118,7 @@ struct PuzzlePlayer: View {
                 } else if let retrying, practiceBoard?.outcome == .missed, let frame {
                     PuzzleVerdict(feedback: .miss(practiceBoard?.puzzleFeedback), san: frame.san)
                     PuzzleMissActions(retry: { restart(retrying) }, show: { reveal(retrying) },
-                                      nextTitle: library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Next",
+                                      nextTitle: nextTitle,
                                       next: next) {
                         analysisLink(moves)
                     }
@@ -345,14 +348,15 @@ struct PuzzlePlayer: View {
                library.practice.active?.unscored != true, revealing || practiceBoard?.outcome != nil {
                 Divider()
                 PracticeReflection(library: library, answer: answer)
+                    .padding(.vertical, 4)
             }
             HStack(spacing: 8) {
                 Button("Try again") { restart(id) }.buttonStyle(DeskButton(wide: true))
                     .practiceKey("r") { restart(id) }.help("Try again (R)")
                 if !checkingDailyRetry {
-                    Button("Next", action: next).buttonStyle(DeskButton(primary: true, wide: true))
+                    Button(nextTitle, action: next).buttonStyle(DeskButton(primary: true, wide: true))
                         .keyboardShortcut(.defaultAction)
-                        .practiceKey("n", action: next).help("Next (N)")
+                        .practiceKey("n", action: next).help("\(nextTitle) (N)")
                 }
             }
             if !revealing {

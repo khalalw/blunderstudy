@@ -56,7 +56,7 @@ final class GameImports: NSObject, NSApplicationDelegate {
                 return
             }
             if host == "chess.com" || host.hasSuffix(".chess.com") {
-                library.problem = "For Chess.com games, use Sync or import a completed PGN file with ⌘O."
+                library.problem = "Sync completed Chess.com games under Games → Add games or import a PGN with ⌘O."
             } else if let id = Self.gameID(url) {
                 offer = id
             } else {

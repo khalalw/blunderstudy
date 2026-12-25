@@ -67,6 +67,7 @@ struct TodayStartTests {
         try #require(await library.beginToday(plan))
         let daily = try #require(library.practice.daily)
         #expect(!library.showsOpeningNames)
+        #expect(library.hasPausedPractice)
         #expect(!library.finishPracticeSet())
         let current = try #require(library.practice.active?.current)
         if answered {
@@ -78,6 +79,7 @@ struct TodayStartTests {
         try #require(await library.finishPausedToday(daily, store: store))
         let recap = try #require(library.practice.daily)
         #expect(recap.finished && recap.completed == attempts.count)
+        #expect(!library.hasPausedPractice)
         #expect(library.practice.active == nil && library.showsOpeningNames)
         #expect(library.practice.attempts.map(\.id) == attempts)
         #expect(await !library.finishPausedToday(daily, store: store))
@@ -109,30 +111,33 @@ struct TodayStartTests {
         #expect(try await store.difficulty().graded == 1)
     }
 
-    @Test func pausedSetInGamesOffersBothActionsAndKeepsTheLastAnswer() throws {
+    @Test(arguments: [false, true])
+    func pausedSetKeepsTheLastAnswerAndOffersDoneOnlyWhenComplete(complete: Bool) throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
         let exercise = Exercise.sample(Sample.all[0].id)
         let decision = try #require(Decision(exercise, library: library.gamesByID))
         try #require(library.edit {
-            $0.start(items: [exercise], minutes: 5)
+            $0.start(items: complete ? [exercise] : [exercise, .sample(Sample.all[1].id)], minutes: 5)
             $0.addTime(4)
             $0.submit(decision.example, library: [])
         })
         let answer = try #require(library.practice.answer)
         var resumed = false
-        let view = PausedPractice(library: library, training: Binding(get: { resumed }, set: { resumed = $0 }),
-                                  banner: .games).environment(\.accessibilityEnabled, true)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 780, height: 52),
+        let view = PausedPractice(library: library, training: Binding(get: { resumed }, set: { resumed = $0 }))
+            .environment(\.accessibilityEnabled, true)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 288, height: 200),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let host = NSHostingView(rootView: view)
         window.contentView = host
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
         #expect(!library.showsOpeningNames)
-        #expect(whyNotControl("Finish session…", in: host) != nil)
-        let resume = try #require(whyNotControl("Resume practice", in: host))
+        #expect(library.hasPausedPractice == !complete)
+        #expect(whyNotControl(complete ? "Done" : "End session", in: host) != nil)
+        #expect(whyNotControl(complete ? "End session" : "Done", in: host) == nil)
+        let resume = try #require(whyNotControl(complete ? "View feedback" : "Resume practice", in: host))
         #expect(resume.accessibilityPerformPress?() == true)
         #expect(resumed && library.practice.answer?.id == answer.id)
         #expect(library.finishPracticeSet(seconds: 7))

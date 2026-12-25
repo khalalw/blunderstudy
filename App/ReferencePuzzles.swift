@@ -120,7 +120,7 @@ struct ReferencePuzzles: View {
                         .help("Find up to three unfamiliar examples. Search saved positions before running local Stockfish.")
                 }
                 if busy {
-                    Text("Finish the active session to practice here.")
+                    Text("End the active session to practice here.")
                 } else if completed > 0 { Text("\(completed) completed this round") }
             }
             if !scoped {
@@ -261,6 +261,7 @@ struct ReferenceTurn: View {
     var turnID: UUID? = nil
     var answered: (() -> Void)? = nil
     var checking: ((Bool) -> Void)? = nil
+    var retrying: ((Bool) -> Void)? = nil
     var solutionShown: (() -> Void)? = nil
     @State private var rewind = PuzzleRewind()
     @State private var attemptID = UUID()
@@ -292,17 +293,26 @@ struct ReferenceTurn: View {
     @State private var whyNot: WhyNotQuestion?
     @State private var original: ReferenceGame?
     @State private var originalPly = 0
+    @State private var confirming = false
     private let store = ReferencePuzzleStore.shared
     private var puzzle: ReferencePuzzle { saved ?? seed }
     private var board: Position { puzzle.board }
     private var previous: Position? { puzzle.line.boards.dropLast().last }
     private var solution: [String]? { invitation?.example.solution }
     private var focused: Bool { invitation != nil && daily == nil && !blindMix }
+    private var answeredPosition: Bool { review || (retry && submitted != nil) }
+    private var completedSet: Bool { invitation == nil && remaining == 1 && answeredPosition }
     private var advanceTitle: String {
         if daily != nil { return "Next" }
         if invitation != nil { return "Next puzzle" }
-        return remaining == 1 ? "Finish" : "Next position"
+        return remaining == 1 ? (answeredPosition ? "Done" : "Skip retry") : "Next position"
     }
+
+    private func requestFinish() {
+        if completedSet { leave() }
+        else { confirming = true }
+    }
+
     private var opening: Bool {
         previous != nil && daily?.cursor.displayed != true && daily?.cursor.pending == nil && ply == 0 && !review && !retry
     }
@@ -376,7 +386,7 @@ struct ReferenceTurn: View {
                     Text("Checking up to 15 candidates with your current filters.").foregroundStyle(Desk.muted)
                     HStack(spacing: 8) {
                         Button("Cancel", action: cancelWait).keyboardShortcut(.cancelAction)
-                        Button("Finish", action: leave)
+                        FinishSessionButton(finish: requestFinish)
                     }.buttonStyle(DeskButton(wide: true))
                 } else if let original {
                     sourceControls(original)
@@ -439,23 +449,21 @@ struct ReferenceTurn: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                         }
                     }
-                    if focused {
+                    if focused || (invitation == nil && daily == nil && !completedSet) {
                         Spacer(minLength: 12)
                         Divider()
-                        Button("Finish session", systemImage: "flag.checkered", action: leave)
-                            .buttonStyle(DeskButton(wide: true))
-                            .help("Finish practice (Esc)")
+                        FinishSessionButton(finish: requestFinish)
+                            .help("End session (Esc)")
                             .keyboardShortcut(.cancelAction)
                             .disabled(locked)
-                    } else if invitation == nil && daily == nil {
-                        Divider()
-                        Button("End set", action: leave).disabled(locked).keyboardShortcut(.cancelAction)
                     }
                 }
             }
             .buttonStyle(DeskButton())
         }
         .navigationTitle(original == nil ? "Practice" : "Source game")
+        .onChange(of: retry && !answeredPosition) { _, unfinished in retrying?(unfinished) }
+        .practiceKey(.escape, when: completedSet && daily == nil && original == nil && !locked, action: leave)
         .onChange(of: visibleOutcome, initial: true) { _, id in
             guard let id, let invitation, invitation.id == id else { return }
             // Capture display time here, even if the reference store is busy.
@@ -472,8 +480,9 @@ struct ReferenceTurn: View {
             }
         }
         .toolbar {
-            if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: leave) }
+            if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: requestFinish) }
         }
+        .confirmSessionEnd(isPresented: $confirming, finish: leave)
         .whyNot($whyNot, physical: active ? physical : nil)
         .onChange(of: seed.id) { whyNot = nil }
         .onChange(of: attemptID) { whyNot = nil }

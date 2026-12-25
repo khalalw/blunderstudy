@@ -202,7 +202,7 @@ struct LabSession: View {
     var body: some View {
         if let prompt = library.practice.labConfidencePrompt {
             ConfidenceView(library: library, prompt: prompt, root: run.seed.line.board,
-                           inspectorWidth: TrainingInspector.lab)
+                           inspectorWidth: TrainingInspector.lab, close: close)
                 .navigationTitle(dailyNext == nil ? "Endgame Lab" : "Practice")
                 .toolbar {
                     if dailyNext == nil { Button("Pause", systemImage: "pause") { leave(false) }.keyboardShortcut("p") }
@@ -290,7 +290,7 @@ struct LabSession: View {
                     Divider()
                     HStack(spacing: 8) {
                         Button("Pause", systemImage: "pause") { leave(false) }.keyboardShortcut("p").buttonStyle(DeskButton(wide: true))
-                        Button("End attempt…") { ending = true }.buttonStyle(DeskButton(wide: true))
+                        FinishSessionButton(endgame: true) { ending = true }
                     }
                 }
                 if dailyNext != nil, !reviewing, !leading, !run.needsWork, run.waiting == nil, !hinting {
@@ -306,10 +306,7 @@ struct LabSession: View {
             if !Task.isCancelled { library.displayLab(run) }
         }
         .navigationTitle(dailyNext == nil ? "Endgame Lab" : "Practice")
-        .alert("End this attempt?", isPresented: $ending) {
-            Button("Keep playing", role: .cancel) {}
-            Button("End attempt", role: .destructive) { leave(true) }
-        } message: { Text("An unfinished game is recorded separately.") }
+        .confirmSessionEnd(isPresented: $ending, endgame: true, pendingCheck: library.labCheckPending) { leave(true) }
         .onChange(of: phase) { _, value in
             guard dailyNext == nil else { return }
             if value == .active {

@@ -58,7 +58,8 @@ struct ThinkingFeedback: View {
             VStack(alignment: .leading, spacing: 13) {
                 replay.controls($step, playback: $playback)
                 if let next {
-                    Button("Continue", action: next).buttonStyle(DeskButton(primary: true, wide: true))
+                    Button(library.practiceSetAnswered ? "Done" : "Continue", action: next)
+                        .buttonStyle(DeskButton(primary: true, wide: true))
                         .keyboardShortcut(.defaultAction)
                 }
                 if let summary = library.firstMoveSummary(answer.id) {

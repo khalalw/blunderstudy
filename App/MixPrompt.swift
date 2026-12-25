@@ -9,8 +9,8 @@ extension EnvironmentValues {
 // Scope letter keys to visible actions. Keep each button's normal Return
 // binding and leave the promotion selector's N for a knight untouched.
 extension View {
-    func practiceKey(_ key: KeyEquivalent, action: @escaping () -> Void) -> some View {
-        background { PracticeKey(key: key, action: action) }
+    func practiceKey(_ key: KeyEquivalent, when active: Bool = true, action: @escaping () -> Void) -> some View {
+        background { if active { PracticeKey(key: key, action: action) } }
     }
 }
 
@@ -59,7 +59,7 @@ struct MixFinish: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             FinishSessionButton(finish: finish)
-                .help("Finish mixed practice").keyboardShortcut(.cancelAction).disabled(disabled)
+                .help("End session (Esc)").keyboardShortcut(.cancelAction).disabled(disabled)
         }
         .boardToolbarStyle()
     }

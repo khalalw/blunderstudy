@@ -154,6 +154,7 @@ private struct DailyBoard: View {
     @State private var confirming = false
     @State private var referenceDone = false
     @State private var referenceChecking: Bool?
+    @State private var retryingReference = false
     @State private var failed = false
 
     @Environment(\.puzzleRecall) private var recall
@@ -168,15 +169,22 @@ private struct DailyBoard: View {
         library.dailyTurnComplete(session, referenceAnswered: referenceDone || reference?.cursor.hasFirstAnswer == true)
     }
 
+    // A saved first answer still counts in the recap while a retry is unfinished.
+    private var answeredPosition: Bool {
+        if case .personal = session.current { return library.practicePositionAnswered }
+        return complete && !retryingReference
+    }
+
+    private var timeUp: Bool { !session.unlimited && session.elapsed + delta >= Double(session.minutes * 60) }
+
     var body: some View {
         board
-            .disabled(confirming || failed)
+            .disabled(failed)
             .environment(\.blindMix, true)
             .environment(\.decisionClock, clock)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let timeUp = !session.unlimited && session.elapsed + delta >= Double(session.minutes * 60)
                         let clock = timeUp ? "  ·  Finish this position" : ""
                         let review = complete && session.isScheduledReview ? "  ·  Scheduled review" : ""
                         let current = session.results.count + 1
@@ -188,18 +196,11 @@ private struct DailyBoard: View {
                     }
                 }
                 .boardToolbarStyle()
-                TrainingToolbar(canFinish: mayFinish, finish: {
-                    if complete { advance(finish: true) } else { confirming = true }
+                TrainingToolbar(canFinish: mayFinish, complete: answeredPosition && timeUp, finish: {
+                    if answeredPosition && timeUp { advance(finish: true) } else { confirming = true }
                 }, togglePause: pause)
             }
-            .alert("Finish practice?", isPresented: $confirming) {
-                Button("Keep playing", role: .cancel) {}
-                Button("Finish session") { advance(finish: true) }
-            } message: {
-                Text(library.labCheckPending
-                     ? "This ends the unfinished game and stops its check. Pause to continue checking later."
-                     : "Your saved answers will stay in history. This position will count as unfinished.")
-            }
+            .confirmSessionEnd(isPresented: $confirming, pendingCheck: library.labCheckPending) { advance(finish: true) }
             .alert("Couldn’t save practice. Try again.", isPresented: $failed) { Button("OK") {} }
             .analysisHost("Back to practice")
             .onChange(of: trainingBoard?.awaitingSync == true, initial: true) { _, waiting in
@@ -240,7 +241,8 @@ private struct DailyBoard: View {
                 ReferenceTurn(seed: reference.puzzle, sources: sources, remaining: 1, directed: false,
                               reason: session.reason, leave: pause, next: { advance(previous: $0) }, invitation: reference.invitation,
                               daily: reference, turnID: id, answered: { referenceDone = true },
-                              checking: { referenceChecking = $0 }, solutionShown: { shownReferences.insert(id) })
+                              checking: { referenceChecking = $0 }, retrying: { retryingReference = $0 },
+                              solutionShown: { shownReferences.insert(id) })
             }
         case nil: EmptyView()
         }

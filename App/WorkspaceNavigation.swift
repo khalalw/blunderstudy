@@ -24,6 +24,10 @@ final class WorkspaceNavigation {
         pages.removeSubrange(index...)
     }
 
+    func returnToRoot() {
+        while let top = pages.last { close(top.id) }
+    }
+
     fileprivate func close(_ id: UUID) {
         // A stale shortcut must never pop a newer destination.
         guard let page = pages.last, page.id == id else { return }

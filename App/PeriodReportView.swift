@@ -206,18 +206,23 @@ struct PeriodReportView: View {
     }
 
     private func row(_ text: String, _ value: String, item: LibraryGame? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(text)
-                    if let name = item?.game.openingName, library.showsOpeningNames {
-                        Text(name).foregroundStyle(.secondary).lineLimit(2)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: action) {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(text)
+                        if library.showsOpeningNames, let name = item?.game.openingName {
+                            Text(name).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     }
-                }
-                Spacer()
-                Text(value).bold()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.padding(.vertical, 7).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+                    Spacer()
+                    Text(value).bold()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.padding(.vertical, 7).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if item != nil, !library.showsOpeningNames {
+                HiddenOpening(library: library)
+            }
+        }
     }
 }

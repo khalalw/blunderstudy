@@ -29,7 +29,9 @@ struct GameReportView: View {
                 Spacer()
                 Text("\(report.measured) / \(game.moves.count) scored").monospacedDigit().foregroundStyle(.secondary)
             }
-            if library.showsOpeningNames, let name = game.openingName {
+            if !library.showsOpeningNames {
+                HiddenOpening(library: library)
+            } else if let name = game.openingName {
                 Text(name).font(.callout).lineLimit(3)
             }
             Picker("Report section", selection: $section) {

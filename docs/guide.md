@@ -5,12 +5,12 @@
 | Shortcut | Open | Try this |
 | --- | --- | --- |
 | ⌘1 | [Today](#your-daily-session) | Start or resume daily practice. |
-| ⌘2 | [Games](#review-a-game) | Replay a game and find a turning point. |
-| ⌘3 | [Library](#study-notebook) | Annotate a lesson, prepare openings or search [reference games](#local-reference-games). |
-| ⌘4 | [Progress](#explore-your-games) | Review first attempts, recall and later games separately. |
-| ⌘5 | [Analyze](#free-analysis) | Set up a position and try variations. |
-| ⌘6 | [Puzzles](#practice-by-skill) | Solve a mix or focus on one skill. |
-| ⌘7 | [Play](#play-online) | Play on Lichess or [spar offline](#sparring). |
+| ⌘2 | [Play](#play-online) | Play on Lichess or [spar offline](#sparring). |
+| ⌘3 | [Games](#review-a-game) | Replay a game and find a turning point. |
+| ⌘4 | [Library](#study-notebook) | Annotate a lesson, prepare openings or search [reference games](#local-reference-games). |
+| ⌘5 | [Progress](#explore-your-games) | Review first attempts, recall and later games separately. |
+| ⌘6 | [Analyze](#free-analysis) | Set up a position and try variations. |
+| ⌘7 | [Puzzles](#practice-by-skill) | Solve a mix or focus on one skill. |
 | ⌘8 | [Choose practice](#choose-practice) | Train calculation or play an [ending](#offline-endgames). |
 
 Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. **⌘,** opens Settings. Use **⌘F** to find a setting.
@@ -21,7 +21,7 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
 4. On a miss, **Try again** keeps the solution hidden. Choose **Show solution** and step through the reply with ← and →. **Compare** shows what changes after another move. After solving, try playing the opponent’s reply yourself. Escape returns from analysis.
-5. Choose **Next**, press **⌘P** to pause or choose **Finish session** to end practice. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
+5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
 
@@ -39,7 +39,9 @@ For a mistake from your game, **A common choice** offers Maia’s first pick whe
 
 **Practice options** sets the session length and positions. The default is ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines or full Endgame Lab games. Turning either off preserves review dates.
 
-Pausing keeps your position open. In **Games**, opening names and opening search stay hidden to avoid giving hints. Choose **Resume practice** or **Finish session** in the banner. Finishing keeps saved answers and closes any unfinished position.
+A pause mark beside **Today** means practice is still open. Choose **Resume practice** on Today to continue where you left off. **End session** or **End endgame** asks before closing an unfinished position. Saved answers stay in history. Choose **Done** when finished.
+
+Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
 Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target frequent misses or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
@@ -68,7 +70,7 @@ In **Puzzles → By skill → Match options → Lichess → Import or resume**, 
 
 ## Choose practice
 
-Finish any paused daily set, then press **⌘8** or choose **Practice something else…** on Today. **From my games** offers personal decisions. **Saved reviews** lets you practice bookmarks early.
+End any paused daily set, then press **⌘8** or choose **Practice something else…** on Today. **From my games** offers personal decisions. **Saved reviews** lets you practice bookmarks early.
 
 - **Punish my mistakes** asks you to find your opponent’s reply or prevent your mistake a turn earlier. If you play both sides together, the second board is guided and unscored. Choose **Compare both sides** afterward.
 - **Calculation** lets you keep up to three candidates. Enter your move and the reply, then continue up to three or five half-moves. Play both sides on **Board** or type notation in **Visualize** with the board fixed or hidden. Press **⌘Return** to commit. Finish checks in **Progress → Practice history → Thinking history**.
@@ -90,7 +92,7 @@ For an unscored game choose **Set up…**. Set **To move** and **Play as** indep
 
 Use finished standard games and independent study only. Never use analysis or practice during an active human game.
 
-1. Press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
+1. Choose **Games → Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
 3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
 
@@ -98,9 +100,9 @@ Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens 
 
 ### Sync completed games
 
-Open **Settings → Accounts → Add username** beside a site. **Save offline** remembers a name for file imports. **Connect and sync** sends your username to the provider’s public API without a password. On either site, confirm the account is yours and opt in to automatic sync while Blunderstudy is open.
+Choose **Games → Add games → Manage accounts** or open **Settings → Accounts**. Choose **Add username** beside a site. **Save offline** remembers a name for file imports. **Connect and sync** sends your username to the provider’s public API without a password. On either site, confirm the account is yours and opt in to automatic sync while Blunderstudy is open.
 
-The first sync covers 90 days. Active accounts refresh about every 12 hours while the app is open. Use a username’s **…** menu to refresh, import all history, pause or disconnect. Only rated rapid and blitz games from sync enter automatic practice. File-only imports have no such restriction. You can manually schedule other formats.
+The first sync covers 90 days. Active accounts refresh about every 12 hours while the app is open. Use **Add games → Sync now** to refresh connected, unpaused accounts. Use a username’s **…** menu to refresh, import all history, pause or disconnect. Only rated rapid and blitz games from sync enter automatic practice. File-only imports have no such restriction. You can manually schedule other formats.
 
 Disconnecting keeps your games. **Remove account and games…** deletes games unique to that account, including analyses, linked studies, notes, attempts and reviews. Independent imports and games synced through other accounts remain.
 
@@ -116,13 +118,13 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
-Press **⌘5** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
+Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 
 Step back with ← and try another reply. Both lines stay under **Branches**. Select a Stockfish line to follow it. **Analyze from here** in review or feedback opens a separate board. Escape returns to the same move and discards that exploration.
 
 ## Study notebook
 
-Use **Library → Studies → New study** to set up a diagram, import FEN or annotated PGN, or copy a Chessnut position. Choose **Save study…** and enter a title. Use **Collection** for a book and **Reference** for a chapter or page. Search by title, concept, tag, material or FEN. Finish paused practice if a related study is hidden.
+Use **Library → Studies → New study** to set up a diagram, import FEN or annotated PGN, or copy a Chessnut position. Choose **Save study…** and enter a title. Use **Collection** for a book and **Reference** for a chapter or page. Search by title, concept, tag, material or FEN. End paused practice if a related study is hidden.
 
 Choose **Study** at a move in Games to keep a link to that game. Deleting the game also deletes linked studies. Play both sides, step back with **⌘←** and try another move to branch. Notes follow that exact move order. **Lines** helps you navigate transpositions.
 

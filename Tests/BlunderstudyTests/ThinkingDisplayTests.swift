@@ -18,6 +18,30 @@ struct ThinkingDisplayTests {
         #expect(ThinkingLabels.conditions(fresh) == "Visualize · 5 half-moves · No peek")
     }
 
+    @Test func aSavedDraftIsUnfinishedUntilTheLineIsCommitted() throws {
+        let game = try #require(PGN.parse(Data("1.e4 e6 2.d4 d5 3.e5 c5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        try #require(library.edit {
+            $0.startThinking(mode: .calculation, clock: .untimed, games: [item], analyses: [:])
+        })
+        let set = try #require(library.practice.active?.thinking)
+        let exercise = try #require(library.practice.active?.current)
+        let decision = try #require(Decision(exercise, library: [item]))
+        var draft = set.draft
+        let reply = try #require(decision.position.playing(decision.example).legalMoves.first)
+        let entered = draft.enter("\(decision.example.uci) \(reply.uci)", for: decision, mode: .calculation)
+        try #require(entered)
+        try #require(library.edit { $0.saveThinking(draft, for: exercise, set: set.id, games: [item], commit: false) })
+        #expect(!library.practiceSetAnswered)
+        try #require(library.edit { $0.saveThinking(draft, for: exercise, set: set.id, games: [item], commit: true) })
+        #expect(library.practiceSetAnswered)
+        #expect(library.finishPracticeSet())
+        #expect(library.practice.thoughts.map(\.draft) == [draft])
+    }
+
     @Test func launchUsesSavedDisplayAndHidingIsASeparateChoice() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

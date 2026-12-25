@@ -157,7 +157,7 @@ struct PuzzleSetup<BySkill: View>: View {
                     Label("Mix everything", systemImage: "shuffle").font(.title3.bold())
                     Text(library.practice.active == nil
                          ? "Play from your games, Lichess and scanned collections. No clues about the goal."
-                         : "Finish your current session to start a mix.")
+                         : "End your current session to start a mix.")
                         .foregroundStyle(Desk.muted)
                 }
                 Spacer()
@@ -176,7 +176,7 @@ struct PuzzleSetup<BySkill: View>: View {
             if choice == .skill {
                 bySkill()
             } else if library.practice.active != nil {
-                Text("Finish your current session to start a set.")
+                Text("End your current session to start a set.")
                     .foregroundStyle(Desk.muted).deskPanel()
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { clock in
@@ -225,6 +225,7 @@ struct ExampleHub: View {
     @State private var partial = false
     @State private var hasFiles = false
     @State private var confirm = false
+    @State private var ending = false
     private let store = ReferencePuzzleStore.shared
     private var range: ClosedRange<Int> { min(low, high)...max(low, high) }
     private var blocked: Bool {
@@ -259,12 +260,16 @@ struct ExampleHub: View {
                         Text(notice ?? "No more positions ready.").foregroundStyle(Desk.muted)
                         Button("Try again", action: start)
                     }
-                    Button("Finish", action: finish).disabled(job != nil).keyboardShortcut(.cancelAction)
+                    FinishSessionButton(complete: !busy) {
+                        if busy { ending = true } else { finish() }
+                    }
+                    .disabled(job != nil).keyboardShortcut(.cancelAction)
                 }.buttonStyle(DeskButton()).deskPanel()
+                    .confirmSessionEnd(isPresented: $ending, finish: finish)
             } else if let daily = library.practice.daily {
                 EmptyPane("Puzzles", systemImage: "puzzlepiece.fill",
                     description: Text(daily.finished ? "Close the session summary to start puzzles." :
-                        "Resume your practice or finish it to start puzzles."))
+                        "Resume or end your session on Today to start puzzles."))
             } else {
                 picker
             }
@@ -344,7 +349,7 @@ struct ExampleHub: View {
                     Text("Match my misses needs at least 3 misses and 10 chances across 3 or more games per skill. Until then, ready skills are equally likely.")
                         .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     if source == nil && library.practice.active != nil {
-                        Text("Finish your current session before starting personal puzzles.").foregroundStyle(Desk.muted)
+                        Text("End your current session before starting personal puzzles.").foregroundStyle(Desk.muted)
                     }
                     Button(!ready && canPrepare ? "Prepare and start" : "Start puzzles", action: start)
                         .buttonStyle(DeskButton(wide: true))
