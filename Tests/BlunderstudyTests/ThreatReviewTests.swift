@@ -151,6 +151,7 @@ struct ThreatReviewTests {
             "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "f8c5", "d2d3", "g8f6", "b5c6", "d7c6"
         ])
         let session = AnalysisSession(trap)
+        session.paused = true // Only the threat inspector should be searching.
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1050, height: 732),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -162,11 +163,12 @@ struct ThreatReviewTests {
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.contentView = nil }
 
-        func waitFor(_ value: String) async throws {
+        func waitFor(_ value: String, label: String? = nil) async throws {
             let end = ContinuousClock.now.advanced(by: .seconds(30))
             while ContinuousClock.now < end {
                 host.layoutSubtreeIfNeeded()
-                if text(in: host).contains(value) { return }
+                if text(in: host).contains(value),
+                   label.map({ whyNotControl($0, in: host) != nil }) ?? true { return }
                 try await Task.sleep(for: .milliseconds(50))
             }
             Issue.record("Missing threat status: \(value)")
@@ -179,6 +181,9 @@ struct ThreatReviewTests {
 
         // Leave while the search is in flight, keeping the same board identity.
         try await waitFor("Checking…")
+        for _ in 0..<200 where !engine.interactiveAnalysisActive {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         try #require(engine.interactiveAnalysisActive)
         #expect(!knightThreat())
         session.tree.goBack(to: 0)
@@ -201,10 +206,16 @@ struct ThreatReviewTests {
         #expect(whyNotControl(rook, in: host) != nil)
         #expect(!text(in: host).contains("Nxe5 runs into"))
         try await snapshot("normal-threat", of: host, scheme: scheme)
+
+        // Reuse the verdicts, but derive "new" from the current predecessor.
+        session.tree = try AnalysisBoard(start: session.tree.position)
+        try await waitFor("if it were their turn", label: "c3, White Rook, threat from Pawn d4 if it were their turn")
+        #expect(whyNotControl(rook, in: host) == nil)
+        session.tree = trap
+        try await waitFor("Nxe5 runs into Qd4")
+        #expect(!knightThreat())
         engine.disconnect()
         try await waitFor("Not checked by Stockfish")
-        session.tree = trap
-        try await Task.sleep(for: .milliseconds(100))
         #expect(knightThreat())
     }
 

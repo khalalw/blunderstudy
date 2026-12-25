@@ -10,12 +10,18 @@ extension EnvironmentValues {
 
 /// A transparent layer over the grid. Only a secondary press that began here owns a drag.
 struct BoardAnnotationLayer: NSViewRepresentable {
+    enum Arrows: Equatable {
+        case lesson([Move], BoardAnnotations.Ink)
+        case threats(ArraySlice<ThreatMap.Threat>)
+    }
+
     let side: BoardPerspective
     let position: Position?
     let feedback: CoordinateFeedback?
     let pieces: PieceSet
     let protectLabels: Bool
     let ink: BoardAnnotations.Ink
+    let arrows: Arrows?
     let cancelPiecePress: (Int) -> Bool
 
     func makeNSView(context: Context) -> Surface { Surface(frame: .zero) }
@@ -24,6 +30,7 @@ struct BoardAnnotationLayer: NSViewRepresentable {
         view.cancelPiecePress = cancelPiecePress
         view.acceptsEvents = context.environment.isEnabled
         view.ink = ink
+        view.arrows = arrows
         view.pieces = pieces
         view.protectLabels = protectLabels
         view.configure(side: side, position: position, feedback: feedback)
@@ -39,6 +46,15 @@ struct BoardAnnotationLayer: NSViewRepresentable {
         private var position: Position?
         private var feedback: CoordinateFeedback?
         private(set) var annotations = BoardAnnotations()
+        var arrows: Arrows? {
+            didSet { if arrows != oldValue { needsDisplay = true } }
+        }
+        // Decide here so drawing or clearing an arrow takes effect in the
+        // same redraw. A single-square highlight leaves threat arrows alone.
+        var visibleArrows: Arrows? {
+            if case .threats = arrows, annotations.marks.contains(where: { $0.from != $0.to }) { return nil }
+            return arrows
+        }
         var ink: BoardAnnotations.Ink = .defaultArrow
         var pieces = PieceSet.defaultSet {
             didSet { if pieces != oldValue { needsDisplay = true } }
@@ -150,6 +166,27 @@ struct BoardAnnotationLayer: NSViewRepresentable {
         override func draw(_ dirtyRect: NSRect) {
             let unit = bounds.width / 8
             guard unit > 0, let context = NSGraphicsContext.current?.cgContext else { return }
+            func arrow(_ move: Move, ink: BoardAnnotations.Ink) -> BoardAnnotations.Mark? {
+                var arrow = BoardAnnotations()
+                arrow.begin(at: move.from, ink: ink)
+                arrow.drag(to: move.to)
+                return arrow.preview
+            }
+            switch visibleArrows {
+            case let .lesson(moves, ink):
+                var previous: BoardAnnotations.Mark?
+                for move in moves {
+                    let mark = arrow(move, ink: ink)
+                    mark?.draw(in: context, side: side, unit: unit, opacity: markOpacity, after: previous)
+                    previous = mark
+                }
+            case .threats(let threats):
+                for threat in threats.reversed() {
+                    let mark = arrow(threat.move, ink: threat.isNew ? .red : .honey)
+                    mark?.draw(in: context, side: side, unit: unit, opacity: 0.85)
+                }
+            case nil: break
+            }
             // Cut the piece silhouette out of the tint, then draw all arrows
             // above it, even when the destination was highlighted last.
             for mark in annotations.marks where mark.from == mark.to {

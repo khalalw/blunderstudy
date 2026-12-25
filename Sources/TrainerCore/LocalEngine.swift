@@ -55,6 +55,8 @@ public final class LocalEngine {
     private var signature: Signature?
     // Keep the short-lived comparison cache inside this engine connection.
     @ObservationIgnored private var checks = EngineAnalysis.Cache()
+    // Cache verdicts only. Which threats are new depends on the previous board.
+    @ObservationIgnored private var threatChecks: [(fen: String, verdicts: [Move: ThreatVerdict])] = []
     @ObservationIgnored var misses = PracticeMissCache()
     @ObservationIgnored private var worker = EngineWorker()
     @ObservationIgnored private var opponent = EngineWorker()
@@ -242,6 +244,7 @@ public final class LocalEngine {
         url = nil
         signature = nil
         checks = EngineAnalysis.Cache()
+        threatChecks.removeAll()
         misses = PracticeMissCache()
     }
 
@@ -454,9 +457,21 @@ public final class LocalEngine {
         guard !moves.isEmpty else { return [:] }
         guard !position.legalMoves.isEmpty else { throw EngineProbe.Failure.invalidRequest }
         let started = session
-        return try await foreground {
+        let fen = position.fen
+        let requested = Set(moves)
+        if let index = threatChecks.firstIndex(where: { $0.fen == fen && Set($0.verdicts.keys) == requested }) {
+            try verify(started)
+            let hit = threatChecks.remove(at: index)
+            threatChecks.append(hit)
+            return hit.verdicts
+        }
+
+        // The board cancels its task on each step. Wait before reserving
+        // foreground analysis or starting a process, but never delay a hit.
+        try await Task.sleep(for: .milliseconds(300))
+        let results = try await foreground {
             let worker = EngineWorker()
-            var remaining = Set(moves)
+            var remaining = requested
             var verdicts = [Move: ThreatVerdict]()
             for board in [position, position.afterPass].compactMap({ $0 }) where !remaining.isEmpty {
                 let captures = board.legalMoves.filter { remaining.contains($0) && board.captures($0) }
@@ -470,6 +485,10 @@ public final class LocalEngine {
             guard remaining.isEmpty else { throw EngineProbe.Failure.invalidRequest }
             return verdicts
         }
+        try verify(started)
+        if threatChecks.count == 128 { threatChecks.removeFirst() }
+        threatChecks.append((fen, results))
+        return results
     }
 
     public func checkReview(_ saved: Assessment?, decision: Decision, move: Move) async throws -> Assessment {

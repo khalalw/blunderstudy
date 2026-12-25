@@ -129,7 +129,6 @@ struct ChessBoard: View {
     @AppStorage("pieceSet") private var pieces = PieceSet.defaultSet
     @AppStorage("boardTheme") private var theme = BoardTheme.defaultTheme
     @AppStorage("boardArrowColor") private var arrowColor = ""
-    @Environment(\.boardMarkOpacity) private var markOpacity
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("replaySpeed") private var replaySpeed = ReplaySpeed.normal
@@ -152,6 +151,12 @@ struct ChessBoard: View {
     }
 
     private var arrowInk: BoardAnnotations.Ink { .init(rawValue: arrowColor) ?? .defaultArrow }
+
+    private var arrows: BoardAnnotationLayer.Arrows? {
+        if !lessonMoves.isEmpty { return .lesson(lessonMoves, lessonInk ?? arrowInk) }
+        guard let threats, threats.inspection == nil, !threats.arrows.isEmpty else { return nil }
+        return .threats(threats.arrows)
+    }
 
     var body: some View {
         GeometryReader { bounds in
@@ -235,28 +240,10 @@ struct ChessBoard: View {
             .overlay {
                 if let threats {
                     ThreatOverlay(display: threats, side: side, size: size)
-                } else if !lessonMoves.isEmpty {
-                    Canvas { context, _ in
-                        let ink = lessonInk ?? arrowInk
-                        context.withCGContext { graphics in
-                            var previous: BoardAnnotations.Mark?
-                            for move in lessonMoves {
-                                var arrow = BoardAnnotations()
-                                arrow.begin(at: move.from, ink: ink)
-                                arrow.drag(to: move.to)
-                                arrow.preview?.draw(in: graphics, side: side, unit: size, opacity: markOpacity,
-                                                    after: previous)
-                                previous = arrow.preview
-                            }
-                        }
-                    }
-                    .frame(width: size * 8, height: size * 8)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
                 }
                 BoardAnnotationLayer(side: side, position: position, feedback: feedback, pieces: pieces,
                                      protectLabels: inside && labels && (reduceTransparency || contrast == .increased),
-                                     ink: arrowInk) { origin in
+                                     ink: arrowInk, arrows: arrows) { origin in
                     guard promotion == nil, input?.owns(origin) == true else { return false }
                     cancelledDrag = true
                     selected = nil
@@ -265,8 +252,6 @@ struct ChessBoard: View {
                 .frame(width: size * 8, height: size * 8)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .disabled(threats != nil)
-                .opacity(threats == nil ? 1 : 0)
             }
             .overlay(alignment: .topLeading) {
                 if let promotion, let position {
