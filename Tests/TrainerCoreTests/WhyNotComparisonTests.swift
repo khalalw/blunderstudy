@@ -218,7 +218,7 @@ struct WhyNotComparisonTests {
             best: ("e3c5 d6c5 f1d1 e8a8 d7d6 e4e3 d6g6 g8f8", "e3c5 d6c5 f1d1 e8f8 d1d6 f8f7 d6g6 g8h7"),
             tried: ("g1h1 c5e3 h2h4 a2f2 f1a1 e3f4 a1a7 f4e5 h1g1", "g1h1 c5e3 d7d6 a2d2 d6g6 g8f7 g6h6 e3d4 f1c1"))
         // In the second search White recovers all three points on d6, g6 and h6.
-        #expect(bishop.review.hasPrefix("Bxc5 was better.") && !bishop.review.contains("Bxe3"))
+        #expect(bishop.review.hasPrefix("Bxc5 takes the bishop.") && !bishop.review.contains("Bxe3"))
 
         let pawn = try explain("r1b5/pp3kpp/8/2qp4/1n1Qn3/5P2/PP4PP/R1B1R1K1 w - - 1 16",
             best: ("e1e4 c5d4 e4d4 b4c2 d4f4 f7e7 a1b1 g7g5 f4a4", "e1e4 c5d4 e4d4 b4c2 d4f4 f7e7 a1b1 g7g5 f4a4"),
@@ -231,7 +231,8 @@ struct WhyNotComparisonTests {
             best: ("f6e5 d4e5 g6e5 f1d1 d7d6 h2g1 a8d8 c3g3 e5g6", "f6e5 d4e5 g6e5 f1d1 d7d6 c3g3 e5g6 a1d4 d6b4"),
             tried: ("g6e5 c3g3 d7g7 f1f6 g7g3 h2g3 f8f6 d4e5 f6g6 g3h2 g6g2 h2g2 g8f8 e5g7",
                     "g6e5 c3g3 d7g7 f1f6 g7g3 h2g3 a8e8 f6f8 g8f8 d5d6 e8e6 g2d5 e6g6 g3h2 g6d6 d4e5"))
-        #expect(premature.review.contains("Rg3+"))
+        // The agreed check alone doesn't establish a material loss or mate.
+        #expect(premature.review.hasPrefix("Bxe5+ takes the pawn.") && !premature.review.contains("Rg3+"))
         for text in [premature.review, premature.compare] {
             #expect(!text.contains("3 points up") && !text.contains("wins 3"))
         }

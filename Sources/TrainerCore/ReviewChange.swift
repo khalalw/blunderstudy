@@ -131,10 +131,8 @@ extension Game {
         if let played = facts?.played, let reply = played.reply, let target = reply.target, played.losesToCapture {
             let piece = TacticalOpportunity.role(played.first.position.pieces[target])
             first = "After \(san[index]), \(reply.san) wins material by taking the \(piece)."
-        } else if let reply = result.reviewReply(at: positions[index]), reply.target == nil {
-            first = "After \(san[index]), \(mine ? "your opponent" : "you") could play \(reply.san)."
         } else {
-            first = "\(positions[index].san(better)) was better."
+            first = ReviewAction(game: self, index: index, result: result, alternative: (better, facts)).text()
         }
         return ([first, score].compactMap { $0 }.joined(separator: " "), facts?.played?.losesToCapture == true)
     }

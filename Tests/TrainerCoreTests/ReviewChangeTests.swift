@@ -88,10 +88,10 @@ struct ReviewChangeTests {
         }
     }
 
-    @Test func countedMissWithoutABadgeShowsTheAgreedReplyAndChange() throws {
-        for (side, played, best, answer) in [
-            (BoardPerspective.white, "c3c4 g6g5", "a1b2 g6g5", "g5"),
-            (.black, "g6g5 c3c4", "h8g7 c3c4", "c4")
+    @Test func countedMissWithoutABadgeNamesTheQuietAlternativeInsteadOfAnAgreedReply() throws {
+        for (side, played, best, alternative) in [
+            (BoardPerspective.white, "c3c4 g6g5", "a1b2 g6g5", "Kb2"),
+            (.black, "g6g5 c3c4", "h8g7 c3c4", "Kg7")
         ] {
             let entry = try item("""
             [SetUp "1"]
@@ -109,13 +109,81 @@ struct ReviewChangeTests {
             for index in mistakes {
                 #expect(entry.game.quality(at: index, analysis: job) == nil)
                 let text = try #require(entry.game.reviewExplanation(at: index, analysis: job))
-                #expect(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 #expect(entry.game.reviewNote(at: index, analysis: job, inReport: true)?.text == text)
-                #expect(text.contains(answer))
-                #expect(!text.contains(entry.game.san[1]))
-                #expect(text.hasSuffix("You were clearly better, but now the position is equal."))
+                #expect(text == "\(alternative) was better. You were clearly better, but now the position is equal.")
             }
         }
+    }
+
+    @Test func betterRecaptureUsesTheMoveBeforeTheMistake() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "r1b1kb1r/pppqpp1p/2n2np1/4N3/3P4/2N1P3/PP3PPP/R1BQKB1R b KQkq - 1 7"]
+
+        7...Nxe5 8.f4 Nc6 1/2-1/2
+        """, side: .white)
+        #expect(entry.game.positions[1].fen == "r1b1kb1r/pppqpp1p/5np1/4n3/3P4/2N1P3/PP3PPP/R1BQKB1R w KQkq - 0 8")
+        var job = GameAnalysis(entry)
+        let result = try assessment("f2f4 e5c6", "d4e5 d7d1", before: "cp 0", after: "cp -150")
+        try record(result, at: 1, in: entry, job: &job)
+        for inReport in [false, true] {
+            let note = try #require(entry.game.reviewNote(at: 1, analysis: job, inReport: inReport))
+            #expect(note.text == "dxe5 takes back the knight. The position was equal, but now you’re worse.")
+        }
+    }
+
+    @Test func betterCaptureNeedsBothLinesToClaimAGain() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "1r5k/7p/n7/8/2B5/8/1N5P/6K1 w - - 0 1"]
+
+        1.h3 h6 1/2-1/2
+        """, side: .white)
+        var job = GameAnalysis(entry)
+        var result = try assessment("h2h3 h7h6", "c4a6 h7h6")
+        // In one saved line Black takes a knight back on a different square.
+        result.witness = .init(discovery: result.best, best: ["c4a6", "b8b2"], played: result.playedLine)
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) ==
+            "Bxa6 takes the knight. You were winning, but now the position is equal.")
+        result.witness = .init(discovery: result.best, best: result.bestLine, played: result.playedLine)
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) ==
+            "Bxa6 wins a knight. You were winning, but now the position is equal.")
+    }
+
+    @Test func betterMoveUsesItsOwnBoardAndSavedDefense() throws {
+        for (pgn, best, action) in [
+            ("""
+            [SetUp "1"]
+            [FEN "6k1/7p/4n3/8/3N4/8/7P/6K1 w - - 0 1"]
+
+            1.h3 h6 1/2-1/2
+            """, "d4c6", "Nc6 moves the knight away from the e6 knight."),
+            ("1.e4 e5 2.Nf3 h6 1/2-1/2", "b8c6", "Nc6 protects the pawn on e5."),
+            ("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.h3 h6 1/2-1/2", "e1g1", "O-O castles kingside."),
+            ("1.e4 e5 2.h3 h6 1/2-1/2", "g1f3 b8c6", "Nf3 threatens the pawn on e5.")
+        ] {
+            let entry = try item(pgn, side: .black)
+            let game = entry.game
+            let index = try #require(game.san.firstIndex { $0 == "h3" || $0 == "h6" })
+            let played = game.moves[index...].map(\.uci).joined(separator: " ")
+            var job = GameAnalysis(entry)
+            try record(assessment(played, best), at: index, in: entry, job: &job)
+            let who = game.positions[index].turn == entry.side ? "You were" : "Your opponent was"
+            #expect(game.reviewExplanation(at: index, analysis: job) ==
+                "\(action) \(who) winning, but now the position is equal.")
+        }
+    }
+
+    @Test func thePlayedReplyCannotConfirmAnAlternativeThreat() throws {
+        let entry = try item("1.e4 e5 2.h3 Nc6 1/2-1/2", side: .white)
+        var result = try assessment("h2h3 b8c6", "g1f3 b8c6")
+        result.witness = .init(discovery: result.best, best: ["g1f3", "d7d6"], played: result.playedLine)
+        var job = GameAnalysis(entry)
+        try record(result, at: 2, in: entry, job: &job)
+        #expect(entry.game.reviewExplanation(at: 2, analysis: job) ==
+            "Nf3 develops the knight. You were winning, but now the position is equal.")
     }
 
     @Test func splitRepliesAndBandsGiveOnlyTheAlternativeAndPlainChange() throws {
@@ -270,7 +338,8 @@ struct ReviewChangeTests {
         let history = try LabLine(start: entry.game.positions[0])
         let reason = try #require(MoveExplanation(history: history, assessment: result)?.review)
         let note = try #require(entry.game.reviewNote(at: 0, analysis: job, inReport: true))
-        #expect(note.text.hasPrefix(reason))
+        #expect(reason.contains("forks"))
+        #expect(note.text == reason)
         #expect(note.text.split(separator: ".").count <= 2)
         #expect(!note.includeNotes)
     }
@@ -308,7 +377,7 @@ struct ReviewChangeTests {
                                    detail: "", stable: false, scores: result.scores, reviewEvidence: result.reviewEvidence)
         try record(uncertain, at: 6, in: entry, job: &job)
         #expect(uncertain.trainingGrade == .miss)
-        #expect(entry.game.reviewExplanation(at: 6, analysis: job) == "Nf3 was better. You were winning, but now the position is equal.")
+        #expect(entry.game.reviewExplanation(at: 6, analysis: job) == "Nf3 develops the knight. You were winning, but now the position is equal.")
 
         let ending = try item("""
         [SetUp "1"]

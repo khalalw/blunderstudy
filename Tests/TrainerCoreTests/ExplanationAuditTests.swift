@@ -11,7 +11,7 @@ struct ExplanationAuditTests {
         let rows = try await store.starterPuzzles().values.sorted {
             $0.puzzle.origins[0].label < $1.puzzle.origins[0].label
         }
-        var reasons = 0, scoreOnly = 0, withReply = 0, blanks = 0
+        var reasons = 0, described = 0, named = 0, blanks = 0
         var puzzles = 0, comparisons = 0
         var hits = [String: Int]()
         for index in stride(from: 0, to: 1900, by: 19) {
@@ -46,13 +46,15 @@ struct ExplanationAuditTests {
                 blanks += 1
             } else if facts?.review != nil || facts?.played?.losesToCapture == true || note != nil {
                 reasons += 1
-            } else if let reply = result.reviewReply(at: board), reply.target == nil {
-                // An agreed reply alone does not explain why the move failed.
-                #expect(review?.contains(reply.san) == true)
-                withReply += 1
             } else {
-                #expect(review?.contains(board.san(best)) == true)
-                scoreOnly += 1
+                let alternative = board.san(best)
+                #expect(review?.hasPrefix("\(alternative) ") == true)
+                #expect(report?.text == review)
+                if review?.hasPrefix("\(alternative) was better.") == true {
+                    named += 1
+                } else {
+                    described += 1
+                }
             }
             if let facts {
                 func hit(_ name: String, _ applies: Bool) {
@@ -89,7 +91,7 @@ struct ExplanationAuditTests {
             print(["EXAMPLE", puzzle.origins[0].label, board.fen, board.san(move), board.san(best),
                    review ?? "-", note ?? "-", idea ?? "-", compare].joined(separator: "\t"))
         }
-        print("Review per 100 — reasons", reasons, "score only", scoreOnly, "score and reply", withReply, "blank", blanks)
+        print("Review per 100 — reasons", reasons, "described", described, "named", named, "blank", blanks)
         print("Specific per 100 — puzzle", puzzles, "comparison", comparisons)
         for key in hits.keys.sorted() { print("DETECTOR", key, hits[key, default: 0]) }
     }

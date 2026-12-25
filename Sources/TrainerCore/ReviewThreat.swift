@@ -5,30 +5,49 @@ public extension Game {
         guard !Task.isCancelled, moves.indices.contains(index), analysis?.disputed(index) != true,
               analysis?.hasEnding(at: index) != true, analysis == nil || analysis?.gameID == (legacyKey ?? id)
         else { return nil }
-        let root = positions[index], after = positions[index + 1]
+        return ReviewAction(game: self, index: index, result: analysis?.reportMove(at: index)?.assessment)
+            .threat(refuted: refuted)
+    }
+}
+
+extension ReviewAction {
+    func threat(refuted: Set<Move>) -> String? {
+        let root = before, after = self.after
         guard !after.inCheck, let pass = after.afterPass else { return nil }
-        let result = analysis?.reportMove(at: index)?.assessment
-        let defense = result?.reviewReply(at: root)
-        let mating = (result?.reviewEvidence?.early.played.mate ?? 0) > 0 &&
-            (result?.reviewEvidence?.late.played.mate ?? 0) > 0
-        if let result {
+        let defense: ExplanationLine.Step?
+        let mating: Bool
+        let continuations: [[String]]
+        if alternative != nil {
+            guard let best = proof?.best, let reply = best.reply else { return nil }
+            defense = reply
+            mating = (result?.reviewEvidence?.early.best.mate ?? 0) > 0 &&
+                (result?.reviewEvidence?.late.best.mate ?? 0) > 0
+            continuations = [result?.bestLine, result?.witness?.best].compactMap { $0 }
+        } else if let result {
+            defense = result.reviewReply(at: root)
+            mating = (result.reviewEvidence?.early.played.mate ?? 0) > 0 &&
+                (result.reviewEvidence?.late.played.mate ?? 0) > 0
+            continuations = [result.playedLine, result.witness?.played].compactMap { $0 }
             guard result.scores?.usable == true, result.exactReview != true, result.trainingGrade != .miss,
-                  result.playedLine.first == moves[index].uci, result.witness == nil || defense != nil,
+                  result.playedLine.first == move.uci, result.witness == nil || defense != nil,
                   mating || (result.mateOpportunity == nil &&
                     result.reviewEvidence?.early.best.mate == nil && result.reviewEvidence?.late.best.mate == nil &&
                     result.reviewEvidence?.early.played.mate == nil && result.reviewEvidence?.late.played.mate == nil)
             else { return nil }
+        } else {
+            defense = nil
+            mating = false
+            continuations = []
         }
         let map = ThreatMap(after, previous: root)
         let fresh = map.threats.filter {
             $0.isNew && after.pieces[$0.move.from].isUppercase == (root.turn == .white) &&
                 ($0.mateSAN != nil || !refuted.contains($0.move))
         }
-        guard !fresh.isEmpty || (result != nil && "Nn".contains(after.pieces[moves[index].to])),
-              var history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index + 1))),
+        guard !fresh.isEmpty || (result != nil && "Nn".contains(after.pieces[move.to])),
+              var history = try? LabLine(start: game.positions[0], moves: Array(game.moves.prefix(index)) + [move]),
               history.ended == nil, !history.claimable, history.intendedClaims.isEmpty else { return nil }
 
-        let played = san[index]
         if let defense {
             history.append(defense.move)
             guard history.ended == nil, !history.claimable else { return nil }
@@ -38,12 +57,12 @@ public extension Game {
             guard let finish = mate.mateSAN else { continue }
             let allows = replies.filter { after.playing($0).native.playing(mate.move)?.notation == finish }
             guard !allows.isEmpty else { continue }
-            guard let defense, !mating else { return "Threatens mate with \(finish)." }
+            guard let defense, !mating else { return sentence("threatens mate with \(finish).") }
             guard !allows.contains(defense.move), !defense.position.legalMoves.contains(where: {
                 defense.position.san($0).hasSuffix("#")
             }) else { return nil }
             let only = allows.count == replies.count - 1 ? "only " : ""
-            return "\(played) threatens \(finish), which \(only)\(defense.san) stops."
+            return "\(san) threatens \(finish), which \(only)\(defense.san) stops."
         }
         guard !mating, replies.count > 1, !map.incomplete,
               !fresh.contains(where: { $0.mateSAN != nil }) else { return nil }
@@ -55,22 +74,22 @@ public extension Game {
         }
         // Without analysis, name the observed attack when the target moved
         // away in the game. This says nothing about the quality of either move.
-        if result == nil, moves.indices.contains(index + 1) {
-            let next = moves[index + 1]
+        if result == nil, alternative == nil, game.moves.indices.contains(index + 1) {
+            let next = game.moves[index + 1]
             guard let attack = fresh.first(where: { $0.target == next.from && allowsCapture($0, ignoring: next) })
             else { return nil }
             return "Attacks the \(TacticalOpportunity.role(after.pieces[attack.target])) on \(squareName(attack.target))."
         }
         guard let defense else { return nil }
         let reply = defense.move
-        let tried = [result?.playedLine, result?.witness?.played].compactMap {
-            $0?.dropFirst(2).first.flatMap(defense.position.parse)
+        let tried = continuations.compactMap {
+            $0.dropFirst(2).first.flatMap(defense.position.parse)
         }
-        if let fork = pass.knightFork(from: moves[index].to, after: after, reply: reply,
+        if let fork = pass.knightFork(from: move.to, after: after, reply: reply,
                                       defended: defense.position, refuted: refuted.union(tried)) {
-            return "\(played) threatens \(fork)"
+            return "\(san) threatens \(fork)"
         }
-        guard !fresh.isEmpty, let proof = playedProof(at: index, analysis: analysis) else { return nil }
+        guard !fresh.isEmpty, let proof else { return nil }
         // A profitable exchange on one square can still be a trap. Require
         // the payoff in both lines or a reply that actually saves the target.
         let target: Int
@@ -92,7 +111,7 @@ public extension Game {
             }) else { return nil }
             target = attack.target
         }
-        return "Threatens the \(TacticalOpportunity.role(after.pieces[target])) on \(squareName(target))."
+        return sentence("threatens the \(TacticalOpportunity.role(after.pieces[target])) on \(squareName(target)).")
     }
 }
 
