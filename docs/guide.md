@@ -120,9 +120,15 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
-**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. The explanation appears above the toggle. The list shows up to three threats, with checkmating captures first, then new threats. A mating capture is marked **Checkmate** in place of its material gain. The note about the other side’s turn appears only when that side has a listed threat. When a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
+**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears below the explanation when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
 
-Click a piece to inspect attackers, defenders and pins, or check **Looks free, but isn't** for Stockfish’s reply to a trap. Stockfish waits until you pause on a position and reuses recent checks until you change or disconnect the engine. Offline, only trades on the capture square count.
+The list shows up to three threats. **Checkmate** comes first, even when the move takes nothing. The arrow points to the mating square and the ring marks the king. If a side can mate in one, its material gains stay hidden. A note tells you when a threat assumes it’s the other side’s turn. If the player to move is in check, only their legal replies count.
+
+![After 1.e4 e5 2.Qh5 Nc6 3.Bc4, White threatens Qxf7#. The arrow points from h5 to f7 and a ring marks Black’s king on e8.](images/scholars-mate.png)
+
+Mate in one appears immediately, even offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
+
+Click a piece to inspect attackers, defenders and pins. If a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 

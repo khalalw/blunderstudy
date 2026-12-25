@@ -1,13 +1,14 @@
 import CBlunderstudy
 
-/// A read-only material comparison. Supply the immediate predecessor for new threats.
+/// Mate in one and immediate material gains. Supply the predecessor for new threats.
 public struct ThreatMap: Equatable, Sendable {
     public struct Threat: Equatable, Sendable {
         public let move: Move
-        /// For en passant, this is the captured pawn's square, distinct from move.to.
+        /// Ring the king for mate, otherwise the victim (including en passant).
         public let target: Int
         public let gain: Int
         public let isNew: Bool
+        public let mateSAN: String?
     }
 
     public struct Inspection: Equatable, Sendable {
@@ -18,9 +19,11 @@ public struct ThreatMap: Equatable, Sendable {
     }
 
     private let position: Position
-    /// Include every positive capture so a refuted move cannot hide an alternative.
+    /// Keep every positive exchange available to move explanations.
     public let candidates: [Threat]
-    /// The strongest remaining capture per victim, prioritizing newly exposed pieces.
+    /// Stockfish only needs to check captures for sides without a mate.
+    public let capturesToCheck: [Threat]
+    /// All mates, followed by the strongest remaining capture per victim.
     public private(set) var threats: [Threat]
     /// The second side tested after a legal turn swap, if available.
     public let hypothetical: BoardPerspective?
@@ -36,13 +39,38 @@ public struct ThreatMap: Equatable, Sendable {
         hypothetical = status.hypothetical == 0 ? nil : (position.turn == .white ? .black : .white)
         incomplete = status.complete == 0
         candidates = rows.prefix(Int(status.count)).map { row in
-            Threat(move: Move(row.move), target: Int(row.target), gain: Int(row.gain), isNew: row.isNew != 0)
+            Threat(move: Move(row.move), target: Int(row.target), gain: Int(row.gain),
+                   isNew: row.isNew != 0, mateSAN: nil)
         }.sorted {
             if $0.isNew != $1.isNew { return $0.isNew }
             if $0.gain != $1.gain { return $0.gain > $1.gain }
             return $0.target < $1.target
         }
-        threats = Self.bestPerTarget(candidates)
+        // Match the exchange scan's turn-swap rules, including check and stalemate.
+        let other = hypothetical == nil ? nil : position.afterPass
+        let mates = [position, other].compactMap { $0 }.flatMap { board in
+            Self.mates(on: board, previous: previous)
+        }
+        let matingSides = Set(mates.map { position.pieces[$0.move.from].isUppercase })
+        capturesToCheck = candidates.filter { !matingSides.contains(position.pieces[$0.move.from].isUppercase) }
+        threats = mates + Self.bestPerTarget(capturesToCheck)
+    }
+
+    private static func mates(on board: Position, previous: Position?) -> [Threat] {
+        board.legalMoves.compactMap { move in
+            guard let mate = mateInOne(move, on: board) else { return nil }
+            let prior = previous?.turn == board.turn ? previous : previous?.afterPass
+            let isNew = prior.map { mateInOne(move, on: $0) == nil } ?? false
+            return Threat(move: move, target: mate.king, gain: 0, isNew: isNew, mateSAN: mate.san)
+        }
+    }
+
+    private static func mateInOne(_ move: Move, on board: Position) -> (king: Int, san: String)? {
+        // The current move may have been illegal in the previous position.
+        guard let step = board.native.playing(move) else { return nil }
+        let after = Position(step.board)
+        guard after.inCheck, after.legalMoves.isEmpty, let king = after.checkedKing else { return nil }
+        return (king, step.notation)
     }
 
     private static func bestPerTarget(_ sorted: [Threat]) -> [Threat] {
@@ -52,22 +80,13 @@ public struct ThreatMap: Equatable, Sendable {
 
     public func keeping(_ threats: [Threat]) -> ThreatMap {
         var result = self
-        result.threats = Self.bestPerTarget(candidates.filter { threats.contains($0) })
+        let mates = self.threats.prefix { $0.mateSAN != nil }
+        result.threats = mates + Self.bestPerTarget(capturesToCheck.filter { threats.contains($0) })
         return result
     }
 
-    /// Only inspect the surviving capture for each victim. A hypothetical
-    /// capture must be played on the same turn-swapped board used by the scan.
     public var checkmates: Set<Move> {
-        let other = hypothetical == nil ? nil : position.afterPass
-        var result = Set<Move>()
-        for threat in threats {
-            let move = threat.move
-            let onTurn = position.pieces[move.from].isUppercase == (position.turn == .white)
-            guard let after = (onTurn ? position : other)?.playing(move) else { continue }
-            if after.inCheck && after.legalMoves.isEmpty { result.insert(move) }
-        }
-        return result
+        Set(threats.compactMap { $0.mateSAN == nil ? nil : $0.move })
     }
 
     public func inspect(_ square: Int) -> Inspection? {

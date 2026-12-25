@@ -50,7 +50,8 @@ private struct ThreatReview: ViewModifier {
             snapshot = (frame, map, .offline)
             return
         }
-        guard !map.candidates.isEmpty else {
+        let captures = map.capturesToCheck
+        guard !captures.isEmpty else {
             snapshot = (frame, map, .verified(traps: [], incomplete: false))
             return
         }
@@ -58,16 +59,16 @@ private struct ThreatReview: ViewModifier {
         let pending = map.keeping([])
         snapshot = (frame, pending, .checking)
         do {
-            let results = try await engine.checkThreats(frame.position, moves: map.candidates.map(\.move))
+            let results = try await engine.checkThreats(frame.position, moves: captures.map(\.move))
             guard !Task.isCancelled, engine.interactiveSession == connection else { return }
-            let wins = map.candidates.filter { results[$0.move] == .win }
-            let traps = map.candidates.compactMap { capture -> (Move, String)? in
+            let wins = captures.filter { results[$0.move] == .win }
+            let traps = captures.compactMap { capture -> (Move, String)? in
                 guard case .trap(let line) = results[capture.move] else { return nil }
                 let white = frame.position.pieces[capture.move.from].isUppercase
                 if white == (frame.position.turn == .white) { return (capture.move, line) }
                 return (capture.move, "\(line) · if it were \(white ? "White" : "Black")’s turn")
             }
-            let incomplete = wins.count + traps.count != map.candidates.count
+            let incomplete = wins.count + traps.count != captures.count
             snapshot = (frame, map.keeping(wins), .verified(traps: traps, incomplete: incomplete))
         } catch {
             guard !Task.isCancelled, engine.interactiveSession == connection else { return }
@@ -108,7 +109,6 @@ struct ThreatDisplay {
     let inspection: ThreatMap.Inspection?
     let select: (Int?) -> Void
     let arrows: ArraySlice<ThreatMap.Threat>
-    private let checkmates: Set<Move>
 
     init(position: Position, map: ThreatMap, status: Status = .offline,
          selected: Int?, select: @escaping (Int?) -> Void) {
@@ -118,10 +118,7 @@ struct ThreatDisplay {
         self.selected = selected
         inspection = selected.flatMap(map.inspect)
         self.select = select
-        let mates = map.checkmates
-        checkmates = mates
-        // Keep the existing order within each group, including new threats first.
-        arrows = map.threats.sorted { mates.contains($0.move) && !mates.contains($1.move) }.prefix(3)
+        arrows = map.threats.prefix(3)
     }
 
     var visibleHypothetical: BoardPerspective? {
@@ -132,7 +129,7 @@ struct ThreatDisplay {
     }
 
     func outcome(_ threat: ThreatMap.Threat) -> String {
-        checkmates.contains(threat.move) ? "Checkmate" : "+\(threat.gain)"
+        threat.mateSAN != nil ? "Checkmate" : "+\(threat.gain)"
     }
 
     func inspect(_ square: Int) {
@@ -151,10 +148,10 @@ struct ThreatDisplay {
         if inspection?.defenders.contains(square) == true { details.append("defender") }
         if inspection?.pinned.contains(square) == true { details.append("pinned") }
         if let threat = map.threats.first(where: { $0.target == square }) {
-            let hypothetical = position.pieces[square].isUppercase == (position.turn == .white)
+            let hypothetical = position.pieces[threat.move.from].isUppercase != (position.turn == .white)
             let turn = hypothetical ? " if it were their turn" : ""
             details.append("\(threat.isNew ? "new threat" : "threat") from \(piece(threat.move.from))\(turn)")
-            if checkmates.contains(threat.move) { details.append("checkmate") }
+            if let mate = threat.mateSAN { details.append("checkmate with \(mate)") }
         }
         return details.map { ", " + $0 }.joined()
     }
@@ -175,7 +172,7 @@ struct ThreatControls: View {
                     .accessibilityValue(toggle.wrappedValue ? "On" : "Off")
                     .accessibilityAddTraits(.isToggle)
                     .accessibilityAction { toggle.wrappedValue.toggle() }
-                    .help("Show immediate material gains. Click a piece to inspect it. Drag to move.")
+                    .help("Show mate in one and immediate material gains. Click a piece to inspect it. Drag to move.")
                 if let display {
                     details(display)
                 } else if toggle.wrappedValue {
@@ -209,16 +206,20 @@ struct ThreatControls: View {
                 sources("Pinned", icon: "pin.fill", squares: inspection.pinned, display: display)
             }
         } else {
-            ForEach(display.arrows, id: \.target) { threat in
+            ForEach(display.arrows, id: \.move) { threat in
                 let from = threat.move.from
                 let side = display.position.pieces[from].isUppercase ? "White" : "Black"
-                let suffix = threat.move.promotion.map { " = \($0.uppercased())" } ??
-                    (threat.target != threat.move.to ? " e.p." : "")
                 HStack(spacing: 6) {
                     Image(systemName: threat.isNew ? "square" : "circle")
                         .foregroundStyle(threat.isNew ? Desk.warning : Desk.muted)
                         .accessibilityHidden(true)
-                    Text("\(side)  \(display.piece(from)) → \(display.piece(threat.target))\(suffix)")
+                    if let mate = threat.mateSAN {
+                        Text("\(side)  \(mate)")
+                    } else {
+                        let suffix = threat.move.promotion.map { " = \($0.uppercased())" } ??
+                            (threat.target != threat.move.to ? " e.p." : "")
+                        Text("\(side)  \(display.piece(from)) → \(display.piece(threat.target))\(suffix)")
+                    }
                     Spacer(minLength: 0)
                     if threat.isNew { Text("New").bold().foregroundStyle(Desk.warning) }
                     Text(display.outcome(threat)).monospacedDigit().bold().fixedSize()
@@ -232,13 +233,15 @@ struct ThreatControls: View {
         let empty = display.selected == nil && map.threats.isEmpty && !map.incomplete
         switch display.status {
         case .checking:
-            Text("Checking…")
+            Text(map.threats.isEmpty ? "Checking…" : "Checking material gains…")
         case .failed:
             Text("Stockfish couldn’t check these captures.").font(.callout)
         case .offline:
             if empty { Text("No immediate captures win material.") }
-            Text("Counts trades on that square only. Not checked by Stockfish.")
-                .font(.callout).foregroundStyle(Desk.muted)
+            if map.threats.isEmpty || !map.capturesToCheck.isEmpty {
+                Text("Counts trades on that square only. Not checked by Stockfish.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
         case .verified(let traps, let incomplete):
             if display.selected == nil && !traps.isEmpty {
                 Label("Looks free, but isn't", systemImage: "exclamationmark.triangle")
@@ -255,10 +258,15 @@ struct ThreatControls: View {
         }
         if map.incomplete { Text("Some exchanges couldn’t be verified.").font(.callout) }
         if let other = display.visibleHypothetical {
-            Text("\(other.rawValue.capitalized)’s threats show what they could win if it were their turn.")
+            let canMate = display.arrows.contains {
+                $0.mateSAN != nil && display.position.pieces[$0.move.from].isUppercase == (other == .white)
+            }
+            let side = other.rawValue.capitalized
+            Text(canMate ? "\(side) could checkmate if it were their turn." :
+                    "\(side)’s threats show what they could win if it were their turn.")
                 .font(.callout).foregroundStyle(Desk.muted)
         } else if map.hypothetical == nil {
-            Text("Showing only legal captures for \(display.position.turn.rawValue.capitalized).")
+            Text("Showing only threats for \(display.position.turn.rawValue.capitalized).")
                 .font(.callout).foregroundStyle(Desk.muted)
         }
         Menu {
@@ -280,7 +288,7 @@ struct ThreatControls: View {
     }
 }
 
-/// Rings follow victims, including a pawn captured en passant. The annotation
+/// Rings follow the threatened king or the victim, including en passant. The annotation
 /// layer draws arrows to legal destinations when the board has no other arrows.
 struct ThreatOverlay: View {
     let display: ThreatDisplay
@@ -304,7 +312,8 @@ struct ThreatOverlay: View {
                 badges(inspection.pinned, "pin.fill", .yellow, left: true)
             } else {
                 Canvas { context, _ in
-                    for threat in display.map.threats {
+                    var marked = Set<Int>()
+                    for threat in display.map.threats where marked.insert(threat.target).inserted {
                         let point = center(threat.target)
                         let rect = CGRect(x: point.x - size * 0.45, y: point.y - size * 0.45,
                                           width: size * 0.90, height: size * 0.90)
