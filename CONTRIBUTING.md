@@ -35,6 +35,7 @@ For a manual check, use a disposable macOS account with a clean checkout to keep
 - Read the [architecture](docs/architecture.md) and the relevant part of the [guide](docs/guide.md). Keep the player's pieces at the bottom during practice and review. Hide answers and evaluation until commitment, including in accessibility labels.
 - Use completed games for import, analysis and training. Live play accepts only human moves through authorized official board APIs. Keep engines, coaching, studies and training unavailable until the provider confirms the game has ended.
 - Preserve source PGNs, attempts and review dates. Test cancellation and recovery with disposable data. Check redistribution rights and update [third-party notices](THIRD_PARTY_NOTICES.md) when adding dependencies or assets.
+- Dependency PRs must also update the corresponding versions in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Test Maia on a Mac before merging any change to its packages.
 
 ## Send a pull request
 

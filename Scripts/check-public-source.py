@@ -19,7 +19,7 @@ SPECIAL = {
     *REQUIRED, ".gitattributes", ".gitignore", "AGENTS.md", "README.md",
     "Package.resolved", "Package.swift", "run-mac.sh",
     "Scripts/maia/maia3-uci", "Scripts/validation/.gitignore",
-    "CODE_OF_CONDUCT.md", ".github/pull_request_template.md",
+    "CODE_OF_CONDUCT.md", ".github/pull_request_template.md", ".github/dependabot.yml",
     ".github/ISSUE_TEMPLATE/bug_report.yml", ".github/ISSUE_TEMPLATE/feature_request.yml",
 }
 SOURCE = {".swift", ".rs", ".txt", ".md", ".toml", ".lock", ".sha256", ".h", ".modulemap",
