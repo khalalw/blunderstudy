@@ -81,31 +81,33 @@ struct PeriodReportView: View {
             }
             if let report {
                 // Due reviews can come from games played before this period.
-                let empty = report.skills.checked == 0 && report.retention.isEmpty && report.transfer.later.rows.isEmpty
-                if empty {
-                    analysisStatus(report)
-                } else {
+                let hasResults = report.skills.checked > 0 || !report.retention.isEmpty || !report.transfer.later.rows.isEmpty
+                if hasResults {
                     HStack(spacing: 10) {
                         metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
                         metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
                         metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
                     }
                 }
-                HStack {
-                    Button(report.games.count == 1 ? "1 game" : "\(report.games.count) games") { focus = 3 }.buttonStyle(.link)
-                    if !empty {
-                        Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
-                    }
-                    Spacer()
-                    if report.undated > 0 {
-                        Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
-                    }
-                }.foregroundStyle(.secondary).font(.callout)
-                if !empty || focus == 3 {
+                if hasResults || report.undated > 0 {
+                    HStack {
+                        if hasResults {
+                            Button(Desk.count(report.games.count, "game")) { focus = 3 }.buttonStyle(.link)
+                            Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
+                            Spacer()
+                        }
+                        if report.undated > 0 {
+                            Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
+                        }
+                    }.foregroundStyle(.secondary).font(.callout)
+                }
+                let unchecked = report.skills.checked == 0 && (!hasResults || focus == 0)
+                if unchecked { analysisStatus(report) }
+                if !unchecked || !report.games.isEmpty {
                     Divider()
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            switch focus {
+                            switch unchecked ? 3 : focus {
                             case 0: mistakes(report)
                             case 1: reviews(report.retention)
                             case 2: transfer(report.transfer)
@@ -200,9 +202,7 @@ struct PeriodReportView: View {
         Text("Recurring mistakes in games").font(.system(size: 16, weight: .semibold))
         Text("A group needs 10 graded choices and misses in three different games and positions. A move can appear in several groups.")
             .foregroundStyle(.secondary)
-        if data.skills.checked == 0 {
-            analysisStatus(data)
-        } else if data.skills.recurring.isEmpty {
+        if data.skills.recurring.isEmpty {
             Text(data.skills.groups.contains { $0.rate != nil } ?
                  "No group meets the recurrence threshold." : "Too little evidence to identify recurring mistakes.")
         }

@@ -261,6 +261,7 @@ struct GameWorkspaceTests {
             let text = labels(host)
             let target = count == 1 ? "this game" : "these 4 games"
             #expect(text.contains("Set up Stockfish to find patterns in \(target)."))
+            #expect(whyNotControl(count == 1 ? "1 game" : "4 games", in: host) == nil)
             #expect(!text.contains { $0.contains("Recurring themes") || $0.contains("Due reviews passed") ||
                                      $0.contains("Unfamiliar defenses") || $0.contains("Checking moves") })
             try await press(window, "Set up Stockfish")
@@ -488,13 +489,15 @@ struct GameWorkspaceTests {
                 Issue.record("Missing game rows \(values) in \(labels)")
                 return labels
             }
-            let action = section == .reports ? "2 games" : "Show games (2)"
-            for _ in 0..<100 {
-                if whyNotControl(action, in: host) != nil { break }
-                try await Task.sleep(for: .milliseconds(10))
+            if section == .openings {
+                for _ in 0..<100 {
+                    if whyNotControl("Show games (2)", in: host) != nil { break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                let button = try #require(whyNotControl("Show games (2)", in: host))
+                try #require(button.accessibilityPerformPress?() == true)
             }
-            let button = try #require(whyNotControl(action, in: host), "Missing \(action)")
-            try #require(button.accessibilityPerformPress?() == true)
+            // An unchecked period shows the games immediately, without a count-button press.
             let hidden = try await rows(showingNames: false)
             #expect(hidden.filter { $0 == "Opening hidden" }.count == 1)
             #expect(!hidden.contains { $0.contains("D06") || $0.contains("Queen's Gambit") ||
