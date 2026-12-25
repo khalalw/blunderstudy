@@ -84,6 +84,27 @@ fn probes_withhold_exact_results_outside_supported_history() {
 }
 
 #[test]
+fn table_checksum_requires_the_entire_file_and_exact_digest() {
+    // The million-'a' SHA-256 test vector spans multiple reads and a partial final chunk.
+    let expected = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0";
+    let root = std::env::temp_dir().join(format!("blunderstudy-checksum-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("sample.rtbw");
+    let mut bytes = vec![b'a'; 1_000_000];
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(verify_file(&path, expected), Some(()));
+    assert_eq!(verify_file(&path, &expected.to_uppercase()), None);
+    assert_eq!(verify_file(&path, &expected[..63]), None);
+
+    *bytes.last_mut().unwrap() = b'b';
+    fs::write(&path, &bytes).unwrap();
+    assert_eq!(verify_file(&path, expected), None);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(verify_file(&path, expected), None);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn a_full_set_of_bad_files_is_unavailable_and_never_yields_choices() {
     use std::ptr::{null, null_mut};
     let size = unsafe { st_table_catalog(null_mut(), 0) };
