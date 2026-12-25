@@ -1,10 +1,67 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import Blunderstudy
 @testable import TrainerCore
 
 @MainActor
 struct WhyNotReferenceTests {
+    // ReferenceTurn records display and feedback in the shared store. Use the disposable test home.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil))
+    func resumedDailyMissKeepsThreatsInAnalysisUntilReveal() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        var daily = DailySession(minutes: 10, count: 1, samples: false, seed: 1)
+        let id = daily.nextID
+        daily.slot = DailySlot(kind: .reference, due: false, reason: "")
+        daily.current = .reference(id)
+        try #require(library.edit { $0.daily = daily })
+        let store = ReferencePuzzleStore.shared
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let invitation = try #require(try await store.invite(nil, focus: nil, excluding: history,
+            source: .lichess, range: 1...5000, combinationsOnly: true, turnID: id))
+        try await store.displayDailyReference(id)
+        let puzzle = invitation.example.puzzle
+        let miss = try #require(puzzle.board.legalMoves.first { $0 != puzzle.solution && !puzzle.board.san($0).hasSuffix("#") })
+        try #require(try await store.playExample(invitation, at: 0, move: miss) == .missed)
+        let turn = try #require(try await store.dailyReference(id))
+
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "showThreats")
+        let view = ReferenceTurn(seed: puzzle, sources: [], remaining: 1, directed: false, reason: nil,
+                                 leave: {}, next: { _ in }, invitation: invitation, daily: turn, turnID: id)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view.analysisHost("Back to practice").defaultAppStorage(defaults)
+            .environment(library).environment(LocalEngine(preferences: defaults)).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func press(_ label: String) async throws {
+            let control = try #require(whyNotControl(label, in: host), "Missing \(label)")
+            try #require(control.accessibilityPerformPress?() == true)
+            await Task.yield()
+        }
+        func checkThreats(_ available: Bool) async {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+            #expect((whyNotControl("Show threats", in: host) != nil) == available)
+            #expect((whyNotControl("Inspect a piece", in: host) != nil) == available)
+        }
+        await checkThreats(false)
+        try await press("Analyze from here")
+        await checkThreats(true)
+        try await press("Back to practice")
+        await checkThreats(false)
+        try await press("Try again")
+        await checkThreats(false)
+        try await press("Show solution")
+        await checkThreats(true)
+        #expect(defaults.bool(forKey: "showThreats"))
+    }
+
     @Test func lichessCombinationUsesRevealedSolverStepAndPreservesTheFirstMiss() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

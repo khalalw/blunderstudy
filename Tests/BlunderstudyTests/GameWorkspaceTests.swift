@@ -160,10 +160,11 @@ struct GameWorkspaceTests {
         }
     }
 
-    @Test func threatsAreAvailableOnlyAfterCommittingEachAttempt() async throws {
+    @Test func practiceThreatsWaitForASolutionOrAnAcceptedMove() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "showThreats")
         let library = Library()
         library.useTemporaryLibrary()
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
@@ -174,7 +175,7 @@ struct GameWorkspaceTests {
         try #require(library.edit { $0.start(items: [exercise, next], minutes: 0, games: [item]) })
         library.displayExercise(exercise, rate: 0)
 
-        func checkBoard(answered: Bool) async throws {
+        func checkBoard(settled: Bool, reveal: Bool = false) async throws {
             let session = try #require(library.practice.active)
             let view = SessionView(library: library, session: session, close: {})
             try await mounted(view, library: library, storage: defaults) { window in
@@ -182,50 +183,51 @@ struct GameWorkspaceTests {
                 await refresh(window)
                 let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
                 try #require(whyNotControl(piece, in: host) != nil)
-                let toggle = whyNotControl("Show threats", in: host)
-                guard answered else {
-                    #expect(toggle == nil)
-                    #expect(!labels(host).contains {
-                        $0 == "No immediate captures win material." || $0 == "Inspect a piece" || $0.contains("threat from")
-                    })
-                    return
+                @MainActor func checkThreats(_ visible: Bool) {
+                    #expect(defaults.bool(forKey: "showThreats"))
+                    #expect((whyNotControl("Show threats", in: host) != nil) == visible)
+                    #expect((whyNotControl("Inspect a piece", in: host) != nil) == visible)
+                    if !visible {
+                        #expect(!labels(host).contains {
+                            $0 == "No immediate captures win material." || $0.contains("threat from")
+                        })
+                    }
                 }
-                let control = try #require(toggle)
-                if session.current == exercise && session.retry == nil {
-                    try checkExplanationOrder("What would you try instead?", in: host)
-                    #expect(!defaults.bool(forKey: "showThreats"))
-                    try #require(control.accessibilityPerformPress?() == true)
-                    await refresh(window)
-                    let link = try #require(whyNotControl("Analyze from here", in: host))
-                    try #require(link.accessibilityPerformPress?() == true)
-                    await refresh(window)
-                    #expect(whyNotControl("Back to practice", in: host) != nil)
-                    #expect(whyNotControl("Show threats", in: host) != nil)
-                }
-                #expect(defaults.bool(forKey: "showThreats"))
-                if session.current == next {
+                checkThreats(settled)
+                if reveal {
+                    for title in ["Analyze from here", "Back to practice"] {
+                        let link = try #require(whyNotControl(title, in: host), "Missing \(title)")
+                        try #require(link.accessibilityPerformPress?() == true)
+                        await refresh(window)
+                        checkThreats(title == "Analyze from here")
+                    }
+                    try #require(try await key(window, "v", code: 9))
+                    checkThreats(true)
+                    try #require(try await key(window, "r", code: 15))
+                } else if settled && session.current == next {
                     let sample = try #require(Decision(next, library: library.gamesByID))
                     try checkExplanationOrder(sample.note, in: host)
                     #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
-                } else {
-                    #expect(whyNotControl("Inspect a piece", in: host) != nil)
                 }
             }
         }
 
-        try await checkBoard(answered: false)
+        try await checkBoard(settled: false)
         try #require(library.edit { $0.submit(game.moves[2], library: [item]) })
         let id = try #require(library.practice.answer?.id)
         let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
                               verdict: "Miss", detail: "", stable: true, grade: .miss)
         try #require(library.edit { $0.record(miss, for: id, library: [item]) })
         let due = try #require(library.practice.dueDate(exercise))
-        try await checkBoard(answered: true)
-        try #require(library.edit { $0.retryNow(id, library: [item]) })
-        try await checkBoard(answered: false)
+        try await checkBoard(settled: false, reveal: true)
+        try await checkBoard(settled: false)
+        try #require(library.edit { $0.playRetry(game.moves[2], attempt: id, expectedPly: 0, library: [item]) })
+        try #require(library.practice.active?.retry?.outcome == .missed)
+        try await checkBoard(settled: false, reveal: true)
+        try await checkBoard(settled: false)
         let correction = try #require(game.positions[2].parse("e4"))
         try #require(library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) })
-        try await checkBoard(answered: true)
+        try await checkBoard(settled: true)
         #expect(library.practice.attempts.map(\.id) == [id])
         #expect(library.practice.answer?.score == .miss)
         #expect(library.practice.dueDate(exercise) == due)
@@ -234,11 +236,11 @@ struct GameWorkspaceTests {
         try #require(library.edit { $0.advance() })
         try #require(library.practice.active?.current == next)
         library.displayExercise(next, rate: 0)
-        try await checkBoard(answered: false)
+        try await checkBoard(settled: false)
         let decision = try #require(Decision(next, library: library.gamesByID))
         let quiet = try #require(decision.position.parse("h3"))
         try #require(library.edit { $0.submit(quiet, library: [item]) })
-        try await checkBoard(answered: true)
+        try await checkBoard(settled: true)
     }
 
     @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {

@@ -69,7 +69,7 @@ struct PuzzlePlayer: View {
         // The saved line can already contain the opponent reply while only
         // the player's move is visible. Never send that next edge early.
         let feedback = revealing || practiceBoard?.outcome != nil
-        let access: ThreatAccess = practiceBoard?.outcome != nil && !enabled &&
+        let access: ThreatAccess = feedback && !enabled &&
             !previous && !awaitingReply && library.lab.current == nil ? .feedback : .hidden
         let physical = TrainingTurn(id: "\(turnID)-\(run.ply)", position: visible,
                                     phase: enabled ? .answer : feedback ? .feedback : awaitingReply ? .reply :
@@ -233,7 +233,7 @@ struct PuzzlePlayer: View {
             }.buttonStyle(DeskButton())
         }
         .threatReview(visible, previous: solution == nil ? history.prior : solution?.previous ?? decision.previous,
-                      access: access)
+                      access: access, settled: solved || solution != nil)
         .whyNot($whyNot, physical: physical, threatAccess: access)
         .onChange(of: retrying) { whyNot = nil }
         .task {

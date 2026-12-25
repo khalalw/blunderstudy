@@ -21,11 +21,11 @@ struct ThreatReviewTests {
         let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
         let mate = try #require(display.arrows.first)
         #expect(mate.move.uci == "c8c1")
-        #expect(mate.isNew && mate.gain == 3)
+        #expect(mate.isNew && mate.mateSAN == "Rxc1#")
         #expect(display.outcome(mate) == "Checkmate")
         #expect(display.label(at: mate.target).contains("checkmate"))
         #expect(display.visibleHypothetical == nil)
-        #expect(map.keeping([]).checkmates.isEmpty)
+        #expect(map.keeping([]).checkmates == [mate.move])
 
         // Without the h2 pawn, the king can escape the check.
         let escape = try Position(fen: "2r3k1/5ppp/p7/3P4/4P3/1P6/5PP1/2N3K1 b - - 0 1")
@@ -40,14 +40,27 @@ struct ThreatReviewTests {
         let board = start.playing(try #require(start.parse("Rhh4")))
         let map = ThreatMap(board, previous: start)
         let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
-        #expect(!map.threats.prefix(3).contains { $0.move.uci == "c8c1" })
-        #expect(display.arrows.map(\.move.uci) == ["c8c1", "g5h4", "a7b6"])
-        #expect(display.arrows.map(\.isNew) == [false, true, false])
-        #expect(map.threats.contains { board.pieces[$0.move.from].isUppercase })
-        #expect(display.visibleHypothetical == nil)
+        #expect(display.arrows.first?.move.uci == "c8c1")
+        #expect(display.arrows.first?.isNew == false)
+        #expect(map.candidates.contains { $0.move.uci == "g5h4" && $0.isNew })
+        #expect(map.capturesToCheck.allSatisfy { board.pieces[$0.move.from].isUppercase })
+        #expect(display.visibleHypothetical == .white)
     }
 
-    @Test func onlyVisibleHypotheticalCapturesGetTheTurnNote() throws {
+    @Test func quietMateTargetsTheKingWhileTheArrowLandsOnAnEmptySquare() throws {
+        let board = try Position(fen: "6k1/5ppp/8/8/8/8/5PPP/R5K1 b - - 0 1")
+        let map = ThreatMap(board)
+        let display = ThreatDisplay(position: board, map: map, selected: nil) { _ in }
+        let mate = try #require(display.arrows.first)
+        #expect(mate.move.uci == "a1a8")
+        #expect(mate.target == 62)
+        #expect(mate.mateSAN == "Ra8#")
+        #expect(display.outcome(mate) == "Checkmate")
+        #expect(display.visibleHypothetical == .white)
+        #expect(map.capturesToCheck.isEmpty)
+    }
+
+    @Test func onlyVisibleHypotheticalThreatsGetTheTurnNote() throws {
         for (fen, side) in [
             ("2r3k1/5ppp/p7/3P4/4P3/1P6/5PPP/2N3K1 w - - 0 2", BoardPerspective.black),
             ("2n3k1/5ppp/1p6/4p3/3p4/P7/5PPP/2R3K1 b - - 0 2", .white)
@@ -179,6 +192,17 @@ struct ThreatReviewTests {
         #expect(text(in: host).contains("Counts trades on that square only. Not checked by Stockfish."))
         try await snapshot("no-threats", of: host, scheme: scheme)
         #expect(whyNotControl("e2, White Pawn", in: host) != nil)
+
+        // After Bc4 it is Black's turn, but White threatens Qxf7#.
+        session.tree = try AnalysisBoard(line: LabLine(start: Position()), continuation: [
+            "e2e4", "e7e5", "d1h5", "b8c6", "f1c4"
+        ])
+        try await refresh()
+        let threats = text(in: host)
+        #expect(threats.contains("Qxf7#") && threats.contains("Checkmate"))
+        #expect(whyNotControl("e8, Black King, new threat from Queen h5 if it were their turn, checkmate with Qxf7#", in: host) != nil)
+        #expect(!threats.contains("No immediate captures win material."))
+        try await snapshot("scholars-mate", of: host, scheme: scheme)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil),
@@ -260,6 +284,14 @@ struct ThreatReviewTests {
         session.tree = try AnalysisBoard(start: session.tree.position)
         try await waitFor("if it were their turn", label: "c3, White Rook, threat from Pawn d4 if it were their turn")
         #expect(whyNotControl(rook, in: host) == nil)
+
+        // The mating move is visible even while Stockfish checks the other side's capture.
+        let mixed = try Position(fen: "7k/6pp/8/8/2pR4/1N6/8/K7 w - - 0 1")
+        session.tree = try AnalysisBoard(start: mixed)
+        try await waitFor("Checking material gains…")
+        #expect(text(in: host).contains("Rd8#"))
+        #expect(text(in: host).contains("Checkmate"))
+
         session.tree = trap
         try await waitFor("Nxe5 runs into Qd4")
         #expect(!knightThreat())

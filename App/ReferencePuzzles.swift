@@ -338,10 +338,7 @@ struct ReferenceTurn: View {
     }
 
     private var threatAccess: ThreatAccess {
-        // A first miss remains recorded during a blind retry, and a hint may
-        // mark a turn answered without the player ever submitting a move.
-        guard answeredPosition, !locked, original == nil, cancelWait == nil,
-              submitted != nil || attempt != nil || solvedLine != nil else { return .hidden }
+        guard answeredPosition, !locked, original == nil, cancelWait == nil else { return .hidden }
         if let turnID, library.practice.daily?.current == .reference(turnID) { return .feedback }
         return .review
     }
@@ -495,7 +492,7 @@ struct ReferenceTurn: View {
             if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: requestFinish) }
         }
         .confirmSessionEnd(isPresented: $confirming, finish: leave)
-        .threatReview(frame.position, previous: prior, access: access)
+        .threatReview(frame.position, previous: prior, access: access, settled: review)
         .whyNot($whyNot, physical: active ? physical : nil, threatAccess: access)
         .onChange(of: seed.id) { whyNot = nil }
         .onChange(of: attemptID) { whyNot = nil }

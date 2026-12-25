@@ -68,6 +68,50 @@ struct ThreatMapTests {
         #expect(map.inspect(4)?.attackers == [12])
     }
 
+    @Test func matingCaptureTargetsTheKingAndSurvivesMaterialFiltering() throws {
+        let line = ["e2e4", "e7e5", "f1c4", "a7a6", "d1h5", "g8f6"]
+        let board = try #require(Position().replay(line)?.last?.position)
+        let mate = try #require(board.parse("Qxf7#"))
+        let map = ThreatMap(board)
+        #expect(map.checkmates == [mate])
+        #expect(map.threats.first?.move == mate)
+        #expect(map.threats.first?.target == 60) // The king is on e8.
+        #expect(map.keeping([]).threats.map(\.move) == [mate])
+    }
+
+    @Test func quietMateKeepsMaterialGainsForTheOtherSide() throws {
+        // Rd8# supersedes Rxc4. Black still threatens to take the knight on b3.
+        let map = try ThreatMap(Position(fen: "7k/6pp/8/8/2pR4/1N6/8/K7 w - - 0 1"))
+        #expect(map.threats.map(\.move.uci) == ["d4d8", "c4b3"])
+        #expect(map.threats.map(\.target) == [63, 17])
+        #expect(map.keeping([]).threats.map(\.move.uci) == ["d4d8"])
+    }
+
+    @Test(arguments: [
+        ("7k/6pp/8/2r5/3R4/8/PP6/K7 w - - 0 1", ["c5c1", "d4d8"]), // Both sides can mate.
+        ("7k/6pp/R7/1R6/8/8/8/K7 w - - 0 1", ["a6a8", "b5b8"]), // Same king, different rooks.
+        ("7k/1P4pp/8/8/8/8/8/K7 w - - 0 1", ["b7b8q", "b7b8r"]), // Same destination.
+        ("r3R3/1Pk5/2B5/2K5/8/8/8/8 w - - 0 1", ["b7a8n"]), // Only the knight mates.
+        ("4rkr1/4p1p1/8/8/8/8/8/4K2R w K - 0 1", ["e1g1", "h1f1"]), // O-O# or Rf1#.
+        ("8/8/7p/R4pPk/7p/8/8/K5R1 w - f6 0 2", ["g5f6"]) // En passant uncovers the rook.
+    ])
+    func keepsEveryMatingMove(_ fen: String, _ expected: [String]) throws {
+        let map = try ThreatMap(Position(fen: fen))
+        #expect(map.checkmates.map(\.uci).sorted() == expected)
+        #expect(map.keeping([]).threats.map(\.move.uci).sorted() == expected)
+    }
+
+    @Test func checkAndStalematePreventHypotheticalMate() throws {
+        let quiet = try ThreatMap(Position(fen: "7k/8/8/r7/8/8/5PPP/6K1 w - - 0 1"))
+        #expect(quiet.checkmates.map(\.uci) == ["a5a1"])
+        let checked = try ThreatMap(Position(fen: "7k/8/8/r7/8/8/4nPPP/6K1 w - - 0 1"))
+        #expect(checked.hypothetical == nil)
+        #expect(checked.checkmates.isEmpty)
+        let stalemate = try ThreatMap(Position(fen: "4R3/P1k5/2B5/2K5/8/8/8/8 b - - 0 1"))
+        #expect(stalemate.hypothetical == nil)
+        #expect(stalemate.threats.isEmpty)
+    }
+
     @Test func enPassantDistinguishesLandingAndVictimAndPromotionPicksBest() throws {
         let ep = try ThreatMap(Position(fen: "7k/8/8/3pP3/8/8/8/4K3 w - d6 0 2"))
         #expect(ep.threats.map(\.move.uci) == ["e5d6"])
