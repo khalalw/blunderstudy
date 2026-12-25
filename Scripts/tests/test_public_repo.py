@@ -18,7 +18,7 @@ class PublicRepoTests(unittest.TestCase):
     def setUp(self):
         self.info = dict(full_name=REPO, visibility="public", default_branch="main",
                          permissions={"admin": True}, allow_squash_merge=True, allow_rebase_merge=False,
-                         has_issues=True, has_discussions=False)
+                         allow_merge_commit=False, has_issues=True, has_discussions=False)
         self.issues = []
         self.runs = [dict(name=name, app={"id": 15368}, conclusion="success") for name in setup.CHECKS]
         self.rules = [{"name": "Unrelated", "id": 1}]
@@ -79,7 +79,7 @@ class PublicRepoTests(unittest.TestCase):
         rules = {rule["type"]: rule.get("parameters") for rule in spec["rules"]}
         self.assertEqual(set(rules), {"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
         self.assertEqual(rules["pull_request"]["required_approving_review_count"], 0)
-        self.assertNotIn("merge", rules["pull_request"]["allowed_merge_methods"])
+        self.assertEqual(rules["pull_request"]["allowed_merge_methods"], ["squash"])
         checks = rules["required_status_checks"]
         self.assertTrue(checks["strict_required_status_checks_policy"])
         self.assertCountEqual(checks["required_status_checks"],
@@ -96,7 +96,7 @@ class PublicRepoTests(unittest.TestCase):
     def test_wrong_target_or_untrusted_checks_prevent_writes(self):
         for change in [dict(visibility="private"), dict(full_name="example/renamed"),
                        dict(default_branch="other"), dict(permissions={"admin": False}),
-                       dict(allow_squash_merge=False)]:
+                       dict(allow_squash_merge=False), dict(allow_rebase_merge=True), dict(allow_merge_commit=True)]:
             with self.subTest(change=change), patch.dict(self.info, change), self.assertRaises(ValueError):
                 setup.configure(REPO, True)
         for change in [dict(app=None), dict(app={"id": 1}), dict(conclusion="failure"), dict(conclusion=None)]:

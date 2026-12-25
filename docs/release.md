@@ -195,14 +195,16 @@ Record the revision, OS, hardware and firmware. Separate real and simulated resu
 
 ## Protect main
 
-For approved first publication, start fresh public history from the reviewed export with a public-safe identity and conventional root commit. Never mirror private branches or tags. After CI passes on public `main`, sign in to GitHub CLI as administrator and substitute the repository name below. Enable squash or rebase merging first. Missing protection returns nonzero. Run `--apply` separately to add missing safeguards.
+For approved first publication, start fresh public history from the reviewed export with a public-safe identity and conventional root commit. Never mirror private branches or tags. After CI passes on public `main`, sign in to GitHub CLI as administrator and substitute the repository name below.
+
+In **Settings → General → Pull Requests**, enable squash merging and disable merge commits and rebase merging. This keeps each merged PR to one commit. The script checks these settings before making changes. Missing protection returns nonzero. Run `--apply` separately to add missing safeguards.
 
 ```sh
 python3 Scripts/configure-public-repo.py OWNER/REPO
 python3 Scripts/configure-public-repo.py OWNER/REPO --apply
 ```
 
-Verify private [vulnerability reporting](../SECURITY.md) and all three required checks on an up-to-date PR. Squash with the checked title or rebase. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
+Verify private [vulnerability reporting](../SECURITY.md) and all three required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
 
 For the first public launch, check that Issues and the `good first issue` label are available. Preview the three starter tasks with `python3 Scripts/configure-public-repo.py OWNER/REPO --community`. Review the titles and examples before adding `--apply`. This enables Discussions and posts missing tasks publicly. It skips matching titles or bodies, including closed issues. Check that both issue forms and the pull request template appear on GitHub.
 

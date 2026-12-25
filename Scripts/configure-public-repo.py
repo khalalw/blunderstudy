@@ -40,7 +40,7 @@ RULESET = {
         {"type": "deletion"},
         {"type": "non_fast_forward"},
         {"type": "pull_request", "parameters": {
-            "allowed_merge_methods": ["squash", "rebase"],
+            "allowed_merge_methods": ["squash"],
             "required_approving_review_count": 0,
             "dismiss_stale_reviews_on_push": False,
             "require_code_owner_review": False,
@@ -104,8 +104,8 @@ def configure(repo, apply, community=False):
     if (info["full_name"].lower() != repo.lower() or info["visibility"] != "public"
             or info["default_branch"] != "main" or not info["permissions"].get("admin")):
         raise ValueError("Expected an exact public repository with main as default and admin access.")
-    if not (info["allow_squash_merge"] or info["allow_rebase_merge"]):
-        raise ValueError("Enable squash or rebase merging first.")
+    if not info["allow_squash_merge"] or info["allow_rebase_merge"] or info["allow_merge_commit"]:
+        raise ValueError("Allow only squash merging in GitHub Settings → General → Pull Requests.")
 
     page = api(root + "/commits/main/check-runs?per_page=100")
     runs = page["check_runs"]
