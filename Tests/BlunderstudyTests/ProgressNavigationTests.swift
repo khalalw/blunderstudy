@@ -66,6 +66,36 @@ struct ProgressNavigationTests {
             host.layoutSubtreeIfNeeded()
         }
 
+        func chooseReport(_ title: String) async throws {
+            func reportsMenu(_ view: NSView) -> NSMenu? {
+                if let button = view as? NSPopUpButton, button.accessibilityTitle() == "More reports" {
+                    return button.menu
+                }
+                for child in view.subviews {
+                    if let match = reportsMenu(child) { return match }
+                }
+                return nil
+            }
+            host.layoutSubtreeIfNeeded()
+            let menu = try #require(reportsMenu(host))
+            // SwiftUI builds these items lazily. Ask for them without displaying the menu.
+            menu.delegate?.menuWillOpen?(menu)
+            defer { menu.delegate?.menuDidClose?(menu) }
+            host.needsLayout = true
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                if let item = menu.item(withTitle: title) {
+                    try #require(item.isEnabled)
+                    menu.performActionForItem(at: menu.index(of: item))
+                    await Task.yield()
+                    host.layoutSubtreeIfNeeded()
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw MissingElement(label: title)
+        }
+
         func select(_ label: String) async throws {
             func picker(_ view: NSView) -> NSSegmentedControl? {
                 if let control = view as? NSSegmentedControl,
@@ -108,7 +138,8 @@ struct ProgressNavigationTests {
         try await select("Decisions")
         try await press("Reports")
         if withGames {
-            try await press("Transfer · Experimental")
+            _ = try await require("No dated games in this period. Try a different week or month.")
+            try await chooseReport("Transfer · Experimental")
             _ = try await require("Defense in later games")
             // The empty state should track the whole pane below the header,
             // even when the window is much wider than the message.
@@ -124,9 +155,20 @@ struct ProgressNavigationTests {
                 #expect(abs(title.midY - (top + window.frame.minY) / 2) < 30)
             }
             try await press("Back to Reports")
+            _ = try await require("Previous period")
+            #expect(find("Today", in: host.accessibilityChildren() ?? []) == nil)
+            try await press("Previous period")
+            try await press("Today")
+            #expect(find("Today", in: host.accessibilityChildren() ?? []) == nil)
+            try await select("Monthly")
+            try await press("Previous period")
+            try await press("Next period")
+            #expect(find("Today", in: host.accessibilityChildren() ?? []) == nil)
+            try await chooseReport("Confidence")
+            try await select("All history")
+        } else {
+            try await press("Confidence")
         }
-        try await press("Confidence")
-        if withGames { try await select("All history") }
         try await select("Due returns")
         _ = try await require("Back to Reports")
         let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],

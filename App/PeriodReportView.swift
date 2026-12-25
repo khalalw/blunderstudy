@@ -1,16 +1,27 @@
 import SwiftUI
 import TrainerCore
 
-struct ConfidenceLink: View {
+struct ReportActions: View {
     let library: Library
     var period: (pool: MaterialPool, window: DateInterval)?
-    @State private var showing = false
+    @State private var confidence = false
+    @State private var transfer = false
 
     var body: some View {
-        Button("Confidence") { showing = true }
-            .workspaceDestination(isPresented: $showing) {
-                ConfidenceReport(library: library, period: period)
+        Group {
+            if period != nil {
+                Menu("More reports", systemImage: "ellipsis") {
+                    Button("Confidence") { confidence = true }
+                    Button("Transfer · Experimental") { transfer = true }
+                }
+                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize().help("More reports")
+            } else {
+                Button("Confidence") { confidence = true }
             }
+        }
+        .workspaceDestination(isPresented: $confidence) { ConfidenceReport(library: library, period: period) }
+        .workspaceDestination(isPresented: $transfer) { TransferPage(library: library) }
     }
 }
 
@@ -61,12 +72,12 @@ struct PeriodReportView: View {
                     ForEach(ReportPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.deskSegments().labelsHidden().frame(width: 192)
                 Spacer()
+                if window.end <= .now { Button("Today") { date = .now } }
                 Button("Previous period", systemImage: "chevron.left") { step(-1) }.labelStyle(.iconOnly)
                 Text(title).font(.headline).monospacedDigit()
                 Button("Next period", systemImage: "chevron.right") { step(1) }
                     .labelStyle(.iconOnly).disabled(window.end > .now)
-                ConfidenceLink(library: library, period: (pool, window))
-                Button("Today") { date = .now }.disabled(window.end > .now)
+                ReportActions(library: library, period: (pool, window))
             }
             if let report {
                 // Due reviews can come from games played before this period.

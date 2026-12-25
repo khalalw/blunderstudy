@@ -13,7 +13,6 @@ struct ReportsView: View {
     let section: Section
     @State private var selection: MaterialPool?
     @State private var days = 0
-    @State private var transfer = false
 
     var body: some View {
         ReportSnapshot(revision: library.changeNumber, filter: section) { [games = library.games] in
@@ -35,12 +34,7 @@ struct ReportsView: View {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
                     }.labelsHidden()
                     Spacer()
-                    if section == .reports {
-                        Button("Transfer · Experimental") { transfer = true }
-                            .workspaceDestination(isPresented: $transfer) {
-                                TransferPage(library: library)
-                            }
-                    } else {
+                    if section != .reports {
                         Picker("Period", selection: $days) {
                             ForEach([7, 30, 90], id: \.self) { Text("\($0) days").tag($0) }
                             Text("All time").tag(0)
@@ -63,7 +57,7 @@ struct ReportsView: View {
         } else {
             EmptyPane("No completed games", systemImage: section == .reports ? "doc.text" : "arrow.triangle.branch",
                 description: Text(section == .reports ? "Import or sync your games to see weekly and monthly reports." : "Import or sync your games to explore the openings you play.")) {
-                if section == .reports { ConfidenceLink(library: library) }
+                if section == .reports { ReportActions(library: library) }
             }
         }
     }

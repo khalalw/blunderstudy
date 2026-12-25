@@ -164,8 +164,8 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 
 - **Dashboard** filters results and analysis coverage by player, source and period. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
 - **Skills** groups graded decisions by themes that can overlap. Use **Misses only** or **Recurring decisions** to inspect examples. **This week’s habit** on Today suggests something to try when a pattern repeats. It can’t tell you why you missed a move.
-- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → Confidence**.
-- In **Reports**, browse calendar weeks or months. **Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
+- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → … → Confidence**.
+- In **Reports**, browse calendar weeks or months. **Today** returns to the current period. **… → Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
 
 ## Play online
 

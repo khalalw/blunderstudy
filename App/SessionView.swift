@@ -948,7 +948,7 @@ struct HistoryView: View {
                 }
             }
             if !attempts.isEmpty {
-                Text("For decisions in later games, see Reports → Transfer · Experimental.")
+                Text("For decisions in later games, see Reports → … → Transfer · Experimental.")
                     .foregroundStyle(.secondary)
             }
             if attempts.contains(where: { $0.puzzleSet != nil }) {
