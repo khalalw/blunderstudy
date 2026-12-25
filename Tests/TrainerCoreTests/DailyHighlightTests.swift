@@ -290,7 +290,7 @@ struct DailyHighlightTests {
         var practice = Practice()
         practice.daily = DailySession(minutes: 10, count: 1, samples: false, seed: 1)
         practice.daily?.current = .reference(id)
-        let focus = ExampleFocus(games: 6, misses: [.mate: 8], chances: [.mate: 10], distinctGames: [.mate: 4])
+        let focus = ExampleFocus.fixture([.mate: 8])
         let reason = try #require(focus.reason(for: .mate))
         practice.daily?.slot = DailySlot(kind: .reference, due: false, reason: reason)
         #expect(await practice.dailySummary(games: [:], analyses: [:], shownReferences: [id], store: store).picks.isEmpty)
@@ -307,7 +307,7 @@ struct DailyHighlightTests {
         #expect(unshown.picks == [1: reason] && unshown.highlights.first?.cardIdea == nil)
         #expect(summary.picks == [1: reason])
         #expect(summary.reasons.map(\.text) == [reason])
-        #expect(summary.explanations == ["Picked because you missed 8 of 10 chances to give mate in recent games."])
+        #expect(summary.explanations == ["You missed 8 of 10 chances to give mate in recent games, more often than your usual mistakes."])
         #expect(try await store.difficulty().graded == 1)
         let missing = await practice.dailyHighlights(games: [:], analyses: [:],
             store: ReferencePuzzleStore(file: folder.appendingPathComponent("missing")))

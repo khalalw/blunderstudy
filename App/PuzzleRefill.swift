@@ -172,9 +172,9 @@ final class PuzzleRefill {
             recovered = true
         }
         let games = library.games, analyses = library.analyses, practice = library.practice
-        async let priority = Self.recentRates(games, analyses, practice)
+        async let priority = Self.recentLosses(games, analyses, practice)
         let history = try await store.exposure(games: games, practice: practice)
-        let rates = await priority
+        let losses = await priority
         try Task.checkCancellation()
         dirty = false
         var counts = try await store.reserveCounts(excluding: history, range: config.range)
@@ -190,7 +190,7 @@ final class PuzzleRefill {
                 let eligible = ExampleSkill.allCases.filter {
                     config.reserves.target(for: $0) > 0 && supply.next($0, source: request.source, multi: request.multi) != nil
                         && (request.skill == nil || request.skill == $0)
-                }.sorted { rates[$0, default: 0] > rates[$1, default: 0] }
+                }.sorted { losses[$0, default: -1] > losses[$1, default: -1] }
                 guard request.remaining > 0, !eligible.isEmpty else {
                     demand = nil
                     continue
@@ -213,7 +213,7 @@ final class PuzzleRefill {
                 continue
             }
             guard let choice = planner.next(reserves: config.reserves, ready: counts.ready,
-                                            combinations: counts.combinations, rates: rates) else {
+                                            combinations: counts.combinations, losses: losses) else {
                 status = ExampleSkill.allCases.contains { counts.ready[$0, default: 0] < config.reserves.target(for: $0) }
                     ? "No more matching candidates. Import a CSV or scan more games."
                     : "Puzzle targets reached."
@@ -247,9 +247,9 @@ final class PuzzleRefill {
         return false
     }
 
-    nonisolated private static func recentRates(_ games: [LibraryGame], _ analyses: [String: GameAnalysis],
-                                                  _ practice: Practice) async -> [ExampleSkill: Double] {
-        ExampleFocus(games: games, analyses: analyses, practice: practice).rates
+    nonisolated private static func recentLosses(_ games: [LibraryGame], _ analyses: [String: GameAnalysis],
+                                                 _ practice: Practice) async -> [ExampleSkill: Double] {
+        ExampleFocus(games: games, analyses: analyses, practice: practice).losses
     }
 }
 

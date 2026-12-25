@@ -177,46 +177,49 @@ public struct ExampleFocus: Sendable {
     public let games: Int
     public let misses: [ExampleSkill: Int]
     public let chances: [ExampleSkill: Int]
-    public let rates: [ExampleSkill: Double]
+    public let losses: [ExampleSkill: Double]
     public let ranked: [ExampleSkill]
 
+    var targets: [ExampleSkill] {
+        guard let first = ranked.first else { return [] }
+        let leader = losses[first, default: 0]
+        return ranked.prefix(2).filter { leader == 0 || losses[$0, default: 0] * 2 > leader }
+    }
+
     public init(games: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice) {
-        // Approximate PGN dates order this sample only. Never assign an import
-        // date as the playing date or write it into the game.
+        // Approximate PGN dates order this sample only. Never use import dates.
         let dated = games.compactMap { item -> (Date, LibraryGame)? in
-            guard item.automaticPractice, analyses[item.id]?.results.isEmpty == false,
+            guard item.automaticPractice, !item.isSparring, analyses[item.id]?.results.isEmpty == false,
                   let date = item.game.playedAt ?? item.game.startedAt ?? item.game.pgnDay else { return nil }
             return (date, item)
         }.sorted { ($0.0, $0.1.id) > ($1.0, $1.1.id) }
         var seen = Set<String>()
-        var recent = [LibraryGame]()
+        var pools = [MaterialPool: FocusPool]()
+        var boards = [MaterialPool: Set<String>]()
         for (_, item) in dated where seen.insert(item.game.id).inserted {
-            recent.append(item)
-            if recent.count == 20 { break }
-        }
-
-        var chances = [ExampleSkill: Int](), misses = [ExampleSkill: Int]()
-        var sources = [ExampleSkill: Set<String>]()
-        for item in recent {
+            let key = MaterialPool(item)
             for ply in item.playerPlies {
                 if Task.isCancelled { break }
                 let moment = GameMoment(item: item, ply: ply)
-                for (skill, missed) in Self.opportunities(at: moment, analyses: analyses, practice: practice) {
-                    sources[skill, default: []].insert(item.id)
-                    chances[skill, default: 0] += 1
-                    if missed { misses[skill, default: 0] += 1 }
-                }
+                guard let grade = moment.grade(in: analyses),
+                      let result = analyses[item.id]?.results[ply]?.assessment,
+                      !result.alreadyLostForStudy, moment.position.legalMoves.count > 1,
+                      boards[key, default: []].insert(moment.position.practiceKey).inserted else { continue }
+                let opportunities = Self.opportunities(at: moment, analyses: analyses, practice: practice)
+                pools[key, default: FocusPool()].record(game: seen.count - 1, mistake: grade == .miss,
+                    loss: result.reviewEvidence?.loss ?? 0, opportunities: opportunities)
             }
+            if seen.count == 60 || Task.isCancelled { break }
         }
-        self.init(games: recent.count, misses: misses, chances: chances, distinctGames: sources.mapValues(\.count))
+        self.init(games: seen.count, pools: Array(pools.values))
     }
 
-    /// Use the same confirmed opportunities and corrections for theme rates and personal picks.
+    /// Use the same confirmed opportunities and corrections for counts and personal picks.
     static func opportunities(at moment: GameMoment, analyses: [String: GameAnalysis],
                               practice: Practice) -> [ExampleSkill: Bool] {
         let item = moment.item, ply = moment.ply
-        guard let job = analyses[item.id], job.gameID == item.id, !job.disputed(ply),
-              let assessment = job.results[ply]?.assessment else { return [:] }
+        guard !item.isSparring, let job = analyses[item.id], job.gameID == item.id, !job.disputed(ply),
+              let assessment = job.results[ply]?.assessment, !assessment.alreadyLostForStudy else { return [:] }
         var missed = [ExampleSkill: Bool]()
         let grade = moment.grade(in: analyses)
         if let attack = assessment.material, attack.current, !attack.targets.isEmpty,
@@ -236,19 +239,40 @@ public struct ExampleFocus: Sendable {
         return missed
     }
 
-    init(games: Int, misses: [ExampleSkill: Int], chances: [ExampleSkill: Int], distinctGames: [ExampleSkill: Int]) {
+    init(games: Int, pools: [FocusPool]) {
         self.games = games
-        self.misses = misses
-        self.chances = chances
-        var rates = [ExampleSkill: Double]()
-        for (skill, total) in chances {
-            guard let missed = misses[skill], missed >= 3,
-                  SkillSummary.supportsRate(resolved: total, distinctGames: distinctGames[skill] ?? 0) else { continue }
-            rates[skill] = Double(missed) / Double(total)
+        var chances = [ExampleSkill: Int](), misses = [ExampleSkill: Int]()
+        var tests = [(skill: ExampleSkill, probability: Double, loss: Double)]()
+        for skill in ExampleSkill.allCases {
+            // Without any comparison, still show the observed counts in Puzzles.
+            // Otherwise use the same comparable sample for the test and feedback.
+            let comparisons = pools.compactMap { WeaknessComparison(skill, in: $0) }
+            let rows = comparisons.isEmpty ? pools.compactMap { $0.themes[skill] } : comparisons.map(\.theme)
+            guard !rows.isEmpty else { continue }
+            let total = rows.reduce(0) { $0 + $1.chances }
+            let observed = rows.reduce(0) { $0 + $1.misses }
+            chances[skill] = total
+            if observed > 0 { misses[skill] = observed }
+            guard total >= 10, !comparisons.isEmpty else { continue }
+            let expected = comparisons.reduce(0.0) { $0 + $1.expected }
+            let missGames = Set(rows.flatMap(\.missGames))
+            let qualifies = observed >= 4 && missGames.count >= 3 && missGames.contains { $0 < 20 }
+                && Double(observed) > expected
+            let probability = qualifies ? WeaknessComparison.probability(comparisons, atLeast: observed) : 1
+            tests.append((skill, probability, rows.reduce(0) { $0 + $1.loss }))
         }
-        self.rates = rates
-        ranked = ExampleSkill.allCases.filter { rates[$0] != nil }
-            .sorted { rates[$0, default: 0] > rates[$1, default: 0] }
+        self.chances = chances
+        self.misses = misses
+        // Holm's step-down test limits false alarms across the whole screen.
+        // Include all testable themes, even those with no observed misses.
+        var losses = [ExampleSkill: Double]()
+        for (index, test) in tests.sorted(by: { $0.probability < $1.probability }).enumerated() {
+            guard test.probability < 0.05 / Double(tests.count - index) else { break }
+            losses[test.skill] = test.loss
+        }
+        self.losses = losses
+        ranked = ExampleSkill.allCases.filter { losses[$0] != nil }
+            .sorted { losses[$0, default: 0] > losses[$1, default: 0] }
     }
 
     static let generalReason = "Try a verified idea in a new position."
@@ -264,19 +288,20 @@ public struct ExampleFocus: Sendable {
         case .hanging: "chances to take a hanging piece"
         case .endgame: "endgame decisions"
         }
-        return "Picked because you missed \(missed) of \(total) \(opportunity) in recent games."
+        return "You missed \(missed) of \(total) \(opportunity) in recent games, more often than your usual mistakes."
     }
 
     public func select(from available: [ExampleSkill], ticket: Int? = nil) -> ExampleSkill? {
         guard !available.isEmpty else { return nil }
         let eligible = ranked.filter(available.contains)
-        guard !eligible.isEmpty else {
-            return ticket.map { available[$0 % available.count] } ?? available.randomElement()
+        let total = eligible.reduce(0.0) { $0 + losses[$1, default: 0] }
+        guard total > 0 else {
+            let choices = eligible.isEmpty ? available : eligible
+            return ticket.map { choices[$0 % choices.count] } ?? choices.randomElement()
         }
-        let total = eligible.reduce(0.0) { $0 + rates[$1, default: 0] }
         var number = ticket.map { Double($0 % 10_000) * total / 10_000 } ?? Double.random(in: 0..<total)
         for skill in eligible {
-            number -= rates[skill, default: 0]
+            number -= losses[skill, default: 0]
             if number < 0 { return skill }
         }
         return eligible.last

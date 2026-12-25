@@ -397,6 +397,14 @@ public final class Library {
         return edit { $0.start(items: items, minutes: minutes, games: games, analyses: analyses) }
     }
 
+    public func personalPickReason(showingSolution: Bool = false) -> String? {
+        guard let set = practice.active, let reason = set.weaknessReason,
+              set.retry == nil || showingSolution, let answer = practice.answer,
+              answer.exercise == set.current, answer.score != nil, answer.hint == nil,
+              !isDisputed(answer.exercise), !practice.mixedDisputed(answer.exercise) else { return nil }
+        return reason
+    }
+
     public func beginSkillPuzzles(skill: ExampleSkill?, combinationsOnly: Bool) async -> Bool {
         guard practice.active == nil else { return false }
         return await loadSkillPuzzle(skill: skill, combinationsOnly: combinationsOnly)
@@ -423,7 +431,10 @@ public final class Library {
             guard session != nil else { return false }
             return edit { $0.finishSkillPuzzles() }
         }
-        return edit { $0.addSkillPuzzle(next, skill: skill, combinationsOnly: combinationsOnly) }
+        return edit {
+            $0.addSkillPuzzle(next.exercise, skill: skill, combinationsOnly: combinationsOnly)
+            $0.active?.weaknessReason = next.reason
+        }
     }
 
     public func beginUnlimited(_ pool: ReviewPool) async -> Bool {

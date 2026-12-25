@@ -822,11 +822,14 @@ struct ReferenceTurn: View {
            checked?.grade != .miss, checked?.practiceFeedback != .stillWinning {
             Text("Your move · \(board.san(attempt))")
         }
+        if invitation != nil, let reason {
+            Text(reason).foregroundStyle(Desk.muted)
+        }
         replay.controls($step, playback: $playback)
     }
 
     @ViewBuilder private var sourceDetails: some View {
-        if let reason {
+        if invitation == nil, let reason {
             Text("Why this position").font(.headline)
             Text(reason).foregroundStyle(Desk.muted)
         }

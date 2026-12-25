@@ -59,11 +59,12 @@ struct ReservePlanner: Sendable {
     }
 
     mutating func next(reserves: PuzzleReserves, ready: [ExampleSkill: Int],
-                       combinations: [ExampleSkill: Int], rates: [ExampleSkill: Double])
+                       combinations: [ExampleSkill: Int], losses: [ExampleSkill: Double])
         -> (skill: ExampleSkill, multi: Bool)? {
         guard reserves.enabled else { return nil }
         var choice: (skill: ExampleSkill, multi: Bool)?
         var total = 0
+        let peak = losses.values.max() ?? 0
         for skill in ExampleSkill.allCases {
             let target = reserves.target(for: skill)
             let count = ready[skill, default: 0]
@@ -76,8 +77,9 @@ struct ReservePlanner: Sendable {
 
             // Smooth weighted round robin. Charge for attempts, even rejected ones,
             // so a scarce skill can neither monopolize the worker nor be starved.
-            let weight = 1 + (count == 0 ? 2 : 0) + (count < (target + 1) / 2 ? 1 : 0)
-                + Int(ceil(3 * rates[skill, default: 0]))
+            // Keep the existing one-to-three point boost even when summed losses exceed one.
+            let boost = losses[skill].map { peak > 0 ? max(1, Int(ceil(3 * ($0 / peak)))) : 3 } ?? 0
+            let weight = 1 + (count == 0 ? 2 : 0) + (count < (target + 1) / 2 ? 1 : 0) + boost
             total += weight
             credit[skill, default: 0] += weight
             if credit[skill, default: 0] > (choice.flatMap { credit[$0.skill] } ?? Int.min) {

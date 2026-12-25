@@ -38,12 +38,12 @@ struct PuzzleReservesTests {
         var planner = ReservePlanner()
         var settings = PuzzleReserves.defaults
         settings.enabled = false
-        #expect(planner.next(reserves: settings, ready: [:], combinations: [:], rates: [.mate: 0.9]) == nil)
+        #expect(planner.next(reserves: settings, ready: [:], combinations: [:], losses: [.mate: 0.9]) == nil)
         settings.enabled = true
         settings.setTarget(0, for: .mate)
         let rest = ExampleSkill.allCases.filter { $0 != .mate }
         let stock = Dictionary(uniqueKeysWithValues: rest.map { ($0, 10) })
-        #expect(planner.next(reserves: settings, ready: stock, combinations: stock, rates: [.mate: 0.9]) == nil)
+        #expect(planner.next(reserves: settings, ready: stock, combinations: stock, losses: [.mate: 0.9]) == nil)
     }
 
     @Test func rareSkillsKeepGettingTurnsWithoutMonopolizingTheWorker() {
@@ -52,7 +52,7 @@ struct PuzzleReservesTests {
         var turns = [ExampleSkill: Int]()
         // Keep counts unchanged as if every verification was rejected.
         for _ in 0..<100 {
-            let choice = planner.next(reserves: .defaults, ready: stock, combinations: [:], rates: [.pin: 0.8])
+            let choice = planner.next(reserves: .defaults, ready: stock, combinations: [:], losses: [.pin: 0.8])
             if let choice { turns[choice.skill, default: 0] += 1 }
         }
         #expect(ExampleSkill.allCases.allSatisfy { turns[$0, default: 0] > 0 })
@@ -61,32 +61,48 @@ struct PuzzleReservesTests {
         #expect(turns[.skewer, default: 0] > turns[.fork, default: 0])
     }
 
+    @Test func onlyQualifiedSkillsGetABoundedBoostFromSummedLosses() {
+        func turns(_ losses: [ExampleSkill: Double]) -> [ExampleSkill: Int] {
+            var planner = ReservePlanner(), counts = [ExampleSkill: Int]()
+            for _ in 0..<320 {
+                if let choice = planner.next(reserves: .defaults, ready: [:], combinations: [:], losses: losses) {
+                    counts[choice.skill, default: 0] += 1
+                }
+            }
+            return counts
+        }
+        let counts = turns([.mate: 120, .fork: 20])
+        #expect(counts == turns([.mate: 0.6, .fork: 0.1]))
+        #expect(counts[.mate] == 70 && counts[.fork] == 50 && counts[.endgame] == 40)
+        #expect(turns([.mate: 0]) == turns([.mate: 1]))
+    }
+
     @Test func combinationsTopUpEvenWhenTotalIsFull() {
         var planner = ReservePlanner()
         var settings = PuzzleReserves.defaults
         for skill in ExampleSkill.allCases { settings.setTarget(skill == .mate ? 5 : 0, for: skill) }
-        let turn = planner.next(reserves: settings, ready: [.mate: 5], combinations: [.mate: 2], rates: [:])
+        let turn = planner.next(reserves: settings, ready: [.mate: 5], combinations: [.mate: 2], losses: [:])
         #expect(turn?.skill == .mate)
         #expect(turn?.multi == true)
-        #expect(planner.next(reserves: settings, ready: [.mate: 6], combinations: [.mate: 3], rates: [:]) == nil)
+        #expect(planner.next(reserves: settings, ready: [.mate: 6], combinations: [.mate: 3], losses: [:]) == nil)
         planner.exhausted(.mate, multi: true)
-        #expect(planner.next(reserves: settings, ready: [.mate: 5], combinations: [:], rates: [:]) == nil)
+        #expect(planner.next(reserves: settings, ready: [.mate: 5], combinations: [:], losses: [:]) == nil)
     }
 
     @Test func alternateQueuesAndStopAfterExhaustion() {
         var planner = ReservePlanner()
         for item in ExampleSkill.allCases where item != .pin { planner.exhausted(item, multi: false) }
         for multi in [true, false, true] {
-            let turn = planner.next(reserves: .defaults, ready: [:], combinations: [:], rates: [:])
+            let turn = planner.next(reserves: .defaults, ready: [:], combinations: [:], losses: [:])
             #expect(turn?.skill == .pin)
             #expect(turn?.multi == multi)
         }
         planner.exhausted(.pin, multi: true)
         for _ in 0..<3 {
-            #expect(planner.next(reserves: .defaults, ready: [:], combinations: [:], rates: [:])?.multi == false)
+            #expect(planner.next(reserves: .defaults, ready: [:], combinations: [:], losses: [:])?.multi == false)
         }
         planner.exhausted(.pin, multi: false)
-        #expect(planner.next(reserves: .defaults, ready: [:], combinations: [:], rates: [:]) == nil)
+        #expect(planner.next(reserves: .defaults, ready: [:], combinations: [:], losses: [:]) == nil)
     }
 }
 

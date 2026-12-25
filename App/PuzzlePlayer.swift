@@ -225,6 +225,9 @@ struct PuzzlePlayer: View {
                         PreviousPuzzleButton(position: decision.position, current: board)
                     }
                 }
+                if solution != nil || solved, let reason = library.personalPickReason(showingSolution: true) {
+                    Text(reason).foregroundStyle(Desk.muted)
+                }
                 ThreatControls()
                 if retrying != nil && !revealing && !guided && !unscored {
                     Text("First miss kept · Review date unchanged")

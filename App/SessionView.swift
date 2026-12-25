@@ -330,6 +330,9 @@ struct DecisionView: View {
                     } else {
                         let isSolution = (line ?? answer.moves) == answer.puzzle?.run.line
                         feedback(answer, replay: replay, solved: solved, canExplore: replyTree?.canPlay == true)
+                        if !history, !unscored, let reason = library.personalPickReason() {
+                            Text(reason).foregroundStyle(Desk.muted)
+                        }
                         replay.controls($step, playback: $playback, onReplaySolution: isSolution ? {
                             library.displayedFeedback(answer.id, solution: true)
                         } : nil)

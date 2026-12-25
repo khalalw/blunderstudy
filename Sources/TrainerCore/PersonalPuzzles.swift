@@ -130,13 +130,14 @@ extension PersonalPuzzles {
     // Draw one at a time. Remove exhausted skills from the weighted draw and
     // never relax the selected filters or repeat a game in the same session.
     static func nextSkillPuzzle(skill: ExampleSkill?, combinationsOnly: Bool, games: [LibraryGame],
-                                analyses: [String: GameAnalysis], practice: Practice, now: Date = .now) -> Exercise? {
+                                analyses: [String: GameAnalysis], practice: Practice, now: Date = .now)
+        -> (exercise: Exercise, reason: String?)? {
         let focus = skill == nil ? ExampleFocus(games: games, analyses: analyses, practice: practice) : nil
         var available = skill.map { [$0] } ?? ExampleSkill.allCases
         while !Task.isCancelled, let label = focus?.select(from: available) ?? available.first {
             let deck = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now,
                                        excluding: practice.active?.items ?? [], combinationsOnly: combinationsOnly, skill: label)
-            if let first = deck.items.first { return first }
+            if let first = deck.items.first { return (first, focus?.reason(for: label)) }
             available.removeAll { $0 == label }
         }
         return nil
