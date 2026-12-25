@@ -5,7 +5,9 @@ use sha2::{Digest, Sha256};
 use shakmaty_syzygy::{Tablebase, Wdl};
 use std::{
     collections::HashMap,
-    fs, io,
+    fmt::Write,
+    fs,
+    io::{ErrorKind, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -47,17 +49,32 @@ fn fingerprint(root: &Path) -> Option<Vec<Stamp>> {
         .collect()
 }
 
+fn verify_file(path: &Path, expected: &str) -> Option<()> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    let mut actual = String::with_capacity(64);
+    for byte in hash.finalize() {
+        write!(actual, "{byte:02x}").ok()?;
+    }
+    (actual == expected).then_some(())
+}
+
 fn verified(root: &Path) -> Option<Tablebase<Chess>> {
     let mut tb = Tablebase::new();
     let mut count = 0;
     for line in CATALOG.lines() {
         let (expected, name) = line.split_once("  ")?;
         let path = root.join(name);
-        let mut hash = Sha256::new();
-        io::copy(&mut fs::File::open(&path).ok()?, &mut hash).ok()?;
-        if format!("{:x}", hash.finalize()) != expected {
-            return None;
-        }
+        verify_file(&path, expected)?;
         tb.add_file(path).ok()?;
         count += 1;
     }

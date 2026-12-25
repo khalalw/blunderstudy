@@ -46,19 +46,20 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | Crate and version | Role | Declared license |
 | --- | --- | --- |
 | [pgn-reader 0.29.2](https://crates.io/crates/pgn-reader/0.29.2) | Direct | GPL-3.0-or-later |
-| [sha2 0.10.9](https://crates.io/crates/sha2/0.10.9) | Direct | MIT OR Apache-2.0 |
+| [sha2 0.11.3](https://crates.io/crates/sha2/0.11.3) | Direct | MIT OR Apache-2.0 |
 | [shakmaty 0.30.3](https://crates.io/crates/shakmaty/0.30.3) | Direct | GPL-3.0-or-later |
 | [shakmaty-syzygy 0.28.1](https://crates.io/crates/shakmaty-syzygy/0.28.1) | Direct | GPL-3.0-or-later |
 | [arrayvec 0.7.9](https://crates.io/crates/arrayvec/0.7.9) | Transitive | MIT OR Apache-2.0 |
 | [bitflags 2.13.2](https://crates.io/crates/bitflags/2.13.2) | Transitive | MIT OR Apache-2.0 |
-| [block-buffer 0.10.4](https://crates.io/crates/block-buffer/0.10.4) | Transitive | MIT OR Apache-2.0 |
+| [block-buffer 0.12.3](https://crates.io/crates/block-buffer/0.12.3) | Transitive | MIT OR Apache-2.0 |
 | [btoi 0.5.0](https://crates.io/crates/btoi/0.5.0) | Transitive | MIT OR Apache-2.0 |
 | [byteorder 1.5.1](https://crates.io/crates/byteorder/1.5.1) | Transitive | Unlicense OR MIT |
 | [cfg-if 1.0.5](https://crates.io/crates/cfg-if/1.0.5) | Transitive | MIT OR Apache-2.0 |
-| [cpufeatures 0.2.17](https://crates.io/crates/cpufeatures/0.2.17) | Transitive | MIT OR Apache-2.0 |
-| [crypto-common 0.1.7](https://crates.io/crates/crypto-common/0.1.7) | Transitive | MIT OR Apache-2.0 |
-| [digest 0.10.7](https://crates.io/crates/digest/0.10.7) | Transitive | MIT OR Apache-2.0 |
-| [generic-array 0.14.7](https://crates.io/crates/generic-array/0.14.7) | Transitive | MIT |
+| [const-oid 0.10.3](https://crates.io/crates/const-oid/0.10.3) | Transitive | Apache-2.0 OR MIT |
+| [cpufeatures 0.3.2](https://crates.io/crates/cpufeatures/0.3.2) | Transitive | MIT OR Apache-2.0 |
+| [crypto-common 0.2.2](https://crates.io/crates/crypto-common/0.2.2) | Transitive | MIT OR Apache-2.0 |
+| [digest 0.11.3](https://crates.io/crates/digest/0.11.3) | Transitive | MIT OR Apache-2.0 |
+| [hybrid-array 0.4.16](https://crates.io/crates/hybrid-array/0.4.16) | Transitive | MIT OR Apache-2.0 |
 | [libc 0.2.192](https://crates.io/crates/libc/0.2.192) | Transitive | MIT OR Apache-2.0 |
 | [memchr 2.8.4](https://crates.io/crates/memchr/2.8.4) | Transitive | Unlicense OR MIT |
 | [num-traits 0.2.19](https://crates.io/crates/num-traits/0.2.19) | Transitive | MIT OR Apache-2.0 |
@@ -69,7 +70,6 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [tracing-core 0.1.37](https://crates.io/crates/tracing-core/0.1.37) | Transitive | MIT |
 | [typenum 1.20.1](https://crates.io/crates/typenum/1.20.1) | Transitive | MIT OR Apache-2.0 |
 | [autocfg 1.5.2](https://crates.io/crates/autocfg/1.5.2) | Build | Apache-2.0 OR MIT |
-| [version_check 0.9.5](https://crates.io/crates/version_check/0.9.5) | Build | MIT OR Apache-2.0 |
 | [proc-macro2 1.0.107](https://crates.io/crates/proc-macro2/1.0.107) | Proc macro or its dependency | MIT OR Apache-2.0 |
 | [quote 1.0.47](https://crates.io/crates/quote/1.0.47) | Proc macro or its dependency | MIT OR Apache-2.0 |
 | [syn 3.0.10](https://crates.io/crates/syn/3.0.10) | Proc macro or its dependency | MIT OR Apache-2.0 |
@@ -81,7 +81,7 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [serde_core 1.0.230](https://crates.io/crates/serde_core/1.0.230) | Inactive | MIT OR Apache-2.0 |
 | [serde_derive 1.0.230](https://crates.io/crates/serde_derive/1.0.230) | Inactive | MIT OR Apache-2.0 |
 
-`version_check` uses the older `MIT/Apache-2.0` notation. The [runtime notices](Licenses/Rust-runtime.txt) cover the Rust standard library and its dependencies identified in the Apple silicon static archive for [Rust 1.100.1](https://github.com/rust-lang/rust/blob/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/Cargo.lock). Another target or toolchain may use different versions. Recheck these notices together with the two application lockfiles when preparing a build for distribution.
+The [runtime notices](Licenses/Rust-runtime.txt) cover the Rust standard library and its dependencies identified in the Apple silicon static archive for [Rust 1.100.1](https://github.com/rust-lang/rust/blob/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/Cargo.lock). Another target or toolchain may use different versions. Recheck these notices together with the two application lockfiles when preparing a build for distribution.
 
 ## Source and documentation only
 
