@@ -17,6 +17,7 @@ struct ExplorationPanel: View {
                     let replay = Replay(position: game.positions[ply], line: line ?? [], step: step)
                     return try AnalysisBoard(game: game, ply: ply, continuation: Array((line ?? []).prefix(replay.current)))
                 }
+                ThreatControls()
                 Divider()
                 ExplorationControls(board: game.positions[ply], selected: line, search: { engine in
                     try await engine.explore(game: game, ply: ply)

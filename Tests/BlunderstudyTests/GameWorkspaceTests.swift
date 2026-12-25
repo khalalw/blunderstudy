@@ -18,11 +18,12 @@ struct GameWorkspaceTests {
     1.f3 {[%clk 0:09:55]} e5 {[%clk 0:09:51]} 2.g4 {[%clk 0:09:47]} Qh4# {[%clk 0:09:45]} 0-1
     """
 
-    private func mounted(_ view: some View, library: Library, run: (NSWindow) async throws -> Void) async throws {
+    private func mounted(_ view: some View, library: Library, storage: UserDefaults? = nil,
+                         run: (NSWindow) async throws -> Void) async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(storage ?? UserDefaults(suiteName: suite))
+        defer { if storage == nil { defaults.removePersistentDomain(forName: suite) } }
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 760),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: view.defaultAppStorage(defaults)
@@ -157,6 +158,84 @@ struct GameWorkspaceTests {
             #expect(library.practice.attempts.isEmpty)
             #expect(library.practice.measurements?.reveals.isEmpty != false)
         }
+    }
+
+    @Test func threatsAreAvailableOnlyAfterCommittingEachAttempt() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        let next = Exercise.sample("sample-01")
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise, next], minutes: 0, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+
+        func checkBoard(answered: Bool) async throws {
+            let session = try #require(library.practice.active)
+            let view = SessionView(library: library, session: session, close: {})
+            try await mounted(view, library: library, storage: defaults) { window in
+                let host = try #require(window.contentView)
+                await refresh(window)
+                let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
+                try #require(whyNotControl(piece, in: host) != nil)
+                let toggle = whyNotControl("Show threats", in: host)
+                guard answered else {
+                    #expect(toggle == nil)
+                    #expect(!labels(host).contains {
+                        $0 == "No immediate captures win material." || $0 == "Inspect a piece" || $0.contains("threat from")
+                    })
+                    return
+                }
+                let control = try #require(toggle)
+                if session.current == exercise && session.retry == nil {
+                    #expect(!defaults.bool(forKey: "showThreats"))
+                    try #require(control.accessibilityPerformPress?() == true)
+                    await refresh(window)
+                    let link = try #require(whyNotControl("Analyze from here", in: host))
+                    try #require(link.accessibilityPerformPress?() == true)
+                    await refresh(window)
+                    #expect(whyNotControl("Back to practice", in: host) != nil)
+                    #expect(whyNotControl("Show threats", in: host) != nil)
+                }
+                #expect(defaults.bool(forKey: "showThreats"))
+                if session.current == next {
+                    #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
+                } else {
+                    #expect(whyNotControl("Inspect a piece", in: host) != nil)
+                }
+            }
+        }
+
+        try await checkBoard(answered: false)
+        try #require(library.edit { $0.submit(game.moves[2], library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "Miss", detail: "", stable: true, grade: .miss)
+        try #require(library.edit { $0.record(miss, for: id, library: [item]) })
+        let due = try #require(library.practice.dueDate(exercise))
+        try await checkBoard(answered: true)
+        try #require(library.edit { $0.retryNow(id, library: [item]) })
+        try await checkBoard(answered: false)
+        let correction = try #require(game.positions[2].parse("e4"))
+        try #require(library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) })
+        try await checkBoard(answered: true)
+        #expect(library.practice.attempts.map(\.id) == [id])
+        #expect(library.practice.answer?.score == .miss)
+        #expect(library.practice.dueDate(exercise) == due)
+
+        // The bishop is already hanging when the next question first appears.
+        try #require(library.edit { $0.advance() })
+        try #require(library.practice.active?.current == next)
+        library.displayExercise(next, rate: 0)
+        try await checkBoard(answered: false)
+        let decision = try #require(Decision(next, library: library.gamesByID))
+        let quiet = try #require(decision.position.parse("h3"))
+        try #require(library.edit { $0.submit(quiet, library: [item]) })
+        try await checkBoard(answered: true)
     }
 
     @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {
@@ -422,6 +501,7 @@ struct GameWorkspaceTests {
                     try await press(window, action)
                     let detail = labels(host)
                     #expect(detail.contains("Opening hidden"))
+                    #expect(!detail.contains("Show threats"))
                     #expect(!detail.contains { $0.contains("Kádas") || $0.contains("Source alias") || $0.contains("E99") })
                 }
                 try #require(try await key(window, "\u{1b}", code: 53))

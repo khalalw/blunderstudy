@@ -34,6 +34,7 @@ struct GameReportView: View {
             } else if let name = game.openingName {
                 Text(name).font(.callout).lineLimit(3)
             }
+            if section != 0 { ThreatControls() }
             Picker("Report section", selection: $section) {
                 Text("Moves").tag(0)
                 Text("Time use").tag(1)
@@ -96,6 +97,7 @@ struct GameReportView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    ThreatControls()
                     if ply > 0 {
                         let index = ply - 1
                         HStack {
@@ -360,6 +362,7 @@ struct BlindReportRetry: View {
                 if let move = submitted {
                     let solutionVisible = comparing || (answer?.grade == .sound && move.uci == solution.best)
                     Text("YOUR MOVE    \(board.san(move))").font(.headline)
+                    ThreatControls()
                     if let answer {
                         Label(answer.practiceTitle, systemImage: answer.grade == .sound ? "checkmark.circle.fill" :
                               answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
@@ -426,6 +429,8 @@ struct BlindReportRetry: View {
                 Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.muted)
             }.padding(.top, 24)
         }
+        .threatReview(replay.position, previous: replay.previous ?? decision.previous,
+                      access: submitted == nil ? .hidden : .review)
         .task(id: "\(request)-\(engine.url?.path ?? "")") {
             guard let move = submitted, answer == nil, engine.url != nil || board.smallEnding else { return }
             error = nil

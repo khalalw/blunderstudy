@@ -24,6 +24,7 @@ struct LinkedAnalysis {
     let library: Library?
     let gameID: String?
     let reference: Bool
+    let threatAccess: ThreatAccess
 }
 
 extension EnvironmentValues {
@@ -34,14 +35,14 @@ extension Binding where Value == LinkedAnalysis? {
     /// Validate a reply against the visible position before presenting the temporary tree.
     @MainActor func openAnalysis(_ tree: AnalysisBoard, adding reply: Move? = nil, from visible: Position? = nil,
                                  side: BoardPerspective?, library: Library? = nil, gameID: String? = nil,
-                                 reference: Bool = false) throws {
+                                 reference: Bool = false, threatAccess: ThreatAccess = .review) throws {
         guard wrappedValue == nil else { return }
         var tree = tree
         if let reply {
             guard tree.position == visible, tree.play(reply) else { throw LabError.invalid }
         }
         wrappedValue = LinkedAnalysis(session: AnalysisSession(tree), side: side, library: library,
-                                      gameID: gameID, reference: reference)
+                                      gameID: gameID, reference: reference, threatAccess: threatAccess)
     }
 }
 
@@ -60,7 +61,8 @@ private struct AnalysisHost: ViewModifier {
                 if let active {
                     AnalysisBoardView(session: active.session, perspective: active.side,
                                       library: active.library, gameID: active.gameID, reference: active.reference,
-                                      gameReview: gameReview, backTitle: backTitle, onBack: { self.active = nil })
+                                      gameReview: gameReview, threatAccess: active.threatAccess,
+                                      backTitle: backTitle, onBack: { self.active = nil })
                 }
             }
     }
@@ -84,13 +86,15 @@ struct AnalysisLink: View {
     var inline = false
     var begin: () throws -> AnalysisBoard = { try AnalysisBoard() }
     @Environment(\.linkedAnalysis) private var destination
+    @Environment(\.linkedThreatAccess) private var threatAccess
     @State private var failed = false
 
     private var launch: some View {
         Button(title, systemImage: "arrow.triangle.branch") {
             guard let destination else { return }
             do {
-                try destination.openAnalysis(begin(), side: side, library: library, gameID: gameID, reference: reference)
+                try destination.openAnalysis(begin(), side: side, library: library, gameID: gameID,
+                                             reference: reference, threatAccess: threatAccess)
             } catch { failed = true }
         }
     }
@@ -114,6 +118,7 @@ struct AnalysisBoardView: View {
     var gameID: String?
     var reference = false
     var gameReview = false
+    var threatAccess = ThreatAccess.review
     var backTitle = "Back"
     @State private var reading: Reading?
     var onBack: (() -> Void)?
@@ -195,6 +200,7 @@ struct AnalysisBoardView: View {
                         HiddenOpening(library: library)
                     }
                     navigation
+                    ThreatControls()
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     if tree.canPlay && setup == nil {
                         Divider()
@@ -202,6 +208,7 @@ struct AnalysisBoardView: View {
                     }
                 }
             }
+            .threatReview(tree.position, previous: tree.history.boards.dropLast().last, access: threatAccess)
             .id(tree.id)
             .onPreferenceChange(ReadingKey.self) { reading = $0 }
         }

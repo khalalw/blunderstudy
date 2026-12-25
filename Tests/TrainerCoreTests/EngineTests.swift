@@ -285,6 +285,83 @@ struct EngineTests {
         }
     }
 
+    private var trapBoard: Position {
+        get throws {
+            try LabLine(initialFEN: initial, prefix: [
+                "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "f8c5", "d2d3", "g8f6", "b5c6", "d7c6"
+            ]).board
+        }
+    }
+
+    @Test(arguments: [
+        (300, -100, 100, "d8d4", ThreatVerdict.trap("Nxe5 runs into Qd4")),
+        (300, -100, 100, "", .unavailable), // Missing reply.
+        (300, -100, 150, "d8d4", .win),     // Capturing beats a pass.
+        (-50, -100, 10, "d8d4", .win),      // Below the mistake threshold.
+        (900, 310, -400, "d8d4", .win)      // Both searches retain a clear win.
+    ])
+    func threatRequiresAMistakeAndNoGainOverPassing(best: Int, capture: Int, opponent: Int,
+                                                    reply: String, expected: ThreatVerdict) async throws {
+        let file = try fixture("""
+            case "$line" in
+                *searchmoves*f3e5) score=\(capture); pv="f3e5 \(reply)"; checked=1 ;;
+                *searchmoves*) score=\(best); pv=e1g1 ;;
+                *)
+                    if [ "$checked" = 1 ]; then score=\(opponent); pv=d8e7
+                    else score=\(best); pv=e1g1; fi ;;
+            esac
+            echo "info depth 12 score cp $score wdl 0 1000 0 pv $pv"
+            echo "bestmove ${pv%% *}"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let board = try trapBoard
+        let move = try #require(board.parse("Nxe5"))
+        let results = try await MixedSearch.traps(file, board: board, captures: [move], worker: EngineWorker())
+        #expect(results[move] == expected)
+    }
+
+    @Test func threatInCheckCannotUseAnIllegalPassAsEvidence() async throws {
+        let file = try fixture("""
+            case "$line" in
+                *searchmoves*e1e2) score=-300; pv="e1e2 d4c3" ;;
+                *) score=0; pv=c2e2 ;;
+            esac
+            echo "info depth 12 score cp $score wdl 0 1000 0 pv $pv"
+            echo "bestmove ${pv%% *}"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let board = try Position(fen: "7k/8/8/8/3p4/2R5/2R1r3/4K3 w - - 0 1")
+        let king = try #require(board.parse("Kxe2"))
+        let rook = try #require(board.parse("Rxe2"))
+        let results = try await MixedSearch.traps(file, board: board, captures: [king, rook], worker: EngineWorker())
+        #expect(results == [king: .unavailable, rook: .win])
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func stockfishChecksThreatsForEitherTurnAndKeepsAFreeRook() async throws {
+        let binary = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        let engine = LocalEngine()
+        defer { engine.disconnect() }
+        let board = try trapBoard
+        let take = try #require(board.parse("Nxe5"))
+        await #expect(throws: EngineProbe.Failure.disconnected) {
+            try await engine.checkThreats(board, moves: [take])
+        }
+        try await engine.connect(URL(fileURLWithPath: binary))
+        let other = try #require(board.afterPass)
+        for root in [board, other] {
+            let captures = ThreatMap(root).candidates.map(\.move)
+            try #require(captures.contains(take))
+            let verdicts = try await engine.checkThreats(root, moves: captures)
+            #expect(verdicts[take] == .trap("Nxe5 runs into Qd4"))
+        }
+        let free = try Position(fen: "k3r3/8/8/8/3p4/2R5/4N3/4K3 b - - 0 1")
+        let captures = ThreatMap(free).candidates.map(\.move)
+        try #require(captures.map(\.uci) == ["d4c3"])
+        let verdicts = try await engine.checkThreats(free, moves: captures)
+        #expect(verdicts[captures[0]] == .win)
+    }
+
     @MainActor @Test func whyNotLeavingMidSearchCancelsWithoutAnAnswer() async throws {
         let file = try fixture("""
             echo 'info depth 1 score cp 30 wdl 40 950 10 pv e2e4 e7e5'

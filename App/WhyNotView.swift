@@ -89,11 +89,12 @@ struct WhyNotButton: View {
 }
 
 extension View {
-    func whyNot(_ selection: Binding<WhyNotQuestion?>, physical: TrainingTurn? = nil) -> some View {
+    func whyNot(_ selection: Binding<WhyNotQuestion?>, physical: TrainingTurn? = nil,
+                threatAccess: ThreatAccess = .review) -> some View {
         workspaceCovered(selection.wrappedValue != nil)
             .overlay {
                 if let question = selection.wrappedValue {
-                    WhyNotView(question: question, physical: physical, select: { id in
+                    WhyNotView(question: question, physical: physical, threatAccess: threatAccess, select: { id in
                         guard selection.wrappedValue?.id == question.id else { return }
                         selection.wrappedValue = question.choosing(id)
                     }, close: { selection.wrappedValue = nil })
@@ -130,6 +131,7 @@ struct WhyNotReplay {
 private struct WhyNotView: View {
     let question: WhyNotQuestion
     let physical: TrainingTurn?
+    let threatAccess: ThreatAccess
     let select: @MainActor (UUID) -> Void
     @Environment(\.trainingBoard) private var board
     let close: @MainActor () -> Void
@@ -156,6 +158,8 @@ private struct WhyNotView: View {
         let showing = result.map {
             WhyNotReplay(position: root, moves: bestLine ? $0.bestLine : $0.playedLine, step: step)
         }
+        let visible = showing?.replay.position ?? move.map { root.playing($0) } ?? root
+        let previous = showing?.replay.previous ?? (showing == nil && move != nil ? root : question.line.boards.dropLast().last)
         // Preserve the original turn and orientation across the overlay. No
         // move handler, prompt or LED target ever follows the analysis board.
         let idle = physical.map { TrainingTurn(id: $0.id, position: $0.position, phase: .feedback) }
@@ -166,13 +170,14 @@ private struct WhyNotView: View {
                            replayPly: replay.current, lessonMoves: showing.arrows, lessonInk: replyInk, inspectPieces: true)
                     .environment(\.playingSolution, playback != nil)
             } else {
-                ChessBoard(position: move.map { root.playing($0) } ?? root, side: question.side,
+                ChessBoard(position: visible, side: question.side,
                            highlight: move, play: play)
             }
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
                 WorkspaceBackButton("Back to feedback", wide: true, action: close)
                 Text("Compare a move").font(.title2.bold())
+                ThreatControls()
                 if question.turns.count > 1 {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Which move would you change?").font(.headline)
@@ -219,6 +224,7 @@ private struct WhyNotView: View {
                 }
             }
         }
+        .threatReview(visible, previous: previous, access: threatAccess)
         .environment(\.chessnutEnabled, false) // Hide the input picker in this screen-only overlay.
         .task(id: move) {
             guard let move, move != question.best else { return }

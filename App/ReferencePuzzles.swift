@@ -337,9 +337,17 @@ struct ReferenceTurn: View {
         Replay(position: board, line: reviewLine, step: step, limit: 255, comparisonFrom: solution == nil ? 0 : nil)
     }
 
-    private func displayedFrame(_ history: PuzzleHistory, before: Bool) -> ReplayFrame {
-        if review {
-            let frame = replay
+    private var threatAccess: ThreatAccess {
+        // A first miss remains recorded during a blind retry, and a hint may
+        // mark a turn answered without the player ever submitting a move.
+        guard answeredPosition, !locked, original == nil, cancelWait == nil,
+              submitted != nil || attempt != nil || solvedLine != nil else { return .hidden }
+        if let turnID, library.practice.daily?.current == .reference(turnID) { return .feedback }
+        return .review
+    }
+
+    private func displayedFrame(_ history: PuzzleHistory, before: Bool, feedback: Replay?) -> ReplayFrame {
+        if let frame = feedback {
             return ReplayFrame(position: frame.position, ply: frame.current, lastMove: frame.highlight)
         }
         if let submitted {
@@ -352,7 +360,10 @@ struct ReferenceTurn: View {
     var body: some View {
         let history = self.history
         let before = intro.showsPrevious(enabled: opening, speed: speed, reduceMotion: reduceMotion)
-        let frame = displayedFrame(history, before: before)
+        let result = review ? replay : nil
+        let frame = displayedFrame(history, before: before, feedback: result)
+        let prior = review ? (result?.previous ?? previous) : history.frame().position
+        let access = threatAccess
         let answering = blind != nil && original == nil && !review && submitted == nil && !locked && cancelWait == nil
         let action: ((Move) -> Void)? = answering ? { commit($0) } : nil
         let physical = TrainingTurn(id: "\(attemptID)-\(ply)", position: frame.position,
@@ -429,6 +440,7 @@ struct ReferenceTurn: View {
                         }
                         if !retry { PreviousPuzzleButton(position: board, current: history.frame().position) }
                     }
+                    ThreatControls()
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     // Hints and source-game lookups run without the move-check row.
                     if work != nil, submitted == nil || review { ProgressView().controlSize(.small) }
@@ -483,7 +495,8 @@ struct ReferenceTurn: View {
             if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: requestFinish) }
         }
         .confirmSessionEnd(isPresented: $confirming, finish: leave)
-        .whyNot($whyNot, physical: active ? physical : nil)
+        .threatReview(frame.position, previous: prior, access: access)
+        .whyNot($whyNot, physical: active ? physical : nil, threatAccess: access)
         .onChange(of: seed.id) { whyNot = nil }
         .onChange(of: attemptID) { whyNot = nil }
         .task {
@@ -585,7 +598,7 @@ struct ReferenceTurn: View {
         guard canExplore, frame.position == position else { return }
         do {
             try destination?.openAnalysis(try analysis(at: frame), adding: move, from: position,
-                                          side: board.turn, reference: true)
+                                          side: board.turn, reference: true, threatAccess: threatAccess)
         } catch { notice = "Couldn’t replay this position." }
     }
 

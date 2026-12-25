@@ -227,6 +227,7 @@ private struct RecallView: View {
                     Text("You played \(board.san(played)) · Saved \(board.san(saved))")
                     Text(quality ?? "Checking with Stockfish…").foregroundStyle(.secondary)
                     if saved != played { Text("The saved response returns tomorrow.").font(.callout) }
+                    ThreatControls()
                     Button(remaining == 1 ? "Done" : "Next", action: next)
                         .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
                 } else {
@@ -239,6 +240,7 @@ private struct RecallView: View {
                 }
             }
         }
+        .threatReview(visible, previous: board, access: played == nil ? .hidden : .review)
         .practiceKey(.escape, when: played != nil && remaining == 1, action: end)
         .confirmSessionEnd(isPresented: $confirming, finish: end)
         .task(id: played) { await checkQuality() }

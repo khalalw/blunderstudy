@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 import TrainerCore
 
+func pieceName(_ piece: Character) -> String {
+    switch piece.lowercased() {
+    case "k": "King"
+    case "q": "Queen"
+    case "r": "Rook"
+    case "b": "Bishop"
+    case "n": "Knight"
+    case "p": "Pawn"
+    default: "Empty"
+    }
+}
+
 struct BoardInputBusy: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -34,7 +46,9 @@ struct ChessBoard: View {
     @AppStorage("boardCoordinatesInside") private var inside = false
     private let feedback: CoordinateFeedback?
     @Environment(\.isEnabled) private var enabled
-    private var interactive: Bool { enabled && (play != nil || pick != nil) && feedback?.correct != true }
+    @Environment(\.threatDisplay) private var review
+    private var threats: ThreatDisplay? { review?.position == position ? review : nil }
+    private var interactive: Bool { enabled && (play != nil || pick != nil || threats != nil) && feedback?.correct != true }
     let side: BoardPerspective
     let highlight: Move?
     let warning: KingWarning?
@@ -132,7 +146,8 @@ struct ChessBoard: View {
 
     private var lastMoveTint: (from: Int, to: Int, tint: Color)? {
         guard let highlight, quality != .best else { return nil }
-        let tint = quality?.badgeStyle.color.opacity(0.34) ?? theme.lastMoveHighlight
+        let tint = threats == nil ? (quality?.badgeStyle.color.opacity(0.34) ?? theme.lastMoveHighlight)
+                                  : Color.teal.opacity(0.28)
         return (side.cell(for: highlight.from), side.cell(for: highlight.to), tint)
     }
 
@@ -210,12 +225,17 @@ struct ChessBoard: View {
                     let end = square(value.location, size)
                     if let pick {
                         if let end { pick(end) }
-                    } else {
+                    } else if let threats, start == end || !isDragging(value) {
+                        selected = nil
+                        threats.inspect(start)
+                    } else if threats == nil || play != nil {
                         release(start, end, dragged: isDragging(value))
                     }
                 }, including: (interactive || input != nil) && promotion == nil ? .all : .none)
             .overlay {
-                if !lessonMoves.isEmpty {
+                if let threats {
+                    ThreatOverlay(display: threats, side: side, size: size)
+                } else if !lessonMoves.isEmpty {
                     Canvas { context, _ in
                         let ink = lessonInk ?? arrowInk
                         context.withCGContext { graphics in
@@ -245,6 +265,8 @@ struct ChessBoard: View {
                 .frame(width: size * 8, height: size * 8)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                .disabled(threats != nil)
+                .opacity(threats == nil ? 1 : 0)
             }
             .overlay(alignment: .topLeading) {
                 if let promotion, let position {
@@ -276,11 +298,16 @@ struct ChessBoard: View {
                 cancelPromotion()
                 return .handled
             }
+            if let threats, threats.selected != nil, drag == nil {
+                threats.select(nil)
+                return .handled
+            }
             guard selected != nil || drag != nil else { return .ignored }
             cancelledDrag = drag != nil
             selected = nil
             return .handled
         }
+        .onChange(of: threats != nil) { selected = nil }
         .onChange(of: position) { _, _ in
             selected = nil
             promotion = nil
@@ -344,7 +371,7 @@ struct ChessBoard: View {
         let drop = immediateDrops && dragged && start != end
         switch input.release(from: start, to: end, selected: selected, dragged: dragged, onIllegal: { illegal?() }) {
         case .select(let square):
-            selected = square
+            selected = threats != nil && dragged ? nil : square
         case .play(let move):
             selected = nil
             droppedMoves = drop ? [move] : []
@@ -363,7 +390,7 @@ struct ChessBoard: View {
         guard let pawn = promotion?.moves.first?.from else { return }
         promotion = nil
         droppedMoves = []
-        selected = pawn
+        selected = threats == nil ? pawn : nil
         focused = true
     }
 
@@ -445,18 +472,6 @@ struct ChessBoard: View {
         LegalMoveMarker(target: target).fill(tint.opacity(opacity), style: FillStyle(eoFill: true))
     }
 
-    private func pieceName(_ piece: Character) -> String {
-        switch piece.lowercased() {
-        case "k": "King"
-        case "q": "Queen"
-        case "r": "Rook"
-        case "b": "Bishop"
-        case "n": "Knight"
-        case "p": "Pawn"
-        default: "Empty"
-        }
-    }
-
     private func correction(label: String, target: Bool, size: CGFloat) -> some View {
         let tint = target ? Color(red: 0.02, green: 0.32, blue: 0.22) : Color(red: 0.58, green: 0.12, blue: 0.04)
         return Rectangle().strokeBorder(tint, lineWidth: 3)
@@ -480,9 +495,10 @@ struct ChessBoard: View {
         let label = side.label(at: index)
         let color = piece == " " ? "" : (piece.isUppercase ? "White " : "Black ")
         let hint = target == .capture ? ", legal capture" : (target == .quiet ? ", legal move" : "")
+        let extra = threats?.label(at: square) ?? ""
         return ZStack {
             Color.clear.contentShape(Rectangle())
-            if source == square { BoardTheme.action.opacity(0.64) }
+            if source == square { (threats == nil ? BoardTheme.action : Color.teal).opacity(0.64) }
             check?.background(size: size)
             if hintSquare == square {
                 BoardTheme.action.opacity(0.5)
@@ -505,9 +521,12 @@ struct ChessBoard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(color)\(pieceName(piece))\(source == square ? ", selected" : "")\(hint)\(hintSquare == square ? ", hinted piece" : "")\(warning?.label(at: square) ?? "")\(mark.map { ", " + $0.rawValue } ?? "")")
+        .accessibilityLabel("\(label), \(color)\(pieceName(piece))\(source == square ? ", selected" : "")\(hint)\(hintSquare == square ? ", hinted piece" : "")\(warning?.label(at: square) ?? "")\(mark.map { ", " + $0.rawValue } ?? "")\(extra)")
         .accessibilityActions {
-            if interactive {
+            if interactive, let threats, piece != " " {
+                Button("Inspect \(label)") { threats.inspect(square) }
+            }
+            if interactive && (play != nil || pick != nil) {
                 Button("Select \(label)") { select(square) }
             }
         }

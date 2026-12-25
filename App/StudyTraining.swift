@@ -46,6 +46,7 @@ struct StudyReviewBoard: View {
                             retry != nil ? "Retry · Your first answer stands." :
                             "This checks recall of your line. Move quality is separate.")
                         .font(.callout).foregroundStyle(Desk.muted)
+                    ThreatControls()
                     if let study = library.practice.studies.first(where: { $0.id == prompt.studyID }) {
                         let note = study.nodes.first { $0.id == prompt.path }?.note ?? ""
                         if !note.isEmpty { Text(note) }
@@ -84,6 +85,7 @@ struct StudyReviewBoard: View {
                 }
             }
         }
+        .threatReview(visible, previous: prompt.position, access: done && played != nil ? .feedback : .hidden)
         .onChange(of: session.studyAnswered, initial: true) { clock?.setReady(!session.studyAnswered) }
     }
 
@@ -297,8 +299,11 @@ struct RehearsalBoard: View {
                     } else {
                         Text("Opponent’s move").font(.headline)
                     }
+                    ThreatControls()
                 }
             }
+            .threatReview(shown, previous: mistake == nil ? prior : position,
+                          access: mistake != nil || choices.isEmpty ? .review : .hidden)
             .task(id: enabled ? turnID : nil) {
                 guard enabled, !Task.isCancelled else { return }
                 // Resuming a covered reply should not log the same turn again.

@@ -93,6 +93,7 @@ public struct StudyVerification: Sendable {
     }
 
     public var position: Position { history.board }
+    public var previousPosition: Position? { history.boards.dropLast().last }
     public var previous: Move? { ply > 0 ? history.moves.last : nil }
     public var ply: Int { history.moves.count - root.moves.count }
 

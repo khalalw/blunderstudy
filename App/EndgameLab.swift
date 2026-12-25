@@ -194,6 +194,9 @@ struct LabSession: View {
 
     private var elapsed: Double { dailyNext != nil ? 0 : entered.map { max(0, Date.now.timeIntervalSince($0)) } ?? 0 }
     private var reviewing: Bool { run.finished != nil && run.waiting == nil }
+    private var threatAccess: ThreatAccess {
+        reviewing && run.ply > run.start && library.practice.active == nil ? .feedback : .hidden
+    }
     private var index: Int {
         guard reviewing else { return run.ply }
         return min(run.ply, max(run.start, reviewPly ?? run.reviewPly))
@@ -279,6 +282,7 @@ struct LabSession: View {
                     }
                 }
                 if reviewing {
+                    ThreatControls()
                     Spacer(minLength: 0)
                     Divider()
                     reviewActions
@@ -298,6 +302,8 @@ struct LabSession: View {
                 }
             }
         }
+        .threatReview(visible, previous: index > 0 ? run.line.boards[index - 1] : nil,
+                      access: threatAccess)
         .task(id: run.id) {
             if opening {
                 await intro.start(from: run.line.boards[index - 1], move: run.line.moves[index - 1],
@@ -358,7 +364,8 @@ struct LabSession: View {
         guard reviewing, let tree else { return }
         do {
             try destination?.openAnalysis(tree, adding: move, from: position, side: run.side, library: library,
-                                          gameID: run.seed.source.gameID, reference: run.seed.source.pool == "reference")
+                                          gameID: run.seed.source.gameID, reference: run.seed.source.pool == "reference",
+                                          threatAccess: threatAccess)
         } catch { notice = "Couldn’t replay this position." }
     }
 

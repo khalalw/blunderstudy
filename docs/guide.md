@@ -118,6 +118,8 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
+**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback, showing up to three arrows with new threats first. Click a piece to inspect attackers, defenders and pins, or check **Looks free, but isn't** for Stockfish’s reply to a trap (offline, only trades on the capture square count).
+
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 
 Step back with ← and try another reply. Both lines stay under **Branches**. Select a Stockfish line to follow it. **Analyze from here** in review or feedback opens a separate board. Escape returns to the same move and discards that exploration.

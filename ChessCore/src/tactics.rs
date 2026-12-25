@@ -58,12 +58,21 @@ fn gain(pos: &Chess, side: Color, target: Square, depth: u32, budget: &mut usize
 }
 
 fn exchange_gain(pos: &Chess, capture: Move) -> Option<i32> {
+    // Existing grading evidence only covers captures on occupied squares.
+    pos.board().piece_at(destination(capture))?;
+    capture_gain(pos, capture)
+}
+
+// The map also admits en passant. Recaptures are on the landing square.
+fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     let target = destination(capture);
-    pos.board().piece_at(target)?;
     let mut next = pos.clone();
     next.play_unchecked(capture);
     Some(gain(&next, pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
 }
+
+#[path = "threats.rs"]
+mod threats;
 
 fn wins(pos: &Chess, capture: Move) -> bool {
     exchange_gain(pos, capture).is_some_and(|v| v >= 3)

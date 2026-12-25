@@ -446,6 +446,32 @@ public final class LocalEngine {
         }
     }
 
+    /// Give the map its own temporary process so cancellation never interrupts
+    /// the board's analysis or grading.
+    public func checkThreats(_ position: Position, moves: [Move]) async throws -> [Move: ThreatVerdict] {
+        try Task.checkCancellation()
+        guard url != nil else { throw EngineProbe.Failure.disconnected }
+        guard !moves.isEmpty else { return [:] }
+        guard !position.legalMoves.isEmpty else { throw EngineProbe.Failure.invalidRequest }
+        let started = session
+        return try await foreground {
+            let worker = EngineWorker()
+            var remaining = Set(moves)
+            var verdicts = [Move: ThreatVerdict]()
+            for board in [position, position.afterPass].compactMap({ $0 }) where !remaining.isEmpty {
+                let captures = board.legalMoves.filter { remaining.contains($0) && board.captures($0) }
+                guard !captures.isEmpty else { continue }
+                let result = try await MixedSearch.traps(verify(started), board: board, captures: captures,
+                                                         worker: worker)
+                try verify(started)
+                verdicts.merge(result) { first, _ in first }
+                remaining.subtract(captures)
+            }
+            guard remaining.isEmpty else { throw EngineProbe.Failure.invalidRequest }
+            return verdicts
+        }
+    }
+
     public func checkReview(_ saved: Assessment?, decision: Decision, move: Move) async throws -> Assessment {
         try Task.checkCancellation()
         guard case .game = decision.exercise, decision.position.legalMoves.contains(move),

@@ -57,6 +57,7 @@ struct ThinkingFeedback: View {
         } inspector: {
             VStack(alignment: .leading, spacing: 13) {
                 replay.controls($step, playback: $playback)
+                ThreatControls()
                 if let next {
                     Button(library.practiceSetAnswered ? "Done" : "Continue", action: next)
                         .buttonStyle(DeskButton(primary: true, wide: true))
@@ -117,6 +118,8 @@ struct ThinkingFeedback: View {
                 }
             }
         }
+        .threatReview(replay.position, previous: replay.previous ?? decision.previous,
+                      access: next != nil && library.lab.current == nil ? .feedback : .review)
         .onAppear { library.displayedFeedback(answer.id) }
         .onChange(of: answer.checks[0]?.grade, initial: true) { _, grade in
             if next != nil, grade != nil { library.displayedSkillFeedback(answer.id) }

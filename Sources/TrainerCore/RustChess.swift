@@ -53,7 +53,11 @@ struct RustBoard: Sendable {
     }
 
     func newTargets(after previous: RustBoard) -> [Int] {
-        var mask = st_targets(state, previous.state)
+        Self.squares(in: st_targets(state, previous.state))
+    }
+
+    static func squares(in bits: UInt64) -> [Int] {
+        var mask = bits
         var squares = [Int]()
         while mask != 0 {
             squares.append(mask.trailingZeroBitCount)

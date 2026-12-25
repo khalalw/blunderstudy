@@ -54,6 +54,7 @@ struct LocalGameView: View {
         }
         .navigationTitle(game.sparring == nil ? "Play Stockfish" : "Sparring")
         .analysisHost("Back to game")
+        .environment(\.threatsBlocked, !game.finished)
         .onChange(of: game.revision) { comparing = false }
         .onChange(of: preview?.position ?? tree.position, initial: true) { _, board in
             library.sawAnalysisBoard(board, gameID: nil)

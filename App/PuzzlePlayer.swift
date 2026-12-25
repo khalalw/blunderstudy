@@ -69,6 +69,8 @@ struct PuzzlePlayer: View {
         // The saved line can already contain the opponent reply while only
         // the player's move is visible. Never send that next edge early.
         let feedback = revealing || practiceBoard?.outcome != nil
+        let access: ThreatAccess = practiceBoard?.outcome != nil && !enabled &&
+            !previous && !awaitingReply && library.lab.current == nil ? .feedback : .hidden
         let physical = TrainingTurn(id: "\(turnID)-\(run.ply)", position: visible,
                                     phase: enabled ? .answer : feedback ? .feedback : awaitingReply ? .reply :
                                         leading || previous ? .leadIn : .checking,
@@ -225,13 +227,16 @@ struct PuzzlePlayer: View {
                         PreviousPuzzleButton(position: decision.position, current: board)
                     }
                 }
+                ThreatControls()
                 if retrying != nil && !revealing && !guided && !unscored {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
             }.buttonStyle(DeskButton())
         }
-        .whyNot($whyNot, physical: physical)
+        .threatReview(visible, previous: solution == nil ? history.prior : solution?.previous ?? decision.previous,
+                      access: access)
+        .whyNot($whyNot, physical: physical, threatAccess: access)
         .onChange(of: retrying) { whyNot = nil }
         .task {
             if started == nil { started = uptime }
@@ -308,7 +313,8 @@ struct PuzzlePlayer: View {
         guard let tree, let retrying, library.practice.answer?.id == retrying, practiceBoard?.run == run else { return }
         do {
             try destination?.openAnalysis(tree, adding: move, from: board, side: decision.position.turn,
-                                          library: library, gameID: exercise.gameID)
+                                          library: library, gameID: exercise.gameID,
+                                          threatAccess: library.lab.current == nil ? .feedback : .hidden)
         } catch { failedReply = true }
     }
 
