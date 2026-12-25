@@ -25,7 +25,12 @@ impl Visitor for MainLine {
     }
 }
 
-fn token(pos: &mut Chess, bytes: &[u8], parsed: Option<SanPlus>, uci_only: bool) -> Option<Step> {
+pub(super) fn token(
+    pos: &mut Chess,
+    bytes: &[u8],
+    parsed: Option<SanPlus>,
+    uci_only: bool,
+) -> Option<Step> {
     let (root, suffix) = if !uci_only && matches!(bytes.last(), Some(b'+' | b'#')) {
         (&bytes[..bytes.len() - 1], bytes.last().copied())
     } else {

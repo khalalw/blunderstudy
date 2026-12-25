@@ -75,6 +75,12 @@ MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNoteboo
 swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Chessnut|MoveSoundTests'
 ```
 
+To compare explanations on 100 fixed public positions, run the audit below. It uses the bundled solutions and challenger lines, synthetic completed games and a simulated miss verdict for Compare. No engine or personal library is required. The output separates concrete reasons, score changes with an agreed reply, score changes alone and blank reviews. A reply alone does not count as a reason. A blank explanation for a counted mistake fails the audit. Detector counts can overlap.
+
+```sh
+CHECK_EXPLANATIONS=1 CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --filter ExplanationAuditTests
+```
+
 For real local searches, install trusted Stockfish 19, [Maia](../Scripts/install-maia.sh) and [Syzygy](architecture.md#syzygy) in the test account. Run these together in a fresh shell. The worker suite uses local processes. See [worker setup](worker-setup.md) for host checks. The lesson audit counts specific explanations for simulated misses. It cannot measure how helpful they are.
 
 ```sh

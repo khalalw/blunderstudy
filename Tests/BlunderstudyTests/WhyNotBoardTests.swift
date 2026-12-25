@@ -22,6 +22,25 @@ struct WhyNotBoardTests {
         }
     }
 
+    @Test func repeatedArrowsUseTheLiveReplayStep() throws {
+        _ = NSApplication.shared
+        let replay = Replay(position: Position(), line: ["e2e4", "e7e5", "g1f3"], step: 1)
+        var step = 1
+        let host = NSHostingView(rootView: replay.controls(Binding(get: { step }, set: { step = $0 })))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 360, height: 80),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        for (text, code, expected) in [("\u{f703}", 124, 3), ("\u{f702}", 123, 1)] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: text, charactersIgnoringModifiers: text, isARepeat: true, keyCode: UInt16(code)))
+            for _ in 0..<2 { try #require(window.performKeyEquivalent(with: event)) }
+            #expect(step == expected)
+        }
+    }
+
     private func surface(in view: NSView) -> BoardAnnotationLayer.Surface? {
         if let layer = view as? BoardAnnotationLayer.Surface, layer.acceptsEvents { return layer }
         return view.subviews.lazy.compactMap { self.surface(in: $0) }.first
@@ -134,8 +153,9 @@ struct WhyNotBoardTests {
         let reply = try #require(exposed.parse("c8c1"))
         #expect(layer.visibleArrows == .lesson([reply], .rose))
         try await press("Show threats")
-        _ = try await waitFor("c1, White Knight, new threat from Rook c8")
+        _ = try await waitFor("c1, White Knight, new threat from Rook c8, checkmate")
         #expect(layer.visibleArrows == .lesson([reply], .rose))
+        try checkExplanationOrder("cxd5 allows Rxc1#.", in: host)
         if let directory = ProcessInfo.processInfo.environment["THREAT_SCREENSHOTS"] {
             try await Task.sleep(for: .milliseconds(350))
             host.layoutSubtreeIfNeeded()

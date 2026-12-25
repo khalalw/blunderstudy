@@ -205,3 +205,74 @@ extension PracticeLessonTests {
                 "You missed c8=R, which promotes to a rook.")
     }
 }
+
+extension PracticeLessonTests {
+    @Test func aRevealedCombinationFollowsTheBoardInBothDirections() {
+        let moves = ["d5e7", "g8h8", "e7c8"]
+        for (step, ply) in [0, 0, 2, 2].enumerated() {
+            #expect(PracticeLesson.turn(in: moves, step: step, revealed: true) == ply)
+            #expect(PracticeLesson.turn(in: moves, step: step, revealed: false) == nil)
+        }
+        #expect(PracticeLesson.turn(in: [], step: 0, revealed: true) == nil)
+        #expect(PracticeLesson.turn(in: moves, step: -1, revealed: true) == nil)
+        #expect(PracticeLesson.turn(in: moves, step: 4, revealed: true) == nil)
+        #expect(PracticeLesson.turn(in: nil, step: 4, revealed: true) == 0)
+    }
+
+    @Test func personalCombinationUsesOnlyTheSelectedTurnAndBranch() throws {
+        let exercise = Exercise.sample("sample-03")
+        let decision = try #require(Decision(exercise, library: [LibraryGame]()))
+        let moves = ["d5e7", "g8h8", "e7c8"]
+        let plan = try #require(PuzzlePlan(root: decision.position, best: moves, earlier: moves))
+        var run = PuzzleRun(line: moves, ply: 2)
+        run.pending = "e7g6"
+        let puzzle = PuzzleResult(run: run, plan: plan, root: decision.position, retry: false)
+        let result = Assessment(best: moves[0], bestLine: moves, playedLine: puzzle.moves,
+                                verdict: "", detail: "", stable: true, grade: .sound)
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: moves[0], san: "Ne7+",
+                             assessment: result, puzzle: puzzle)
+        let choice = try #require(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]))
+        #expect(choice.contains("Ng6+") && !choice.contains("Nxc8"))
+        let capture = PracticeLesson.idea(for: answer, decision: decision, analyses: [:], at: 2, showingSolution: true)
+        #expect(capture == "Nxc8 takes the queen.")
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:], at: 0,
+                                    showingSolution: true) == "Ne7+ leaves only one legal reply, Kh8.")
+        for ply in [-2, 1, 4] {
+            #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:], at: ply) == nil)
+        }
+    }
+
+    @Test func aPublishedLineNeverBorrowsTheRootMotifForALaterMoveOrDifferentBranch() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ReferencePuzzleStore(file: file, includeStarters: true)
+        let rows = try await store.starterPuzzles().values
+        for id in ["00DPI", "01yqP"] {
+            let row = try #require(rows.first { $0.puzzle.origins[0].label.hasSuffix(id) })
+            let moves = try #require(row.solution)
+            let frames = try #require(row.puzzle.board.replay(moves))
+            let first = try #require(PracticeLesson.idea(for: row.puzzle, published: moves, at: 0, checked: nil))
+            let later = try #require(PracticeLesson.idea(for: row.puzzle, published: moves, at: 2, checked: nil))
+            #expect(first.contains(frames[0].san))
+            #expect(later.contains(frames[2].san) && !later.contains("fork"))
+            #expect(PracticeLesson.idea(for: row.puzzle, published: moves, at: 1, checked: nil) == nil)
+            #expect(PracticeLesson.idea(for: row.puzzle, published: moves, at: 4, checked: nil) == nil)
+            guard id == "00DPI" else { continue }
+            let puzzle = row.puzzle
+            let move = ["d1d4"]
+            let observed = "Rxd4 takes the pawn."
+            #expect(PracticeLesson.idea(for: puzzle, published: move, at: 0, checked: nil) == observed)
+            #expect(PracticeLesson.idea(for: puzzle, published: moves + ["a1a2"], at: 0, checked: nil) == nil)
+            let other = Assessment(best: moves[0], bestLine: moves, playedLine: move,
+                                   verdict: "", detail: "", stable: true, grade: .sound)
+            #expect(PracticeLesson.idea(for: puzzle, published: nil, at: 0, checked: other) == observed)
+            let unstable = Assessment(best: moves[0], bestLine: moves, playedLine: move,
+                                      verdict: "", detail: "", stable: false)
+            #expect(PracticeLesson.idea(for: puzzle, published: nil, at: 0, checked: unstable) == nil)
+            let abandoned = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return PracticeLesson.idea(for: puzzle, published: moves, at: 0, checked: nil)
+            }
+            #expect(await abandoned.value == nil)
+        }
+    }
+}

@@ -59,11 +59,11 @@ private struct ThreatReview: ViewModifier {
             let results = try await engine.checkThreats(frame.position, moves: map.candidates.map(\.move))
             guard !Task.isCancelled, engine.interactiveSession == connection else { return }
             let wins = map.candidates.filter { results[$0.move] == .win }
-            let traps = map.candidates.compactMap { capture -> String? in
+            let traps = map.candidates.compactMap { capture -> (Move, String)? in
                 guard case .trap(let line) = results[capture.move] else { return nil }
                 let white = frame.position.pieces[capture.move.from].isUppercase
-                if white == (frame.position.turn == .white) { return line }
-                return "\(line) · if it were \(white ? "White" : "Black")’s turn"
+                if white == (frame.position.turn == .white) { return (capture.move, line) }
+                return (capture.move, "\(line) · if it were \(white ? "White" : "Black")’s turn")
             }
             let incomplete = wins.count + traps.count != map.candidates.count
             snapshot = (frame, map.keeping(wins), .verified(traps: traps, incomplete: incomplete))
@@ -94,7 +94,7 @@ private struct ThreatReview: ViewModifier {
 
 struct ThreatDisplay {
     enum Status {
-        case offline, checking, verified(traps: [String], incomplete: Bool), failed
+        case offline, checking, verified(traps: [(Move, String)], incomplete: Bool), failed
     }
 
     let position: Position
@@ -103,6 +103,8 @@ struct ThreatDisplay {
     let selected: Int?
     let inspection: ThreatMap.Inspection?
     let select: (Int?) -> Void
+    let arrows: ArraySlice<ThreatMap.Threat>
+    private let checkmates: Set<Move>
 
     init(position: Position, map: ThreatMap, status: Status = .offline,
          selected: Int?, select: @escaping (Int?) -> Void) {
@@ -112,9 +114,22 @@ struct ThreatDisplay {
         self.selected = selected
         inspection = selected.flatMap(map.inspect)
         self.select = select
+        let mates = map.checkmates
+        checkmates = mates
+        // Keep the existing order within each group, including new threats first.
+        arrows = map.threats.sorted { mates.contains($0.move) && !mates.contains($1.move) }.prefix(3)
     }
 
-    var arrows: ArraySlice<ThreatMap.Threat> { map.threats.prefix(3) }
+    var visibleHypothetical: BoardPerspective? {
+        guard inspection == nil, let other = map.hypothetical,
+              arrows.contains(where: { position.pieces[$0.move.from].isUppercase == (other == .white) })
+        else { return nil }
+        return other
+    }
+
+    func outcome(_ threat: ThreatMap.Threat) -> String {
+        checkmates.contains(threat.move) ? "Checkmate" : "+\(threat.gain)"
+    }
 
     func inspect(_ square: Int) {
         select(square == selected || position.pieces[square] == " " ? nil : square)
@@ -135,6 +150,7 @@ struct ThreatDisplay {
             let hypothetical = position.pieces[square].isUppercase == (position.turn == .white)
             let turn = hypothetical ? " if it were their turn" : ""
             details.append("\(threat.isNew ? "new threat" : "threat") from \(piece(threat.move.from))\(turn)")
+            if checkmates.contains(threat.move) { details.append("checkmate") }
         }
         return details.map { ", " + $0 }.joined()
     }
@@ -201,12 +217,12 @@ struct ThreatControls: View {
                     Text("\(side)  \(display.piece(from)) → \(display.piece(threat.target))\(suffix)")
                     Spacer(minLength: 0)
                     if threat.isNew { Text("New").bold().foregroundStyle(Desk.warning) }
-                    Text("+\(threat.gain)").monospacedDigit().bold()
+                    Text(display.outcome(threat)).monospacedDigit().bold().fixedSize()
                 }
                 .font(.callout).accessibilityElement(children: .combine)
             }
             if map.threats.count > 3 {
-                Text("Showing 3 of \(map.threats.count) threats, new ones first.").font(.callout)
+                Text("Showing 3 of \(map.threats.count) threats.").font(.callout)
             }
         }
         let empty = display.selected == nil && map.threats.isEmpty && !map.incomplete
@@ -224,7 +240,7 @@ struct ThreatControls: View {
                 Label("Looks free, but isn't", systemImage: "exclamationmark.triangle")
                     .font(.headline).foregroundStyle(Desk.warning)
                 ForEach(traps.indices, id: \.self) { index in
-                    Text(traps[index]).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(traps[index].1).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if incomplete {
@@ -234,7 +250,7 @@ struct ThreatControls: View {
             }
         }
         if map.incomplete { Text("Some exchanges couldn’t be verified.").font(.callout) }
-        if let other = map.hypothetical, !map.threats.isEmpty || display.selected != nil {
+        if let other = display.visibleHypothetical {
             Text("\(other.rawValue.capitalized)’s threats show what they could win if it were their turn.")
                 .font(.callout).foregroundStyle(Desk.muted)
         } else if map.hypothetical == nil {
@@ -310,6 +326,31 @@ struct ThreatOverlay: View {
                 .overlay { Circle().strokeBorder(.black.opacity(0.8), lineWidth: 1) }
                 .position(center(square))
                 .offset(x: size * (left ? -0.31 : 0.31), y: -size * 0.31)
+        }
+    }
+}
+
+/// Use only the visible frame's verdicts, including while inspecting a piece.
+struct ExplanationText: View {
+    private let text: String
+    private let root: Position
+    private let lines: [[String]]
+    private let fallback: String?
+    @Environment(\.threatDisplay) private var display
+
+    init(_ text: String, at root: Position, lines: [[String]], fallback: String? = nil) {
+        self.fallback = fallback
+        self.text = text
+        self.root = root
+        self.lines = lines
+    }
+
+    var body: some View {
+        if let display, case .verified(let traps, _) = display.status,
+           !traps.isEmpty, display.position.conflicts(with: Set(traps.map(\.0)), from: root, lines: lines) {
+            if let fallback { Text(fallback) }
+        } else {
+            Text(text)
         }
     }
 }

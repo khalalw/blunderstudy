@@ -84,32 +84,45 @@ struct PuzzleVerdict: View {
     }
 }
 
-/// Mount only in the revealed review. Derive the lesson once per answer,
-/// outside SwiftUI's board/replay updates, without launching an engine.
+/// Mount only after reveal. Identify a lesson by the answer and the branch
+/// currently on screen so an old task cannot flash a different turn's idea.
 struct PracticeIdea: View {
     let library: Library
     let decision: Decision
     let answer: Attempt
     let fallback: String
-    @State private var savedIdea: (id: UUID, text: String)?
+    let ply: Int
+    let showingSolution: Bool
+
+    private struct Turn: Equatable {
+        let id: UUID
+        let ply: Int
+        let solution: Bool
+    }
+
+    @State private var savedIdea: (turn: Turn, text: String)?
 
     var body: some View {
-        let excluded = library.isDisputed(answer.exercise) ||
-            (answer.mixed != nil && library.practice.mixedDisputed(answer.exercise))
-        let idea = savedIdea?.id == answer.id ? savedIdea?.text : nil
-        Text(excluded ? "This position was flagged for review." : idea ?? fallback)
-            .fixedSize(horizontal: false, vertical: true)
-            .task(id: answer.id) {
-                guard !excluded else { return }
-                let note = await Self.lesson(answer, decision, library.analyses)
-                guard !Task.isCancelled else { return }
-                savedIdea = note.map { (answer.id, $0) }
-            }
+        if library.isDisputed(answer.exercise) ||
+            (answer.mixed != nil && library.practice.mixedDisputed(answer.exercise)) {
+            Text("This position was flagged for review.")
+        } else if let result = answer.assessment {
+            let turn = Turn(id: answer.id, ply: ply, solution: showingSolution)
+            let idea = savedIdea?.turn == turn ? savedIdea?.text : nil
+            ExplanationText(idea ?? fallback, at: decision.position, lines: [result.bestLine, result.playedLine])
+                .fixedSize(horizontal: false, vertical: true)
+                .task(id: turn) {
+                    let note = await Self.lesson(answer, decision, library.analyses, turn)
+                    guard !Task.isCancelled else { return }
+                    savedIdea = note.map { (turn, $0) }
+                }
+        }
     }
 
     private nonisolated static func lesson(_ answer: Attempt, _ decision: Decision,
-                                           _ analyses: [String: GameAnalysis]) async -> String? {
-        PracticeLesson.idea(for: answer, decision: decision, analyses: analyses)
+                                           _ analyses: [String: GameAnalysis], _ turn: Turn) async -> String? {
+        PracticeLesson.idea(for: answer, decision: decision, analyses: analyses, at: turn.ply,
+                            showingSolution: turn.solution)
     }
 }
 

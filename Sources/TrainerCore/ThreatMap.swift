@@ -56,6 +56,20 @@ public struct ThreatMap: Equatable, Sendable {
         return result
     }
 
+    /// Only inspect the surviving capture for each victim. A hypothetical
+    /// capture must be played on the same turn-swapped board used by the scan.
+    public var checkmates: Set<Move> {
+        let other = hypothetical == nil ? nil : position.afterPass
+        var result = Set<Move>()
+        for threat in threats {
+            let move = threat.move
+            let onTurn = position.pieces[move.from].isUppercase == (position.turn == .white)
+            guard let after = (onTurn ? position : other)?.playing(move) else { continue }
+            if after.inCheck && after.legalMoves.isEmpty { result.insert(move) }
+        }
+        return result
+    }
+
     public func inspect(_ square: Int) -> Inspection? {
         guard position.pieces.indices.contains(square), position.pieces[square] != " " else { return nil }
         let row = st_inspect(position.native.state, UInt8(square))

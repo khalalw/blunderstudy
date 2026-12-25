@@ -71,6 +71,8 @@ fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     Some(gain(&next, pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
 }
 
+#[path = "explanation.rs"]
+mod explanation;
 #[path = "threats.rs"]
 mod threats;
 

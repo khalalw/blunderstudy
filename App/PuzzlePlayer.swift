@@ -114,7 +114,7 @@ struct PuzzlePlayer: View {
                         .help("Analyze from here or review your original attempt")
                     }
                     solution.controls($solutionStep, playback: $playback)
-                    retryIdea
+                    retryIdea(run.line, step: solution.current)
                     whyNotButton
                     retryActions(retrying)
                 } else if let retrying, practiceBoard?.outcome == .missed, let frame {
@@ -132,10 +132,8 @@ struct PuzzlePlayer: View {
                         Text(outcome == .matched ? "You found it" : outcome == .alternative ?
                              PuzzleFeedback.goodAlternative.title : "Inconclusive").font(.title2.bold())
                     }
-                    if outcome == .matched {
-                        retryIdea
-                        whyNotButton
-                    }
+                    if solved { retryIdea(moves, step: moves.count) }
+                    if outcome == .matched { whyNotButton }
                     Text(played.map(\.san).joined(separator: "  ")).font(.body.monospaced())
                         .onAppear { if outcome == .matched { library.displayedFeedback(retrying, solution: true) } }
                     analysisLink(moves)
@@ -292,12 +290,14 @@ struct PuzzlePlayer: View {
         if !changed { error = "No other eligible position right now." }
     }
 
-    @ViewBuilder private var retryIdea: some View {
-        // Explain this continuation, not the move that failed on the first try.
+    @ViewBuilder private func retryIdea(_ moves: [String], step: Int) -> some View {
+        // Retries retain only the played moves and outcome. Stick to events
+        // on this branch, including an alternative that ended the retry.
         if let answer = library.practice.answer, answer.id == retrying,
            !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise),
-           let idea = PracticeLesson.line(from: decision.position, moves: run.line, at: answer.puzzle?.run.ply ?? 0) {
-            Text(idea).fixedSize(horizontal: false, vertical: true)
+           let ply = PracticeLesson.turn(in: moves, step: step, revealed: true),
+           let idea = PracticeLesson.line(from: decision.position, moves: moves, at: ply) {
+            ExplanationText(idea, at: decision.position, lines: [moves]).fixedSize(horizontal: false, vertical: true)
         }
     }
 

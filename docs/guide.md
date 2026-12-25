@@ -31,9 +31,9 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 
-Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same.
+Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
 
-![Compare a move with Show threats on. The pink reply arrow shows Rxc1 after cxd5 opens the c-file.](images/why-not-threats.png)
+![Compare a move with Show threats on. The explanation and pink reply arrow show how cxd5 allows Rxc1#. The threat list labels the capture Checkmate.](images/why-not-threats.png)
 
 For a mistake from your game, **A common choice** offers Maia’s first pick when it differs from your move and the solution. Stockfish checks it. When you reveal a solution during a retry, **…** opens **Analyze from here** and **Original attempt**.
 
@@ -112,7 +112,7 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. For a confirmed mistake, the explanation gives the reason first, then the score change. When the reason is unclear, the report can still show the reply both searches found and the score change, even without a move label. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
@@ -120,7 +120,7 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
-**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. It draws up to three arrows, new threats first. When a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
+**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. The explanation appears above the toggle. The list shows up to three threats, with checkmating captures first, then new threats. A mating capture is marked **Checkmate** in place of its material gain. The note about the other side’s turn appears only when that side has a listed threat. When a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 
 Click a piece to inspect attackers, defenders and pins, or check **Looks free, but isn't** for Stockfish’s reply to a trap. Stockfish waits until you pause on a position and reuses recent checks until you change or disconnect the engine. Offline, only trades on the capture square count.
 

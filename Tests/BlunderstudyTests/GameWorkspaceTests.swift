@@ -192,6 +192,7 @@ struct GameWorkspaceTests {
                 }
                 let control = try #require(toggle)
                 if session.current == exercise && session.retry == nil {
+                    try checkExplanationOrder("What would you try instead?", in: host)
                     #expect(!defaults.bool(forKey: "showThreats"))
                     try #require(control.accessibilityPerformPress?() == true)
                     await refresh(window)
@@ -203,6 +204,8 @@ struct GameWorkspaceTests {
                 }
                 #expect(defaults.bool(forKey: "showThreats"))
                 if session.current == next {
+                    let sample = try #require(Decision(next, library: library.gamesByID))
+                    try checkExplanationOrder(sample.note, in: host)
                     #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
                 } else {
                     #expect(whyNotControl("Inspect a piece", in: host) != nil)

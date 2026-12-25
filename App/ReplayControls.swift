@@ -76,11 +76,11 @@ struct ReplayControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button("Previous", systemImage: "chevron.left") { seek(replay.current - 1) }
+            Button("Previous", systemImage: "chevron.left") { seek(by: -1) }
                 .disabled(replay.current == 0).keyboardShortcut(.leftArrow, modifiers: [])
             Text(replay.label).monospacedDigit()
                 .frame(maxWidth: .infinity)
-            Button("Next move", systemImage: "chevron.right") { seek(replay.current + 1) }
+            Button("Next move", systemImage: "chevron.right") { seek(by: 1) }
                 .disabled(replay.current == replay.count).keyboardShortcut(.rightArrow, modifiers: [])
             if let playback, replay.count > 1 || onReplaySolution != nil {
                 if playback.wrappedValue == nil {
@@ -125,8 +125,9 @@ struct ReplayControls: View {
         }
     }
 
-    private func seek(_ index: Int) {
+    private func seek(by delta: Int) {
         playback?.wrappedValue = nil
-        step = index
+        // A held shortcut may repeat before the next view update.
+        step = min(replay.count, max(0, min(step, replay.count) + delta))
     }
 }
