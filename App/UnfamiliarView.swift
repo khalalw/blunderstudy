@@ -157,7 +157,7 @@ struct PuzzleSetup<BySkill: View>: View {
                     Label("Mix everything", systemImage: "shuffle").font(.title3.bold())
                     Text(library.practice.active == nil
                          ? "Play from your games, Lichess and scanned collections. No clues about the goal."
-                         : "Finish your active practice session on Today to start a mix.")
+                         : "Finish your current session to start a mix.")
                         .foregroundStyle(Desk.muted)
                 }
                 Spacer()
@@ -176,7 +176,7 @@ struct PuzzleSetup<BySkill: View>: View {
             if choice == .skill {
                 bySkill()
             } else if library.practice.active != nil {
-                Text("Finish your active practice session on Today to start a set.")
+                Text("Finish your current session to start a set.")
                     .foregroundStyle(Desk.muted).deskPanel()
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { clock in
@@ -261,9 +261,10 @@ struct ExampleHub: View {
                     }
                     Button("Finish", action: finish).disabled(job != nil).keyboardShortcut(.cancelAction)
                 }.buttonStyle(DeskButton()).deskPanel()
-            } else if library.practice.daily != nil {
-                EmptyPane("Daily practice paused", systemImage: "pause.circle",
-                    description: Text("Resume your session in Today to continue."))
+            } else if let daily = library.practice.daily {
+                EmptyPane("Puzzles", systemImage: "puzzlepiece.fill",
+                    description: Text(daily.finished ? "Close the session summary to start puzzles." :
+                        "Resume your practice or finish it to start puzzles."))
             } else {
                 picker
             }
@@ -343,7 +344,7 @@ struct ExampleHub: View {
                     Text("Match my misses needs at least 3 misses and 10 chances across 3 or more games per skill. Until then, ready skills are equally likely.")
                         .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     if source == nil && library.practice.active != nil {
-                        Text("Finish your active session on Today before starting personal puzzles.").foregroundStyle(Desk.muted)
+                        Text("Finish your current session before starting personal puzzles.").foregroundStyle(Desk.muted)
                     }
                     Button(!ready && canPrepare ? "Prepare and start" : "Start puzzles", action: start)
                         .buttonStyle(DeskButton(wide: true))

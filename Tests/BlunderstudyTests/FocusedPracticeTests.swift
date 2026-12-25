@@ -76,7 +76,7 @@ struct FocusedPracticeTests {
         library.useTemporaryLibrary()
         var page: Page? = .today
         let home = StartView(library: library, manual: false, training: .constant(false),
-                             page: Binding(get: { page }, set: { page = $0 }), startCoordinates: { _ in })
+                             page: Binding(get: { page }, set: { page = $0 }), focus: .constant(.games), startCoordinates: { _ in })
         try await mount(VStack { home.practiceLink; home.puzzleLink }) { window, _ in
             for (label, target) in [("Practice something else", Page.train), ("Puzzles", Page.puzzles)] {
                 let link = try #require(control(window, label))

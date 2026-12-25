@@ -146,23 +146,50 @@ extension ToolbarContent {
     }
 }
 
+struct FinishSessionButton: View {
+    var confirm = false
+    let finish: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Button {
+            if confirm { confirming = true } else { finish() }
+        } label: {
+            Label("Finish session", systemImage: "flag.checkered")
+                .labelStyle(.titleAndIcon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Desk.accent)
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(Desk.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .help("Finish this practice session")
+        .alert("Finish this session?", isPresented: $confirming) {
+            Button("Keep practicing", role: .cancel) {}
+            Button("Finish session", action: finish)
+        } message: {
+            Text("Saved answers stay in your history. Any unfinished position or draft will close.")
+        }
+    }
+}
+
 struct TrainingToolbar: ToolbarContent {
     let canFinish: Bool
     var paused = false
+    var confirmFinish = false
     let finish: () -> Void
     let togglePause: () -> Void
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if canFinish {
-                Button("Finish", systemImage: "flag.checkered", action: finish)
-                    .labelStyle(.iconOnly)
-                    .help("Finish session and view summary")
-            }
             Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill", action: togglePause)
-                .labelStyle(.iconOnly)
+                .labelStyle(.titleAndIcon)
                 .keyboardShortcut("p", modifiers: .command)
                 .help(paused ? "Resume  ⌘P" : "Pause  ⌘P")
+            if canFinish {
+                FinishSessionButton(confirm: confirmFinish, finish: finish)
+            }
         }
         .boardToolbarStyle()
     }

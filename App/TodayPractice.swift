@@ -160,24 +160,12 @@ private struct DailyBoard: View {
     private var uptime: TimeInterval { recall?.uptime() ?? ProcessInfo.processInfo.systemUptime }
     private var delta: Double { started.map { max(0, uptime - $0) } ?? 0 }
     private var mayFinish: Bool {
-        let practice = library.practice
-        guard practice.confidencePrompt == nil, practice.labConfidencePrompt == nil,
-              practice.active?.run?.pending == nil,
-              practice.active?.retry?.run.pending == nil || practice.active?.retry?.outcome != nil else { return false }
-        return !(referenceChecking ?? (reference?.cursor.pending != nil))
+        !library.practiceCheckPending && library.practice.labConfidencePrompt == nil &&
+            !(referenceChecking ?? (reference?.cursor.pending != nil))
     }
 
-    private var pendingLab: Bool {
-        library.lab.current?.waiting != nil || library.lab.current?.pending != nil
-    }
     private var complete: Bool {
-        switch session.current {
-        case .study: library.practice.daily?.studyAnswered == true
-        case .personal: library.practice.answer != nil && library.practice.confidencePrompt == nil
-        case .ending: library.lab.current?.finished != nil && !pendingLab
-        case .reference: referenceDone || reference?.cursor.hasFirstAnswer == true
-        case nil: false
-        }
+        library.dailyTurnComplete(session, referenceAnswered: referenceDone || reference?.cursor.hasFirstAnswer == true)
     }
 
     var body: some View {
@@ -206,9 +194,9 @@ private struct DailyBoard: View {
             }
             .alert("Finish practice?", isPresented: $confirming) {
                 Button("Keep playing", role: .cancel) {}
-                Button("Finish") { advance(finish: true) }
+                Button("Finish session") { advance(finish: true) }
             } message: {
-                Text(pendingLab
+                Text(library.labCheckPending
                      ? "This ends the unfinished game and stops its check. Pause to continue checking later."
                      : "Your saved answers will stay in history. This position will count as unfinished.")
             }
@@ -277,7 +265,7 @@ private struct DailyBoard: View {
         guard !finish || mayFinish else { return }
         let reviewed = previous ?? PreviousPuzzle(study: library) ?? library.lab.current.flatMap { PreviousPuzzle(ending: $0) }
         guard library.advanceToday(session, seconds: delta, completed: complete, finish: finish,
-                                   abandonPendingLab: finish && pendingLab) else {
+                                   abandonPendingLab: finish && library.labCheckPending) else {
             failed = true
             return
         }

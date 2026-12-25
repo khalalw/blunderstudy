@@ -58,9 +58,10 @@ struct MixFinish: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button("Finish", systemImage: "flag.checkered", action: finish)
+            FinishSessionButton(finish: finish)
                 .help("Finish mixed practice").keyboardShortcut(.cancelAction).disabled(disabled)
         }
+        .boardToolbarStyle()
     }
 }
 

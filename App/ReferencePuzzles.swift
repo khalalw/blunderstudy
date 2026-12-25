@@ -442,14 +442,11 @@ struct ReferenceTurn: View {
                     if focused {
                         Spacer(minLength: 12)
                         Divider()
-                        Button(action: leave) {
-                            Label("Finish", systemImage: "flag.checkered")
-                                .fontWeight(.medium).frame(minHeight: 32).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).foregroundStyle(Desk.muted)
-                        .help("Finish practice (Esc)")
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(locked)
+                        Button("Finish session", systemImage: "flag.checkered", action: leave)
+                            .buttonStyle(DeskButton(wide: true))
+                            .help("Finish practice (Esc)")
+                            .keyboardShortcut(.cancelAction)
+                            .disabled(locked)
                     } else if invitation == nil && daily == nil {
                         Divider()
                         Button("End set", action: leave).disabled(locked).keyboardShortcut(.cancelAction)

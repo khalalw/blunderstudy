@@ -21,7 +21,7 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
 4. On a miss, **Try again** keeps the solution hidden. Choose **Show solution** and step through the reply with ← and →. **Compare** shows what changes after another move. After solving, try playing the opponent’s reply yourself. Escape returns from analysis.
-5. Choose **Next**, press **⌘P** to pause or use the checkered flag to finish. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
+5. Choose **Next**, press **⌘P** to pause or choose **Finish session** to end practice. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
 
@@ -37,7 +37,9 @@ For a mistake from your game, **A common choice** offers Maia’s first pick whe
 
 ## Your daily session
 
-**Change** sets a target, initially ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines or full Endgame Lab games. Turning either off preserves review dates.
+**Practice options** sets the session length and positions. The default is ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines or full Endgame Lab games. Turning either off preserves review dates.
+
+Pausing keeps your position open. In **Games**, opening names and opening search stay hidden to avoid giving hints. Choose **Resume practice** or **Finish session** in the banner. Finishing keeps saved answers and closes any unfinished position.
 
 Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target frequent misses or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 

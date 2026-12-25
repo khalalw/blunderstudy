@@ -36,7 +36,7 @@ struct TodayStartTests {
             let options = TodayOptions(minutes: 7, unlimited: samples, samples: samples)
             let session = TodayStart(library: library, options: options, now: .now,
                                      training: Binding(get: { started }, set: { started = $0 }),
-                                     duration: .constant(samples ? nil : 7), store: store)
+                                     store: store)
                 .environment(\.reviewBadge, ReviewBadge(decisions: 1, endings: 1, puzzles: 1))
             let window = try pressReturn(session)
             defer { window.contentView = nil }
@@ -52,6 +52,93 @@ struct TodayStartTests {
             #expect(current.current?.gameID == (samples ? nil : item.id))
             #expect(library.practice.attempts.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func finishPausedTodayPreservesSubmittedAnswers(answered: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        let library = Library()
+        library.useTemporaryLibrary()
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
+                                                        linked: [], engineAvailable: false, range: 1000...1600,
+                                                        store: store))
+        try #require(await library.beginToday(plan))
+        let daily = try #require(library.practice.daily)
+        #expect(!library.showsOpeningNames)
+        #expect(!library.finishPracticeSet())
+        let current = try #require(library.practice.active?.current)
+        if answered {
+            let decision = try #require(Decision(current, library: library.gamesByID))
+            try #require(library.edit { _ = $0.submit(decision.example, library: library.gamesByID, analyses: library.analyses) })
+        }
+        let attempts = library.practice.attempts.map(\.id)
+        #expect(attempts.count == (answered ? 1 : 0))
+        try #require(await library.finishPausedToday(daily, store: store))
+        let recap = try #require(library.practice.daily)
+        #expect(recap.finished && recap.completed == attempts.count)
+        #expect(library.practice.active == nil && library.showsOpeningNames)
+        #expect(library.practice.attempts.map(\.id) == attempts)
+        #expect(await !library.finishPausedToday(daily, store: store))
+        #expect(library.endToday(recap))
+    }
+
+    @Test func finishPausedPuzzleCountsTheFirstMissOnlyOnce() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        library.useTemporaryLibrary()
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"), includeStarters: true)
+        var daily = DailySession(minutes: 10, count: 1, samples: false, seed: 1)
+        let id = daily.nextID
+        daily.slot = DailySlot(kind: .reference, due: false, reason: "")
+        daily.current = .reference(id)
+        try #require(library.edit { $0.daily = daily })
+        // An unavailable cursor cannot be silently counted or discarded.
+        #expect(await !library.finishPausedToday(daily, store: store))
+        #expect(library.practice.daily?.current == .reference(id))
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let invitation = try #require(try await store.invite(nil, focus: nil, excluding: history,
+            source: .lichess, range: 1...5000, combinationsOnly: true, turnID: id))
+        try await store.displayDailyReference(id)
+        try #require(try await store.playExample(invitation, at: 0, move: nil) == .missed)
+        try #require(try await store.dailyReference(id)?.cursor.retry == true)
+        try #require(await library.finishPausedToday(daily, store: store))
+        #expect(library.practice.daily?.completed == 1)
+        #expect(try await store.difficulty().graded == 1)
+    }
+
+    @Test func pausedSetInGamesOffersBothActionsAndKeepsTheLastAnswer() throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample(Sample.all[0].id)
+        let decision = try #require(Decision(exercise, library: library.gamesByID))
+        try #require(library.edit {
+            $0.start(items: [exercise], minutes: 5)
+            $0.addTime(4)
+            $0.submit(decision.example, library: [])
+        })
+        let answer = try #require(library.practice.answer)
+        var resumed = false
+        let view = PausedPractice(library: library, training: Binding(get: { resumed }, set: { resumed = $0 }),
+                                  banner: .games).environment(\.accessibilityEnabled, true)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 780, height: 52),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        #expect(!library.showsOpeningNames)
+        #expect(whyNotControl("Finish session…", in: host) != nil)
+        let resume = try #require(whyNotControl("Resume practice", in: host))
+        #expect(resume.accessibilityPerformPress?() == true)
+        #expect(resumed && library.practice.answer?.id == answer.id)
+        #expect(library.finishPracticeSet(seconds: 7))
+        #expect(library.showsOpeningNames && library.practice.active == nil)
+        #expect(library.practice.attempts.map(\.id) == [answer.id])
+        #expect(library.practice.attempts.last?.activeSeconds == 11)
     }
 
     @Test func dueEndingLaunchChecksEligibilityAndPreservesTheCard() async throws {
@@ -93,7 +180,7 @@ struct TodayStartTests {
             var ending = false
             let view = StartView(library: library, manual: false,
                                  training: Binding(get: { session }, set: { session = $0 }),
-                                 page: .constant(.today), startCoordinates: { _ in })
+                                 page: .constant(.today), focus: .constant(.games), startCoordinates: { _ in })
                 .environment(\.openLab, { ending = true })
             let window = try pressReturn(view)
             defer { window.contentView = nil }

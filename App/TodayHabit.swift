@@ -12,12 +12,13 @@ struct TodayHabit: View {
             if let habit, let advice = advice(for: habit.context) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("THIS WEEK’S HABIT").font(Desk.caption).foregroundStyle(Desk.muted)
-                    Text(advice.title).font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("\(action(advice.action, habit.reflection?.reason)) Based on \(habit.misses) misses in \(habit.decisions) decisions across \(habit.games) games at \(habit.clock).")
+                    Text(advice.title).font(.trainingTitle).accessibilityAddTraits(.isHeader)
+                    Text(action(advice.action, habit.reflection?.reason))
                         .foregroundStyle(Desk.muted)
                     DisclosureGroup("Why this habit?", isExpanded: $expanded) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("\(habit.context.title) · \(habit.pool.label)")
+                            Text("Based on \(habit.misses) misses in \(habit.decisions) decisions across \(habit.games) games at \(habit.clock).")
                             if let reflection = habit.reflection {
                                 Text("You chose “\(reflection.reason.rawValue)” on \(reflection.count) of \(reflection.total) practice reflections in the last 30 days. That shaped the advice.")
                             }

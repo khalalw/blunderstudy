@@ -6,6 +6,7 @@ struct StartView: View {
     let manual: Bool
     @Binding var training: Bool
     @Binding var page: Page?
+    @Binding var focus: Focus
     let startCoordinates: (CoordinateRound) -> Void
     @AppStorage("unlimitedPractice") private var unlimited = false
     @AppStorage("minutes") private var preset = 10
@@ -17,14 +18,12 @@ struct StartView: View {
     @State private var showingOptions = false
     @State private var available: Bool?
     @State private var now = Date.now
-    @State private var confirmEnd = false
     @Environment(\.openLab) private var openLab
 
-    private enum Focus: String {
+    enum Focus: String {
         case games = "From my games", saved = "Saved reviews", calculation = "Calculation"
         case punish = "Punish my mistakes", endings = "Endgame Lab", coordinates = "Coordinates"
     }
-    @SceneStorage("practice.focus") private var focus = Focus.games
     @State private var history = false
     @State private var latestPly = 0
     @State private var review: LibraryGame?
@@ -33,6 +32,7 @@ struct StartView: View {
         GeometryReader { bounds in
             let width = min(460, max(344, bounds.size.width * 0.36))
             let latest = manual ? nil : recent
+            let choosing = manual && library.practice.active == nil && library.practice.daily == nil
             HStack(spacing: 0) {
                 if !manual {
                     RecentBoard(item: latest, library: library) { latestPly = $0 }
@@ -40,7 +40,7 @@ struct StartView: View {
                     Divider()
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: choosing ? 16 : 22) {
                         HStack(spacing: 14) {
                             if manual { WorkspaceBackButton("Today") { page = .today } }
                             VStack(alignment: .leading, spacing: 5) {
@@ -53,14 +53,9 @@ struct StartView: View {
                             Spacer()
                             TrainingInputMenu()
                         }
-                        if let daily = library.practice.daily {
-                            VStack(alignment: .leading, spacing: 14) {
-                                Text(daily.finished ? "Session complete" : "Daily practice").font(.trainingTitle)
-                                Text("\(Desk.count(daily.completed, "position")) completed").foregroundStyle(Desk.muted)
-                                Button(daily.finished ? "View summary" : "Resume practice") { training = true }
-                                    .keyboardShortcut(.defaultAction).buttonStyle(DeskButton(primary: true, wide: true))
-                            }
-                        } else if manual, library.practice.active == nil {
+                        if library.practice.daily != nil {
+                            PausedPractice(library: library, training: $training)
+                        } else if choosing {
                             chooser
                         } else {
                             today
@@ -70,12 +65,14 @@ struct StartView: View {
                             }
                         }
                     }
-                    .padding(manual ? 26 : max(20, width * 0.075))
-                    .frame(minHeight: latest == nil ? nil : bounds.size.height, alignment: .topLeading)
-                    .frame(maxWidth: manual && library.practice.active == nil && library.practice.daily == nil ? 960 : width)
+                    .padding(.horizontal, manual ? 26 : max(20, width * 0.075))
+                    .padding(.vertical, choosing ? (bounds.size.height < 580 ? 16 : 34) : max(20, width * 0.075))
+                    // Keep the chooser anchored as varying forms load or expand.
+                    .frame(minHeight: latest != nil ? bounds.size.height : nil, alignment: .topLeading)
+                    .frame(maxWidth: choosing ? 960 : width)
                     .frame(maxWidth: .infinity)
                 }
-                .defaultScrollAnchor(.center, for: .alignment)
+                .defaultScrollAnchor(choosing ? .top : .center, for: .alignment)
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: manual ? bounds.size.width : width)
                 .background(manual ? Desk.base : Desk.surface)
@@ -106,63 +103,41 @@ struct StartView: View {
                     .contains { $0.gameID != nil }
             }
         }
-        .alert("End this session?", isPresented: $confirmEnd) {
-            Button("Keep practicing", role: .cancel) {}
-            Button("End session", role: .destructive) { library.edit { $0.finish() } }
-        } message: {
-            Text(library.practice.active?.run == nil ? "Submitted moves will stay in your history." :
-                    "Completed puzzles stay in history. Ending now discards the unfinished puzzle.")
-        }
     }
 
     @ViewBuilder private var today: some View {
-        if let set = library.practice.active {
-            resumePanel(set)
-            if let run = library.lab.current {
+        if library.practice.active != nil || library.lab.current != nil {
+            PausedPractice(library: library, training: $training)
+            if library.practice.active != nil, let run = library.lab.current {
                 Button(run.finished == nil ? "Resume endgame" : "View endgame review", action: openLab)
                     .buttonStyle(DeskButton(wide: true))
             }
-        } else if let run = library.lab.current {
-            Text(run.finished == nil ? "Your board is saved." : "Your last ending is ready to review.")
-            Button(run.finished == nil ? "Resume endgame" : "View endgame review", action: openLab)
-                .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
         } else {
             if !library.games.isEmpty { TodayHabit(library: library) }
             let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples,
                                        includeEndgames: includeEndgames, includeStudies: includeStudies)
-            TodayStart(library: library, options: options, now: now, training: $training, duration: duration)
-                .id(options)
-            practiceLink
-            if samples && !library.games.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Samples only").foregroundStyle(Desk.muted)
+                    Text(unlimited ? "Unlimited" : Desk.count(minutes, "minute")).font(.trainingTitle)
                     Spacer()
-                    Button("Use automatic") { samples = false }
+                    Button("Practice options", systemImage: "slider.horizontal.3") { showingOptions = true }
                         .buttonStyle(.plain).foregroundStyle(Desk.accent)
-                }.font(.callout)
+                        .help("Change session length and positions")
+                        .popover(isPresented: $showingOptions) { practiceOptions }
+                }
+                if samples {
+                    HStack {
+                        Text("Samples only").foregroundStyle(Desk.muted)
+                        Spacer()
+                        Button("Use automatic") { samples = false }
+                            .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    }.font(.callout)
+                }
+                TodayStart(library: library, options: options, now: now, training: $training)
+                    .id(options)
+                    .disabled(showingOptions)
             }
-            DisclosureGroup("Practice options", isExpanded: $showingOptions) {
-                VStack(alignment: .leading, spacing: 13) {
-                    lengthOptions()
-                    Picker("Positions", selection: $samples) {
-                        Text("Automatic").tag(false)
-                        Text("Samples only").tag(true)
-                    }
-                    if !samples {
-                        Text("Reviews come first. Today saves room for new positions based on your games and fills gaps from the available puzzles.")
-                            .font(.callout).foregroundStyle(Desk.muted)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Toggle("Include scheduled study lines", isOn: $includeStudies)
-                            Text("Only lines you choose to review. Recall is separate from move quality.")
-                                .font(.callout).foregroundStyle(Desk.muted)
-                            Toggle("Include Endgame Lab", isOn: $includeEndgames)
-                            Text("Add full play-outs to practice and count due endings on Today and the Dock. Review them anytime in Choose practice → Endgame Lab.")
-                                .font(.callout).foregroundStyle(Desk.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }.padding(.top, 10)
-            }
+            practiceLink
         }
         if library.practice.active == nil {
             if library.lab.current != nil { practiceLink }
@@ -226,7 +201,7 @@ struct StartView: View {
     }
 
     private var chooser: some View {
-        return VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             puzzleLink
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -255,7 +230,10 @@ struct StartView: View {
                     case .endings: LabLaunch(library: library, inTrain: true)
                     case .coordinates: CoordinateOptions(start: startCoordinates)
                     }
-                }.deskPanel(22)
+                }
+                .frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .deskPanel(20)
             }
         }
     }
@@ -272,38 +250,6 @@ struct StartView: View {
             .background(item == focus ? Desk.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(item == focus ? .isSelected : [])
-    }
-
-    private func sessionTitle(_ set: PracticeSet) -> String {
-        if set.current == nil && !set.needsMore { return "Session complete" }
-        if set.unlimited { return "Unlimited review" }
-        if set.thinking != nil { return "Thinking practice" }
-        if set.mixed != nil { return "Practice" }
-        return set.puzzleSet == nil ? "Practice" : "Puzzle set"
-    }
-
-    private func resumePanel(_ set: PracticeSet) -> some View {
-        let finished = set.current == nil && !set.needsMore
-        return VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Label(manual ? sessionTitle(set) : finished ? "Session complete" : "Practice paused",
-                      systemImage: "play.circle").font(.trainingTitle)
-                if manual {
-                    Spacer()
-                    endSession
-                }
-            }
-            if set.unlimited || set.ongoingPuzzles {
-                Text("\(Desk.count(set.reviewed, "decision")) reviewed")
-            } else {
-                Text("\(set.cursor) of \(set.items.count) \(manual && set.puzzleSet != nil ? "puzzles" : "decisions") reviewed")
-                ProgressView(value: Double(set.cursor), total: Double(max(1, set.items.count)))
-            }
-            if manual { Spacer(minLength: 0) }
-            Button(finished ? "View summary" : "Continue session") { training = true }
-                .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
-            if !manual { endSession }
-        }
     }
 
     @ViewBuilder private func sessionPanel(personal: Bool, samplesOnly: Bool) -> some View {
@@ -342,14 +288,29 @@ struct StartView: View {
         }
     }
 
-    // The Today menu and the expanded controls share the same saved duration.
-    private var duration: Binding<Int?> {
-        Binding(get: { unlimited ? nil : preset }, set: { value in
-            unlimited = value == nil
-            guard let value else { return }
-            preset = value
-            if value == 0 { showingOptions = true }
-        })
+    private var practiceOptions: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Practice options").font(.trainingTitle)
+                Spacer()
+                Button("Done") { showingOptions = false }.keyboardShortcut(.defaultAction)
+            }
+            lengthOptions()
+            Divider()
+            Picker("Positions", selection: $samples) {
+                Text("Automatic").tag(false)
+                Text("Samples only").tag(true)
+            }.deskSegments()
+            if !samples {
+                Text("Due reviews come first, with room for new positions.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+                Toggle("Include scheduled study lines", isOn: $includeStudies)
+                    .help("Only lines you chose to review. Recall is separate from move quality.")
+                Toggle("Include Endgame Lab", isOn: $includeEndgames)
+                    .help("Add full play-outs and count due endings on Today and the Dock.")
+            }
+        }
+        .padding(20).frame(width: 350).fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func lengthOptions(samplesOnly: Bool? = nil) -> some View {
@@ -397,10 +358,6 @@ struct StartView: View {
             Slider(value: Binding(get: { Double(customMinutes) }, set: { customMinutes = Int($0) }),
                    in: 1...180, step: 1).accessibilityLabel("Custom minutes")
         }
-    }
-
-    private var endSession: some View {
-        Button("End session…") { confirmEnd = true }.buttonStyle(.plain).foregroundStyle(.secondary)
     }
 
     private var savedPanel: some View {

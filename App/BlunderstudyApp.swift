@@ -266,6 +266,7 @@ struct RootView: View {
     @Environment(\.showSettingsPage) private var showSettings
     @State private var boardFocused = false
     @State private var attemptedOpen = false
+    @SceneStorage("practice.focus") private var practiceFocus = StartView.Focus.games
     @State private var coordinates: CoordinateRound?
     @State private var recall = PuzzleRecall()
     @State private var showingExamples = false
@@ -275,6 +276,15 @@ struct RootView: View {
     let analysis: AnalysisSession?
     var navigate: ((Page) -> Void)?
     @Environment(OnlinePlay.self) private var online
+
+    // Today and the practice launcher already show the full resume panel.
+    private var practiceBanner: Page? {
+        guard !training, !boardFocused, workspace.isEmpty, let page, page != .today else { return nil }
+        if library.practice.daily != nil || library.practice.active != nil {
+            return page == .train ? nil : page
+        }
+        return library.lab.current == nil ? nil : page
+    }
 
     var body: some View {
         ZStack {
@@ -321,10 +331,14 @@ struct RootView: View {
                         WorkspaceRail(page: $page)
                     }
                     VStack(spacing: 0) {
+                        if let practiceBanner {
+                            PausedPractice(library: library, training: $training, banner: practiceBanner)
+                        }
                         Group {
                             switch page ?? .today {
                             case .today, .train:
-                                StartView(library: library, manual: page == .train, training: $training, page: $page) { round in
+                                StartView(library: library, manual: page == .train, training: $training, page: $page,
+                                          focus: $practiceFocus) { round in
                                     coordinates = round
                                     training = true
                                 }.id(page)

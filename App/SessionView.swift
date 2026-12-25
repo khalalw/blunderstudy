@@ -78,16 +78,20 @@ struct SessionView: View {
                     "Practice   ·   \(session.cursor + 1) of \(session.items.count)")
                 .toolbar {
                     if library.practice.daily == nil && mixNext != nil {
-                        MixFinish(disabled: library.practice.confidencePrompt != nil || session.run?.pending != nil,
-                                  finish: close)
+                        MixFinish(disabled: library.practiceCheckPending, finish: close)
                     } else if library.practice.daily == nil {
                         TrainingToolbar(
-                            canFinish: library.practice.confidencePrompt == nil &&
-                                (session.ongoingPuzzles ? session.run?.pending == nil : session.unlimited && session.run == nil),
+                            canFinish: !library.practiceCheckPending,
+                            confirmFinish: !session.ongoingPuzzles && (!session.unlimited || session.run != nil),
                             finish: {
-                                library.edit {
-                                    if session.ongoingPuzzles { $0.finishSkillPuzzles() }
-                                    else { $0.finishUnlimited() }
+                                guard !library.practiceCheckPending else { return }
+                                if session.ongoingPuzzles {
+                                    library.edit { $0.finishSkillPuzzles() }
+                                } else if session.unlimited && session.run == nil {
+                                    library.edit { $0.finishUnlimited() }
+                                } else {
+                                    let seconds = started.map { max(0, uptime - $0) } ?? 0
+                                    if library.finishPracticeSet(seconds: seconds) { close() }
                                 }
                             },
                             togglePause: { if checkpoint() { close() } }

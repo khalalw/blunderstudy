@@ -17,7 +17,6 @@ struct TodayStart: View {
     let options: TodayOptions
     let now: Date
     @Binding var training: Bool
-    @Binding var duration: Int?
     @Environment(\.reviewBadge) private var badge
     @Environment(\.showSettingsPage) private var showSettings
     var resources = TodayResources()
@@ -43,25 +42,6 @@ struct TodayStart: View {
     var body: some View {
         let request = launch.map(Request.start) ?? .preview(now, games: library.games.count, reviews: badge.count)
         VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Text(options.unlimited ? "Unlimited" : Desk.count(options.minutes, "minute")).font(.trainingTitle)
-                Spacer()
-                Menu {
-                    Picker("Session length", selection: $duration) {
-                        ForEach(TodayOptions.presets, id: \.self) { minutes in
-                            Text("\(minutes) minutes").tag(Optional(minutes))
-                        }
-                        Text("Custom…").tag(Optional(0))
-                        Text("Unlimited").tag(Int?.none)
-                    }.pickerStyle(.inline)
-                } label: {
-                    Text("Change").foregroundStyle(Desk.accent)
-                }
-                .menuStyle(.borderlessButton).fixedSize().disabled(starting)
-                .accessibilityLabel("Session length")
-                .accessibilityValue(options.unlimited ? "Unlimited" : Desk.count(options.minutes, "minute"))
-                .help("Change session length")
-            }
             TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…") {
                 notice = nil
                 launch = .review($0)

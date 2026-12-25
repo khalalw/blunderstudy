@@ -33,8 +33,7 @@ struct ThinkingLaunch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Label("Thinking practice", systemImage: "hourglass").font(.trainingTitle)
-            Text("Calculation").font(.headline)
+            Label("Calculation", systemImage: "hourglass").font(.trainingTitle)
             Text("Consider candidates, predict their reply and plan a follow-up.").foregroundStyle(Desk.muted)
             ThinkingDisplayPicker(display: $display)
             Picker("Line length", selection: $lineLimit) {
@@ -98,6 +97,14 @@ struct ThinkingSession: View {
                 }
             }
             .id(exercise)
+            .toolbar {
+                if library.practice.confidencePrompt == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        FinishSessionButton(confirm: true, finish: finish)
+                    }
+                    .boardToolbarStyle()
+                }
+            }
             .navigationTitle("\(set.mode.rawValue)   ·   \(session.cursor + 1) of \(session.items.count)")
         } else {
             VStack(alignment: .leading, spacing: 18) {
@@ -113,7 +120,7 @@ struct ThinkingSession: View {
     }
 
     private func finish() {
-        if library.edit({ $0.finish() }) { close() }
+        if library.finishPracticeSet() { close() }
     }
 }
 

@@ -251,7 +251,8 @@ struct GamesView: View {
                     HStack {
                         HStack {
                             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            TextField("Player, opening, ECO, date, clock, speed or result", text: $query)
+                            TextField(showNames ? "Player, opening, ECO, date, clock, speed or result" :
+                                      "Player, date, clock, speed or result", text: $query)
                                 .textFieldStyle(.plain)
                             if !query.isEmpty {
                                 Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
