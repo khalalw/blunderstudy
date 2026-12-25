@@ -193,7 +193,8 @@ private struct WhyNotView: View {
                     if move == question.best {
                         Text("That’s the solution. Try another move.")
                     } else if let result, let showing {
-                        Text(result.text).font(.headline).fixedSize(horizontal: false, vertical: true)
+                        ExplanationText(result.text, at: root, lines: [result.bestLine, result.playedLine])
+                            .font(.headline).fixedSize(horizontal: false, vertical: true)
                         CompareMoves(move: root.san(question.best), showingBest: bestLine) {
                             showBest(true)
                         } yourLine: { showBest(false) }

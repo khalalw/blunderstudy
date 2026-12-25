@@ -21,6 +21,16 @@ int32_t st_attacked(STBoard board, uint8_t square, uint8_t black);
 // first invalid ply on a parse error, zero for an invalid call.
 int32_t st_replay(STBoard board, const char *text, size_t length, uint8_t uci,
                   STStep *out, size_t capacity);
+// One complete row per legal UCI ply. Returns 0 on invalid input or short
+// output. Change is relative to the root mover, gain to the capturing side
+// (INT16_MIN when absent or unknown). Target is 64 for a noncapture.
+// Settled: 0 unknown, 1 no immediate material reply, 2 still open or terminal.
+typedef struct {
+    STStep step;
+    int16_t change, gain;
+    uint8_t target, recapture, settled;
+} STPlyFact;
+size_t st_explain(STBoard board, const char *text, size_t length, STPlyFact *out, size_t capacity);
 typedef struct { uint8_t key[26], length; STMove move; } STHit;
 STHit st_key(STBoard board);
 // Reference collection v1 stores two bytes per standard UCI move.

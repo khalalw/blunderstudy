@@ -249,7 +249,7 @@ struct DecisionView: View {
 
     private var confirmedTactic: RevealedTactic? {
         guard let answer, let tactic, answer.id == tactic.answer, answer.exercise == exercise,
-              answer.score == .miss, !library.isDisputed(exercise),
+              answer.score == .miss, answer.puzzle == nil || step < 2, !library.isDisputed(exercise),
               answer.mixed == nil || !library.practice.mixedDisputed(exercise) else { return nil }
         return tactic.lesson
     }
@@ -313,7 +313,7 @@ struct DecisionView: View {
                 if let answer, let replay {
                     ThreatControls()
                     let missed = !history && answer.score == .miss
-                    if missed && !reviewingMiss {
+                    if missed && (!reviewingMiss || displayedAnswer != answer.id) {
                         if answer.hint != nil {
                             Text(unscored ? "Hint used" : "Hint used · Missed").font(.title2.bold())
                         } else if let san = position.replay(answer.moves)?.last?.san {
@@ -660,10 +660,17 @@ struct DecisionView: View {
                 }
             }
             if let tactic = confirmedTactic {
-                Text(tactic.explanation).fixedSize(horizontal: false, vertical: true)
+                ExplanationText(tactic.explanation, at: position, lines: [result.bestLine, result.playedLine])
+                    .fixedSize(horizontal: false, vertical: true)
             } else if result.stable, result.grade != nil {
-                PracticeIdea(library: library, decision: decision, answer: attempt,
-                             fallback: attempt.pair?.episode.consequence ?? result.practiceDetail)
+                let run = attempt.puzzle?.run
+                let solution = line == result.bestLine
+                let frame = solution ? replay.current : min(replay.current, run?.ply ?? 0)
+                if let ply = PracticeLesson.turn(in: run?.line, step: frame, revealed: true) {
+                    PracticeIdea(library: library, decision: decision, answer: attempt,
+                                 fallback: attempt.pair?.episode.consequence ?? result.practiceDetail,
+                                 ply: ply, showingSolution: solution)
+                }
             } else {
                 Text(result.practiceDetail)
             }

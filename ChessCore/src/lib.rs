@@ -18,7 +18,7 @@ mod tactics;
 const CORNERS: [Square; 4] = [Square::H1, Square::A1, Square::H8, Square::A8];
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Frame {
     pieces: [u8; 64],
     halfmove: u32,

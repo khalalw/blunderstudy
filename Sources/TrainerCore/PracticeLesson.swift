@@ -44,53 +44,73 @@ public enum PracticeLesson {
                               moves: [steps[0].move, payoff.move])
     }
 
+    /// A solver move and the frame just after it belong to the same turn.
+    /// Engine variations illustrate one decision, even during playback.
+    public static func turn(in solution: [String]?, step: Int, revealed: Bool) -> Int? {
+        guard revealed, step >= 0 else { return nil }
+        guard let solution else { return 0 }
+        let ply = step / 2 * 2
+        return step <= solution.count && solution.indices.contains(ply) ? ply : nil
+    }
+
     public static func idea(for attempt: Attempt, decision: Decision,
-                            analyses: [String: GameAnalysis]) -> String? {
+                            analyses: [String: GameAnalysis], at turn: Int? = nil,
+                            showingSolution: Bool = false) -> String? {
         guard decision.exercise == attempt.exercise, !Task.isCancelled else { return nil }
         if let id = attempt.exercise.gameID, let ply = attempt.exercise.sourcePly,
            analyses[id]?.disputed(ply) == true { return nil }
-        if case .sample = attempt.exercise, attempt.assessment == nil,
+        let submitted = attempt.puzzle?.run.ply ?? 0
+        let ply = turn ?? submitted
+        guard ply >= 0, ply.isMultiple(of: 2), ply == 0 || attempt.puzzle != nil else { return nil }
+        if case .sample = attempt.exercise, attempt.assessment == nil, ply == 0,
            attempt.hint == nil, let uci = attempt.uci, decision.position.parse(uci) != nil {
             return decision.note
         }
         let board = decision.position
-        let ply = attempt.puzzle?.run.ply ?? 0
         if let hint = attempt.hint {
             let moves = attempt.puzzle?.run.line ?? [hint]
-            guard moves.indices.contains(ply), moves[ply] == hint else { return nil }
+            guard moves.indices.contains(submitted), moves[submitted] == hint else { return nil }
             return line(from: board, moves: moves, at: ply)
         }
         guard let result = attempt.assessment, result.stable, let grade = result.grade,
               let move = attempt.moves.first.flatMap(board.parse), decision.validate(result, for: move),
               result.playedLine.starts(with: attempt.moves),
-              result.bestLine.indices.contains(ply), result.playedLine.indices.contains(ply),
-              result.bestLine.prefix(ply).elementsEqual(result.playedLine.prefix(ply)) else { return nil }
+              result.bestLine.indices.contains(submitted), result.playedLine.indices.contains(submitted),
+              result.bestLine.prefix(submitted).elementsEqual(result.playedLine.prefix(submitted)),
+              result.bestLine.indices.contains(ply) else { return nil }
 
-        // A different sound move deserves its own continuation. A note about
-        // the saved solution could imply the player had to choose it.
-        if grade == .sound && result.playedLine[ply] != result.bestLine[ply] {
+        // A sound alternative gets its own line, including when it ended a
+        // combination early. Never borrow the solution's proof for that move.
+        if !showingSolution, grade == .sound, result.playedLine[submitted] != result.bestLine[submitted] {
+            if let history = try? decision.replayLine(),
+               let text = MoveExplanation(history: history, assessment: result, ply: ply, usePlayed: true)?.puzzle {
+                return text
+            }
             return line(from: board, moves: result.playedLine, at: ply)
         }
+
+        // An instant match need not retain the saved witness. Use it only for
+        // that same line and never in place of an exact table result.
+        let proof = result.witness != nil || result.exactReview == true ? result : decision.savedReview(in: analyses)
+        if let proof, proof.bestLine.starts(with: result.bestLine), let history = try? decision.replayLine() {
+            if ply == 0, grade == .sound, let (_, tactic) = motif(in: history, proof: proof) {
+                return tactic.practiceIdea
+            }
+            let remaining = (attempt.puzzle?.run.line.count ?? result.bestLine.count) - ply
+            if grade == .sound || attempt.puzzle != nil || attempt.puzzleSet != nil,
+               let text = MoveExplanation(history: history, assessment: proof, ply: ply)?.puzzle(through: remaining) {
+                return text
+            }
+        }
+        if ply != submitted { return line(from: board, moves: result.bestLine, at: ply) }
         if grade == .miss, let idea = miss(on: board, result: result, at: ply) {
             return idea
         }
-        if case .sample = attempt.exercise, result.best == decision.example.uci {
+        if ply == 0, case .sample = attempt.exercise, result.best == decision.example.uci {
             return decision.note
         }
-        if let pair = attempt.pair {
-            return pair.episode.consequence
-        }
-        // Don't fall through to a longer game report note when a miss has no saved reply.
-        guard grade != .miss else { return nil }
-
-        // Exact matches can receive instant credit without copying the
-        // historical witness. Only borrow evidence for this same solution.
-        let proof = result.witness != nil ? result : decision.savedReview(in: analyses)
-        if let proof, proof.bestLine.starts(with: result.bestLine) {
-            if let note = proof.tacticalNotes(for: decision).first { return note }
-            if proof.witness != nil, let history = try? decision.replayLine(),
-               let (_, tactic) = motif(in: history, proof: proof) { return tactic.practiceIdea }
-        }
+        if let pair = attempt.pair { return pair.episode.consequence }
+        guard grade != .miss || attempt.puzzle != nil else { return nil }
         return line(from: board, moves: result.bestLine, at: ply)
     }
 
@@ -107,23 +127,36 @@ public enum PracticeLesson {
     /// case, describe what actually happens in the displayed variation.
     public static func idea(for puzzle: ReferencePuzzle, published: [String]?, at ply: Int,
                             checked: Assessment?) -> String? {
-        guard let proof = puzzle.proof.choices.first, !Task.isCancelled else { return nil }
+        guard let proof = puzzle.proof.choices.first, proof.stable, proof.grade == .sound,
+              !Task.isCancelled, ply.isMultiple(of: 2) else { return nil }
         if let published {
-            if proof.bestLine.starts(with: published), let (_, tactic) = motif(in: puzzle.line, proof: proof) {
-                return tactic.practiceIdea
+            guard published.indices.contains(ply) else { return nil }
+            if proof.bestLine.starts(with: published),
+               let explanation = MoveExplanation(history: puzzle.line, assessment: proof, ply: ply),
+               let text = explanation.puzzle(through: published.count - ply) {
+                return text
             }
             return line(from: puzzle.board, moves: published, at: ply)
         }
-        if let checked, checked.stable, checked.grade == .miss, ply == 0, checked.best == proof.best,
-           let move = checked.playedLine.first.flatMap(puzzle.board.parse),
-           Decision.validate(checked, on: puzzle.board, for: move) {
-            return miss(on: puzzle.board, result: checked, at: ply)
+        guard ply == 0 else { return nil }
+        if let checked {
+            guard checked.stable, let grade = checked.grade,
+                  let move = checked.playedLine.first.flatMap(puzzle.board.parse),
+                  Decision.validate(checked, on: puzzle.board, for: move) else { return nil }
+            if grade == .sound, move.uci != proof.best {
+                return MoveExplanation(history: puzzle.line, assessment: checked, usePlayed: true)?.puzzle
+                    ?? line(from: puzzle.board, moves: checked.playedLine)
+            }
+            if grade == .miss, checked.best == proof.best, checked.bestLine == proof.bestLine,
+               let text = MoveExplanation(history: puzzle.line, assessment: checked)?.puzzle {
+                return text
+            }
         }
-        if let checked, checked.stable, checked.grade == .sound, checked.playedLine.first != proof.best {
-            return line(from: puzzle.board, moves: checked.playedLine)
-        }
-        return motif(in: puzzle.line, proof: proof)?.1.practiceIdea
-            ?? line(from: puzzle.board, moves: proof.bestLine) ?? puzzle.explanation
+        if puzzle.proof.exact { return proof.detail }
+        if let text = MoveExplanation(history: puzzle.line, assessment: proof)?.puzzle { return text }
+        if let checked, checked.grade == .miss, checked.best == proof.best,
+           let text = miss(on: puzzle.board, result: checked, at: ply) { return text }
+        return line(from: puzzle.board, moves: proof.bestLine) ?? puzzle.explanation
     }
 
     /// Only after a stable comparison and legal replay. Start at the
@@ -135,7 +168,9 @@ public enum PracticeLesson {
               played[ply].move != best[ply].move else { return nil }
         let move = played[ply].san
         let decision = ply == 0 ? root : played[ply - 1].position
-        if played.indices.contains(ply + 1) {
+        let confirmedReply = played.indices.contains(ply + 1) &&
+            result.witness?.played.starts(with: result.playedLine.prefix(ply + 2)) != false
+        if confirmedReply {
             let reply = played[ply + 1].san
             if reply.hasSuffix("#") { return "After \(move), \(reply) is checkmate." }
             // Only the first reply describes the threat. Later moves may vary.
@@ -147,10 +182,14 @@ public enum PracticeLesson {
 
         // Only cite the first three plies from this decision. Keep the
         // entire continuation available to rule out later recaptures.
-        if played.indices.contains(ply + 1),
-           let event = event(in: played, at: ply + 1, decision: decision) {
-            if let witness = result.witness,
-               witness.played.starts(with: result.playedLine.prefix(ply + 2)),
+        func confirmedEvent(_ moves: [String]?, at index: Int, matching eventText: String) -> Bool {
+            guard let moves else { return true }
+            let steps = root.replayForDisplay(moves)
+            return steps.indices.contains(index) && event(in: steps, at: index, decision: decision) == eventText
+        }
+        if confirmedReply, let event = event(in: played, at: ply + 1, decision: decision),
+           confirmedEvent(result.witness?.played, at: ply + 1, matching: event) {
+            if result.witness != nil,
                let lesson = AttackLesson(position: decision, line: Array(result.playedLine.dropFirst(ply))),
                lesson.kind != .unknown {
                 return lesson.detail
@@ -160,12 +199,14 @@ public enum PracticeLesson {
                 : "In the line after \(move), your opponent can play \(event)."
         }
         for i in [ply, ply + 2] where best.indices.contains(i) {
-            if let event = event(in: best, at: i, decision: decision) {
+            if result.witness?.best.starts(with: result.bestLine.prefix(i + 1)) != false,
+               let event = event(in: best, at: i, decision: decision),
+               confirmedEvent(result.witness?.best, at: i, matching: event) {
                 return i == ply ? "You missed \(event)."
                     : "You missed \(best[ply].san), setting up \(event) in this line."
             }
         }
-        guard played.indices.contains(ply + 1) else { return nil }
+        guard confirmedReply else { return nil }
         return "After \(move), your opponent’s best reply is \(played[ply + 1].san)."
     }
 
@@ -220,6 +261,7 @@ public enum PracticeLesson {
             let target = TacticalOpportunity.role(reply.position.pieces[follow.move.to])
             return "After \(first.san) \(reply.san), \(follow.san) takes the \(target)."
         }
+        if first.position.inCheck { return "\(first.san) gives check." }
         if before.inCheck { return "\(first.san) gets the king out of check." }
         return nil
     }

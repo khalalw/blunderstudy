@@ -103,21 +103,32 @@ public extension Assessment {
 
 public extension Game {
     func reviewExplanation(at index: Int, analysis: GameAnalysis) -> String? {
-        guard let mark = quality(at: index, analysis: analysis),
-              let result = analysis.reportMove(at: index)?.assessment else { return nil }
-        if mark == .book { return "This move follows a known opening line." }
-        if mark == .forced { return "This was the only legal move." }
-        if let threat = reviewThreat(at: index, analysis: analysis) {
-            return threat
+        reviewNote(at: index, analysis: analysis, inReport: false)?.text
+    }
+
+    /// Keep the existing tactical and exchange notes when the new explanation
+    /// only describes a score change. A missing note also hides those details.
+    func reviewNote(at index: Int, analysis: GameAnalysis, inReport: Bool) -> (text: String?, includeNotes: Bool)? {
+        guard !Task.isCancelled, !analysis.disputed(index), !analysis.hasEnding(at: index),
+              let mark = quality(at: index, analysis: analysis),
+              let result = analysis.reportMove(at: index)?.assessment, result.stable,
+              result.exactReview != true, result.scores?.usable != false else { return nil }
+        if let mistake = mistakeExplanation(at: index, analysis: analysis, result: result, mark: mark) {
+            return mistake
         }
+        if let threat = reviewThreat(at: index, analysis: analysis) { return (threat, true) }
+        // Legacy detail addresses the player. Opponent moves appear in the report.
+        guard !inReport, analysis.results[index] != nil else { return (nil, true) }
+        if mark == .book { return ("This move follows a known opening line.", true) }
+        if mark == .forced { return ("This was the only legal move.", true) }
         guard result.reviewEvidence != nil else {
-            return result.qualityExplanation(at: positions[index])
+            return (result.qualityExplanation(at: positions[index]), true)
         }
         switch mark {
-        case .brilliant: return "Both searches support a move that offers material."
-        case .great: return "The next choice falls at least 15 win-chance points behind in both searches."
-        case .missed: return "Both searches found a stronger way to take advantage of your opponent’s error."
-        default: return result.detail
+        case .brilliant: return ("Both searches support a move that offers material.", true)
+        case .great: return ("The next choice falls at least 15 win-chance points behind in both searches.", true)
+        case .missed: return ("Both searches found a stronger way to take advantage of your opponent’s error.", true)
+        default: return (result.detail, true)
         }
     }
 

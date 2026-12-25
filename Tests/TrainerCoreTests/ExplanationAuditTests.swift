@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import TrainerCore
+
+/// Fixed public positions and the two saved search budgets. No personal library or engine.
+struct ExplanationAuditTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CHECK_EXPLANATIONS"] == "1"))
+    func publicExamples() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ReferencePuzzleStore(file: file, includeStarters: true)
+        let rows = try await store.starterPuzzles().values.sorted {
+            $0.puzzle.origins[0].label < $1.puzzle.origins[0].label
+        }
+        var count = [0, 0, 0], changesOnly = 0
+        var hits = [String: Int]()
+        for index in stride(from: 0, to: 1900, by: 19) {
+            let row = rows[index], puzzle = row.puzzle, board = puzzle.board
+            let result = try #require(puzzle.proof.choices.last)
+            let witness = try #require(result.witness)
+            let scores = try #require(result.scores)
+            let move = try #require(board.parse(result.playedLine[0]))
+            let best = try #require(puzzle.solution)
+            try #require(result.grade == .miss && scores.usable)
+            let text = """
+            [SetUp "1"]
+            [FEN "\(board.fen)"]
+
+            \(board.san(move)) 1/2-1/2
+            """
+            let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+            let item = LibraryGame(game: game, side: board.turn, imported: .distantPast)
+            var job = GameAnalysis(item)
+            try job.record(ReviewedMove(assessment: result, engine: puzzle.engine, checked: .distantPast), at: 0, in: item)
+            let decision = try #require(Decision(.game(item.id, 0), library: [item]))
+            let review = game.reviewExplanation(at: 0, analysis: job)
+            let supplemental = game.reviewNote(at: 0, analysis: job, inReport: true)?.includeNotes == true
+            let note = supplemental ? result.tacticalNotes(for: decision).first ?? result.exchangeLesson(for: decision)?.detail : nil
+            let shift = result.reviewChange(mine: true)
+            if shift != nil && shift == review && note == nil { changesOnly += 1 }
+            if let facts = MoveExplanation(history: puzzle.line, assessment: result) {
+                func hit(_ name: String, _ applies: Bool) {
+                    if applies { hits[name, default: 0] += 1 }
+                }
+                hit("evaluation", shift != nil)
+                hit("allows mate", facts.allowsMate)
+                hit("misses mate", facts.missesMate)
+                hit("material loss", (facts.played?.material ?? 0) < 0)
+                hit("material gain", (facts.best.material ?? 0) > 0)
+                hit("balances", facts.balances != nil)
+                hit("hanging", facts.hanging)
+                hit("opposition", facts.opposition != nil)
+                hit("created", facts.created != nil)
+                if let reason = facts.failure { hit(reason.rawValue, true) }
+                if let shape = facts.shape { hit(shape.skill.rawValue, true) }
+                for fact in facts.motifs { hit(fact.motif.rawValue, true) }
+            }
+            let idea = PracticeLesson.idea(for: puzzle, published: row.solution, at: 0, checked: nil)
+
+            // The export retains expected scores and principal variations, not cp or raw WDL.
+            // Simulate the miss verdict for Compare only. Never use these cp for a review.
+            func search(_ moves: [String], _ score: Int, best: Bool) throws -> SearchLine {
+                let wdl = "\(score / 2) \(score % 2) \(1000 - (score + 1) / 2)"
+                return try #require(SearchLine("info depth 1 score cp \(best ? 400 : 0) wdl \(wdl) pv \(moves.joined(separator: " "))"))
+            }
+            let solution = try MixedTrial(move: best, early: search(witness.best, scores.earlyBest, best: true),
+                                          late: search(result.bestLine, scores.best, best: true))
+            let other = try MixedTrial(move: move, early: search(witness.played, scores.earlyPlayed, best: false),
+                                       late: search(result.playedLine, scores.played, best: false))
+            let compare = try WhyNotComparison(line: puzzle.line, best: solution, played: other).text
+            if (review != nil && review != result.detail) || note != nil { count[0] += 1 }
+            if idea != nil { count[1] += 1 }
+            if !compare.hasPrefix("Stockfish") { count[2] += 1 }
+            print(["EXAMPLE", puzzle.origins[0].label, board.fen, board.san(move), board.san(best),
+                   review ?? "-", note ?? "-", idea ?? "-", compare].joined(separator: "\t"))
+        }
+        print("Specific per 100 for review, puzzle and comparison", count, "including change alone", changesOnly)
+        for key in hits.keys.sorted() { print("DETECTOR", key, hits[key, default: 0]) }
+    }
+}

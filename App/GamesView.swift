@@ -628,7 +628,7 @@ struct GameReview: View {
                 if let quality = game.quality(at: index, analysis: job) {
                     QualityMark(quality: quality).accessibilityHidden(true)
                     Text(quality.rawValue).font(.headline)
-                } else {
+                } else if job?.disputed(index) != true {
                     Text(result.verdict).font(.headline)
                 }
                 Spacer()
@@ -644,13 +644,16 @@ struct GameReview: View {
                 Text(review.checked, format: .dateTime.month().day().year()).fixedSize()
             }
             .font(.caption).foregroundStyle(.secondary)
-            if result.mateOpportunity != nil && result.grade == .miss && job?.disputed(index) != true {
-                Label("Missed mate", systemImage: "flag.fill").font(.headline)
-            }
-            Text(job.flatMap { game.reviewExplanation(at: index, analysis: $0) } ?? result.detail).font(.callout)
-            if job?.disputed(index) == false, let decision = Decision(.game(item.id, index), library: [item]),
-               let note = result.tacticalNotes(for: decision).first {
-                Text(note).font(.callout).foregroundStyle(.secondary)
+            if library.showsOpeningNames, let job, let feedback = game.reviewNote(at: index, analysis: job, inReport: false) {
+                if let text = feedback.text {
+                    ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine])
+                        .font(.callout)
+                }
+                if feedback.includeNotes, let decision = Decision(.game(item.id, index), library: [item]),
+                   let note = result.tacticalNotes(for: decision).first {
+                    ExplanationText(note, at: game.positions[index], lines: [result.bestLine])
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
                 Button("Review attacked piece") { inspecting = true }

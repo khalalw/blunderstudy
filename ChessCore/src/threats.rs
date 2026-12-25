@@ -1,7 +1,7 @@
 use super::*;
 use shakmaty::Bitboard;
 
-fn victim(m: Move) -> Square {
+pub(super) fn victim(m: Move) -> Square {
     match m {
         Move::EnPassant { from, to } => Square::from_coords(to.file(), from.rank()),
         _ => m.to(),

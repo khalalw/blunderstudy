@@ -59,11 +59,11 @@ private struct ThreatReview: ViewModifier {
             let results = try await engine.checkThreats(frame.position, moves: map.candidates.map(\.move))
             guard !Task.isCancelled, engine.interactiveSession == connection else { return }
             let wins = map.candidates.filter { results[$0.move] == .win }
-            let traps = map.candidates.compactMap { capture -> String? in
+            let traps = map.candidates.compactMap { capture -> (Move, String)? in
                 guard case .trap(let line) = results[capture.move] else { return nil }
                 let white = frame.position.pieces[capture.move.from].isUppercase
-                if white == (frame.position.turn == .white) { return line }
-                return "\(line) · if it were \(white ? "White" : "Black")’s turn"
+                if white == (frame.position.turn == .white) { return (capture.move, line) }
+                return (capture.move, "\(line) · if it were \(white ? "White" : "Black")’s turn")
             }
             let incomplete = wins.count + traps.count != map.candidates.count
             snapshot = (frame, map.keeping(wins), .verified(traps: traps, incomplete: incomplete))
@@ -94,7 +94,7 @@ private struct ThreatReview: ViewModifier {
 
 struct ThreatDisplay {
     enum Status {
-        case offline, checking, verified(traps: [String], incomplete: Bool), failed
+        case offline, checking, verified(traps: [(Move, String)], incomplete: Bool), failed
     }
 
     let position: Position
@@ -224,7 +224,7 @@ struct ThreatControls: View {
                 Label("Looks free, but isn't", systemImage: "exclamationmark.triangle")
                     .font(.headline).foregroundStyle(Desk.warning)
                 ForEach(traps.indices, id: \.self) { index in
-                    Text(traps[index]).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(traps[index].1).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if incomplete {
@@ -318,6 +318,29 @@ struct ThreatOverlay: View {
                 .overlay { Circle().strokeBorder(.black.opacity(0.8), lineWidth: 1) }
                 .position(center(square))
                 .offset(x: size * (left ? -0.31 : 0.31), y: -size * 0.31)
+        }
+    }
+}
+
+/// Use only the visible frame's verdicts, including while inspecting a piece.
+struct ExplanationText: View {
+    private let text: String
+    private let root: Position
+    private let lines: [[String]]
+    @Environment(\.threatDisplay) private var display
+
+    init(_ text: String, at root: Position, lines: [[String]]) {
+        self.text = text
+        self.root = root
+        self.lines = lines
+    }
+
+    var body: some View {
+        if let display, case .verified(let traps, _) = display.status,
+           !traps.isEmpty, display.position.conflicts(with: Set(traps.map(\.0)), from: root, lines: lines) {
+            EmptyView()
+        } else {
+            Text(text)
         }
     }
 }

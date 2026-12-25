@@ -35,7 +35,11 @@ struct WhyNotComparisonTests {
         let line = try LabLine(start: Position(fen: "3r2k1/p5pp/8/8/8/8/P2N3P/6K1 w - - 0 1"))
         let best = try trial(line, "d2f3 g7g6 h2h3 a7a6 g1f1 g8f8 f1e1 f8e8")
         let other = try trial(line, "a2a3 d8d2 h2h3 g7g6 g1f1 g8f8 f1e1 f8e8", score: lost)
-        let result = try WhyNotComparison(line: line, best: best, played: other)
+        // The king on e1 can immediately take back the rook on d2.
+        let unresolved = try WhyNotComparison(line: line, best: best, played: other)
+        #expect(unresolved.text == "Stockfish prefers Nf3. Step through both lines to see the difference.")
+        let settled = try trial(line, "a2a3 d8d2 h2h3 g7g6 g1f1 g8f8 f1g1 f8e8", score: lost)
+        let result = try WhyNotComparison(line: line, best: best, played: settled)
         #expect(result.text == "a3 comes out 3 points down. Nf3 comes out even.")
         let short = try trial(line, "a2a3 d8d2", score: lost)
         let disagreement = MixedTrial(move: other.move, early: short.early, late: other.late)
@@ -106,7 +110,7 @@ struct WhyNotComparisonTests {
         }
     }
 
-    @Test func minimumGapUsesTheDisplayedLineWhenSearchesDiffer() throws {
+    @Test func differentMaterialAmountsDoNotSupportAConcreteTotal() throws {
         let line = try LabLine(start: Position(fen: "3r2k1/6pp/8/2p5/1p6/8/P2N3P/6K1 w - - 0 1"))
         let best = try trial(line, "d2f3 g7g6 h2h3 h7h6 g1g2 d8d5 g2h2 d5d4")
         // The short search gives up a pawn at ply four. The deeper one
@@ -115,7 +119,7 @@ struct WhyNotComparisonTests {
         let last = try trial(line, "a2a3 d8d2 h2h3 g7g6 a3b4 c5b4 g1f1 d2b2", score: lost)
         let move = MixedTrial(move: first.move, early: first.early, late: last.late)
         let result = try WhyNotComparison(line: line, best: best, played: move)
-        #expect(result.text == "a3 comes out 2 points down. Nf3 comes out even.")
+        #expect(result.text == "Stockfish prefers Nf3. Step through both lines to see the difference.")
 
         let equal = try trial(line, "a2a3 c5c4 h2h3 c4c3 d2c4 c3c2 g1f1 h7h6", score: lost)
         let split = MixedTrial(move: first.move, early: equal.early, late: last.late)
@@ -134,7 +138,12 @@ struct WhyNotComparisonTests {
     @Test func blackPromotionCountsThePawnReplacedAndUsesBlackPerspective() throws {
         let line = try LabLine(start: Position(fen: "6k1/7p/8/8/8/8/1p5P/6K1 b - - 0 1"))
         let best = try trial(line, "b2b1q g1f2 h7h5 h2h4 g8f8 f2g3 f8e7 g3f3")
-        let quiet = try trial(line, "h7h5 h2h4 g8f7 g1g2 f7g6 g2f2 g6f6 f2e2", score: lost)
+        let start = "h7h5 h2h4 g8f7 g1g2 f7g6 g2f2 g6f6 f2e2"
+        let pending = try trial(line, start, score: lost)
+        let unresolved = try WhyNotComparison(line: line, best: best, played: pending)
+        #expect(!unresolved.text.contains("comes out even"))
+        // After the king blocks b1, the pawn no longer has an immediate promotion.
+        let quiet = try trial(line, start + " f6e6 e2d2 e6d6 d2c2 d6e6 c2b1", score: lost)
         let result = try WhyNotComparison(line: line, best: best, played: quiet)
         #expect(result.text == "h5 comes out even. b1=Q+ comes out 8 points up.")
     }

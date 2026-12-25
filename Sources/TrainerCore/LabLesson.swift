@@ -45,6 +45,15 @@ public struct LabLesson: Sendable {
             (title, detail) = Self.explain(board, move, position)
         }
 
+        static func opposition(before: Position, move: Move, after: Position) -> Int? {
+            guard before.pieces[move.from].uppercased() == "K",
+                  let king = after.pieces.firstIndex(of: before.turn == .white ? "k" : "K"),
+                  after.pieces.allSatisfy({ " KkPp".contains($0) }) else { return nil }
+            let dx = abs(king % 8 - move.to % 8), dy = abs(king / 8 - move.to / 8)
+            let middle = (king + move.to) / 2
+            return ((dx == 2 && dy == 0) || (dy == 2 && dx == 0)) && after.pieces[middle] == " " ? middle : nil
+        }
+
         // Describe observable changes separately from the outcome. Geometry alone
         // cannot establish that a particular feature caused the win or draw.
         private static func explain(_ before: Position, _ move: Move, _ after: Position) -> (String, String) {
@@ -73,9 +82,7 @@ public struct LabLesson: Sendable {
             }
             if piece == "K", let king = after.pieces.firstIndex(of: before.turn == .white ? "k" : "K") {
                 let dx = abs(king % 8 - move.to % 8), dy = abs(king / 8 - move.to / 8)
-                let middle = (king + move.to) / 2
-                if (dx == 2 && dy == 0 || dy == 2 && dx == 0), after.pieces[middle] == " ",
-                   after.pieces.allSatisfy({ " KkPp".contains($0) }) {
+                if let middle = opposition(before: before, move: move, after: after) {
                     return ("Direct opposition", "The kings face each other across \(squareName(middle)). Neither can step there. The other side must move its king or spend a pawn move.")
                 }
                 let pawn: Character = before.turn == .white ? "P" : "p"

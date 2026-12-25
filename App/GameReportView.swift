@@ -107,8 +107,12 @@ struct GameReportView: View {
                                 Text(mark.rawValue).font(.callout).foregroundStyle(.secondary)
                             }
                         }
-                        if let job = library.analyses[item.id], let threat = game.reviewThreat(at: index, analysis: job) {
-                            Text(threat).font(.callout)
+                        let note = library.showsOpeningNames ? library.analyses[item.id].flatMap {
+                            game.reviewNote(at: index, analysis: $0, inReport: true)
+                        } : nil
+                        if let text = note?.text, let result = report.moves[index]?.assessment {
+                            ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine])
+                                .font(.callout)
                         }
                         if let job = library.analyses[item.id], job.hasEnding(at: index) {
                             EndingComparison(item: item, job: job, index: index)
@@ -121,7 +125,7 @@ struct GameReportView: View {
                             EpisodeButton(library: library, episode: episode)
                         }
                         if let row = report.moves[index] {
-                            comparison(row, index: index, report: report)
+                            comparison(row, index: index, report: report, includeNotes: note?.includeNotes == true)
                         } else if graph.provisional.contains(ply) {
                             Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
                         } else {
@@ -184,7 +188,7 @@ struct GameReportView: View {
         return String(board.fen.split(separator: " ").last ?? "1") + (board.turn == .white ? ". " : "… ") + game.san[index]
     }
 
-    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport) -> some View {
+    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport, includeNotes: Bool) -> some View {
         let result = row.assessment
         ForEach([false, true], id: \.self) { best in
             let moves = best ? result.bestLine : result.playedLine
@@ -212,11 +216,10 @@ struct GameReportView: View {
         if let decision = Decision(.game(item.id, index), library: [item]) {
             ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
                 .disabled(request != nil)
-            if library.analyses[item.id]?.disputed(index) == false,
-               let lesson = result.exchangeLesson(for: decision) {
+            if includeNotes, let lesson = result.exchangeLesson(for: decision) {
                 DisclosureGroup(lesson.title) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(lesson.detail).font(.callout)
+                        ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
                         Text("This counts exchanges on one square. The full line also considers counterplay.")
                             .font(.caption).foregroundStyle(Desk.muted)
                         Button("See capture", systemImage: "play.fill") {
@@ -226,10 +229,9 @@ struct GameReportView: View {
                     }.padding(.top, 4)
                 }.id(index)
             }
-            let notes = result.tacticalNotes(for: decision)
-            if !notes.isEmpty {
+            if includeNotes, let note = result.tacticalNotes(for: decision).first {
                 Text("IN THE BEST LINE").font(Desk.caption).foregroundStyle(.secondary)
-                ForEach(notes, id: \.self) { Text($0).font(.callout) }
+                ExplanationText(note, at: decision.position, lines: [result.bestLine]).font(.callout)
             }
         }
         let manual = library.practice.dueDate(.game(item.id, index)) != nil

@@ -288,7 +288,7 @@ struct ReferenceTurn: View {
     @State private var checked: Assessment?
     @State private var step = 0
     @State private var played = false
-    @State private var idea: String?
+    @State private var savedIdea: (turn: LessonTurn, text: String)?
     @State private var playback: UUID?
     @State private var whyNot: WhyNotQuestion?
     @State private var original: ReferenceGame?
@@ -511,10 +511,10 @@ struct ReferenceTurn: View {
             do { blind = try await store.expose(board) && !directed }
             catch { notice = error.localizedDescription }
         }
-        .task(id: review) {
-            guard review else { return }
-            let note = await Self.lesson(puzzle, solvedLine ?? solution, ply, checked)
-            if !Task.isCancelled { idea = note }
+        .task(id: lessonTurn) {
+            guard let turn = lessonTurn else { return }
+            let note = await Self.lesson(puzzle, turn.published, turn.ply, checked)
+            if !Task.isCancelled { savedIdea = note.map { (turn, $0) } }
         }
         .task(id: replying) {
             guard replying else { return }
@@ -523,6 +523,23 @@ struct ReferenceTurn: View {
             replying = false
         }
         .onDisappear { work?.cancel() }
+    }
+
+    private struct LessonTurn: Equatable {
+        let puzzle: String
+        let attempt: UUID
+        let published: [String]?
+        let ply: Int
+    }
+
+    private var lessonTurn: LessonTurn? {
+        // A missing check can mean the engine failed. Never put a solution
+        // note on the player's branch of an ungraded comparison.
+        let alternative = solution == nil && solved && attempt?.uci != puzzle.proof.best
+        let published = solvedLine ?? solution
+        guard solvedLine != nil || played == alternative,
+              let ply = PracticeLesson.turn(in: published, step: step, revealed: review) else { return nil }
+        return LessonTurn(puzzle: puzzle.id, attempt: attemptID, published: published, ply: ply)
     }
 
     private nonisolated static func lesson(_ puzzle: ReferencePuzzle, _ published: [String]?,
@@ -762,11 +779,9 @@ struct ReferenceTurn: View {
             Text("Ungraded").font(.title3.bold())
             Text("There was no verified comparison for this move.").foregroundStyle(Desk.muted)
         }
-        // A missing comparison can also mean the engine failed. Never attach
-        // the saved lesson to an ungraded move on the player's branch.
-        let describesAlternative = solution == nil && solved && attempt?.uci != puzzle.proof.best
-        if let idea, solvedLine != nil || played == describesAlternative {
-            Text(idea).fixedSize(horizontal: false, vertical: true)
+        if let savedIdea, savedIdea.turn == lessonTurn {
+            ExplanationText(savedIdea.text, at: board, lines: [reviewLine])
+                .fixedSize(horizontal: false, vertical: true)
                 .onAppear {
                     if retry, !played, solvedLine == nil || solvedLine == solution { solutionShown?() }
                 }
@@ -814,9 +829,6 @@ struct ReferenceTurn: View {
     }
 
     @ViewBuilder private var sourceDetails: some View {
-        if solution == nil, idea != puzzle.explanation {
-            Text(puzzle.explanation).foregroundStyle(Desk.muted)
-        }
         if let reason {
             Text("Why this position").font(.headline)
             Text(reason).foregroundStyle(Desk.muted)
