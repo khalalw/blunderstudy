@@ -11,7 +11,8 @@ struct ExplanationAuditTests {
         let rows = try await store.starterPuzzles().values.sorted {
             $0.puzzle.origins[0].label < $1.puzzle.origins[0].label
         }
-        var count = [0, 0, 0], changesOnly = 0
+        var reasons = 0, scoreOnly = 0, withReply = 0, blanks = 0
+        var puzzles = 0, comparisons = 0
         var hits = [String: Int]()
         for index in stride(from: 0, to: 1900, by: 19) {
             let row = rows[index], puzzle = row.puzzle, board = puzzle.board
@@ -33,11 +34,26 @@ struct ExplanationAuditTests {
             try job.record(ReviewedMove(assessment: result, engine: puzzle.engine, checked: .distantPast), at: 0, in: item)
             let decision = try #require(Decision(.game(item.id, 0), library: [item]))
             let review = game.reviewExplanation(at: 0, analysis: job)
-            let supplemental = game.reviewNote(at: 0, analysis: job, inReport: true)?.includeNotes == true
-            let note = supplemental ? result.tacticalNotes(for: decision).first ?? result.exchangeLesson(for: decision)?.detail : nil
+            let report = game.reviewNote(at: 0, analysis: job, inReport: true)
+            let note = report?.includeNotes == true ? result.tacticalNotes(for: decision).first ?? result.exchangeLesson(for: decision)?.detail : nil
             let shift = result.reviewChange(mine: true)
-            if shift != nil && shift == review && note == nil { changesOnly += 1 }
-            if let facts = MoveExplanation(history: puzzle.line, assessment: result) {
+            let facts = MoveExplanation(history: puzzle.line, assessment: result)
+            let blank = [review, report?.text].contains { text in
+                text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+            }
+            #expect(!blank, "Counted mistake with no explanation at sample \(index)")
+            if blank {
+                blanks += 1
+            } else if facts?.review != nil || note != nil {
+                reasons += 1
+            } else if review == shift {
+                scoreOnly += 1
+            } else {
+                // An agreed reply alone does not explain why the move failed.
+                try #require(result.reviewReply(at: board) != nil)
+                withReply += 1
+            }
+            if let facts {
                 func hit(_ name: String, _ applies: Bool) {
                     if applies { hits[name, default: 0] += 1 }
                 }
@@ -67,13 +83,13 @@ struct ExplanationAuditTests {
             let other = try MixedTrial(move: move, early: search(witness.played, scores.earlyPlayed, best: false),
                                        late: search(result.playedLine, scores.played, best: false))
             let compare = try WhyNotComparison(line: puzzle.line, best: solution, played: other).text
-            if (review != nil && review != result.detail) || note != nil { count[0] += 1 }
-            if idea != nil { count[1] += 1 }
-            if !compare.hasPrefix("Stockfish") { count[2] += 1 }
+            if idea != nil { puzzles += 1 }
+            if !compare.hasPrefix("Stockfish") { comparisons += 1 }
             print(["EXAMPLE", puzzle.origins[0].label, board.fen, board.san(move), board.san(best),
                    review ?? "-", note ?? "-", idea ?? "-", compare].joined(separator: "\t"))
         }
-        print("Specific per 100 for review, puzzle and comparison", count, "including change alone", changesOnly)
+        print("Review per 100 — reasons", reasons, "score only", scoreOnly, "score and reply", withReply, "blank", blanks)
+        print("Specific per 100 — puzzle", puzzles, "comparison", comparisons)
         for key in hits.keys.sorted() { print("DETECTOR", key, hits[key, default: 0]) }
     }
 }

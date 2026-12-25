@@ -151,3 +151,16 @@ fn budget_exhaustion_and_skipped_rows_remain_unknown() {
     assert_eq!(rows[WINDOW].settled, 0);
     assert_ne!(rows[WINDOW + 1].settled, 0);
 }
+
+#[test]
+fn a_late_trade_gets_six_follow_up_plies_after_the_recapture() {
+    let rows = line(
+        "7k/8/4p3/3p4/2Q5/8/7P/4K3 w - - 0 1",
+        "e1f1 h8g8 f1g1 g8f8 g1h1 f8e8 h1g2 e8d8 g2g3 d8e8 g3g4 e8f8 c4d5 e6d5 g4f4 f8e8 f4e3 e8d7 e3d4 d7d6 d4e3 d6c6",
+    );
+    assert_eq!((rows[12].change, rows[12].settled), (1, 2));
+    assert_eq!((rows[13].change, rows[13].settled), (-8, 1));
+    assert!(rows[14..20].iter().all(|step| step.settled != 0));
+    assert_eq!(rows[20].settled, 0);
+    assert_eq!(rows[21].settled, 1);
+}

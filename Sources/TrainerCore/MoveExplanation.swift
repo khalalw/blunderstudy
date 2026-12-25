@@ -4,10 +4,11 @@ struct VerifiedVariation {
     let early: ExplanationLine
     let late: ExplanationLine
     let shared: [ExplanationLine.Step]
+    let material: Int?
     var first: ExplanationLine.Step { shared[0] }
     var reply: ExplanationLine.Step? { shared.count >= 2 ? shared[1] : nil }
 
-    init?(history: LabLine, early: [String], late: [String]) {
+    init?(history: LabLine, early: [String], late: [String], played: Bool = false) {
         guard early.first == late.first,
               let a = ExplanationLine(root: history.board, moves: early),
               let b = ExplanationLine(root: history.board, moves: late) else { return nil }
@@ -21,7 +22,13 @@ struct VerifiedVariation {
         }
         self.early = a
         self.late = b
+        material = Self.agreedAmount(a.firstTrade(played: played), b.firstTrade(played: played))
         shared = zip(a.steps, b.steps).prefix { $0.move == $1.move }.map(\.1)
+    }
+
+    static func agreedAmount(_ early: Int?, _ late: Int?) -> Int? {
+        guard let early, let late, abs(early - late) <= 1 else { return nil }
+        return abs(early) < abs(late) ? early : late
     }
 
     func mates(forMover: Bool, within limit: Int = .max) -> Bool {
@@ -31,9 +38,9 @@ struct VerifiedVariation {
         }
     }
 
-    /// Count the first settled trade, from the question position. A later
-    /// refund in either variation cancels the claim, even on another square.
-    var material: Int? {
+    /// Puzzle feedback retains its original full-line proof, including
+    /// refunds after the shorter review window.
+    var puzzleMaterial: Int? {
         func amount(_ line: ExplanationLine) -> Int? {
             guard line.settledChange != nil else { return nil }
             guard let start = line.steps.firstIndex(where: { $0.change != 0 }) else {
@@ -66,7 +73,8 @@ struct MoveExplanation {
     let missesMate: Bool
     var root: Position { history.board }
 
-    init?(history: LabLine, assessment: Assessment, ply: Int = 0, usePlayed: Bool = false) {
+    init?(history: LabLine, assessment: Assessment, ply: Int = 0, usePlayed: Bool = false,
+          reviewing: Bool = false) {
         guard !Task.isCancelled, assessment.stable, assessment.grade != nil, assessment.exactReview != true,
               assessment.scores?.usable != false, let witness = assessment.witness,
               assessment.best == witness.discovery, witness.best.first == assessment.best,
@@ -89,11 +97,12 @@ struct MoveExplanation {
                                             late: Array(late.dropFirst(ply))) else { return nil }
         self.history = turn
         self.best = best
-        if !usePlayed, assessment.grade == .miss, assessment.playedLine.starts(with: late.prefix(ply)),
+        if !usePlayed, assessment.grade == .miss || (reviewing && assessment.trainingGrade == .miss),
+           assessment.playedLine.starts(with: late.prefix(ply)),
            witness.played.starts(with: late.prefix(ply)), assessment.playedLine.indices.contains(ply),
            assessment.playedLine[ply] != late[ply] {
             guard let tried = VerifiedVariation(history: turn, early: Array(witness.played.dropFirst(ply)),
-                                                  late: Array(assessment.playedLine.dropFirst(ply))) else { return nil }
+                                                  late: Array(assessment.playedLine.dropFirst(ply)), played: true) else { return nil }
             played = tried
         } else {
             played = nil
@@ -109,46 +118,9 @@ struct MoveExplanation {
             } && ((scores?.best.mate ?? 0) > 0 || best.mates(forMover: true))
     }
 
-    // Retain the conservative gap in the original comparison window.
-    // Both searches must support those same figures through the exchanges.
     var balances: (best: Int, played: Int)? {
-        guard let played else { return nil }
-        func totals(_ a: ExplanationLine, _ b: ExplanationLine) -> (Int, Int)? {
-            guard min(a.steps.count, b.steps.count) >= 8 else { return nil }
-            var smallest = Int.max
-            var result = (0, 0)
-            for i in 3...7 {
-                let x = a.steps[i].change, y = b.steps[i].change
-                guard x > y else { return nil }
-                if x - y < smallest {
-                    smallest = x - y
-                    result = (x, y)
-                }
-            }
-            // A pending recapture can erase a lead. A quiet continuation
-            // can add to it, but cannot establish a gain missing at the break.
-            func supports(_ line: ExplanationLine, _ value: Int) -> Bool {
-                let window = line.steps.prefix(8)
-                guard let end = window.lastIndex(where: { $0.settled == true }), end >= 3,
-                      !window.dropFirst(end + 1).contains(where: { $0.target != nil || $0.move.promotion != nil }),
-                      line.steps.last?.position.inCheck == false else { return false }
-                let actual = window[end].change
-                if value == 0 {
-                    return actual == 0 && line.steps.dropFirst(8).allSatisfy { $0.change == 0 } &&
-                        line.settledChange == 0
-                }
-                guard let final = line.settledChange, final.signum() == value.signum() else { return false }
-                return value > 0 ? actual >= value && final >= value : actual <= value && final <= value
-            }
-            guard supports(a, result.0), supports(b, result.1),
-                  let finalA = a.steps.last, let finalB = b.steps.last, finalA.change > finalB.change,
-                  zip(a.steps.dropFirst(8), b.steps.dropFirst(8)).allSatisfy({ $0.change > $1.change })
-            else { return nil }
-            return result
-        }
-        guard let early = totals(best.early, played.early), let late = totals(best.late, played.late),
-              early == late else { return nil }
-        return late
+        guard let actual = played?.material, let better = best.material, better > actual else { return nil }
+        return (better, actual)
     }
 
     var shape: (skill: Skill, tactic: TacticalOpportunity)? {
@@ -172,7 +144,7 @@ struct MoveExplanation {
 
     var hanging: Bool {
         root.takesHangingPiece(best.first.move, previous: history.boards.dropLast().last) &&
-            (best.material ?? 0) > 0 && [best.early, best.late].allSatisfy { $0.steps.allSatisfy { $0.change > 0 } }
+            (best.puzzleMaterial ?? 0) > 0 && [best.early, best.late].allSatisfy { $0.steps.allSatisfy { $0.change > 0 } }
     }
 
     var opposition: Int? {
@@ -182,7 +154,7 @@ struct MoveExplanation {
     /// A one-square win is a candidate only. The actual capture and a gain
     /// surviving the replies must appear in both lines.
     var created: ThreatMap.Threat? {
-        guard best.shared.count >= 3, (best.material ?? 0) > 0 else { return nil }
+        guard best.shared.count >= 3, (best.puzzleMaterial ?? 0) > 0 else { return nil }
         let follow = best.shared[2]
         guard let target = follow.target, (follow.gain ?? 0) > 0,
               [best.early, best.late].allSatisfy({ line in
@@ -200,8 +172,8 @@ struct MoveExplanation {
     }
 
     var materialEdge: Bool {
-        guard let actual = played?.material, let better = best.material else { return false }
-        return better > actual
+        guard let balances else { return false }
+        return balances.best - balances.played >= 2
     }
 
     /// Both captures can give the same check and attack the same piece.
@@ -211,7 +183,7 @@ struct MoveExplanation {
         guard let played, let first = best.first.target, played.first.target == first,
               best.shared.count >= 4, played.shared.count >= 4,
               let square = best.shared[2].target, square != first,
-              best.shared[3].change > played.shared[3].change else { return nil }
+              best.shared[3].change - played.shared[3].change >= 2 else { return nil }
         for line in [best, played] {
             let steps = line.shared
             guard steps[1].change == steps[0].change, steps[1].move.to != square,
@@ -228,7 +200,7 @@ struct MoveExplanation {
         let checkFirst = best.first.position.inCheck && !first.position.inCheck &&
             !best.first.position.legalMoves.contains(reply.move)
         if let target = first.target, target == best.first.target, first.move.from != best.first.move.from,
-           materialEdge || balances != nil || checkFirst || followUpTrade != nil { return .wrongPiece }
+           materialEdge || checkFirst || followUpTrade != nil { return .wrongPiece }
         if best.shared.count >= 3, best.shared[2].move == first.move, let answer = best.reply,
            reply.move != answer.move, first.target != nil || first.position.inCheck,
            ![best.first.move.to, answer.move.to, answer.move.from].contains(first.move.to),

@@ -110,7 +110,7 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. For a confirmed mistake, the explanation can name the reply, a missed tactic or how the position changed. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Open **Key moments** or **Game report**. **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. For a confirmed mistake, the explanation gives the reason first, then the score change. When the reason is unclear, the report can still show the reply both searches found and the score change, even without a move label. Gaps can mean missing or disputed evidence. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 

@@ -109,13 +109,17 @@ public extension Game {
     /// Keep the existing tactical and exchange notes when the new explanation
     /// only describes a score change. A missing note also hides those details.
     func reviewNote(at index: Int, analysis: GameAnalysis, inReport: Bool) -> (text: String?, includeNotes: Bool)? {
-        guard !Task.isCancelled, !analysis.disputed(index), !analysis.hasEnding(at: index),
-              let mark = quality(at: index, analysis: analysis),
+        guard !Task.isCancelled, moves.indices.contains(index), analysis.gameID == (legacyKey ?? id),
+              !analysis.disputed(index), !analysis.hasEnding(at: index),
               let result = analysis.reportMove(at: index)?.assessment, result.stable,
-              result.exactReview != true, result.scores?.usable != false else { return nil }
+              result.exactReview != true, result.scores?.usable != false,
+              result.reviewEvidence?.valid != false else { return nil }
+        // The searches can agree on a miss while disagreeing about its severity.
+        let mark = quality(at: index, analysis: analysis)
         if let mistake = mistakeExplanation(at: index, analysis: analysis, result: result, mark: mark) {
             return mistake
         }
+        guard let mark else { return nil }
         if let threat = reviewThreat(at: index, analysis: analysis) { return (threat, true) }
         // Legacy detail addresses the player. Opponent moves appear in the report.
         guard !inReport, analysis.results[index] != nil else { return (nil, true) }

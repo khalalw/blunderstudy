@@ -1,8 +1,9 @@
 use super::*;
 
-// Bound exchange work while still replaying and validating the whole line.
-// Include the end even when a long variation outlasts the tactical window.
+// Puzzles use the opening tactical window and the final position.
+// Other comparisons also need the first settled exchange and its replies.
 const WINDOW: usize = 12;
+const FOLLOW_UP: usize = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -37,6 +38,8 @@ fn facts(mut pos: Chess, text: &[u8], count: usize) -> Option<Vec<PlyFact>> {
     let side = pos.turn();
     let initial = balance(&pos, side);
     let mut last_capture = None;
+    let mut material_changed = false;
+    let mut first_settled = None;
     let mut rows = Vec::with_capacity(count);
     for (index, token) in text.split(|&c| c == b' ').enumerate() {
         if pos.is_game_over() || pos.halfmoves() >= 150 {
@@ -48,17 +51,18 @@ fn facts(mut pos: Chess, text: &[u8], count: usize) -> Option<Vec<PlyFact>> {
         let target = mv.is_capture().then(|| threats::victim(mv));
         let recapture = target.is_some() && target == last_capture;
         last_capture = target.map(|_| mv.to());
-        let inspect = index < WINDOW || index + 1 == count;
+        material_changed |= mv.is_capture() || mv.is_promotion();
+        let in_trade = material_changed && first_settled.is_none_or(|at| index <= at + FOLLOW_UP);
+        let inspect = index < WINDOW || in_trade || index + 1 == count;
         let gain = if inspect && mv.is_capture() {
             capture_gain(&before, mv)
         } else {
             None
         };
-        let settled = if inspect {
-            settled(&pos, last_capture)
-        } else {
-            None
-        };
+        let settled = inspect.then(|| settled(&pos, last_capture)).flatten();
+        if material_changed && settled == Some(true) {
+            first_settled.get_or_insert(index);
+        }
         rows.push(PlyFact {
             step,
             change: (balance(&pos, side) - initial) as i16,

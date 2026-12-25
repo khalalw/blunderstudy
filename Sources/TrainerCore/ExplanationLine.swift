@@ -25,6 +25,36 @@ struct ExplanationLine: Sendable {
         return last.change
     }
 
+    /// Only a settled position can set the amount. Subsequent captures
+    /// can be temporary, so compare settled balances to that first one.
+    func firstTrade(played: Bool) -> Int? {
+        guard let start = steps.firstIndex(where: { $0.target != nil || $0.move.promotion != nil })
+        else { return settledChange }
+        guard let end = steps.indices.dropFirst(start).first(where: { steps[$0].settled == true }),
+              !steps[start...end].contains(where: { $0.settled == nil }) else { return nil }
+        let amount = steps[end].change
+        func holds(_ change: Int) -> Bool {
+            played ? change <= amount + 1 : change >= amount - 1
+        }
+        let replies = steps.dropFirst(end + 1).prefix(6)
+        for reply in replies {
+            guard let settled = reply.settled else { return nil }
+            if settled && !holds(reply.change) { return nil }
+        }
+        // A delayed recapture can still be pending at the boundary. A check
+        // elsewhere is no reason to discard an already settled exchange.
+        if let last = replies.last, last.settled == false,
+           let landing = steps[start..<replies.endIndex].last(where: { $0.target != nil || $0.move.promotion != nil })?.move.to {
+            guard holds(last.change) else { return nil }
+            let board = last.position
+            for move in board.legalMoves where move.to == landing && board.captures(move) {
+                let after = board.playing(move).balance(for: root.turn) - root.balance(for: root.turn)
+                if !holds(after) { return nil }
+            }
+        }
+        return amount
+    }
+
     init?(root: Position, moves: [String]) {
         guard !Task.isCancelled, (1...4096).contains(moves.count),
               moves.allSatisfy({ (4...5).contains($0.utf8.count) }) else { return nil }

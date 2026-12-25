@@ -111,7 +111,8 @@ struct GameReportView: View {
                             game.reviewNote(at: index, analysis: $0, inReport: true)
                         } : nil
                         if let text = note?.text, let result = report.moves[index]?.assessment {
-                            ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine])
+                            ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
+                                            fallback: result.reviewScore(mine: game.positions[index].turn == item.side))
                                 .font(.callout)
                         }
                         if let job = library.analyses[item.id], job.hasEnding(at: index) {

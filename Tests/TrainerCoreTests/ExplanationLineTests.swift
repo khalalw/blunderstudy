@@ -45,4 +45,36 @@ struct ExplanationLineTests {
         #expect(capture.steps[0].target == 27)
         #expect(capture.steps[0].gain == nil)
     }
+
+    @Test func checkExactlySixRepliesAgainstTheFirstSettledBalance() throws {
+        let board = try Position(fen: "7k/pp5p/8/3n2n1/8/8/P6P/3R2K1 w - - 0 1")
+        let six = ["d1d5", "a7a6", "a2a3", "b7b6", "a3a4", "a6a5", "d5g5"]
+        let more = try #require(ExplanationLine(root: board, moves: six))
+        #expect(more.firstTrade(played: false) == 3)
+        #expect(more.firstTrade(played: true) == nil)
+        let pawn = try Position(fen: "7k/pp5p/8/3n2p1/8/8/P6P/3R2K1 w - - 0 1")
+        let one = try #require(ExplanationLine(root: pawn, moves: six))
+        #expect(one.firstTrade(played: true) == 3)
+        #expect(one.firstTrade(played: false) == 3)
+
+        let counter = try Position(fen: "r5k1/7p/8/3n4/8/8/1N5P/3R2K1 w - - 0 1")
+        let sooner = try #require(ExplanationLine(root: counter, moves: ["d1d5", "a8b8", "h2h3", "b8b2"]))
+        #expect(sooner.firstTrade(played: true) == 3)
+        #expect(sooner.firstTrade(played: false) == nil)
+        let seven = ["d1d5", "h7h6", "h2h3", "g8f8", "g1f1", "a8b8", "f1e1", "b8b2"]
+        let later = try #require(ExplanationLine(root: counter, moves: seven))
+        #expect(later.settledChange == 0)
+        #expect(later.firstTrade(played: false) == 3)
+        #expect(later.firstTrade(played: true) == 3)
+    }
+
+    @Test func useTheSmallerSupportedGainOrLoss() {
+        for sign in [1, -1] {
+            #expect(VerifiedVariation.agreedAmount(sign * 4, sign * 3) == sign * 3)
+            #expect(VerifiedVariation.agreedAmount(sign * 3, sign * 4) == sign * 3)
+            #expect(VerifiedVariation.agreedAmount(sign, 0) == 0)
+            #expect(VerifiedVariation.agreedAmount(sign * 3, sign * 5) == nil)
+            #expect(VerifiedVariation.agreedAmount(nil, sign * 3) == nil)
+        }
+    }
 }

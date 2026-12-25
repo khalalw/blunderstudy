@@ -91,6 +91,76 @@ struct ReviewChangeTests {
         }
     }
 
+    @Test func countedMissWithoutABadgeShowsTheAgreedReplyAndChange() throws {
+        for (side, played, best, answer) in [
+            (BoardPerspective.white, "c3c4 g6g5", "a1b2 g6g5", "g5"),
+            (.black, "g6g5 c3c4", "h8g7 c3c4", "c4")
+        ] {
+            let entry = try item("""
+            [SetUp "1"]
+            [FEN "7k/8/6p1/8/8/2P5/8/K7 \(side == .white ? "w" : "b") - - 0 1"]
+
+            \(side == .white ? "c4 Kg7" : "g5 Kb2") 1/2-1/2
+            """, side: side)
+            var job = GameAnalysis(entry)
+            // Both checks count a miss, but the badge changes from mistake to blunder.
+            let result = try assessment(played, best, before: "cp 250", early: "cp 200")
+            try record(result, at: 0, in: entry, job: &job)
+            let report = GameReport(item: entry, analysis: job)
+            let mistakes = report.mistakes(in: entry, practice: Practice())
+            try #require(mistakes == [0] && report.turningPoints == mistakes)
+            for index in mistakes {
+                #expect(entry.game.quality(at: index, analysis: job) == nil)
+                let text = try #require(entry.game.reviewExplanation(at: index, analysis: job))
+                #expect(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                #expect(entry.game.reviewNote(at: index, analysis: job, inReport: true)?.text == text)
+                #expect(text.contains(answer))
+                #expect(!text.contains(entry.game.san[1]))
+                #expect(text.hasSuffix("You were clearly better, but now the position is equal."))
+            }
+        }
+    }
+
+    @Test func splitRepliesAndBandsStillAllowTheSmallerScoreLoss() throws {
+        let entry = try item("1.a3 e5 1/2-1/2", side: .white)
+        var job = GameAnalysis(entry)
+        var result = try assessment("a2a3 e7e5", "d2d4 d7d5", before: "cp 250", early: "cp 120")
+        result.witness = .init(discovery: result.best, best: result.bestLine, played: ["a2a3", "c7c5"])
+        result.scores = .init(earlyBest: 1850, earlyPlayed: 950, best: 1950, played: 900, agreed: true)
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.quality(at: 0, analysis: job) == nil)
+        #expect(GameReport(item: entry, analysis: job).mistakes(in: entry, practice: Practice()) == [0])
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) == "Your expected score fell by at least 45 percentage points.")
+        let other = try item("1.a3 c5 1/2-1/2", side: .white)
+        #expect(other.game.reviewExplanation(at: 0, analysis: job) == nil)
+        #expect(entry.game.reviewExplanation(at: -1, analysis: job) == nil)
+        result.exactReview = true
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.reviewNote(at: 0, analysis: job, inReport: true) == nil)
+        result.exactReview = nil
+        result.scores = .init(earlyBest: 1850, earlyPlayed: 950, best: 1950, played: 900, agreed: false)
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) == nil)
+    }
+
+    @Test func concreteReasonPrecedesScoreEvenWhenTheBadgeIsMissing() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "2q2rk1/pp3ppp/2p5/3N4/8/2P5/PP3PPP/3R2K1 w - - 0 26"]
+
+        26.Nb4 Qe6 0-1
+        """, side: .black)
+        var job = GameAnalysis(entry)
+        let result = try assessment("d5b4 c8e6", "d5e7 g8h8 e7c8 f8c8", before: "cp 250", early: "cp 200")
+        try record(result, at: 0, in: entry, job: &job)
+        #expect(entry.game.quality(at: 0, analysis: job) == nil)
+        let history = try LabLine(start: entry.game.positions[0])
+        let reason = try #require(MoveExplanation(history: history, assessment: result)?.review)
+        let note = try #require(entry.game.reviewNote(at: 0, analysis: job, inReport: true))
+        #expect(note.text == "\(reason) Your opponent was clearly better, but now the position is equal.")
+        #expect(!note.includeNotes)
+    }
+
     @Test func matingReplyAndMissedFinishOnEitherSide() throws {
         for (pgn, played, best, finish, san) in [
             ("1.f3 e5 2.g4 Nc6 1/2-1/2", "g2g4", "e2e4", "d8h4", "Qh4#"),

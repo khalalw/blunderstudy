@@ -646,7 +646,8 @@ struct GameReview: View {
             .font(.caption).foregroundStyle(.secondary)
             if library.showsOpeningNames, let job, let feedback = game.reviewNote(at: index, analysis: job, inReport: false) {
                 if let text = feedback.text {
-                    ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine])
+                    ExplanationText(text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
+                                    fallback: result.reviewScore(mine: game.positions[index].turn == item.side))
                         .font(.callout)
                 }
                 if feedback.includeNotes, let decision = Decision(.game(item.id, index), library: [item]),
