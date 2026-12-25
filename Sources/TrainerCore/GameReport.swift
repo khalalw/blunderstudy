@@ -13,9 +13,11 @@ public struct MatchedScores: Codable, Equatable, Sendable {
         [earlyBest, earlyPlayed, best, played].allSatisfy { (0...2000).contains($0) }
     }
 
-    var usable: Bool {
-        valid && agreed && abs(earlyBest - best) <= 300 && abs(earlyPlayed - played) <= 300
+    var stableValues: Bool {
+        valid && abs(earlyBest - best) <= 300 && abs(earlyPlayed - played) <= 300
     }
+
+    var usable: Bool { agreed && stableValues }
 
     public var loss: Double { Double(max(0, min(earlyBest - earlyPlayed, best - played))) / 20 }
 }

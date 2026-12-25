@@ -275,8 +275,10 @@ public struct Practice: Codable, Sendable {
         commit(Attempt(id: id, exercise: exercise, submitted: now, uci: move.uci,
                        san: decision.position.san(move), revisit: scheduled, puzzleSet: active?.puzzleSet, mixed: mixed))
         // Commit an instant match and its scheduling update with the answer.
-        if let mixed {
-            if let result = mixed.proof.match(move) { record(result, for: id, library: library, analyses: analyses) }
+        if let replay = decision.originalAnswer(move, in: analyses) {
+            record(replay, for: id, library: library, analyses: analyses)
+        } else if let mixed {
+            if let result = mixed.proof.trainingMatch(move) { record(result, for: id, library: library, analyses: analyses) }
         } else {
             let solution = active?.puzzleSet != nil
                 ? PersonalPuzzles.solution(for: exercise, games: library, analyses: analyses, issuedIn: active)
@@ -512,7 +514,9 @@ public extension Practice {
             return complete(run, plan: plan, decision: decision, check: nil,
                             library: library, analyses: analyses, now: now)
         }
-        if run.ply == 0, run.pending != nil, let saved = active?.pair?.line(for: exercise).alternatives?.match(move) {
+        if run.ply == 0, run.pending != nil,
+           let saved = decision.originalAnswer(move, in: analyses) ?? active?.pair?.line(for: exercise).alternatives?.trainingMatch(move),
+           saved.best == run.line.first {
             return complete(run, plan: plan, decision: decision, check: saved,
                             library: library, analyses: analyses, now: now)
         }
@@ -602,15 +606,14 @@ extension Attempt {
     var retryStart: PuzzleRun? {
         guard score == .miss || (pair?.guided == true && hint != nil) else { return nil }
         if let run = puzzle?.run { return PuzzleRun(line: run.line, ply: run.ply) }
-        guard let move = hint ?? mixed?.proof.best ?? assessment?.best else { return nil }
+        // A later mixed proof may have chosen the very move the saved game searches refute.
+        let prepared = mixed?.proof.best
+        guard let move = hint ?? (prepared == uci ? nil : prepared) ?? assessment?.best else { return nil }
         return PuzzleRun(line: [move])
     }
 
     fileprivate func savedRetry(_ move: Move, run: PuzzleRun, decision: Decision) -> Assessment? {
         guard run.pending == move.uci else { return nil }
-        if run.ply == 0, let prepared = mixed?.proof.match(move) ?? pair?.line(for: exercise).alternatives?.match(move) {
-            return prepared
-        }
         // The original check is stored from the puzzle root. Only reuse its
         // feedback for the exact deviation, including every preceding reply.
         guard hint == nil, let assessment, assessment.stable, assessment.grade == .miss,
@@ -618,7 +621,10 @@ extension Attempt {
               puzzle == nil || assessment.bestLine == run.line,
               moves == run.prefix + [move.uci], assessment.playedLine.starts(with: moves),
               let uci, let first = decision.position.parse(uci), decision.validate(assessment, for: first)
-        else { return nil }
+        else {
+            guard run.ply == 0 else { return nil }
+            return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
+        }
         return assessment
     }
 }

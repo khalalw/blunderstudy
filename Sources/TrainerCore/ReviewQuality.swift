@@ -23,9 +23,21 @@ struct ReviewEvaluation: Codable, Equatable, Sendable {
         return mate != 0 && (-100_000...100_000).contains(mate)
     }
 
+    // Published Win% formula from https://lichess.org/page/accuracy.
+    // This population estimate is independent of the player's rating.
+    private static func winPercent(_ cp: Int) -> Double {
+        100 / (1 + exp(-0.00368208 * Double(cp)))
+    }
+
+    var humanWinPercent: Double? {
+        guard valid, let centipawns else { return nil }
+        return Self.winPercent(min(1000, max(-1000, centipawns)))
+    }
+
+    // Keep the existing display curve and mate endpoints for game reports.
     var chance: Double {
         if let mate { return mate > 0 ? 100 : 0 }
-        return 100 / (1 + exp(-0.00368208 * Double(centipawns ?? 0)))
+        return Self.winPercent(centipawns ?? 0)
     }
 
     /// UCI scores belong to the side at the search root, regardless of board orientation or PV length.
@@ -61,6 +73,11 @@ struct ReviewStanding: Codable, Equatable, Sendable {
 
     var valid: Bool { best.valid && played.valid }
     var loss: Double { max(0, best.chance - played.chance) }
+
+    var humanLoss: Double? {
+        guard let top = best.humanWinPercent, let actual = played.humanWinPercent else { return nil }
+        return max(0, top - actual)
+    }
 
     static func lossClass(_ loss: Double) -> MoveQuality {
         if loss < 2 { return .excellent }
@@ -121,6 +138,46 @@ struct ReviewEvidence: Codable, Equatable, Sendable {
 
     var valid: Bool { early.valid && late.valid }
     var loss: Double { min(early.loss, late.loss) }
+
+    var clearlyWinning: Bool {
+        guard let first = early.played.humanWinPercent, let second = late.played.humanWinPercent else { return false }
+        return min(first, second) >= 75
+    }
+
+    /// Both searches start before the move. Split verdicts stay ungraded.
+    var centipawnGrade: Assessment.Grade? {
+        guard let first = early.humanLoss, let second = late.humanLoss else { return nil }
+        if clearlyWinning { return .sound }
+        guard (first > 10) == (second > 10) else { return nil }
+        return first > 10 ? .miss : .sound
+    }
+}
+
+extension Assessment {
+    // The confirmation checks also protect the historical analysis and its detectors.
+    var requiresMissConfirmation: Bool { grade == .miss || trainingGrade == .miss }
+
+    var hasTrainingScores: Bool { exactReview != true && reviewEvidence != nil && scores != nil }
+
+    /// Derive a practice verdict without rewriting the completed game's analysis.
+    var trainingGrade: Grade? {
+        guard hasTrainingScores else { return stable ? grade : nil }
+        return humanMistake.map { $0 ? .miss : .sound }
+    }
+
+    var humanMistake: Bool? {
+        // scores.agreed also encodes the old verdict. Keep its score stability
+        // check, then require agreement on the new threshold independently.
+        guard exactReview != true, scores?.stableValues == true,
+              let pair = reviewEvidence, pair.valid,
+              pair.early.best.mate?.signum() == pair.late.best.mate?.signum(),
+              pair.early.played.mate?.signum() == pair.late.played.mate?.signum() else { return nil }
+        if pair.early.best.mate != nil || pair.early.played.mate != nil {
+            // A mate score has no centipawn equivalent. Preserve the original mate ruling.
+            return stable ? grade.map { $0 == .miss } : nil
+        }
+        return pair.centipawnGrade.map { $0 == .miss }
+    }
 }
 
 extension Game {

@@ -128,9 +128,9 @@ struct DailyPlanner: Sendable {
             var choice = DailyChoice(slot: slot, due: due, seconds: practice.dailyPace(kind), exercise: item)
             if due == nil, let id = item.gameID, let game = index[id], let ply = item.sourcePly {
                 let moment = GameMoment(item: game, ply: ply)
-                let mixed = kind == .practical ? analyses[id]?.mixed?[ply] : nil
-                choice.original = mixed?.qualified?.exact == true ? mixed?.original : moment.grade(in: analyses)
-                if choice.original == .miss, let score = maia[item], moment.grade(in: analyses) == .miss,
+                choice.original = moment.grade(in: analyses)
+                if choice.original == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true { return }
+                if choice.original == .miss, let score = maia[item],
                    analyses[id]?.results[ply]?.assessment.best == score.best {
                     choice.mistakePriority = score.priority
                 }

@@ -111,7 +111,7 @@ actor PracticeMissCache {
         encoder.outputFormatting = .sortedKeys
         guard let directory, let digest, let request = try? encoder.encode(key) else { return nil }
         var hash = SHA256()
-        hash.update(data: Data("practice-miss-v1".utf8))
+        hash.update(data: Data("practice-miss-v2".utf8))
         hash.update(data: digest)
         hash.update(data: request)
         let identity = Data(hash.finalize())

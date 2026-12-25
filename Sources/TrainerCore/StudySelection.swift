@@ -51,11 +51,23 @@ private extension PuzzleCheck {
 struct StudyAttempts: Sendable {
     private let attempts: [Attempt]
     private var latest = [Exercise: Int]()
+    private(set) var gameMissOnly = Set<Exercise>()
 
     init(_ attempts: [Attempt]) {
         self.attempts = attempts
         for (index, attempt) in attempts.enumerated() {
-            guard case .game = attempt.exercise, attempt.uci != nil, attempt.hint == nil,
+            guard case .game = attempt.exercise else { continue }
+            // Only a fresh, sound correction gets the automatic three-day
+            // interval. A later practice miss gives the card its own reason.
+            if attempt.puzzle?.retry != true {
+                if attempt.manualOverride == true || attempt.score == .miss {
+                    gameMissOnly.remove(attempt.exercise)
+                } else if attempt.score == .sound, attempt.revisit, attempt.intervalDays == 3,
+                          attempt.wasDueReview != true, attempt.mixed?.proof.exact != true {
+                    gameMissOnly.insert(attempt.exercise)
+                }
+            }
+            guard attempt.uci != nil, attempt.hint == nil,
                   attempt.puzzleSet == nil, attempt.puzzle == nil, attempt.pair == nil,
                   attempt.mixed == nil, attempt.assessment != nil else { continue }
             latest[attempt.exercise] = index

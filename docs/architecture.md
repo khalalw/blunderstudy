@@ -22,12 +22,12 @@ Synced games qualify for automatic practice in rated rapid or blitz. File-only g
 
 For an ordinary comparison at budget B, discover candidates at B/10 and B. Freeze opportunities before inspecting the played answer. Search candidate roots and the actual move separately with matched budgets B and 3B, clearing search state. A deeper comparison uses discovery at B and 3B, then checks at 3B and 6B. Recheck proposed misses from non-Standard automatic profiles with Standard. Preserve the profile, engine and evidence behind the result. The best move here means best among moves checked.
 
-For the mover, W + D + L = 1,000. Compare scores as `2W + D`. Twenty units equal one percentage point of expected score. These are Stockfish estimates, not a player’s personal winning chances.
+Historical screening uses Stockfish expected score for the mover, `2W + D` with W + D + L = 1,000. Twenty units equal one percentage point of expected score.
 
 - Require the same verdict at both budgets. Each of the best and played scores must agree on mate direction or absence and differ by at most 300 units across budgets.
 - A played forced win by mate earns credit. Allowing mate when the alternative avoids it is a miss. Mate against the player on both lines is inconclusive.
-- Otherwise a gap over 200 units is a miss. Within that limit, a mating best line or an absolute difference of at least 100 centipawns leaves the comparison unclear. Historical screening credits gaps through 60 units. The broader practice tolerance can credit through 200.
-- [Review answers](../Sources/TrainerCore/ReviewMoves.swift) can still earn credit when both lines remain clearly winning across budgets. Suppress sound credit on a consensus loss. With exact table evidence, test whether a win or draw was preserved. An already lost root stays ungraded.
+- Preserve historical grades, including the original miss threshold of more than 200 units. Today, weaknesses and new practice answers compare the best and played moves at the same root using [Lichess Win%](https://lichess.org/page/accuracy), `100 / (1 + exp(-0.00368208 × cp))` with centipawns clamped to ±1,000. This is a population estimate.
+- Credit a move retaining at least 75% in **both** searches. Otherwise require a drop of **more than 10 percentage points in both** for a miss. Split verdicts stay ungraded. Reuse saved scores without rescanning games. Keep legacy verdicts where scores are missing, the consensus-loss safeguard for review answers and exact table results.
 - Keep [first-move soundness](../Sources/TrainerCore/Soundness.swift) separate from exercise completion and scheduling. Exclude forced, already lost and uncertain decisions from this measure. Never promote a visual badge into a stored grade.
 
 ### What an explanation can say
@@ -54,7 +54,7 @@ Revision 15 identified the agreed target in 183 of 224 opportunities over 30 con
 
 ## How Today chooses positions
 
-[DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. Resolve collisions with related positions, unavailable proofs, disputes and session history. Reserve time for about one third new positions when possible. Unlimited practice uses rolling thirds. Require enough time for a whole Lab offer. The estimates are planning aids.
+[DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. Resolve collisions with related positions, unavailable proofs, disputes and session history. Omit automatic reviews created solely by a game miss that no longer qualifies. Keep dates, history, manual reviews and cards with independent practice misses. Reserve time for about one third new positions when possible. Unlimited practice uses rolling thirds. Require enough time for a whole Lab offer. The estimates are planning aids.
 
 For **new** work, shuffle seven personal, two targeted and one variety draw per ten. Independently shuffle four original mistakes and one sound move per five personal draws. Among eligible mistakes prefer the Stockfish solution ranked 1–3 by local Maia, then 4–8 or unscored, then lower or outside its top 20. Prefer weaker themes within each group. Decisions, practical positions and personal puzzles can fill personal draws. If they run out, prefer targeted puzzles, then other available skills. Enabled endings, short sessions and sparse data change the realized shares. Keep the seed and usage history across pauses. **Start mix** in Puzzles has its own source shuffle.
 

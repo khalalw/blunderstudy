@@ -98,6 +98,16 @@ public struct PatternExample: Sendable, Identifiable {
     }
 }
 
+extension Assessment {
+    /// A mistake elsewhere cannot turn a verified defense into a missed save.
+    /// Preserve table proofs and older observations without matched scores.
+    func defenseGrade(for decision: Grade?) -> Grade? {
+        guard let attack = material, attack.resolved else { return nil }
+        guard attack.outcome == .exposed else { return .sound }
+        return attack.tableProof != nil || !hasTrainingScores ? .miss : decision
+    }
+}
+
 public struct DecisionPattern: Sendable, Identifiable {
     public let id: DecisionContext
     public let examples: [PatternExample]
@@ -161,17 +171,18 @@ public struct DecisionPattern: Sendable, Identifiable {
                 let moment = row.moment, ply = moment.ply
                 append(.skill(group.id), moment, row.grade)
                 // Every real choice belongs to exactly one phase.
-                guard [.opening, .middle, .end].contains(group.id), let job = analyses[moment.item.id] else { continue }
-                if let material = job.results[ply]?.assessment.material, material.current, !material.targets.isEmpty {
-                    let grade: Assessment.Grade? = material.resolved ? (material.outcome == .exposed ? .miss : .sound) : nil
-                    append(.material, moment, grade)
+                guard [.opening, .middle, .end].contains(group.id), let job = analyses[moment.item.id],
+                      let assessment = job.results[ply]?.assessment else { continue }
+                if let material = assessment.material, material.current, !material.targets.isEmpty {
+                    append(.material, moment, assessment.defenseGrade(for: row.grade))
                 }
                 if confirmedEndings.contains(row.id), let check = job.ending(at: ply), let goal = check.before?.labOutcome, goal != .loss {
                     let grade: Assessment.Grade? = check.played.map { $0.labOutcome.opposite.preserves(goal) ? .sound : .miss }
                     append(goal == .win ? .conversion : .holding, moment, grade)
                 }
                 if let sample = job.mixed?[ply], let proof = sample.qualified, !practice.mixedDisputed(row.id) {
-                    append(.sampled(proof.kind), moment, sample.original)
+                    let grade = proof.exact || !assessment.hasTrainingScores ? sample.original : row.grade
+                    append(.sampled(proof.kind), moment, grade)
                 }
             }
         }

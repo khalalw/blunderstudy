@@ -17,6 +17,22 @@ struct EndingReviewTests {
         return ReviewedMove(assessment: result, engine: "Fixture", checked: date)
     }
 
+    @Test func engineLeaderCannotOverrideAnExactMiss() throws {
+        let item = try fixture("[SetUp \"1\"]\n[FEN \"1k6/8/8/K7/4P3/8/8/8 w - - 0 1\"]\n\n1.Kb4 Ka7 1-0")
+        let original = GameReportTests().move(played: "a5b4", best: "a5b4", before: 2000, after: 2000)
+        var job = GameAnalysis(item)
+        try job.record(original, at: 0, in: item)
+        job.add(EndingReview(rules: 1, catalog: EndgameTables.catalog, reviewed: original.checked,
+                             checked: .now, before: .win, best: nil, played: .draw), at: 0)
+        let jobs = [item.id: job]
+        #expect(GameMoment(item: item, ply: 0).grade(in: jobs) == .miss)
+        var practice = Practice()
+        practice.start(items: [.game(item.id, 0)], minutes: 5)
+        practice.submit(item.game.moves[0], library: [item], analyses: jobs)
+        #expect(practice.answer?.uci == "a5b4" && practice.answer?.score == nil)
+        #expect(job.results[0]?.assessment.grade == .sound)
+    }
+
     @Test func evidenceTiedToOriginalAnalysisAndPreservedOnReplacement() throws {
         let item = try fixture("[SetUp \"1\"]\n[FEN \"k7/8/1K6/8/8/8/8/7R w - - 0 1\"]\n\n1.Rh8# 1-0")
         var job = GameAnalysis(item)

@@ -111,6 +111,11 @@ public struct MomentStudy: Codable, Sendable {
         choices.first { $0.playedLine.first == move.uci && $0.stable && $0.grade != nil }
     }
 
+    func trainingMatch(_ move: Move) -> Assessment? {
+        guard let answer = match(move), move.uci == answer.best || answer.hasTrainingScores else { return nil }
+        return answer
+    }
+
     public func forcingDepth(on position: Position) -> Int {
         guard let lead = choices.first, let earlier = lead.witness?.best else { return 0 }
         var board = position, count = 0

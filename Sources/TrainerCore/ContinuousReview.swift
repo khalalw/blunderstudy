@@ -64,6 +64,7 @@ extension Practice {
             for exercise in saved {
                 guard !Task.isCancelled else { return [] }
                 guard pool == .saved || (pool == .samples) == (exercise.gameID == nil),
+                      pool != .personal || !droppedGameReview(exercise, in: byID, analyses: analyses, prior: assessed),
                       pool == .saved || exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed?[exercise]),
                       let due = scheduled[exercise]?.due, let board = key(exercise) else { continue }
                 if !review.repeating {
@@ -97,7 +98,7 @@ extension Practice {
                     for ply in item.playerPlies.shuffled() where ply >= 2 {
                         let exercise = Exercise.game(item.id, ply)
                         let result = analysis?.results[ply]?.assessment
-                        guard analysis?.disputed(ply) != true, result?.stable != false,
+                        guard analysis?.disputed(ply) != true, result == nil || result?.trainingGrade != nil,
                               exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed?[exercise]),
                               result?.material?.current != false, result?.material?.outcome != .uncertain, available(exercise),
                               item.game.positions[ply].legalMoves.count > 1 else { continue }

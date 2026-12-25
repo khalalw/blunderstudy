@@ -218,11 +218,12 @@ public struct ExampleFocus: Sendable {
         guard let job = analyses[item.id], job.gameID == item.id, !job.disputed(ply),
               let assessment = job.results[ply]?.assessment else { return [:] }
         var missed = [ExampleSkill: Bool]()
-        if let attack = assessment.material, attack.current, attack.resolved, !attack.targets.isEmpty,
-           !practice.contested(.material, at: moment.id) {
-            missed[.defense] = attack.outcome == .exposed
+        let grade = moment.grade(in: analyses)
+        if let attack = assessment.material, attack.current, !attack.targets.isEmpty,
+           let defense = assessment.defenseGrade(for: grade), !practice.contested(.material, at: moment.id) {
+            missed[.defense] = defense == .miss
         }
-        guard let grade = moment.grade(in: analyses), moment.position.legalMoves.count > 1 else { return missed }
+        guard let grade, moment.position.legalMoves.count > 1 else { return missed }
         let rows = SkillReport.examples(item: item, ply: ply, analyses: analyses)
         for (skill, row) in rows where row.engineChoice || skill == .end {
             guard let theme = ExampleSkill(rawValue: skill.rawValue),

@@ -345,7 +345,7 @@ public final class LocalEngine {
     }
 
     public func checkReference(_ puzzle: ReferencePuzzle, move: Move) async throws -> Assessment? {
-        if let known = puzzle.cached(move) { return known }
+        if let known = puzzle.proof.trainingMatch(move) { return known }
         let board = puzzle.board
         guard url != nil, !puzzle.proof.exact, board.legalMoves.contains(move),
               let best = board.parse(puzzle.proof.best) else { return nil }
@@ -426,7 +426,7 @@ public final class LocalEngine {
 
     public func checkMixed(_ proof: MixedProof, decision: Decision, move: Move) async throws -> Assessment {
         guard proof.valid(decision), decision.position.legalMoves.contains(move) else { throw LabError.invalid }
-        if let result = proof.match(move) { return result }
+        if let result = proof.trainingMatch(move) { return result }
         guard !proof.exact, let reference = decision.position.parse(proof.best) else { throw LabError.invalid }
         return try await compareAnswer(decision.replayLine(), reference: reference, move: move,
                                        policy: proof.kind == .plans ? .plans : .mixed)
@@ -639,7 +639,7 @@ public final class LocalEngine {
         guard let item, let remote = batchPool else {
             return try await pooled(.routine) { [self] _, worker in
                 let result = try await reviewGame(decision, worker: worker, profile: profile)
-                if result.grade == .miss, profile != AnalysisProfile(.standard) {
+                if result.requiresMissConfirmation, profile != AnalysisProfile(.standard) {
                     return try await reviewGame(decision, worker: worker)
                 }
                 return result
@@ -667,7 +667,7 @@ public final class LocalEngine {
         }
         // A disagreement invalidates the worker. The queue will retry locally
         // with local attribution before a miss can seed an exercise.
-        if result.grade == .miss {
+        if result.requiresMissConfirmation {
             let local = try await pooled(.routine) { [self] _, worker in
                 try await reviewGame(decision, worker: worker)
             }

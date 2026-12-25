@@ -28,14 +28,7 @@ struct Soundness: Codable, Equatable, Sendable {
         }
         if LabEstimate.consensus(best) == .loss { return Self(.estimatedLoss) }
         guard !best.contains(where: { $0.estimate == .loss }) else { return Self(.uncertain) }
-        if LabEstimate.consensus(best) == .win && LabEstimate.consensus(played) == .win {
-            return Self(.matched, .sound)
-        }
-        func outcome(_ c: Comparison) -> Comparison.Outcome {
-            Comparison(best: c.best, played: c.played, practiceTolerance: true).outcome
-        }
-        guard outcome(early) == outcome(late) else { return Self(.uncertain) }
-        switch outcome(late) {
+        switch late.decision(earlier: early, training: true) {
         case .close, .findsMate:
             return played.contains(where: { $0.estimate == .loss }) ? Self(.uncertain) : Self(.matched, .sound)
         case .allowsMate, .loss: return Self(.matched, .miss)

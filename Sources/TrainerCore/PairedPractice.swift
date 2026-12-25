@@ -160,6 +160,8 @@ public extension Practice {
         let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
         let exposed = Set(attempts.compactMap { key($0.exercise) } + (mixedViews ?? []).compactMap { key($0.exercise) })
+        if fromDaily, schedule[exercise] == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true,
+           GameMoment(item: item, ply: ply).grade(in: analyses) != .miss { return nil }
         let prior = schedule[exercise] != nil || key(exercise).map(exposed.contains) == true
         let related = guided || key(other).map(exposed.contains) == true
         return PairAssignment(episode: episode, mode: mode, fromDaily: fromDaily, guided: guided,

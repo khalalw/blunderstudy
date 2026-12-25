@@ -196,10 +196,10 @@ struct EngineTests {
         #expect(try String(contentsOf: log, encoding: .utf8) == searches + searches)
     }
 
-    @Test func expectedScoreBandsAndDisagreement() async throws {
+    @Test func humanChanceBandsAndDisagreement() async throws {
         for (first, second, verdict) in [
-            (60, 60, "Sound choice"), (200, 200, "Worth reviewing"),
-            (201, 201, "Better move available"), (201, 60, "Worth reviewing")
+            (60, 60, "Sound choice"), (110, 110, "Sound choice"),
+            (111, 111, "Better move available"), (111, 110, "Worth reviewing")
         ] {
             let file = try fixture("""
                 case "$line" in
@@ -207,7 +207,7 @@ struct EngineTests {
                     *600000*) root=e2e4; gap=\(second) ;;
                     *) root=e2e4; gap=\(first) ;;
                 esac
-                echo "info depth 10 score cp 15 wdl $gap $((1000-gap)) 0 pv $root"
+                echo "info depth 10 score cp $gap wdl $gap $((1000-gap)) 0 pv $root"
                 echo "bestmove $root"
             """)
             defer { try? FileManager.default.removeItem(at: file) }
@@ -217,13 +217,16 @@ struct EngineTests {
         }
     }
 
-    @Test func puzzleAlternativesUseSavedCandidateAndSeparateTolerance() async throws {
-        for (gap, cp, grade) in [(200, 45, Assessment.Grade.sound), (201, 45, .miss), (80, 120, nil)] {
+    @Test func puzzleAlternativesUseSavedCandidateAndSameHumanThreshold() async throws {
+        for (gap, cp, grade) in [(200, 45, Assessment.Grade.sound), (201, 45, .sound), (80, 120, .miss), (80, 0, nil)] {
             let file = try fixture("""
                 echo "$line" >> "$0.log"
                 case "$line" in
                     *searchmoves*d2d4) root=d2d4; gap=0; cp=0 ;;
-                    *) root=e2e4; gap=\(gap); cp=\(cp) ;;
+                    *) root=e2e4; gap=\(gap); cp=\(cp)
+                       if [ "$cp" = 0 ]; then
+                           case "$line" in *600000*) cp=120 ;; *) cp=45 ;; esac
+                       fi ;;
                 esac
                 echo "info depth 10 score cp $cp wdl $gap $((1000-gap)) 0 pv $root"
                 echo "bestmove $root"
@@ -243,7 +246,7 @@ struct EngineTests {
                 #expect(result.verdict == "Good alternative")
                 let ordinary = try await EngineAnalysis.check(executable: file, initialFEN: initial,
                                                               prefix: [], move: "d2d4")
-                #expect(ordinary.grade == nil)
+                #expect(ordinary.grade == grade)
             }
         }
     }

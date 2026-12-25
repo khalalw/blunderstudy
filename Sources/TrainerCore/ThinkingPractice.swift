@@ -360,13 +360,14 @@ public extension Library {
         try current()
         let saved = decision.savedReview(in: analyses)
         let prior = analyses[game]?.moment(at: ply)
-        if answer.checks[0] == nil, let match = prior?.match(move) ?? saved?.matchingSolution(move) {
+        if answer.checks[0] == nil, let match = decision.originalAnswer(move, in: analyses)
+            ?? prior?.trainingMatch(move) ?? saved?.matchingSolution(move) {
             try record(match, 0)
         }
         let study = try await checkMoment(answer.exercise, using: engine)
         try current()
         if practice.thoughts.last(where: { $0.id == id })?.checks[0] == nil {
-            if let match = study.match(move) {
+            if let match = study.trainingMatch(move) {
                 try record(match, 0)
             } else {
                 let checked = try await engine.checkReview(saved, decision: decision, move: move)

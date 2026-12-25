@@ -260,7 +260,9 @@ struct PuzzlePlayer: View {
             error = nil
             do {
                 let result: Assessment
-                if let proof = library.practice.answer?.mixed?.proof, let pending = run.pending,
+                if let saved = decision.originalAnswer(for: run, in: library.analyses) {
+                    result = saved
+                } else if let proof = library.practice.answer?.mixed?.proof, let pending = run.pending,
                    let move = decision.position.parse(pending) {
                     result = try await engine.checkMixed(proof, decision: decision, move: move)
                 } else {

@@ -325,6 +325,7 @@ private struct ScoreGraph: View {
 /// Replaces the report, including its accessibility tree, while solving.
 /// This is exploratory replay. It never writes an attempt or a reminder.
 struct BlindReportRetry: View {
+    @Environment(Library.self) private var library
     let decision: Decision
     let solution: Assessment
     let reveal: () -> Void
@@ -441,7 +442,7 @@ struct BlindReportRetry: View {
         guard submitted == nil else { return }
         error = nil
         submitted = move
-        answer = solution.matchingSolution(move)
+        answer = decision.originalAnswer(move, in: library.analyses) ?? solution.matchingSolution(move)
         request = UUID()
     }
 }

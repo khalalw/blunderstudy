@@ -81,7 +81,7 @@ struct GameReportTests {
         #expect(historical.assessment(earlier: historical).firstMove == sound.reviewAnswer(earlier: sound, saved: nil).firstMove)
         let good = sound.reviewAnswer(earlier: sound, saved: "e2e4")
         #expect(good.grade == .sound && good.verdict == "Good alternative")
-        let lost = try pair("cp 50", "cp 19", 600, 499)
+        let lost = try pair("cp 50", "cp -70", 600, 499)
         #expect(lost.reviewAnswer(earlier: lost, saved: "e2e4").grade == .miss)
         #expect(lost.reviewAnswer(earlier: sound, saved: "e2e4").grade == nil)
         let winning = try pair("cp 750", "cp 350", 1000, 990)

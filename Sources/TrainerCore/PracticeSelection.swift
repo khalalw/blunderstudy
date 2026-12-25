@@ -83,6 +83,7 @@ private struct PracticeSelection {
     mutating func addDueReviews(_ reviews: [Exercise]) {
         for review in reviews {
             guard let id = review.gameID, eligible(review), !usedGames.contains(id),
+                  !practice.droppedGameReview(review, in: byID, analyses: analyses, prior: assessed),
                   let decision = Decision(review, library: byID) else { continue }
             if case let .game(_, ply) = review, analyses[id]?.disputed(ply) == true { continue }
             let key = decision.position.practiceKey
@@ -99,6 +100,9 @@ private struct PracticeSelection {
         let deck = PairDeck(games: library, analyses: analyses, practice: practice, now: now)
         for entry in deck.items {
             guard let id = entry.gameID, !usedGames.contains(id),
+                  !practice.droppedGameReview(entry, in: byID, analyses: analyses, prior: assessed),
+                  practice.assignment(entry, mode: .mixed, fromDaily: true, guided: false, delay: nil,
+                                      games: library, analyses: analyses, now: now) != nil,
                   let position = Decision(entry, library: byID)?.position,
                   !keys.contains(position.practiceKey) else { continue }
             append(entry, key: position.practiceKey)
@@ -203,7 +207,7 @@ private struct PracticeSelection {
                 for ply in item.playerPlies.shuffled(using: &rng) where ply >= 2 && !pending.contains(.game(item.id, ply)) {
                     guard job?.disputed(ply) != true, eligible(.game(item.id, ply)) else { continue }
                     let assessment = job?.results[ply]?.assessment
-                    if let assessment, !assessment.stable { continue }
+                    if let assessment, assessment.trainingGrade == nil { continue }
                     if let review = assessment?.material {
                         guard review.current else { continue }
                         if review.outcome == .clear || review.outcome == .neutral { quiet.append(ply) }

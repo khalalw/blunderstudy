@@ -47,6 +47,13 @@ public struct MixedProof: Codable, Sendable, Equatable {
 
     func match(_ move: Move) -> Assessment? { choices.first { $0.playedLine.first == move.uci } }
 
+    /// Old proofs can establish the solution but lack centipawns for a
+    /// different move. Check that new submission using the current rule.
+    func trainingMatch(_ move: Move) -> Assessment? {
+        guard let answer = match(move), exact || move.uci == best || answer.hasTrainingScores else { return nil }
+        return answer
+    }
+
     func valid(_ decision: Decision) -> Bool {
         valid(on: decision.position)
     }
@@ -130,7 +137,9 @@ struct MixedTrial: Sendable {
         let first = Comparison(best: best.early, played: early, practiceTolerance: practical)
         let last = Comparison(best: best.late, played: late, practiceTolerance: practical)
         var answer = practical ? last.reviewAnswer(earlier: first, saved: move == best.move ? nil : best.move.uci)
-            : last.assessment(earlier: first)
+            : last.assessment(earlier: first, training: true)
+        answer.reviewEvidence = ReviewEvidence(early: ReviewStanding(first), late: ReviewStanding(last),
+                                               playedWasBest: move == best.move)
         answer.searchProfile = .init(.standard)
         answer.comparisonBudgets = MixedSearch.budgets
         answer.witness = SearchWitness(discovery: best.move.uci, best: best.early.moves, played: early.moves)
@@ -244,7 +253,7 @@ enum MixedSearch {
         let first = Comparison(best: early.early, played: actual.early, practiceTolerance: reviewing)
         let last = Comparison(best: top.late, played: actual.late, practiceTolerance: reviewing)
         var assessment = reviewing ? last.reviewAnswer(earlier: first, saved: reference?.uci)
-            : last.assessment(earlier: first)
+            : last.assessment(earlier: first, training: true)
         assessment.searchProfile = .init(.standard)
         assessment.comparisonBudgets = budgets
         return assessment

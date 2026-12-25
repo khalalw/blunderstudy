@@ -89,10 +89,10 @@ public enum EngineAnalysis {
         let key = try request(executable, initialFEN, prefix, move, puzzleSolution: puzzleSolution)
         let puzzle = puzzleSolution != nil
         if !refresh, let result = await cache.lookup(key), !puzzle || result.stable { return result }
-        var result = try await search(key, worker: worker).assessment
+        var result = try await search(key, worker: worker, training: true).assessment
         if puzzle && !result.stable {
             try Task.checkCancellation()
-            result = try await search(key, worker: worker, deeper: true).assessment
+            result = try await search(key, worker: worker, deeper: true, training: true).assessment
         }
         await cache.store(result, for: key)
         return result
@@ -354,17 +354,18 @@ public enum EngineAnalysis {
         return try CacheKey(executable: executable, position: position, move: move, puzzleSolution: puzzleSolution)
     }
 
-    private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false,
+    private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false, training: Bool = false,
                                review board: Position? = nil, tactics: TacticalLine? = nil,
                                profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false) async throws -> MaterialSearch {
         let nodes = profile.preset.nodes
         return try await worker.run(key, timeout: .seconds(nodes > 200_000 ? 180 : 30), profile: profile) { session in
-            try await compare(session, key: key, profile: profile, deeper: deeper, board: board, tactics: tactics, materialDefenses: materialDefenses)
+            try await compare(session, key: key, profile: profile, deeper: deeper, training: training,
+                              board: board, tactics: tactics, materialDefenses: materialDefenses)
         }
     }
 
     private static func compare(_ session: UCISession, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
-                                board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
+                                training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
         let position = key.position
         let move = key.move
         let nodes = profile.preset.nodes
@@ -406,7 +407,7 @@ public enum EngineAnalysis {
         }
 
         let first = comparisons[0], last = comparisons[1]
-        var assessment = last.assessment(earlier: first)
+        var assessment = last.assessment(earlier: first, training: training)
         assessment.searchProfile = profile
         assessment.comparisonBudgets = budgets
         if key.puzzleSolution == nil {
@@ -414,8 +415,6 @@ public enum EngineAnalysis {
                 best: last.best.expected, played: last.played.expected,
                 agreed: first.best.root == last.best.root && first.best.agrees(with: last.best)
                     && first.played.agrees(with: last.played) && first.outcome == last.outcome)
-        }
-        if key.puzzleSolution == nil, board != nil {
             assessment.reviewEvidence = ReviewEvidence(early: ReviewStanding(first), late: ReviewStanding(last),
                                                        playedWasBest: first.best.root == move && last.best.root == move)
         }
@@ -754,10 +753,22 @@ struct Comparison {
         return practiceTolerance || gap <= 60 ? .close : .unclear
     }
 
-    func assessment(earlier: Self) -> Assessment {
-        let agrees = best.agrees(with: earlier.best) && played.agrees(with: earlier.played)
-            && outcome == earlier.outcome
-        let decision = agrees ? outcome : .unclear
+    func decision(earlier: Self, training: Bool) -> Outcome {
+        guard best.agrees(with: earlier.best), played.agrees(with: earlier.played) else { return .unclear }
+        guard training, best.mate == nil, played.mate == nil else {
+            return outcome == earlier.outcome ? outcome : .unclear
+        }
+        let pair = ReviewEvidence(early: ReviewStanding(earlier), late: ReviewStanding(self),
+                                  playedWasBest: best.root == played.root && earlier.best.root == played.root)
+        switch pair.centipawnGrade {
+        case .sound: return .close
+        case .miss: return .loss
+        case nil: return .unclear
+        }
+    }
+
+    func assessment(earlier: Self, training: Bool = false) -> Assessment {
+        let decision = decision(earlier: earlier, training: training)
         let verdict: String
         let detail: String
         switch decision {

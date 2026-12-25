@@ -37,7 +37,7 @@ struct AnalysisJobs {
             }
             try Task.checkCancellation()
             guard library.validScreen(ticket, engine), var job = library.analyses[item.id] else { return }
-            let source = remote && result.grade == .miss ? engineName + " · verified locally" : engineName
+            let source = remote && result.requiresMissConfirmation ? engineName + " · verified locally" : engineName
             let review = ReviewedMove(assessment: result, engine: source, checked: .now)
             try job.record(review, at: ticket.ply, in: item, screening: true)
             library.checkpoint([job])

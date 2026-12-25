@@ -29,7 +29,7 @@ extension Comparison {
             return .losingReply
         }
         // Equally good wins and alternative mates are ordinary good alternatives.
-        if before == .win, after == .win, played.mate == nil, earlier.played.mate == nil,
+        if decision != .loss, before == .win, after == .win, played.mate == nil, earlier.played.mate == nil,
            best.preferred(to: played), earlier.best.preferred(to: earlier.played) {
             return .stillWinning
         }

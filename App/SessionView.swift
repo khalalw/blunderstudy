@@ -425,7 +425,12 @@ struct DecisionView: View {
         if let puzzle = answer.puzzle {
             guard retry > 0, engine.url != nil || puzzle.run.position(from: position)?.smallEnding == true else { return }
             do {
-                let check = try await engine.checkPuzzle(puzzle.run, decision: decision)
+                let check: Assessment
+                if let saved = decision.originalAnswer(for: puzzle.run, in: library.analyses) {
+                    check = saved
+                } else {
+                    check = try await engine.checkPuzzle(puzzle.run, decision: decision)
+                }
                 guard !Task.isCancelled else { return }
                 let saved = library.edit {
                     $0.recordDeferredPuzzle(check, for: answer.id, library: library.gamesByID, analyses: library.analyses)
@@ -450,7 +455,7 @@ struct DecisionView: View {
             solution = nil
         }
         // A resumed answer from an earlier build may predate instant grading.
-        if let match = solution?.matchingSolution(move) {
+        if let match = decision.originalAnswer(move, in: library.analyses) ?? solution?.matchingSolution(move) {
             if !library.edit({ $0.record(match, for: answer.id, library: library.gamesByID, analyses: library.analyses) }) {
                 analysisError = "The result could not be saved."
             }

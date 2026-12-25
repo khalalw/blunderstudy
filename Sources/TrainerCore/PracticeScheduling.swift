@@ -137,6 +137,25 @@ extension Practice {
         }.map(\.key)
     }
 
+    /// Withhold only automatic corrections of old game misses. Missing scores,
+    /// mates and exact results have no new centipawn ruling to apply.
+    func droppedGameReview(_ exercise: Exercise, in games: some GameLookup,
+                           analyses: [String: GameAnalysis], prior: StudyAttempts? = nil) -> Bool {
+        guard case let .game(id, ply) = exercise,
+              (prior ?? StudyAttempts(attempts)).gameMissOnly.contains(exercise),
+              schedule[exercise]?.manual == false,
+              let item = games.game(withID: id), item.game.moves.indices.contains(ply),
+              item.game.positions[ply].turn == item.side,
+              let job = analyses[id], job.gameID == id, !job.disputed(ply),
+              job.ending(at: ply)?.before == nil, job.mixed?[ply]?.qualified?.exact != true,
+              let result = job.results[ply]?.assessment, result.stable, result.grade == .miss,
+              result.exactReview != true, result.scores?.stableValues == true,
+              let evidence = result.reviewEvidence, evidence.early.humanLoss != nil,
+              evidence.late.humanLoss != nil else { return false }
+        // A split across the threshold no longer establishes a game miss either.
+        return GameMoment(item: item, ply: ply).grade(in: analyses) != .miss
+    }
+
     /// Today, its badge and its review shortcut share the automatic study filter.
     /// Train's explicit Saved reviews can still open a withheld card.
     func todayDecisions(in games: [LibraryGame], analyses: [String: GameAnalysis], now: Date,
@@ -145,7 +164,10 @@ extension Practice {
         let due = availableReviews(in: games, analyses: analyses, now: now, dueOnly: true)
         let index = games.indexed
         let assessed = prior ?? StudyAttempts(attempts)
-        return due.filter { $0.eligibleForStudy(in: index, analyses: analyses, prior: assessed[$0]) }
+        return due.filter {
+            !droppedGameReview($0, in: index, analyses: analyses, prior: assessed) &&
+                $0.eligibleForStudy(in: index, analyses: analyses, prior: assessed[$0])
+        }
     }
 
     /// Avoid giving away a personal card or its paired position through another source.

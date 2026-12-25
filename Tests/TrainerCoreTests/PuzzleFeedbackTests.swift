@@ -15,7 +15,14 @@ struct PuzzleFeedbackTests {
         let puzzle = last.assessment(earlier: first)
         let review = last.reviewAnswer(earlier: first, saved: first.best.root)
         #expect(puzzle.puzzleFeedback == .stillWinning && puzzle.grade == nil)
-        #expect(review.puzzleFeedback == .stillWinning && review.grade == .sound)
+        // A winning WDL estimate cannot override an inconclusive missed mate.
+        #expect(review.puzzleFeedback == .stillWinning && review.grade == nil)
+
+        let above = try compare(mate, "cp 299 wdl 1000 0 0")
+        #expect(above.reviewAnswer(earlier: above, saved: first.best.root).grade == .sound)
+        #expect(above.reviewAnswer(earlier: first, saved: first.best.root).grade == nil)
+        let changed = try compare("cp 750 wdl 1000 0 0", "cp 420 wdl 1000 0 0")
+        #expect(above.reviewAnswer(earlier: changed, saved: first.best.root).grade == nil)
 
         let uncertain = try compare(mate, "cp 200 wdl 949 51 0")
         #expect(last.assessment(earlier: uncertain).puzzleFeedback == nil)

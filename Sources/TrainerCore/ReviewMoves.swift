@@ -7,7 +7,42 @@ extension Decision {
         guard case let .game(id, ply) = exercise, let job = analyses[id], job.gameID == id,
               !job.disputed(ply), let saved = job.results[ply]?.assessment,
               acceptsReview(saved) else { return nil }
+        // A table can contradict the historical engine leader. In that case
+        // let the table provide the answer instead of granting an instant match.
+        if let ending = job.ending(at: ply), let goal = ending.before?.labOutcome,
+           let child = saved.best == example.uci ? ending.played : ending.best,
+           goal == .loss || !child.labOutcome.opposite.preserves(goal) { return nil }
         return saved
+    }
+
+    /// Only after commitment. Reuse both searches of the game move, including
+    /// decisions that had no historical verdict. Keep game-only proofs on the game.
+    public func originalAnswer(_ move: Move, in analyses: [String: GameAnalysis]) -> Assessment? {
+        guard case let .game(id, ply) = exercise, move == example,
+              let job = analyses[id], job.gameID == id, !job.disputed(ply) else { return nil }
+        if let proof = job.mixed?[ply]?.qualified, proof.exact { return proof.match(move) }
+        guard !position.smallEnding, let saved = job.results[ply]?.assessment,
+              saved.hasTrainingScores, validate(saved, for: move) else { return nil }
+        if saved.reviewEvidence?.early.best.mate != nil || saved.reviewEvidence?.early.played.mate != nil {
+            return saved
+        }
+        guard let grade = saved.trainingGrade else {
+            return Assessment(best: saved.best, bestLine: saved.bestLine, playedLine: saved.playedLine,
+                              verdict: "Inconclusive", detail: "The saved checks disagree. This move stays ungraded.",
+                              stable: false)
+        }
+        let miss = grade == .miss
+        return Assessment(best: saved.best, bestLine: saved.bestLine, playedLine: saved.playedLine,
+                          verdict: miss ? "Better move available" : "Sound choice",
+                          detail: miss ? "Both saved checks found a stronger move." : "Both saved checks support your move.",
+                          stable: true, grade: grade, scores: saved.scores, firstMove: Soundness(.saved, grade),
+                          puzzleFeedback: miss && saved.puzzleFeedback == .losingReply ? .losingReply : nil)
+    }
+
+    public func originalAnswer(for run: PuzzleRun, in analyses: [String: GameAnalysis]) -> Assessment? {
+        guard run.ply == 0, run.pending == example.uci,
+              let result = originalAnswer(example, in: analyses), result.best == run.line.first else { return nil }
+        return result
     }
 
     func acceptsReview(_ saved: Assessment) -> Bool {
@@ -48,7 +83,7 @@ extension GameReport {
         let schedule = practice.schedule
         return item.playerPlies.filter { index in
             guard canPractice(index, item: item),
-                  let result = moves[index]?.assessment, result.grade == .miss,
+                  let result = moves[index]?.assessment, result.trainingGrade == .miss,
                   result.best != item.game.moves[index].uci else { return false }
             return item.automaticPractice || schedule[.game(item.id, index)]?.manual == true
         }
@@ -58,13 +93,17 @@ extension GameReport {
 extension Comparison {
     /// A practice tolerance only. The historical game retains its original grade.
     func reviewAnswer(earlier: Self, saved: String?) -> Assessment {
-        let evaluated = assessment(earlier: earlier)
-        let winning = LabEstimate.consensus([earlier.best, best]) == .win &&
-            LabEstimate.consensus([earlier.played, played]) == .win
+        let evaluated = assessment(earlier: earlier, training: true)
+        // In a practical review the best line can be mate while another move
+        // still wins. Only the played line needs centipawns for the 75% test.
+        let mateAlternative = (best.mate ?? 0) > 0 && best.agrees(with: earlier.best)
+            && played.agrees(with: earlier.played) && outcome == .unclear && earlier.outcome == .unclear
+        let winning = (evaluated.grade == .sound || mateAlternative) &&
+            ReviewEvidence(early: ReviewStanding(earlier), late: ReviewStanding(self),
+                           playedWasBest: false).clearlyWinning
         let losing = LabEstimate.consensus([earlier.played, played]) == .loss
-        var grade = evaluated.grade
-        if winning { grade = .sound }
-        if losing && grade == .sound { grade = nil }
+        var grade = winning ? .sound : evaluated.grade
+        if !winning && losing && grade == .sound { grade = nil }
         let verdict, detail: String
         switch grade {
         case .sound:
