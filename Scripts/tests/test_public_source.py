@@ -104,19 +104,24 @@ class SourceCheckTests(unittest.TestCase):
             self.assertNotIn(b"do-not-log-this", result.stderr + result.stdout)
             self.assertFalse((self.root / "unsafe.tar.gz").exists())
 
-    def test_only_project_community_files_are_allowed(self):
+    def test_only_approved_project_metadata_is_allowed(self):
         approved = ["CODE_OF_CONDUCT.md", ".github/pull_request_template.md",
-                    ".github/ISSUE_TEMPLATE/bug_report.yml", ".github/ISSUE_TEMPLATE/feature_request.yml"]
+                    ".github/ISSUE_TEMPLATE/bug_report.yml", ".github/ISSUE_TEMPLATE/feature_request.yml",
+                    ".github/dependabot.yml"]
         for path in approved:
             self.write(path, b"public")
         self.assertEqual(self.scan("--staged").returncode, 0)
-        for path in [".github/ISSUE_TEMPLATE/private.yml", ".github/private.md", "CODE_OF_CONDUCT.local.md"]:
+        for path in [".github/ISSUE_TEMPLATE/private.yml", ".github/private.md", "CODE_OF_CONDUCT.local.md",
+                     ".github/dependabot.local.yml"]:
             with self.subTest(path=path):
                 self.write(path, b"private")
                 self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
                 self.git("reset", "-q", "HEAD", "--", path)
-        self.write(approved[-1], b"/Users" + b"/example/private")
-        self.assertIn(b"possible private content", self.scan("--staged").stderr)
+        for path in approved:
+            with self.subTest(path=path):
+                self.write(path, b"/Users" + b"/example/private")
+                self.assertIn(b"possible private content", self.scan("--staged").stderr)
+                self.write(path, b"public")
 
     def test_reviewed_assets_are_still_screened_for_private_content(self):
         for path in ("Tests/TrainerCoreTests/Fixtures/reference.pgn", "App/piece.svg", "docs/images/test.png"):
