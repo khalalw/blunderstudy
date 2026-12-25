@@ -30,7 +30,7 @@ struct ProgressNavigationTests {
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: withGames ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: ProgressPage(library: library).workspaceHost(workspace)
-            .defaultAppStorage(defaults).environment(library).environment(\.accessibilityEnabled, true))
+            .defaultAppStorage(defaults).environment(LocalEngine(preferences: defaults)).environment(library).environment(\.accessibilityEnabled, true))
         window.contentView = host
         defer { window.contentView = nil }
 

@@ -230,6 +230,44 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [1, 4])
+    func uncheckedPeriodOpensStockfishSetup(count: Int) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let raw = (1...count).map { index in
+            """
+            [Round "\(index)"]
+            [EndDate "\(now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "."))"]
+            [EndTime "\(now.formatted(.iso8601.time(includingFractionalSeconds: false)))"]
+            [Timezone "UTC"]
+            \(pgn)
+            """
+        }.joined(separator: "\n\n")
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: now) }
+        try #require(games.count == count)
+        // Queued imports still need an engine before any checks can run.
+        library.confirmImport(games, analyze: true)
+        var settings: SettingsPane?
+        let report = PeriodReportView(library: library, pool: MaterialPool(games[0]))
+            .environment(\.showSettingsPage, { settings = $0 })
+        try await mounted(report, library: library) { window in
+            let host = try #require(window.contentView)
+            for _ in 0..<100 {
+                await refresh(window)
+                if controls(window)["Set up Stockfish"] != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let text = labels(host)
+            let target = count == 1 ? "this game" : "these 4 games"
+            #expect(text.contains("Set up Stockfish to find patterns in \(target)."))
+            #expect(!text.contains { $0.contains("Recurring themes") || $0.contains("Due reviews passed") ||
+                                     $0.contains("Unfamiliar defenses") || $0.contains("Checking moves") })
+            try await press(window, "Set up Stockfish")
+            #expect(settings == .analysis)
+        }
+    }
+
     @Test func addGamesActionsRespectConnectedAndPausedAccounts() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -42,6 +42,8 @@ private struct ConfidenceReport: View {
 struct PeriodReportView: View {
     let library: Library
     let pool: MaterialPool
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.analysisHold) private var hold
     @State private var period = ReportPeriod.week
     @State private var date = Date.now
     @State private var report: PeriodReport?
@@ -67,35 +69,45 @@ struct PeriodReportView: View {
                 Button("Today") { date = .now }.disabled(window.end > .now)
             }
             if let report {
-                HStack(spacing: 10) {
-                    metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
-                    metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
-                    metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
+                // Due reviews can come from games played before this period.
+                let empty = report.skills.checked == 0 && report.retention.isEmpty && report.transfer.later.rows.isEmpty
+                if empty {
+                    analysisStatus(report)
+                } else {
+                    HStack(spacing: 10) {
+                        metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
+                        metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
+                        metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
+                    }
                 }
                 HStack {
                     Button(report.games.count == 1 ? "1 game" : "\(report.games.count) games") { focus = 3 }.buttonStyle(.link)
-                    Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
+                    if !empty {
+                        Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
+                    }
                     Spacer()
                     if report.undated > 0 {
                         Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
                     }
                 }.foregroundStyle(.secondary).font(.callout)
-                Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        switch focus {
-                        case 0: mistakes(report)
-                        case 1: reviews(report.retention)
-                        case 2: transfer(report.transfer)
-                        default:
-                            Text("Games completed this period").font(.system(size: 16, weight: .semibold))
-                            openingNotice(hasGames: !report.games.isEmpty)
-                            ForEach(report.games) { item in
-                                row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
+                if !empty || focus == 3 {
+                    Divider()
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            switch focus {
+                            case 0: mistakes(report)
+                            case 1: reviews(report.retention)
+                            case 2: transfer(report.transfer)
+                            default:
+                                Text("Games completed this period").font(.system(size: 16, weight: .semibold))
+                                openingNotice(hasGames: !report.games.isEmpty)
+                                ForEach(report.games) { item in
+                                    row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
+                                }
                             }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.id(focus).id(window)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.id(focus).id(window)
+                }
             } else {
                 ProgressView("Checking this period…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -143,16 +155,42 @@ struct PeriodReportView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(focus == index ? .isSelected : [])
     }
 
+    @ViewBuilder private func analysisStatus(_ data: PeriodReport) -> some View {
+        let games = data.games.count == 1 ? "this game" : "these \(data.games.count) games"
+        if data.games.isEmpty {
+            Text("No dated games in this period. Try a different week or month.")
+        } else if data.skills.total == 0 {
+            Text("You made no moves in \(games).")
+        } else if engine.url == nil {
+            HStack {
+                Text("Set up Stockfish to find patterns in \(games).")
+                AnalysisSettingsLink { Text("Set up Stockfish") }.buttonStyle(DeskButton())
+            }
+        } else if !library.reportingGames.isDisjoint(with: data.games.map(\.id)) {
+            Text("Checking moves for patterns…")
+        } else if data.games.contains(where: { library.analyses[$0.id]?.state == .queued }) {
+            if library.analysisProblem != nil {
+                Text("Analysis stopped. Retry in Games.")
+            } else if let hold {
+                Text(hold.rawValue)
+            } else {
+                Text(library.busy == nil ? "Checking moves for patterns…" : "Analysis queued.")
+            }
+        } else {
+            HStack {
+                Text("Analyze \(games) to find patterns.")
+                Button("Queue analysis") { library.setAnalysis(.queued, for: data.games) }
+                    .buttonStyle(DeskButton()).disabled(library.busy != nil)
+            }
+        }
+    }
+
     @ViewBuilder private func mistakes(_ data: PeriodReport) -> some View {
         Text("Recurring mistakes in games").font(.system(size: 16, weight: .semibold))
         Text("A group needs 10 graded choices and misses in three different games and positions. A move can appear in several groups.")
             .foregroundStyle(.secondary)
-        if data.games.isEmpty {
-            Text("No dated games in this period. Try a different week or month.")
-        } else if data.skills.checked == 0 {
-            Text("Analyze these games to check for recurring mistakes.")
-            Button("Queue analysis") { library.setAnalysis(.queued, for: data.games) }
-                .buttonStyle(DeskButton())
+        if data.skills.checked == 0 {
+            analysisStatus(data)
         } else if data.skills.recurring.isEmpty {
             Text(data.skills.groups.contains { $0.rate != nil } ?
                  "No group meets the recurrence threshold." : "Too little evidence to identify recurring mistakes.")
