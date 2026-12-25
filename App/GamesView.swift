@@ -194,7 +194,7 @@ struct GamesView: View {
         Menu("Add games", systemImage: "plus") {
             AddGameActions(library: library, sync: $sync)
         }
-        .menuStyle(.button).buttonStyle(DeskButton()).fixedSize()
+        .menuStyle(.button).buttonStyle(DeskButton(primary: library.games.isEmpty)).fixedSize()
         .tint(Desk.muted)
         .accessibilityLabel("Add games")
     }
