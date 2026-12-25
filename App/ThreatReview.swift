@@ -15,8 +15,9 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func threatReview(_ position: Position, previous: Position?, access: ThreatAccess = .review) -> some View {
-        modifier(ThreatReview(position: position, previous: previous, access: access))
+    func threatReview(_ position: Position, previous: Position?, access: ThreatAccess = .review,
+                      settled: Bool = true) -> some View {
+        modifier(ThreatReview(position: position, previous: previous, access: access, settled: settled))
     }
 }
 
@@ -24,6 +25,7 @@ private struct ThreatReview: ViewModifier {
     let position: Position
     let previous: Position?
     let access: ThreatAccess
+    let settled: Bool
     @Environment(Library.self) private var library: Library?
     @Environment(OnlinePlay.self) private var online: OnlinePlay?
     @Environment(LocalEngine.self) private var engine: LocalEngine?
@@ -74,7 +76,9 @@ private struct ThreatReview: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let allowed = visible && !blocked && online?.locked != true &&
+        // Only the practice board waits for a solution. An explicit Analyze link
+        // keeps its usual access even while the player is considering a retry.
+        let allowed = settled && visible && !blocked && online?.locked != true &&
             (access == .feedback || (access == .review && library?.showsOpeningNames == true))
         let frame = allowed && showThreats
             ? Frame(position: position, previous: previous, connection: engine?.interactiveSession) : nil

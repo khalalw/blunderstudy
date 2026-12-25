@@ -120,7 +120,7 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 ### Free analysis
 
-**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. The explanation appears above the toggle. The list shows up to three threats, with checkmating captures first, then new threats. A mating capture is marked **Checkmate** in place of its material gain. The note about the other side’s turn appears only when that side has a listed threat. When a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
+**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. The explanation appears above the toggle. The list shows up to three threats, with checkmating captures first, then new threats. A mating capture is marked **Checkmate** in place of its material gain. The note about the other side’s turn appears only when that side has a listed threat. When a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 
 Click a piece to inspect attackers, defenders and pins, or check **Looks free, but isn't** for Stockfish’s reply to a trap. Stockfish waits until you pause on a position and reuses recent checks until you change or disconnect the engine. Offline, only trades on the capture square count.
 

@@ -244,7 +244,7 @@ struct DecisionView: View {
     @State private var readyAt: TimeInterval?
     @State private var failedReply = false
     @State private var hintUnavailable = false
-    @State private var reviewingMiss = false
+    @State private var solutionRevealed = false
     @State private var tactic: (answer: UUID, lesson: RevealedTactic)?
 
     private var confirmedTactic: RevealedTactic? {
@@ -273,7 +273,7 @@ struct DecisionView: View {
     private var position: Position { decision.position }
     private var unscored: Bool { !history && library.practice.active?.unscored == true }
     private var threatAccess: ThreatAccess {
-        guard let answer, answer.uci != nil, answer.exercise == exercise else { return .hidden }
+        guard let answer, answer.exercise == exercise, !history || answer.uci != nil else { return .hidden }
         return history || library.lab.current != nil ? .review : .feedback
     }
 
@@ -288,6 +288,8 @@ struct DecisionView: View {
         }
         let before = !history && answer == nil && opening.before(decision, in: library)
         let solved = answer?.assessment?.stable == true && answer?.assessment?.grade == .sound && answer?.hint == nil
+        let revealed = displayedAnswer == answer?.id && solutionRevealed
+        let settled = history || solved || revealed || answer.map(showsSampleExample) == true
         let replyTree = solved && playback == nil && destination != nil && destination?.wrappedValue == nil
             ? replay.flatMap { frame in answer.flatMap { try? analysis($0, at: frame.current) } } : nil
         let rewound = before || rewind.previous
@@ -312,7 +314,7 @@ struct DecisionView: View {
                 }
                 if let answer, let replay {
                     let missed = !history && answer.score == .miss
-                    if missed && (!reviewingMiss || displayedAnswer != answer.id) {
+                    if missed && !revealed {
                         if answer.hint != nil {
                             Text(unscored ? "Hint used" : "Hint used · Missed").font(.title2.bold())
                         } else if let san = position.replay(answer.moves)?.last?.san {
@@ -325,7 +327,6 @@ struct DecisionView: View {
                                           nextTitle: lastItem ? "Done" : "Next", next: next) {
                             analysisLink(answer, at: replay.current)
                         }
-                        ThreatControls()
                     } else {
                         let isSolution = (line ?? answer.moves) == answer.puzzle?.run.line
                         feedback(answer, replay: replay, solved: solved, canExplore: replyTree?.canPlay == true)
@@ -389,7 +390,7 @@ struct DecisionView: View {
                 }
             }.buttonStyle(DeskButton())
         }
-        .threatReview(visible, previous: replay?.previous ?? decision.previous, access: threatAccess)
+        .threatReview(visible, previous: replay?.previous ?? decision.previous, access: threatAccess, settled: settled)
         .whyNot($whyNot, physical: history ? nil : physical, threatAccess: threatAccess)
         .onChange(of: !opening.active && answer == nil, initial: true) { _, ready in clock?.setReady(ready) }
         .onDisappear { clock?.setReady(false) }
@@ -398,7 +399,7 @@ struct DecisionView: View {
             displayedAnswer = id
             playback = nil
             expanded = false
-            reviewingMiss = false
+            solutionRevealed = false
             line = nil
             comparisonFrom = nil
             if let answer {
@@ -444,7 +445,7 @@ struct DecisionView: View {
             } : nil
             ChessBoard(position: replay.position, side: position.turn, highlight: replay.highlight,
                        replayPly: replay.current, quality: feedbackMark(replay.current),
-                       lessonMoves: reviewingMiss && replay.current == 0 && playback == nil &&
+                       lessonMoves: solutionRevealed && replay.current == 0 && playback == nil &&
                            line == answer.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
                        inspectPieces: true, play: play)
                 .environment(\.playingSolution, playback != nil)
@@ -576,7 +577,7 @@ struct DecisionView: View {
     }
 
     private func showSolution(_ answer: Attempt) {
-        reviewingMiss = true
+        solutionRevealed = true
         if confirmedTactic != nil, let moves = answer.assessment?.bestLine {
             show(moves)
             step = 0
@@ -593,17 +594,16 @@ struct DecisionView: View {
         if let run = attempt.puzzle?.run {
             let onSolution = (line ?? attempt.moves) == run.line
             return .after(line: root, solution: run.line, ply: run.ply,
-                          revealed: attempt.score == .sound || reviewingMiss || history || line == run.line,
+                          revealed: attempt.score == .sound || solutionRevealed || history || line == run.line,
                           replayStep: onSolution ? step : nil, solved: attempt.score == .sound)
         }
         let solution: [String]
         if let hint = attempt.hint {
-            guard reviewingMiss || line == [hint] else { return nil }
+            guard solutionRevealed || line == [hint] else { return nil }
             solution = [hint]
         } else if let assessment = attempt.assessment, assessment.stable, assessment.grade != nil {
             solution = assessment.bestLine
-        } else if case .sample = exercise, attempt.assessment == nil,
-                  analysisError != nil || !waitingForAnalysis(attempt) {
+        } else if showsSampleExample(attempt) {
             solution = [decision.example.uci]
         } else if let visible = line, let first = visible.first,
                   first == (attempt.mixed?.proof.best ?? decision.savedReview(in: library.analyses)?.best) {
@@ -620,6 +620,11 @@ struct DecisionView: View {
               result.bestLine.prefix(ply).elementsEqual(attempt.moves.prefix(ply)),
               let frames = position.replay(result.bestLine), frames.indices.contains(ply) else { return nil }
         return (frames[ply].san, ply)
+    }
+
+    private func showsSampleExample(_ attempt: Attempt) -> Bool {
+        guard case .sample = exercise, attempt.hint == nil, attempt.assessment == nil else { return false }
+        return analysisError != nil || !waitingForAnalysis(attempt)
     }
 
     private func waitingForAnalysis(_ attempt: Attempt) -> Bool {
@@ -849,6 +854,7 @@ struct DecisionView: View {
     private var lastItem: Bool { !blindMix && library.practiceSetAnswered }
 
     private func playSolution(_ moves: [String], from ply: Int = 0) {
+        solutionRevealed = true
         show(moves)
         step = ply
         playback = UUID()

@@ -36,11 +36,11 @@ struct WhyNotReportTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: GameReview(item: item, library: library, startPly: 3, back: {})
+        let host = BoardEventHost(rootView: GameReview(item: item, library: library, startPly: 3, back: {})
             .defaultAppStorage(defaults).environment(\.accessibilityEnabled, true)
             .environment(LocalEngine(preferences: defaults)).environment(library))
         window.contentView = host
-        defer { window.contentView = nil }
+        defer { window.orderOut(nil); window.contentView = nil }
 
         func control(_ label: String) -> AnyObject? {
             whyNotControl(label, in: host)
@@ -50,6 +50,18 @@ struct WhyNotReportTests {
             try #require(element.accessibilityPerformPress?() == true)
             host.layoutSubtreeIfNeeded()
             await Task.yield()
+        }
+        func drag(_ from: String, to: String) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+                let square = type == .leftMouseDown ? from : to
+                let frame = try #require(control(square)?.accessibilityFrame?(), "Missing \(square)")
+                let point = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
+                let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                NSApp.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(20))
+            }
         }
 
         try await press("Game report")
@@ -68,6 +80,25 @@ struct WhyNotReportTests {
         #expect(control("e2, White Pawn") != nil)
         #expect(control("Compare a move") == nil)
         #expect(control("Show threats") == nil)
+
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        try await drag("g2", to: "g4")
+        try #require(control("g4, White Pawn") != nil)
+        #expect(control("Show threats") == nil)
+        #expect(control("Inspect a piece") == nil)
+        try await press("Show solution")
+        #expect(control("Show threats") != nil)
+        try await press("Your line")
+        #expect(control("Show threats") != nil)
+        try await press("Try again")
+        #expect(control("Show threats") == nil)
+        #expect(control("Inspect a piece") == nil)
+        try await drag("e2", to: "e4")
+        try #require(control("e4, White Pawn") != nil)
+        #expect(control("Show threats") != nil)
+        #expect(control("Inspect a piece") != nil)
+        #expect(defaults.bool(forKey: "showThreats"))
         #expect(library.practice.attempts.isEmpty)
         #expect(library.practice.dueDate(exercise) == due)
         #expect(library.analyses[item.id]?.generation == analysis.generation)

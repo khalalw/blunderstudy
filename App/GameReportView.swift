@@ -361,6 +361,7 @@ struct BlindReportRetry: View {
     @State private var error: String?
     @State private var answer: Assessment?
     @State private var comparing = false
+    @State private var revealed = false
     @State private var whyNot: WhyNotQuestion?
     @State private var step = 1
     @State private var request = UUID()
@@ -415,11 +416,15 @@ struct BlindReportRetry: View {
                             error = nil
                             hint = false
                             comparing = false
+                            revealed = false
                             step = 1
                         }
                         Button(comparing ? "Your line" : "Show solution") {
                             comparing.toggle()
-                            if comparing { reveal() }
+                            if comparing {
+                                revealed = true
+                                reveal()
+                            }
                             step = 0
                             playback = UUID()
                         }
@@ -449,7 +454,7 @@ struct BlindReportRetry: View {
             }.padding(.top, 24)
         }
         .threatReview(replay.position, previous: replay.previous ?? decision.previous,
-                      access: submitted == nil ? .hidden : .review)
+                      access: submitted == nil ? .hidden : .review, settled: revealed || answer?.grade == .sound)
         .task(id: "\(request)-\(engine.url?.path ?? "")") {
             guard let move = submitted, answer == nil, engine.url != nil || board.smallEnding else { return }
             error = nil
