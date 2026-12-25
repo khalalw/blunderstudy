@@ -16,7 +16,9 @@ python3 Scripts/check-public-source.py --staged
 
 ## Reproduce CI
 
-[CI](../.github/workflows/ci.yml) runs on PRs including title edits, merge groups and pushes to main. It checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
+[CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. Both workflows also run independently for each merge group and each push to main.
+
+Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 
 Use full Xcode 26 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
 

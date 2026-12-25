@@ -67,8 +67,11 @@ class PublicRepoTests(unittest.TestCase):
         self.fail(f"Unexpected {method} {path}")
 
     def test_main_protection_matches_ci(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        jobs = re.findall(r"^    name: (.+)$", workflow, re.MULTILINE)
+        jobs = []
+        for filename in ("ci.yml", "commits.yml"):
+            workflow = (ROOT / ".github/workflows" / filename).read_text()
+            self.assertNotRegex(workflow, r"(?m)^    if:")
+            jobs.extend(re.findall(r"^    name: (.+)$", workflow, re.MULTILINE))
         spec = setup.RULESET
         self.assertEqual(spec["conditions"], {"ref_name": {"include": ["refs/heads/main"], "exclude": []}})
         self.assertEqual(spec["enforcement"], "active")
