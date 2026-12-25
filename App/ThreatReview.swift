@@ -260,8 +260,8 @@ struct ThreatControls: View {
     }
 }
 
-/// The arrows follow legal destinations. The ring follows the victim, including
-/// the pawn removed beside an en passant landing square.
+/// Rings follow victims, including a pawn captured en passant. The annotation
+/// layer draws arrows to legal destinations when the board has no other arrows.
 struct ThreatOverlay: View {
     let display: ThreatDisplay
     let side: BoardPerspective
@@ -293,14 +293,6 @@ struct ThreatOverlay: View {
                         let width = size * (threat.isNew ? 0.056 : 0.033)
                         context.stroke(path, with: .color(.black.opacity(0.65)), lineWidth: width + 2)
                         context.stroke(path, with: .color(Color(nsColor: color.color)), lineWidth: width)
-                    }
-                    context.withCGContext { graphics in
-                        for threat in display.arrows.reversed() {
-                            var arrow = BoardAnnotations()
-                            arrow.begin(at: threat.move.from, ink: threat.isNew ? .red : .honey)
-                            arrow.drag(to: threat.move.to)
-                            arrow.preview?.draw(in: graphics, side: side, unit: size, opacity: 0.85)
-                        }
                     }
                 }
             }
