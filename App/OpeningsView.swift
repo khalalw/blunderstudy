@@ -209,21 +209,16 @@ struct OpeningsView: View {
                 ForEach(row.games) { moment in
                     Divider()
                     HStack {
-                        VStack(alignment: .leading) {
-                            Button { selected = moment } label: {
-                                VStack(alignment: .leading) {
-                                    Text("vs. \(moment.item.opponent)").lineLimit(1)
-                                    Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    if library.showsOpeningNames, let name = moment.item.game.openingName {
-                                        Text(name).font(.callout).lineLimit(3)
-                                    }
+                        Button { selected = moment } label: {
+                            VStack(alignment: .leading) {
+                                Text("vs. \(moment.item.opponent)").lineLimit(1)
+                                Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if library.showsOpeningNames, let name = moment.item.game.openingName {
+                                    Text(name).font(.callout).lineLimit(3)
                                 }
-                            }.buttonStyle(.plain).help("Open the original move")
-                            if !library.showsOpeningNames {
-                                HiddenOpening(library: library)
                             }
-                        }
+                        }.buttonStyle(.plain).help("Open the original move")
                         Spacer()
                         if ours {
                             ReviewMenu(library: library, exercise: moment.id).labelStyle(.iconOnly).fixedSize()

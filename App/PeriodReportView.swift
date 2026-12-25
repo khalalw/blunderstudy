@@ -89,6 +89,7 @@ struct PeriodReportView: View {
                         case 2: transfer(report.transfer)
                         default:
                             Text("Games completed this period").font(.system(size: 16, weight: .semibold))
+                            openingNotice(hasGames: !report.games.isEmpty)
                             ForEach(report.games) { item in
                                 row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
                             }
@@ -156,6 +157,8 @@ struct PeriodReportView: View {
             Text(data.skills.groups.contains { $0.rate != nil } ?
                  "No group meets the recurrence threshold." : "Too little evidence to identify recurring mistakes.")
         }
+        let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
+        openingNotice(hasGames: !data.skills.recurring.isEmpty || !misses.isEmpty)
         ForEach(data.skills.recurring) { group in
             DisclosureGroup("\(group.id.rawValue) · \(group.misses) missed of \(group.resolved) graded") {
                 ForEach(group.examples.filter { $0.grade == .miss }) { example in
@@ -163,7 +166,6 @@ struct PeriodReportView: View {
                 }
             }.deskPanel(12)
         }
-        let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
         if !misses.isEmpty {
             DisclosureGroup("All verified misses · \(misses.count)") {
                 ForEach(misses) { example in moment(example.moment, value: example.moment.san) }
@@ -193,6 +195,7 @@ struct PeriodReportView: View {
             Text("After feedback on \(date.formatted(date: .abbreviated, time: .omitted)) · \(later.complete) / \(later.items.count) later games analyzed · \(later.repeats.count) exact repeats excluded · \(later.uncertain) unresolved")
                 .foregroundStyle(.secondary)
             if !later.enough { Text("Too little evidence for a comparison.") }
+            openingNotice(hasGames: !later.rows.isEmpty)
             ForEach(later.rows) { example in
                 moment(example.moment, value: example.review.outcome.title)
             }
@@ -205,24 +208,25 @@ struct PeriodReportView: View {
         row("vs. \(example.item.opponent) · \(example.item.date) · Move \(example.ply / 2 + 1)", detail, item: example.item) { selected = example }
     }
 
-    private func row(_ text: String, _ value: String, item: LibraryGame? = nil, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: action) {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(text)
-                        if library.showsOpeningNames, let name = item?.game.openingName {
-                            Text(name).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Text(value).bold()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                }.padding(.vertical, 7).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            if item != nil, !library.showsOpeningNames {
-                HiddenOpening(library: library)
-            }
+    @ViewBuilder private func openingNotice(hasGames: Bool) -> some View {
+        if hasGames, !library.showsOpeningNames {
+            HiddenOpening(library: library)
         }
+    }
+
+    private func row(_ text: String, _ value: String, item: LibraryGame? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(text)
+                    if library.showsOpeningNames, let name = item?.game.openingName {
+                        Text(name).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer()
+                Text(value).bold()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(.vertical, 7).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }

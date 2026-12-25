@@ -394,6 +394,79 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [ReportsView.Section.reports, .openings])
+    func oneOpeningNoticePerProgressList(section: ReportsView.Section) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let finish = """
+        [EndDate "\(now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "."))"]
+        [EndTime "\(now.formatted(.iso8601.time(includingFractionalSeconds: false)))"]
+        [Timezone "UTC"]
+        """
+        let raw = """
+        [White "Alpha"]
+        [Black "Beta"]
+        \(finish)
+
+        1.d4 d5 2.c4 1-0
+
+        [White "Alpha"]
+        [Black "Gamma"]
+        \(finish)
+
+        1.d4 f5 0-1
+        """
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: now) }
+        try #require(games.count == 2)
+        library.confirmImport(games)
+        try #require(library.edit { $0.start(items: [.game(games[0].id, 0)], minutes: 0) })
+        try await mounted(ReportsView(library: library, section: section), library: library) { window in
+            let host = try #require(window.contentView)
+            // The list rows sit inside a separate accessibility scroll area.
+            @MainActor func names(_ view: NSView) -> [String] {
+                var result: [String] = []
+                if view.enclosingScrollView != nil {
+                    let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+                    let point = window.convertPoint(toScreen: view.convert(center, to: nil))
+                    if let hit = host.accessibilityHitTest(point), let label = (hit as AnyObject).accessibilityLabel?() {
+                        result.append(label)
+                    }
+                }
+                for subview in view.subviews { result += names(subview) }
+                return result
+            }
+            @MainActor func rows(showingNames: Bool) async throws -> [String] {
+                let values = try games.map { game in
+                    showingNames ? try #require(game.game.openingName) : "vs. \(game.opponent)"
+                }
+                var labels: [String] = []
+                for _ in 0..<100 {
+                    await refresh(window)
+                    labels = self.labels(host) + names(host)
+                    if values.allSatisfy({ target in labels.contains { $0.contains(target) } }) { return labels }
+                    try await Task.sleep(for: .milliseconds(15))
+                }
+                Issue.record("Missing game rows \(values) in \(labels)")
+                return labels
+            }
+            let action = section == .reports ? "2 games" : "Show games (2)"
+            for _ in 0..<100 {
+                if whyNotControl(action, in: host) != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let button = try #require(whyNotControl(action, in: host), "Missing \(action)")
+            try #require(button.accessibilityPerformPress?() == true)
+            let hidden = try await rows(showingNames: false)
+            #expect(hidden.filter { $0 == "Opening hidden" }.count == 1)
+            #expect(!hidden.contains { $0.contains("D06") || $0.contains("Queen's Gambit") ||
+                                       $0.contains("A80") || $0.contains("Dutch Defense") })
+            try #require(library.finishPracticeSet())
+            let restored = try await rows(showingNames: true)
+            #expect(!restored.contains("Opening hidden"))
+        }
+    }
+
     @Test func replayCountsAsExposureOnlyAfterNavigating() async throws {
         let library = Library()
         library.useTemporaryLibrary()
