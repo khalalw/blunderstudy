@@ -159,6 +159,57 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func threatsAreAvailableOnlyAfterCommittingEachAttempt() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 0, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+
+        func checkBoard(answered: Bool) async throws {
+            let session = try #require(library.practice.active)
+            try await mounted(SessionView(library: library, session: session, close: {}), library: library) { window in
+                let host = try #require(window.contentView)
+                try #require(whyNotControl("f3, White Pawn", in: host) != nil)
+                let toggle = whyNotControl("Show threats", in: host)
+                if answered {
+                    try #require(toggle?.accessibilityPerformPress?() == true)
+                    await refresh(window)
+                    if session.retry == nil {
+                        let link = try #require(whyNotControl("Analyze from here", in: host))
+                        try #require(link.accessibilityPerformPress?() == true)
+                        await refresh(window)
+                        #expect(whyNotControl("Back to practice", in: host) != nil)
+                        #expect(whyNotControl("Show threats", in: host) != nil)
+                    }
+                } else {
+                    #expect(toggle == nil)
+                    #expect(!labels(host).contains("No immediate captures win material."))
+                }
+            }
+        }
+
+        try await checkBoard(answered: false)
+        try #require(library.edit { $0.submit(game.moves[2], library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "Miss", detail: "", stable: true, grade: .miss)
+        try #require(library.edit { $0.record(miss, for: id, library: [item]) })
+        let due = try #require(library.practice.dueDate(exercise))
+        try await checkBoard(answered: true)
+        try #require(library.edit { $0.retryNow(id, library: [item]) })
+        try await checkBoard(answered: false)
+        let correction = try #require(game.positions[2].parse("e4"))
+        try #require(library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) })
+        try await checkBoard(answered: true)
+        #expect(library.practice.attempts.map(\.id) == [id])
+        #expect(library.practice.answer?.score == .miss)
+        #expect(library.practice.dueDate(exercise) == due)
+    }
+
     @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -422,6 +473,7 @@ struct GameWorkspaceTests {
                     try await press(window, action)
                     let detail = labels(host)
                     #expect(detail.contains("Opening hidden"))
+                    #expect(!detail.contains("Show threats"))
                     #expect(!detail.contains { $0.contains("Kádas") || $0.contains("Source alias") || $0.contains("E99") })
                 }
                 try #require(try await key(window, "\u{1b}", code: 53))

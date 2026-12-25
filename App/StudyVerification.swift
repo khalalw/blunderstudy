@@ -63,6 +63,7 @@ private struct VerificationBoard: View {
                     WorkspaceBackButton(action: close)
                     if let current, let feedback = current.feedback {
                         VerifiedFeedback(feedback: feedback, source: current.source)
+                        ThreatControls()
                         Button("Try again") { currentRetry() }
                             .buttonStyle(DeskButton(wide: true)).keyboardShortcut(.defaultAction)
                     } else if checking != nil {
@@ -81,6 +82,8 @@ private struct VerificationBoard: View {
                     }
                 }
             }
+            .threatReview(board, previous: current?.previousPosition,
+                          access: current?.feedback?.played == nil ? .hidden : .review)
             .onAppear { if current == nil, checking == nil, problem == nil { prepare() } }
             .onDisappear { stop() }
             .onChange(of: enabled) { if !enabled { stop(); problem = "Check paused. Try again when ready." } }

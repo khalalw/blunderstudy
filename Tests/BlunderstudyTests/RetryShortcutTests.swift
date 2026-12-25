@@ -88,6 +88,7 @@ struct RetryShortcutTests {
         window.contentView = host
         defer { window.contentView = nil }
         #expect(whyNotControl("Compare a move", in: host) == nil)
+        #expect(whyNotControl("Show threats", in: host) == nil)
         let reveal = try #require(whyNotControl("Show solution", in: host))
         try #require(reveal.accessibilityPerformPress?() == true)
         await Task.yield()

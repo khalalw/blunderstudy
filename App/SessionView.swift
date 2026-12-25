@@ -272,6 +272,10 @@ struct DecisionView: View {
 
     private var position: Position { decision.position }
     private var unscored: Bool { !history && library.practice.active?.unscored == true }
+    private var threatAccess: ThreatAccess {
+        guard let answer, answer.uci != nil, answer.exercise == exercise else { return .hidden }
+        return history || library.lab.current != nil ? .review : .feedback
+    }
 
     var body: some View {
         // Display the submitted position on the first frame, before onChange
@@ -307,6 +311,7 @@ struct DecisionView: View {
                     Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.accent)
                 }
                 if let answer, let replay {
+                    ThreatControls()
                     let missed = !history && answer.score == .miss
                     if missed && !reviewingMiss {
                         if answer.hint != nil {
@@ -383,7 +388,8 @@ struct DecisionView: View {
                 }
             }.buttonStyle(DeskButton())
         }
-        .whyNot($whyNot, physical: history ? nil : physical)
+        .threatReview(visible, previous: replay?.previous ?? decision.previous, access: threatAccess)
+        .whyNot($whyNot, physical: history ? nil : physical, threatAccess: threatAccess)
         .onChange(of: !opening.active && answer == nil, initial: true) { _, ready in clock?.setReady(ready) }
         .onDisappear { clock?.setReady(false) }
         .onChange(of: answer?.id, initial: true) { _, id in
@@ -553,7 +559,7 @@ struct DecisionView: View {
         guard playback == nil, history || library.practice.answer?.id == answer.id else { return }
         do {
             try destination?.openAnalysis(tree, adding: move, from: replay.position, side: position.turn,
-                                          library: library, gameID: exercise.gameID)
+                                          library: library, gameID: exercise.gameID, threatAccess: threatAccess)
         } catch { failedReply = true }
     }
 
@@ -851,6 +857,7 @@ struct DecisionView: View {
 
 struct Replay {
     let position: Position
+    let previous: Position?
     let highlight: Move?
     let current: Int
     let count: Int
@@ -879,6 +886,7 @@ struct Replay {
         let index = min(max(step, 0), steps.count)
         let frame = index == 0 ? nil : steps[index - 1]
         self.position = frame?.position ?? position
+        previous = index > 1 ? steps[index - 2].position : (index == 1 ? position : nil)
         highlight = frame?.move
         current = index
         count = steps.count
@@ -892,17 +900,21 @@ struct Replay {
 }
 
 struct LineBoard: View {
-    let position: Position
+    let replay: Replay
     let side: BoardPerspective
-    let line: [String]
     @Binding var step: Int
 
     var body: some View {
-        let replay = Replay(position: position, line: line, step: step)
         VStack {
             ChessBoard(position: replay.position, side: side, highlight: replay.highlight, replayPly: replay.current, inspectPieces: true)
             replay.controls($step)
         }
+    }
+}
+
+extension LineBoard {
+    init(position: Position, side: BoardPerspective, line: [String], step: Binding<Int>) {
+        self.init(replay: Replay(position: position, line: line, step: step.wrappedValue), side: side, step: step)
     }
 }
 

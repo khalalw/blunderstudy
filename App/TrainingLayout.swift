@@ -67,6 +67,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
                 let locked = focused || syncing
                 let acceptsKeys = physical?.phase == .answer || physical?.phase == .feedback
                 board().frame(width: edge, height: edge)
+                    .transformEnvironment(\.threatDisplay) { if hideInspector { $0 = nil } }
                     .onPreferenceChange(BoardInputBusy.self) { boardBusy = $0 }
                     .disabled(locked)
                     .opacity(focused ? 0 : 1)

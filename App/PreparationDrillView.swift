@@ -140,6 +140,7 @@ struct PreparationDrillView: View {
             }
             if let feedback = turn.feedback {
                 VerifiedFeedback(feedback: feedback.decision, source: feedback.verifier)
+                ThreatControls()
                 Divider()
                 Text("Game example · " + feedback.example).font(.headline)
                 Text(feedback.source).font(.callout).foregroundStyle(Desk.muted)
@@ -169,6 +170,8 @@ struct PreparationDrillView: View {
                 if let problem { Text(problem).foregroundStyle(Desk.muted) }
             }
         }
+        .threatReview(position, previous: turn.feedback == nil ? nil : turn.before.playing(turn.reply),
+                      access: turn.feedback == nil ? .hidden : .review)
         .confirmSessionEnd(isPresented: $confirming, finish: close)
         .task(id: enabled ? turn.id : nil) {
             guard enabled, leading else { return }

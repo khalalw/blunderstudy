@@ -446,15 +446,21 @@ struct GameReview: View {
     }
 
     private func review(focused: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let start = exploring ? ply : (reportMode ? (ply > 0 ? ply - 1 : nil) : decisionIndex)
+        let variation = start.flatMap { index in
+            line.map { Replay(position: game.positions[index], line: $0, step: step) }
+        }
+        let index = variation == nil ? ply : start ?? ply
+        let previous = variation?.previous ?? (index > 0 ? game.positions[index - 1] : nil)
+        return VStack(alignment: .leading, spacing: 10) {
             reviewHeader
                 .frame(height: focused ? 0 : nil)
                 .opacity(focused ? 0 : 1)
                 .allowsHitTesting(!focused)
                 .accessibilityHidden(focused)
             HStack(spacing: focused ? 0 : 18) {
-                if let line, let index = exploring ? ply : (reportMode ? (ply > 0 ? ply - 1 : nil) : decisionIndex) {
-                    LineBoard(position: game.positions[index], side: item.side, line: line, step: $step)
+                if let variation {
+                    LineBoard(replay: variation, side: item.side, step: $step)
                         .frame(maxWidth: .infinity)
                 } else {
                     VStack {
@@ -477,6 +483,8 @@ struct GameReview: View {
                 }
                 inspector.collapseInspector(focused)
             }
+            .threatReview(variation?.position ?? game.positions[ply], previous: previous,
+                          access: focused ? .hidden : .review)
         }
         .padding(14).background(Desk.base)
         .analysisHost("Back to game", gameReview: true)
@@ -569,6 +577,7 @@ struct GameReview: View {
                 }
                 if let finish = item.sparringFinish { Text(finish) }
                 Text(item.date).foregroundStyle(.secondary)
+                ThreatControls()
                 if line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }

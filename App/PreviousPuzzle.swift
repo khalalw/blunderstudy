@@ -120,6 +120,7 @@ extension View {
                 if let previous = recall.previous {
                     PreviousPuzzleReview(puzzle: previous)
                         .analysisHost("Back to previous puzzle")
+                        .environment(\.threatsBlocked, true)
                 }
             }
     }
@@ -165,6 +166,7 @@ struct PreviousPuzzleReview: View {
         let reply = savedReply ?? played ?? puzzle.savedReplies.first
         let moves = reply.map { [$0.uci] } ?? (showingSolution ? puzzle.solution : puzzle.played)
         let replay = Replay(position: root, line: moves, step: step, limit: moves.count)
+        let access: ThreatAccess = puzzle.played.isEmpty ? .hidden : .review
         TrainingLayout(inspectorWidth: TrainingInspector.practice) {
             ChessBoard(position: replay.position, side: root.turn, highlight: replay.highlight ?? puzzle.root.moves.last,
                        replayPly: replay.current, inspectPieces: true)
@@ -204,6 +206,7 @@ struct PreviousPuzzleReview: View {
                     }
                     replay.controls($step, playback: $playback)
                 }
+                ThreatControls()
                 if reply == nil, moves == puzzle.solution,
                    let question = WhyNotQuestion.after(line: puzzle.root, solution: moves,
                                                        ply: puzzle.decisionPly, revealed: true,
@@ -230,7 +233,8 @@ struct PreviousPuzzleReview: View {
                 }
             }
         }
-        .whyNot($whyNot)
+        .threatReview(replay.position, previous: replay.previous ?? puzzle.root.boards.dropLast().last, access: access)
+        .whyNot($whyNot, threatAccess: access)
         .onChange(of: showingSolution, initial: true) {
             if showingSolution, !moves.isEmpty, let id = puzzle.answerID {
                 library.displayedFeedback(id, solution: true)
