@@ -13,7 +13,7 @@ crate-type = ["staticlib"]
 shakmaty = "=0.30.3"
 pgn-reader = "=0.29.2"
 shakmaty-syzygy = "=0.28.1"
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 
 [dev-dependencies]
 # Cross-check local exchange proofs in tests only.
