@@ -60,17 +60,24 @@ struct MixedLiveTests {
         let game = try #require(PGN.parse(Data("1. e4 e5 2. Nf3 Nc6 1/2-1/2".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let decision = try #require(Decision(.game(item.id, 0), library: [item]))
-        let saved = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"], verdict: "",
-                               detail: "", stable: true, grade: .sound,
-                               witness: SearchWitness(discovery: "e2e4", best: ["e2e4"], played: ["e2e4"]))
+        func saved(_ best: String) -> Assessment {
+            Assessment(best: best, bestLine: [best], playedLine: [best], verdict: "",
+                       detail: "", stable: true, grade: .sound,
+                       witness: SearchWitness(discovery: best, best: [best], played: [best]))
+        }
         let move = try #require(decision.position.parse("Nf3"))
-        let answer = try await engine.checkReview(saved, decision: decision, move: move)
+        let answer = try await engine.checkReview(saved("e2e4"), decision: decision, move: move)
         #expect(answer.grade == .sound && answer.verdict == "Good alternative")
         #expect(answer.comparisonBudgets == MixedSearch.budgets)
         #expect(decision.validate(answer, for: move))
-        let weak = try #require(decision.position.parse("f3"))
-        let loss = try await engine.checkReview(saved, decision: decision, move: weak)
-        #expect(loss.grade != .sound)
+
+        // 1.f3 can fall just below the ten-point threshold. After 1.e4 e5,
+        // 2.Ba6 lets the b7 pawn take a free bishop.
+        let second = try #require(Decision(.game(item.id, 2), library: [item]))
+        let weak = try #require(second.position.parse("Ba6"))
+        let loss = try await engine.checkReview(saved("g1f3"), decision: second, move: weak)
+        #expect(loss.grade == .miss)
+        #expect(second.validate(loss, for: weak))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
