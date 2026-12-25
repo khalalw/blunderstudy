@@ -60,12 +60,12 @@ struct PlayView: View {
             HStack {
                 Label(id, systemImage: "person.crop.circle").font(.headline)
                 Spacer()
-                Button("Sign out", action: play.signOut).buttonStyle(.plain).foregroundStyle(Desk.accent)
+                Button("Sign out", action: play.signOut).buttonStyle(QuietButton())
             }
         } else if play.hasSavedLogin {
             Button("Retry saved login", systemImage: "arrow.clockwise", action: play.retryRestore)
                 .buttonStyle(DeskButton(primary: true, wide: true))
-            Button("Forget saved login", action: play.signOut).buttonStyle(.plain).foregroundStyle(Desk.accent)
+            Button("Forget saved login", action: play.signOut).buttonStyle(QuietButton())
         } else {
             Text("Play another person on Lichess. Sign in to find a game or resume one in progress.")
                 .foregroundStyle(Desk.muted)
@@ -105,7 +105,15 @@ struct PlayView: View {
         } else {
             Text("Finished games are verified and saved for review.").font(.callout).foregroundStyle(Desk.muted)
         }
-        Link("Manage Lichess access", destination: URL(string: "https://lichess.org/account/oauth/token")!).font(.callout)
+        Link(destination: URL(string: "https://lichess.org/account/oauth/token")!) {
+            HStack(spacing: 4) {
+                Text("Manage Lichess access")
+                Image(systemName: "arrow.up.right.square").imageScale(.small).accessibilityHidden(true)
+            }
+            .foregroundStyle(Desk.accent)
+        }
+        .font(.callout).buttonStyle(.link).tint(Desk.accent)
+        .accessibilityHint("Opens the Lichess website")
     }
 
     @ViewBuilder private func finish(_ game: OnlineGame) -> some View {

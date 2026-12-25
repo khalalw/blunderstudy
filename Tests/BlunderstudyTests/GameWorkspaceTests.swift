@@ -230,6 +230,45 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [1, 4])
+    func uncheckedPeriodOpensStockfishSetup(count: Int) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let raw = (1...count).map { index in
+            """
+            [Round "\(index)"]
+            [EndDate "\(now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "."))"]
+            [EndTime "\(now.formatted(.iso8601.time(includingFractionalSeconds: false)))"]
+            [Timezone "UTC"]
+            \(pgn)
+            """
+        }.joined(separator: "\n\n")
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: now) }
+        try #require(games.count == count)
+        // Queued imports still need an engine before any checks can run.
+        library.confirmImport(games, analyze: true)
+        var settings: SettingsPane?
+        let report = PeriodReportView(library: library, pool: MaterialPool(games[0]))
+            .environment(\.showSettingsPage, { settings = $0 })
+        try await mounted(report, library: library) { window in
+            let host = try #require(window.contentView)
+            for _ in 0..<100 {
+                await refresh(window)
+                if controls(window)["Set up Stockfish"] != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let text = labels(host)
+            let target = count == 1 ? "this game" : "these 4 games"
+            #expect(text.contains("Set up Stockfish to find patterns in \(target)."))
+            #expect(whyNotControl(count == 1 ? "1 game" : "4 games", in: host) == nil)
+            #expect(!text.contains { $0.contains("Recurring themes") || $0.contains("Due reviews passed") ||
+                                     $0.contains("Unfamiliar defenses") || $0.contains("Checking moves") })
+            try await press(window, "Set up Stockfish")
+            #expect(settings == .analysis)
+        }
+    }
+
     @Test func addGamesActionsRespectConnectedAndPausedAccounts() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -391,6 +430,81 @@ struct GameWorkspaceTests {
             await refresh(window)
             #expect(!labels(host).contains("Openings hidden during practice"))
             #expect(controls(window).keys.contains { $0.contains("Kádas") })
+        }
+    }
+
+    @Test(arguments: [ReportsView.Section.reports, .openings])
+    func oneOpeningNoticePerProgressList(section: ReportsView.Section) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let finish = """
+        [EndDate "\(now.formatted(.iso8601.year().month().day()).replacingOccurrences(of: "-", with: "."))"]
+        [EndTime "\(now.formatted(.iso8601.time(includingFractionalSeconds: false)))"]
+        [Timezone "UTC"]
+        """
+        let raw = """
+        [White "Alpha"]
+        [Black "Beta"]
+        \(finish)
+
+        1.d4 d5 2.c4 1-0
+
+        [White "Alpha"]
+        [Black "Gamma"]
+        \(finish)
+
+        1.d4 f5 0-1
+        """
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: now) }
+        try #require(games.count == 2)
+        library.confirmImport(games)
+        try #require(library.edit { $0.start(items: [.game(games[0].id, 0)], minutes: 0) })
+        try await mounted(ReportsView(library: library, section: section), library: library) { window in
+            let host = try #require(window.contentView)
+            // The list rows sit inside a separate accessibility scroll area.
+            @MainActor func names(_ view: NSView) -> [String] {
+                var result: [String] = []
+                if view.enclosingScrollView != nil {
+                    let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+                    let point = window.convertPoint(toScreen: view.convert(center, to: nil))
+                    if let hit = host.accessibilityHitTest(point), let label = (hit as AnyObject).accessibilityLabel?() {
+                        result.append(label)
+                    }
+                }
+                for subview in view.subviews { result += names(subview) }
+                return result
+            }
+            @MainActor func rows(showingNames: Bool) async throws -> [String] {
+                let values = try games.map { game in
+                    showingNames ? try #require(game.game.openingName) : "vs. \(game.opponent)"
+                }
+                var labels: [String] = []
+                for _ in 0..<100 {
+                    await refresh(window)
+                    labels = self.labels(host) + names(host)
+                    if values.allSatisfy({ target in labels.contains { $0.contains(target) } }) { return labels }
+                    try await Task.sleep(for: .milliseconds(15))
+                }
+                Issue.record("Missing game rows \(values) in \(labels)")
+                return labels
+            }
+            if section == .openings {
+                for _ in 0..<100 {
+                    if whyNotControl("Show games (2)", in: host) != nil { break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                let button = try #require(whyNotControl("Show games (2)", in: host))
+                try #require(button.accessibilityPerformPress?() == true)
+            }
+            // An unchecked period shows the games immediately, without a count-button press.
+            let hidden = try await rows(showingNames: false)
+            #expect(hidden.filter { $0 == "Opening hidden" }.count == 1)
+            #expect(!hidden.contains { $0.contains("D06") || $0.contains("Queen's Gambit") ||
+                                       $0.contains("A80") || $0.contains("Dutch Defense") })
+            try #require(library.finishPracticeSet())
+            let restored = try await rows(showingNames: true)
+            #expect(!restored.contains("Opening hidden"))
         }
     }
 

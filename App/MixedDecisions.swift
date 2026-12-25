@@ -51,7 +51,7 @@ struct MixedLaunch: View {
                     }
                     Spacer()
                     Button(paused ? "Resume" : "Pause") { paused.toggle() }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        .buttonStyle(QuietButton())
                         .accessibilityLabel(paused ? "Resume mixed preparation" : "Pause mixed preparation")
                 }.font(.callout).foregroundStyle(.secondary)
             }

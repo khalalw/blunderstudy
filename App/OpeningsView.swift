@@ -13,7 +13,6 @@ struct ReportsView: View {
     let section: Section
     @State private var selection: MaterialPool?
     @State private var days = 0
-    @State private var transfer = false
 
     var body: some View {
         ReportSnapshot(revision: library.changeNumber, filter: section) { [games = library.games] in
@@ -35,12 +34,7 @@ struct ReportsView: View {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
                     }.labelsHidden()
                     Spacer()
-                    if section == .reports {
-                        Button("Transfer · Experimental") { transfer = true }
-                            .workspaceDestination(isPresented: $transfer) {
-                                TransferPage(library: library)
-                            }
-                    } else {
+                    if section != .reports {
                         Picker("Period", selection: $days) {
                             ForEach([7, 30, 90], id: \.self) { Text("\($0) days").tag($0) }
                             Text("All time").tag(0)
@@ -63,7 +57,7 @@ struct ReportsView: View {
         } else {
             EmptyPane("No completed games", systemImage: section == .reports ? "doc.text" : "arrow.triangle.branch",
                 description: Text(section == .reports ? "Import or sync your games to see weekly and monthly reports." : "Import or sync your games to explore the openings you play.")) {
-                if section == .reports { ConfidenceLink(library: library) }
+                if section == .reports { ReportActions(library: library) }
             }
         }
     }
@@ -209,21 +203,16 @@ struct OpeningsView: View {
                 ForEach(row.games) { moment in
                     Divider()
                     HStack {
-                        VStack(alignment: .leading) {
-                            Button { selected = moment } label: {
-                                VStack(alignment: .leading) {
-                                    Text("vs. \(moment.item.opponent)").lineLimit(1)
-                                    Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    if library.showsOpeningNames, let name = moment.item.game.openingName {
-                                        Text(name).font(.callout).lineLimit(3)
-                                    }
+                        Button { selected = moment } label: {
+                            VStack(alignment: .leading) {
+                                Text("vs. \(moment.item.opponent)").lineLimit(1)
+                                Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if library.showsOpeningNames, let name = moment.item.game.openingName {
+                                    Text(name).font(.callout).lineLimit(3)
                                 }
-                            }.buttonStyle(.plain).help("Open the original move")
-                            if !library.showsOpeningNames {
-                                HiddenOpening(library: library)
                             }
-                        }
+                        }.buttonStyle(.plain).help("Open the original move")
                         Spacer()
                         if ours {
                             ReviewMenu(library: library, exercise: moment.id).labelStyle(.iconOnly).fixedSize()

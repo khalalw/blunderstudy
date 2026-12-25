@@ -220,7 +220,7 @@ struct GameReportView: View {
                         Button("See capture", systemImage: "play.fill") {
                             line = result.playedLine
                             step = 2
-                        }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        }.buttonStyle(QuietButton())
                     }.padding(.top, 4)
                 }.id(index)
             }

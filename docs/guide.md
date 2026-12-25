@@ -92,7 +92,7 @@ For an unscored game choose **Set up…**. Set **To move** and **Play as** indep
 
 Use finished standard games and independent study only. Never use analysis or practice during an active human game.
 
-1. Choose **Games → Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
+1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
 3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
 
@@ -164,8 +164,8 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 
 - **Dashboard** filters results and analysis coverage by player, source and period. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
 - **Skills** groups graded decisions by themes that can overlap. Use **Misses only** or **Recurring decisions** to inspect examples. **This week’s habit** on Today suggests something to try when a pattern repeats. It can’t tell you why you missed a move.
-- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → Confidence**.
-- In **Reports**, browse calendar weeks or months. **Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
+- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → … → Confidence**.
+- In **Reports**, browse calendar weeks or months. **Today** returns to the current period. **… → Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
 
 ## Play online
 

@@ -56,7 +56,7 @@ struct PuzzleCard: View {
                     Text(paused ? "Puzzle checks paused" : hold?.rawValue ?? "Checking for a single solution…")
                     Spacer()
                     Button(paused ? "Resume" : "Pause") { paused.toggle() }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        .buttonStyle(QuietButton())
                         .accessibilityLabel(paused ? "Resume puzzle checks" : "Pause puzzle checks")
                 }.font(.callout).foregroundStyle(.secondary)
             }

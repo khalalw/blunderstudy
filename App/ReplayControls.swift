@@ -119,7 +119,7 @@ struct ReplayControls: View {
                 }
                 Spacer(minLength: 0)
                 Button("Play rest", systemImage: "play.fill") { playback.wrappedValue = UUID() }
-                    .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    .buttonStyle(QuietButton()).fixedSize()
                     .help("Continue to the end of this line")
             }
         }

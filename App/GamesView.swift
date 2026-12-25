@@ -180,6 +180,21 @@ struct AddGameActions: View {
     }
 }
 
+struct AddGamesMenu: View {
+    let library: Library
+    @Binding var sync: SyncRequests
+    var primary = false
+
+    var body: some View {
+        Menu("Add games", systemImage: "plus") {
+            AddGameActions(library: library, sync: $sync)
+        }
+        .menuStyle(.button).buttonStyle(DeskButton(primary: primary)).fixedSize()
+        .tint(Desk.muted)
+        .accessibilityLabel("Add games")
+    }
+}
+
 struct GamesView: View {
     @Environment(\.chessnutEnabled) private var chessnutEnabled
     let library: Library
@@ -189,15 +204,6 @@ struct GamesView: View {
     @State private var filter = "All games"
     @State private var selected: LibraryGame?
     @State private var deletion: LibraryGame?
-
-    private var addGames: some View {
-        Menu("Add games", systemImage: "plus") {
-            AddGameActions(library: library, sync: $sync)
-        }
-        .menuStyle(.button).buttonStyle(DeskButton()).fixedSize()
-        .tint(Desk.muted)
-        .accessibilityLabel("Add games")
-    }
 
     @ViewBuilder private func openingLabel(_ name: String) -> some View {
         // Only indexed names have a code and a name. Leave plain PGN tags intact.
@@ -246,7 +252,7 @@ struct GamesView: View {
                 EmptyPane("Your games", systemImage: "books.vertical",
                     description: Text("Import completed standard games to review every move on this Mac.")) {
                     HStack(spacing: 10) {
-                        addGames
+                        AddGamesMenu(library: library, sync: $sync, primary: true)
                         AnalysisLink(library: library)
                     }
                 }
@@ -263,7 +269,7 @@ struct GamesView: View {
                             Text("Games").font(.displayTitle)
                         }
                         Spacer()
-                        addGames
+                        AddGamesMenu(library: library, sync: $sync)
                     }.padding(.horizontal, 22).padding(.top, 20)
                     AnalysisBar(library: library).padding(.horizontal)
                     HStack {

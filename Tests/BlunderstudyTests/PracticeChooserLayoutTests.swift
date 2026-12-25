@@ -11,7 +11,7 @@ struct PracticeChooserLayoutTests {
         @State private var focus = StartView.Focus.saved
 
         var body: some View {
-            StartView(library: library, manual: true, training: .constant(false),
+            StartView(library: library, sync: .constant(SyncRequests()), manual: true, training: .constant(false),
                       page: .constant(.train), focus: $focus, startCoordinates: { _ in })
         }
     }

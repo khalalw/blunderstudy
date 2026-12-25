@@ -97,7 +97,7 @@ struct AnalysisLink: View {
 
     var body: some View {
         Group {
-            if inline { launch.buttonStyle(.plain).foregroundStyle(Desk.accent) }
+            if inline { launch.buttonStyle(QuietButton()) }
             else { launch.buttonStyle(DeskButton()) }
         }
         .alert("Couldn’t replay this position", isPresented: $failed) {

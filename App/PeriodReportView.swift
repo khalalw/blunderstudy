@@ -1,16 +1,27 @@
 import SwiftUI
 import TrainerCore
 
-struct ConfidenceLink: View {
+struct ReportActions: View {
     let library: Library
     var period: (pool: MaterialPool, window: DateInterval)?
-    @State private var showing = false
+    @State private var confidence = false
+    @State private var transfer = false
 
     var body: some View {
-        Button("Confidence") { showing = true }
-            .workspaceDestination(isPresented: $showing) {
-                ConfidenceReport(library: library, period: period)
+        Group {
+            if period != nil {
+                Menu("More reports", systemImage: "ellipsis") {
+                    Button("Confidence") { confidence = true }
+                    Button("Transfer · Experimental") { transfer = true }
+                }
+                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize().help("More reports")
+            } else {
+                Button("Confidence") { confidence = true }
             }
+        }
+        .workspaceDestination(isPresented: $confidence) { ConfidenceReport(library: library, period: period) }
+        .workspaceDestination(isPresented: $transfer) { TransferPage(library: library) }
     }
 }
 
@@ -42,6 +53,8 @@ private struct ConfidenceReport: View {
 struct PeriodReportView: View {
     let library: Library
     let pool: MaterialPool
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.analysisHold) private var hold
     @State private var period = ReportPeriod.week
     @State private var date = Date.now
     @State private var report: PeriodReport?
@@ -59,42 +72,55 @@ struct PeriodReportView: View {
                     ForEach(ReportPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.deskSegments().labelsHidden().frame(width: 192)
                 Spacer()
+                if window.end <= .now { Button("Today") { date = .now } }
                 Button("Previous period", systemImage: "chevron.left") { step(-1) }.labelStyle(.iconOnly)
                 Text(title).font(.headline).monospacedDigit()
                 Button("Next period", systemImage: "chevron.right") { step(1) }
                     .labelStyle(.iconOnly).disabled(window.end > .now)
-                ConfidenceLink(library: library, period: (pool, window))
-                Button("Today") { date = .now }.disabled(window.end > .now)
+                ReportActions(library: library, period: (pool, window))
             }
             if let report {
-                HStack(spacing: 10) {
-                    metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
-                    metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
-                    metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
-                }
-                HStack {
-                    Button(report.games.count == 1 ? "1 game" : "\(report.games.count) games") { focus = 3 }.buttonStyle(.link)
-                    Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
-                    Spacer()
-                    if report.undated > 0 {
-                        Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
+                // Due reviews can come from games played before this period.
+                let hasResults = report.skills.checked > 0 || !report.retention.isEmpty || !report.transfer.later.rows.isEmpty
+                if hasResults {
+                    HStack(spacing: 10) {
+                        metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
+                        metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
+                        metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
                     }
-                }.foregroundStyle(.secondary).font(.callout)
-                Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        switch focus {
-                        case 0: mistakes(report)
-                        case 1: reviews(report.retention)
-                        case 2: transfer(report.transfer)
-                        default:
-                            Text("Games completed this period").font(.system(size: 16, weight: .semibold))
-                            ForEach(report.games) { item in
-                                row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
-                            }
+                }
+                if hasResults || report.undated > 0 {
+                    HStack {
+                        if hasResults {
+                            Button(Desk.count(report.games.count, "game")) { focus = 3 }.buttonStyle(.link)
+                            Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
+                            Spacer()
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.id(focus).id(window)
+                        if report.undated > 0 {
+                            Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
+                        }
+                    }.foregroundStyle(.secondary).font(.callout)
+                }
+                let unchecked = report.skills.checked == 0 && (!hasResults || focus == 0)
+                if unchecked { analysisStatus(report) }
+                if !unchecked || !report.games.isEmpty {
+                    Divider()
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            switch unchecked ? 3 : focus {
+                            case 0: mistakes(report)
+                            case 1: reviews(report.retention)
+                            case 2: transfer(report.transfer)
+                            default:
+                                Text("Games completed this period").font(.system(size: 16, weight: .semibold))
+                                openingNotice(hasGames: !report.games.isEmpty)
+                                ForEach(report.games) { item in
+                                    row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
+                                }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.id(focus).id(window)
+                }
             } else {
                 ProgressView("Checking this period…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -142,20 +168,46 @@ struct PeriodReportView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(focus == index ? .isSelected : [])
     }
 
+    @ViewBuilder private func analysisStatus(_ data: PeriodReport) -> some View {
+        let games = data.games.count == 1 ? "this game" : "these \(data.games.count) games"
+        if data.games.isEmpty {
+            Text("No dated games in this period. Try a different week or month.")
+        } else if data.skills.total == 0 {
+            Text("You made no moves in \(games).")
+        } else if engine.url == nil {
+            HStack {
+                Text("Set up Stockfish to find patterns in \(games).")
+                AnalysisSettingsLink { Text("Set up Stockfish") }.buttonStyle(DeskButton())
+            }
+        } else if !library.reportingGames.isDisjoint(with: data.games.map(\.id)) {
+            Text("Checking moves for patterns…")
+        } else if data.games.contains(where: { library.analyses[$0.id]?.state == .queued }) {
+            if library.analysisProblem != nil {
+                Text("Analysis stopped. Retry in Games.")
+            } else if let hold {
+                Text(hold.rawValue)
+            } else {
+                Text(library.busy == nil ? "Checking moves for patterns…" : "Analysis queued.")
+            }
+        } else {
+            HStack {
+                Text("Analyze \(games) to find patterns.")
+                Button("Queue analysis") { library.setAnalysis(.queued, for: data.games) }
+                    .buttonStyle(DeskButton()).disabled(library.busy != nil)
+            }
+        }
+    }
+
     @ViewBuilder private func mistakes(_ data: PeriodReport) -> some View {
         Text("Recurring mistakes in games").font(.system(size: 16, weight: .semibold))
         Text("A group needs 10 graded choices and misses in three different games and positions. A move can appear in several groups.")
             .foregroundStyle(.secondary)
-        if data.games.isEmpty {
-            Text("No dated games in this period. Try a different week or month.")
-        } else if data.skills.checked == 0 {
-            Text("Analyze these games to check for recurring mistakes.")
-            Button("Queue analysis") { library.setAnalysis(.queued, for: data.games) }
-                .buttonStyle(DeskButton())
-        } else if data.skills.recurring.isEmpty {
+        if data.skills.recurring.isEmpty {
             Text(data.skills.groups.contains { $0.rate != nil } ?
                  "No group meets the recurrence threshold." : "Too little evidence to identify recurring mistakes.")
         }
+        let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
+        openingNotice(hasGames: !data.skills.recurring.isEmpty || !misses.isEmpty)
         ForEach(data.skills.recurring) { group in
             DisclosureGroup("\(group.id.rawValue) · \(group.misses) missed of \(group.resolved) graded") {
                 ForEach(group.examples.filter { $0.grade == .miss }) { example in
@@ -163,7 +215,6 @@ struct PeriodReportView: View {
                 }
             }.deskPanel(12)
         }
-        let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
         if !misses.isEmpty {
             DisclosureGroup("All verified misses · \(misses.count)") {
                 ForEach(misses) { example in moment(example.moment, value: example.moment.san) }
@@ -193,6 +244,7 @@ struct PeriodReportView: View {
             Text("After feedback on \(date.formatted(date: .abbreviated, time: .omitted)) · \(later.complete) / \(later.items.count) later games analyzed · \(later.repeats.count) exact repeats excluded · \(later.uncertain) unresolved")
                 .foregroundStyle(.secondary)
             if !later.enough { Text("Too little evidence for a comparison.") }
+            openingNotice(hasGames: !later.rows.isEmpty)
             ForEach(later.rows) { example in
                 moment(example.moment, value: example.review.outcome.title)
             }
@@ -205,24 +257,25 @@ struct PeriodReportView: View {
         row("vs. \(example.item.opponent) · \(example.item.date) · Move \(example.ply / 2 + 1)", detail, item: example.item) { selected = example }
     }
 
-    private func row(_ text: String, _ value: String, item: LibraryGame? = nil, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: action) {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(text)
-                        if library.showsOpeningNames, let name = item?.game.openingName {
-                            Text(name).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Text(value).bold()
-                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                }.padding(.vertical, 7).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            if item != nil, !library.showsOpeningNames {
-                HiddenOpening(library: library)
-            }
+    @ViewBuilder private func openingNotice(hasGames: Bool) -> some View {
+        if hasGames, !library.showsOpeningNames {
+            HiddenOpening(library: library)
         }
+    }
+
+    private func row(_ text: String, _ value: String, item: LibraryGame? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(text)
+                    if library.showsOpeningNames, let name = item?.game.openingName {
+                        Text(name).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer()
+                Text(value).bold()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(.vertical, 7).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }

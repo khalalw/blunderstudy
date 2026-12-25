@@ -361,10 +361,10 @@ struct PuzzlePlayer: View {
             }
             if !revealing {
                 HStack {
-                    revealButton(id)
+                    revealButton(id).buttonStyle(QuietButton())
                     Spacer()
                     retryLinks(skip: false)
-                }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                }
             }
         }
     }

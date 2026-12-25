@@ -74,19 +74,15 @@ struct WhyNotQuestion: Identifiable {
 struct WhyNotButton: View {
     var wide = false
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Text("Compare a move…")
                 .font(.body.weight(.medium))
-                .underline(hovered)
                 .fixedSize()
-                .frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 40 : 32, alignment: .leading)
-                .contentShape(Rectangle())
+                .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
         }
-        .buttonStyle(.plain).foregroundStyle(Desk.accent)
-        .onHover { hovered = $0 }
+        .buttonStyle(QuietButton(minHeight: wide ? 40 : 32))
         .accessibilityLabel("Compare a move")
         .help("Try another move with Stockfish without changing your result")
     }

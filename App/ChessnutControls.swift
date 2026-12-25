@@ -50,7 +50,7 @@ struct ChessnutCapture: View {
         } : nil
         VStack(alignment: .leading, spacing: 12) {
             Text("Arrange your pieces, then check the preview. Copying replaces this draft.").foregroundStyle(Desk.muted)
-            ChessnutControls(board: board, orientation: diagram?.layout, showsSound: false)
+            ChessnutControls(board: board, orientation: diagram?.layout, showsSound: false, primaryConnect: true)
             if let diagram {
                 Picker("Sensor layout", selection: $manual) {
                     Text("Auto").tag(nil as BoardPerspective?)
@@ -80,6 +80,7 @@ struct ChessnutControls: View {
     let board: ChessnutConnection
     let orientation: BoardPerspective?
     var showsSound = true
+    var primaryConnect = false
 
     var body: some View {
         switch board.state {
@@ -88,13 +89,13 @@ struct ChessnutControls: View {
                 Text(message).foregroundStyle(Desk.warning).fixedSize(horizontal: false, vertical: true)
             }
             Button("Connect Chessnut", systemImage: "square.grid.3x3", action: board.connect)
-                .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                .buttonStyle(DeskButton(primary: primaryConnect))
         case .searching, .connecting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(board.state == .searching ? "Finding Chessnut…" : "Connecting…")
                 Spacer()
-                Button("Stop", action: board.disconnect).buttonStyle(.plain).foregroundStyle(Desk.accent)
+                Button("Stop", action: board.disconnect).buttonStyle(QuietButton())
                     .accessibilityLabel("Cancel Chessnut connection")
             }
         case .choosing:
@@ -109,7 +110,7 @@ struct ChessnutControls: View {
                     .foregroundStyle(Desk.mint).font(.headline)
                 Spacer()
                 Button("Disconnect", action: board.disconnect)
-                    .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    .buttonStyle(QuietButton())
                     .accessibilityLabel("Disconnect Chessnut")
             }
             if showsSound { ChessnutSoundControls(board: board) }

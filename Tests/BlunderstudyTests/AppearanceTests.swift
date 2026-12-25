@@ -36,6 +36,23 @@ struct AppearanceTests {
         #expect(BoardTheme.action.resolve(in: environment) == Desk.lavender.resolve(in: environment))
     }
 
+    @Test(arguments: [ColorScheme.light, .dark])
+    func quietButtonContrast(_ scheme: ColorScheme) throws {
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        for surface in [Desk.base, Desk.surface, Desk.inset] {
+            for tone in QuietButton.Tone.allCases {
+                let swatch = tone.fill.frame(width: 20, height: 20)
+                    .background(surface).environment(\.colorScheme, scheme)
+                let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: swatch).cgImage))
+                let background = try sample(pixels, x: 10)
+                let ratio = contrast(tone.text, background, in: environment)
+                #expect(ratio >= 4.5)
+                #expect(contrast(Desk.accent, background, in: environment) >= 3)
+            }
+        }
+    }
+
     @Test func duskSquaresAndInsideCoordinatesStayDistinct() throws {
         let theme = BoardTheme.defaultTheme
         #expect(theme == .dusk)

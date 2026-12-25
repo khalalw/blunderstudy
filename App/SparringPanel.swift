@@ -56,7 +56,7 @@ struct SparringPanel: View {
                     .foregroundStyle(Desk.muted)
                 if game.canSwitchSides {
                     Button("Switch sides", systemImage: "arrow.left.arrow.right") { game.switchSides() }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        .buttonStyle(QuietButton())
                         .help("Play the other color without rearranging the pieces.")
                 }
             }

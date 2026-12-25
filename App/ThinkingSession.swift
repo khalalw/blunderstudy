@@ -296,7 +296,7 @@ private struct ThinkingPrompt: View {
     @ViewBuilder private var candidates: some View {
         if let first = draft.line.first, !draft.candidates.contains(first), draft.candidates.count < 3 {
             Button("Keep first move as a candidate and reset") { draft.keepCandidate() }
-                .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                .buttonStyle(QuietButton())
         }
         if !draft.candidates.isEmpty {
             HStack {

@@ -3,6 +3,7 @@ import TrainerCore
 
 struct StartView: View {
     let library: Library
+    @Binding var sync: SyncRequests
     let manual: Bool
     @Binding var training: Bool
     @Binding var page: Page?
@@ -125,7 +126,7 @@ struct StartView: View {
                     Text(unlimited ? "Unlimited" : Desk.count(minutes, "minute")).font(.trainingTitle)
                     Spacer()
                     Button("Practice options", systemImage: "slider.horizontal.3") { showingOptions = true }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        .buttonStyle(QuietButton())
                         .help("Change session length and positions")
                         .popover(isPresented: $showingOptions) { practiceOptions }
                 }
@@ -134,10 +135,10 @@ struct StartView: View {
                         Text("Samples only").foregroundStyle(Desk.muted)
                         Spacer()
                         Button("Use automatic") { samples = false }
-                            .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                            .buttonStyle(QuietButton())
                     }.font(.callout)
                 }
-                TodayStart(library: library, options: options, now: now, training: $training)
+                TodayStart(library: library, sync: $sync, options: options, now: now, training: $training)
                     .id(options)
                     .disabled(showingOptions)
             }
@@ -185,7 +186,7 @@ struct StartView: View {
             Text("Practice something else…").font(.headline)
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+        .buttonStyle(QuietButton())
         .help("Puzzles, saved reviews and drills  \(Page.train.shortcut.commandLabel)")
     }
 

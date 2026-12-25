@@ -325,8 +325,8 @@ struct RootView: View {
                         Group {
                             switch page ?? .today {
                             case .today, .train:
-                                StartView(library: library, manual: page == .train, training: $training, page: $page,
-                                          focus: $practiceFocus) { round in
+                                StartView(library: library, sync: $sync, manual: page == .train, training: $training,
+                                          page: $page, focus: $practiceFocus) { round in
                                     coordinates = round
                                     training = true
                                 }.id(page)
