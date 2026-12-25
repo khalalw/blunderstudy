@@ -85,15 +85,15 @@ struct PuzzlePlayer: View {
             }
         } inspector: {
             VStack(alignment: .leading, spacing: blindMix ? 14 : 12) {
-                if guided || unscored || (retrying != nil && practiceBoard?.outcome != .missed) {
-                    Text(guided ? "GUIDED · UNSCORED" : unscored ? "UNSCORED REVIEW" : "UNSCORED PRACTICE")
-                        .font(Desk.caption).foregroundStyle(Desk.accent)
+                let status = guided ? "Guided · Unscored" : unscored ? "Unscored review" : "Unscored practice"
+                if solution == nil && (guided || unscored || (retrying != nil && practiceBoard?.outcome != .missed)) {
+                    Text(status.uppercased()).font(Desk.caption).foregroundStyle(Desk.accent)
                 }
                 if let retrying, let solution {
-                    HStack(spacing: 12) {
-                        Text("Solution").font(.title2.bold())
-                        Spacer()
-                        whyNotButton
+                    HStack(spacing: 8) {
+                        Text("Solution").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        Text(status).font(.callout).foregroundStyle(Desk.muted)
                         Menu("More solution options", systemImage: "ellipsis") {
                             analysisLink(Array(run.line.prefix(solution.current)))
                             originalAttempt
@@ -103,11 +103,14 @@ struct PuzzlePlayer: View {
                             }
                         }
                         .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                        .frame(width: 32, height: 32)
+                        .background(Desk.inset, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
                         .help("Analyze from here or review your original attempt")
                     }
                     solution.controls($solutionStep, playback: $playback)
                     retryIdea
+                    whyNotButton
                     retryActions(retrying)
                 } else if let retrying, practiceBoard?.outcome == .missed, let frame {
                     PuzzleVerdict(feedback: .miss(practiceBoard?.puzzleFeedback), san: frame.san)
@@ -328,7 +331,7 @@ struct PuzzlePlayer: View {
            let question = WhyNotQuestion.after(line: root, solution: run.line, ply: run.ply, revealed: true,
                                                replayStep: revealing ? solutionStep : nil,
                                                solved: practiceBoard?.outcome == .matched) {
-            WhyNotButton {
+            WhyNotButton(wide: true) {
                 playback = nil
                 whyNot = question.offeringCommon(in: library, for: exercise,
                                                    excluding: [library.practice.answer?.moves.first, run.pending])

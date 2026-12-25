@@ -72,11 +72,12 @@ struct WhyNotQuestion: Identifiable {
 }
 
 struct WhyNotButton: View {
+    var wide = false
     let action: () -> Void
 
     var body: some View {
         Button("Compare a move", systemImage: "arrow.left.arrow.right", action: action)
-            .buttonStyle(DeskButton(inset: 9)).foregroundStyle(Desk.accent)
+            .buttonStyle(DeskButton(wide: wide, inset: 9)).foregroundStyle(Desk.accent)
             .help("Try another move with Stockfish without changing your result")
     }
 }
@@ -94,6 +95,14 @@ extension View {
                         .id(question.id)
                 }
             }
+    }
+}
+
+extension BoardAnnotations.Ink {
+    // Reserve the player's chosen ink for hand-drawn arrows on either line.
+    func comparisonReply(bestLine: Bool) -> Self {
+        if bestLine { return self == .green || self == .seafoam ? .honey : .seafoam }
+        return self == .red || self == .rose ? .honey : .rose
     }
 }
 
@@ -122,6 +131,7 @@ private struct WhyNotView: View {
     @State private var move: Move?
     @State private var result: WhyNotComparison?
     @State private var failed = false
+    @AppStorage("boardArrowColor") private var arrowColor = ""
     @State private var bestLine = false
     @State private var step = 1
     @State private var playback: UUID?
@@ -134,6 +144,8 @@ private struct WhyNotView: View {
 
     var body: some View {
         let root = question.line.board
+        let ink = BoardAnnotations.Ink(rawValue: arrowColor) ?? .defaultArrow
+        let replyInk = ink.comparisonReply(bestLine: bestLine)
         let play: ((Move) -> Void)? = move == nil && engine.url != nil ? { move = $0 } : nil
         let showing = result.map {
             WhyNotReplay(position: root, moves: bestLine ? $0.bestLine : $0.playedLine, step: step)
@@ -145,7 +157,7 @@ private struct WhyNotView: View {
             if let showing {
                 let replay = showing.replay
                 ChessBoard(position: replay.position, side: question.side, highlight: replay.highlight,
-                           replayPly: replay.current, lessonMoves: showing.arrows, inspectPieces: true)
+                           replayPly: replay.current, lessonMoves: showing.arrows, lessonInk: replyInk, inspectPieces: true)
                     .environment(\.playingSolution, playback != nil)
             } else {
                 ChessBoard(position: move.map { root.playing($0) } ?? root, side: question.side,
@@ -171,9 +183,15 @@ private struct WhyNotView: View {
                         Text("That’s the solution. Try another move.")
                     } else if let result, let showing {
                         Text(result.text).font(.headline).fixedSize(horizontal: false, vertical: true)
-                        CompareMoves(move: root.san(question.best)) { showBest(true) } yourLine: { showBest(false) }
-                        Text(bestLine ? "Solution · \(root.san(question.best))" : "Your line · \(root.san(move))")
-                            .font(.callout).foregroundStyle(Desk.muted)
+                        CompareMoves(move: root.san(question.best), showingBest: bestLine) {
+                            showBest(true)
+                        } yourLine: { showBest(false) }
+                        HStack(spacing: 6) {
+                            Circle().fill(Color(nsColor: replyInk.color)).frame(width: 9, height: 9)
+                                .accessibilityHidden(true)
+                            Text(bestLine ? "Solution · \(root.san(question.best))" : "Your line · \(root.san(move))")
+                                .font(.callout).foregroundStyle(Desk.muted)
+                        }
                         showing.replay.controls($step, playback: $playback)
                     } else if failed {
                         Text("Stockfish couldn’t verify this comparison.")

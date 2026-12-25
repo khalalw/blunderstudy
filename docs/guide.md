@@ -31,7 +31,7 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 
-Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies, then choose **Back to feedback**. Your result and review date stay the same.
+Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same.
 
 For a mistake from your game, **A common choice** offers Maia’s first pick when it differs from your move and the solution. Stockfish checks it. When you reveal a solution during a retry, **…** opens **Analyze from here** and **Original attempt**.
 

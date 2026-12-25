@@ -5,30 +5,40 @@ import TrainerCore
 /// the session. Return still advances and arrows still scrub the visible line.
 struct CompareMoves: View {
     let move: String
+    var showingBest: Bool?
     let compare: () -> Void
     let yourLine: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: compare) {
-                Label("Compare \(move)", systemImage: "arrow.left.arrow.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Desk.accent)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .background(Desk.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Desk.accent.opacity(0.8)) }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Play the line starting with \(move)")
+            Button("Compare \(move)", systemImage: "arrow.left.arrow.right", action: compare)
+                .buttonStyle(LineButton(emphasized: showingBest ?? true))
+                .accessibilityAddTraits(showingBest == true ? .isSelected : [])
+                .help("Play the line starting with \(move)")
             Button("Your line", action: yourLine)
-                .buttonStyle(DeskButton(wide: true)).fixedSize()
+                .buttonStyle(LineButton(emphasized: showingBest == false)).fixedSize()
+                .accessibilityAddTraits(showingBest == false ? .isSelected : [])
                 .help("Return to your move")
         }
     }
-}
 
+    private struct LineButton: ButtonStyle {
+        let emphasized: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 7)
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(emphasized ? Desk.accent : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(emphasized ? Desk.accent.opacity(0.11) : Desk.inset, in: shape)
+                .overlay { shape.strokeBorder(emphasized ? Desk.accent.opacity(0.8) : Desk.rule) }
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.68 : 1)
+        }
+    }
+}
 
 extension ComparisonReplay {
     func summary(opponent: Bool) -> String {

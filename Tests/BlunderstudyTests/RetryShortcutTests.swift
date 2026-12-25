@@ -46,6 +46,35 @@ struct RetryShortcutTests {
         #expect(advances == 3)
     }
 
+    @Test func retryComparisonHasItsOwnRowOnlyAfterReveal() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample(Sample.all[0].id)
+        try #require(library.edit {
+            $0.start(items: [exercise], minutes: 0)
+            _ = $0.requestHint(for: exercise, expectedPly: 0, library: [], analyses: [:])
+        })
+        let session = try #require(library.practice.active)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 940, height: 640),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SessionView(library: library, session: session, close: {})
+            .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        #expect(whyNotControl("Compare a move", in: host) == nil)
+        let reveal = try #require(whyNotControl("Show solution", in: host))
+        try #require(reveal.accessibilityPerformPress?() == true)
+        await Task.yield()
+        let compare = try #require(whyNotControl("Compare a move", in: host))
+        let frame = try #require(compare.accessibilityFrame?())
+        #expect(frame.width >= TrainingInspector.practice - 1)
+        #expect(frame.height >= 40)
+        try #require(compare.accessibilityPerformPress?() == true)
+        await Task.yield()
+        #expect(whyNotControl("Back to feedback", in: host) != nil)
+    }
+
     @Test func returnRetriesPersonalMissThenAdvancesAfterReview() throws {
         let library = Library()
         library.useTemporaryLibrary()

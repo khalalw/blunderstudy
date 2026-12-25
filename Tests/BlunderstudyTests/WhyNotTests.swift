@@ -71,6 +71,15 @@ struct WhyNotTests {
         #expect(try line.continuing(["c7b8n"]).board.pieces[57] == "N")
     }
 
+    @Test func comparisonArrowsStayDistinctFromEachOtherAndManualMarks() {
+        for ink in BoardAnnotations.Ink.allCases {
+            let solution = ink.comparisonReply(bestLine: true)
+            let alternative = ink.comparisonReply(bestLine: false)
+            #expect(solution != alternative)
+            #expect(solution != ink && alternative != ink)
+        }
+    }
+
     @Test func replyArrowFollowsOnlyTheSelectedLineAndPly() throws {
         let line = try LabLine(start: Position()).continuing(["f2f3", "e7e5"])
         let best = ["e2e4", "g8f6"]

@@ -40,6 +40,7 @@ struct ChessBoard: View {
     let warning: KingWarning?
     private let quality: MoveQuality?
     private var lessonMoves: [Move] = []
+    private var lessonInk: BoardAnnotations.Ink?
     private let hintSquare: Int?
     let play: ((Move) -> Void)?
     private let input: BoardInput?
@@ -54,7 +55,8 @@ struct ChessBoard: View {
 
     init(position: Position, side: BoardPerspective, highlight: Move? = nil, replayPly: Int? = nil,
          sound: MoveSound.Context? = nil, immediateDrops: Bool = false, quality: MoveQuality? = nil, hintSquare: Int? = nil,
-         lessonMoves: [Move] = [], inspectPieces: Bool = false, showsCheck: Bool = true, showsTargets: Bool = true,
+         lessonMoves: [Move] = [], lessonInk: BoardAnnotations.Ink? = nil,
+         inspectPieces: Bool = false, showsCheck: Bool = true, showsTargets: Bool = true,
          coordinateInset: CGFloat = 20, showsCoordinates: Bool = true, play: ((Move) -> Void)? = nil) {
         self.position = position
         self.side = side
@@ -66,6 +68,7 @@ struct ChessBoard: View {
         warning = showsCheck ? KingWarning(position) : nil
         self.quality = quality
         self.lessonMoves = lessonMoves
+        self.lessonInk = lessonInk
         self.hintSquare = hintSquare
         self.play = play
         replay = replayPly.map { ReplayFrame(position: position, ply: $0, lastMove: highlight) }
@@ -214,7 +217,7 @@ struct ChessBoard: View {
             .overlay {
                 if !lessonMoves.isEmpty {
                     Canvas { context, _ in
-                        let ink = arrowInk
+                        let ink = lessonInk ?? arrowInk
                         context.withCGContext { graphics in
                             var previous: BoardAnnotations.Mark?
                             for move in lessonMoves {
