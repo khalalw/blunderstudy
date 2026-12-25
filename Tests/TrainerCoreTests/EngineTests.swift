@@ -337,6 +337,53 @@ struct EngineTests {
         #expect(results == [king: .unavailable, rook: .win])
     }
 
+    @MainActor @Test func threatChecksSkipQuickStepsAndReuseOnlyThisConnection() async throws {
+        // Count actual UCI searches, excluding the handshake on each connection.
+        let file = try fixture("""
+            if [ "$line" != 'go infinite' ] && [ -z "$searched" ]; then
+                echo search >> "$0.search"
+                searched=1
+            fi
+            echo "info depth 12 score cp 300 wdl 1000 0 0 pv d4c3"
+            echo "bestmove d4c3"
+        """)
+        let marker = file.appendingPathExtension("search")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: marker)
+        }
+        try await engine.connect(file)
+        let start = try Position(fen: "k3r3/8/8/8/3p4/2R5/P3N3/4K3 b - - 0 1")
+        let capture = try #require(start.parse("d4c3"))
+        let boards = try LabLine(initialFEN: start.fen, prefix: ["a8b8", "a2a3", "b8a8", "a3a4"]).boards
+        for board in boards.dropLast() {
+            let step = Task { try await engine.checkThreats(board, moves: [capture]) }
+            try await Task.sleep(for: .milliseconds(40))
+            step.cancel()
+            await #expect(throws: CancellationError.self) { try await step.value }
+        }
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+
+        func check(_ board: Position, searches: Int) async throws {
+            let results = try await engine.checkThreats(board, moves: [capture])
+            #expect(results == [capture: .win])
+            #expect(try String(contentsOf: marker, encoding: .utf8) == String(repeating: "search\n", count: searches))
+        }
+        try await check(boards[4], searches: 1)
+        try await check(start, searches: 2)
+        try await check(boards[4], searches: 2)
+        try await engine.connect(file)
+        try await check(boards[4], searches: 3)
+        engine.disconnect()
+        await #expect(throws: EngineProbe.Failure.disconnected) {
+            try await engine.checkThreats(boards[4], moves: [capture])
+        }
+        try await engine.connect(file)
+        try await check(boards[4], searches: 4)
+    }
+
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func stockfishChecksThreatsForEitherTurnAndKeepsAFreeRook() async throws {
         let binary = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
