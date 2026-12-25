@@ -39,7 +39,7 @@ struct TrainingInputControls: View {
                 }
                 HStack {
                     Button("Use screen", systemImage: "display") { board.select(false) }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        .buttonStyle(QuietButton())
                         .help("Disconnect Chessnut and continue this exercise on screen.")
                     Spacer(minLength: 6)
                     if board.connection.state == .connected {

@@ -73,7 +73,7 @@ struct ChessnutSoundControls: View {
                     .help("One beep on the Chessnut when either side gives check. Turn off for unaided play.")
                 Spacer()
                 Button("Test again", action: board.testBuzzer)
-                    .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    .buttonStyle(QuietButton())
                     .accessibilityLabel("Test Chessnut buzzer again")
             }
         case .untested:

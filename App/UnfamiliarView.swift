@@ -24,7 +24,7 @@ struct ExampleSettings: View {
                     maximum = "1600"
                     apply()
                     editing = nil
-                }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                }.buttonStyle(QuietButton())
             }
             if invalid {
                 Text("Enter a range from 0 to 5000, with the lower number first.").foregroundStyle(Desk.accent)

@@ -53,9 +53,9 @@ struct TodayReviews: View {
             HStack(spacing: 5) {
                 Text(badge.description)
                 Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
-            }.font(.callout.weight(.semibold)).foregroundStyle(Desk.accent).fixedSize()
+            }.font(.callout.weight(.semibold)).fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuietButton())
         .accessibilityLabel(badge.description)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
         .help(expanded ? "Hide review choices" : "Choose what to review")

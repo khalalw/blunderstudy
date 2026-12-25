@@ -97,7 +97,7 @@ struct ConfidenceSettings: View {
             Text("Move confidence").font(.title3.bold())
             Spacer()
             Button(showRates ? "Done" : "Edit rates") { showRates.toggle() }
-                .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                .buttonStyle(QuietButton())
         }
         Text("Rate your move before feedback. You can skip any prompt. Reviews use the session’s rate.")
             .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)

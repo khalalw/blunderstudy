@@ -118,10 +118,10 @@ struct MomentView: View {
                         step = 1
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(board.san(move)).bold().foregroundStyle(Desk.accent)
+                            Text(board.san(move)).bold()
                             Text(center.explain(move, on: board) ?? "").font(.callout)
-                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(QuietButton())
                 }
             }
             if let study = report.studies[index] {

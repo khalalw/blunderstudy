@@ -92,6 +92,57 @@ extension View {
     }
 }
 
+/// Secondary text actions stay distinct from the primary action on any desk surface.
+struct QuietButton: ButtonStyle {
+    var minHeight: CGFloat = 26
+
+    func makeBody(configuration: Configuration) -> some View {
+        // A style can be applied to a whole row. Keep hover local to each button.
+        Content(configuration: configuration, minHeight: minHeight)
+    }
+
+    enum Tone: Double, CaseIterable {
+        case disabled = 0.02, idle = 0.08, hover = 0.14, pressed = 0.21
+
+        var text: Color { self == .disabled ? Desk.muted : Desk.accent }
+        var fill: Color { Desk.accent.opacity(rawValue) }
+        var border: Color {
+            switch self {
+            case .disabled: Desk.rule
+            case .idle: Desk.accent.opacity(0.18)
+            case .hover, .pressed: Desk.accent.opacity(0.45)
+            }
+        }
+    }
+
+    private struct Content: View {
+        let configuration: Configuration
+        let minHeight: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+
+        private var tone: Tone {
+            if !enabled { return .disabled }
+            if configuration.isPressed { return .pressed }
+            return hovered ? .hover : .idle
+        }
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 6)
+            let ring = focused && enabled
+            configuration.label
+                .foregroundStyle(tone.text)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .frame(minHeight: minHeight)
+                .background(tone.fill, in: shape)
+                .overlay { shape.strokeBorder(ring ? Desk.accent : tone.border, lineWidth: ring ? 2 : 1) }
+                .contentShape(Rectangle())
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
 struct DeskButton: ButtonStyle {
     var primary = false
     var wide = false

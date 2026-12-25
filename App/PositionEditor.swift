@@ -392,7 +392,7 @@ struct PositionEditor: View {
                     if possible.count > 1 {
                         Button(draft.castling == possible ? "Clear all" : "Allow all") {
                             draft.castling = draft.castling == possible ? [] : possible
-                        }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                        }.buttonStyle(QuietButton())
                     }
                 }
                 Text("Select only if the king and rook have never moved.")

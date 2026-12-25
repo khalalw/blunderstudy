@@ -88,13 +88,13 @@ struct ChessnutControls: View {
                 Text(message).foregroundStyle(Desk.warning).fixedSize(horizontal: false, vertical: true)
             }
             Button("Connect Chessnut", systemImage: "square.grid.3x3", action: board.connect)
-                .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                .buttonStyle(QuietButton())
         case .searching, .connecting:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(board.state == .searching ? "Finding Chessnut…" : "Connecting…")
                 Spacer()
-                Button("Stop", action: board.disconnect).buttonStyle(.plain).foregroundStyle(Desk.accent)
+                Button("Stop", action: board.disconnect).buttonStyle(QuietButton())
                     .accessibilityLabel("Cancel Chessnut connection")
             }
         case .choosing:
@@ -109,7 +109,7 @@ struct ChessnutControls: View {
                     .foregroundStyle(Desk.mint).font(.headline)
                 Spacer()
                 Button("Disconnect", action: board.disconnect)
-                    .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                    .buttonStyle(QuietButton())
                     .accessibilityLabel("Disconnect Chessnut")
             }
             if showsSound { ChessnutSoundControls(board: board) }

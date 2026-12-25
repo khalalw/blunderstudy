@@ -777,7 +777,7 @@ struct DecisionView: View {
             MixedFeedback(proof: mixed.proof, board: position, show: show)
             Button(flagged ? "Restore to mixed practice" : "Flag this position", systemImage: flagged ? "flag.fill" : "flag") {
                 library.edit { $0.toggleMixedDispute(exercise) }
-            }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+            }.buttonStyle(QuietButton())
             if flagged {
                 Text("Excluded from mixed practice and first attempts. Your original game analysis stays intact.")
                     .font(.callout).foregroundStyle(.secondary)

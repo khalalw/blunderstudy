@@ -64,7 +64,7 @@ struct SparringSetup: View {
                     Spacer()
                     if let openGames {
                         Button("From my games…", action: openGames)
-                            .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                            .buttonStyle(QuietButton())
                             .help("Open a game, select a move and choose Play this out.")
                     }
                 }

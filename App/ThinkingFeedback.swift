@@ -91,7 +91,7 @@ struct ThinkingFeedback: View {
                                     show(prefix + result.bestLine, at: index)
                                     comparisonFrom = index
                                     playback = UUID()
-                                }.buttonStyle(.plain).font(.callout).foregroundStyle(Desk.accent)
+                                }.buttonStyle(QuietButton()).font(.callout)
                             }
                         }
                     }

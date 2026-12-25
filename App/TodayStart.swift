@@ -73,14 +73,14 @@ struct TodayStart: View {
                     Text(empty ? "Start with the included puzzles or bring your own games. Import a PGN offline or add a Chess.com or Lichess username." :
                          "Try an included puzzle, import a completed game or check your sync in Accounts.")
                         .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 18) {
+                    HStack(spacing: 8) {
                         Button(empty ? "Add username" : "Accounts", systemImage: "person.crop.circle") {
                             showSettings(.accounts)
                         }
                         Button("Import games…", systemImage: "square.and.arrow.down") { library.chooseFile() }
                             .help("Import a PGN or Chess.com archive  ⌘O")
                     }
-                    .buttonStyle(.plain).foregroundStyle(Desk.accent).disabled(starting)
+                    .buttonStyle(QuietButton()).disabled(starting)
                 }
                 .padding(14).background(Desk.inset, in: RoundedRectangle(cornerRadius: 9))
             } else if !options.samples && !library.games.isEmpty && !library.games.contains(where: \.automaticPractice) {
@@ -89,8 +89,8 @@ struct TodayStart: View {
             } else if !options.samples && !library.games.isEmpty && !resources.engineAvailable {
                 AnalysisSettingsLink {
                     Label("Set up Stockfish to check new moves", systemImage: "cpu")
-                        .font(.callout).foregroundStyle(Desk.accent)
-                }.buttonStyle(.plain).disabled(starting)
+                        .font(.callout)
+                }.buttonStyle(QuietButton()).disabled(starting)
             }
         }
         .onChange(of: enabled) {

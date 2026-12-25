@@ -60,12 +60,12 @@ struct PlayView: View {
             HStack {
                 Label(id, systemImage: "person.crop.circle").font(.headline)
                 Spacer()
-                Button("Sign out", action: play.signOut).buttonStyle(.plain).foregroundStyle(Desk.accent)
+                Button("Sign out", action: play.signOut).buttonStyle(QuietButton())
             }
         } else if play.hasSavedLogin {
             Button("Retry saved login", systemImage: "arrow.clockwise", action: play.retryRestore)
                 .buttonStyle(DeskButton(primary: true, wide: true))
-            Button("Forget saved login", action: play.signOut).buttonStyle(.plain).foregroundStyle(Desk.accent)
+            Button("Forget saved login", action: play.signOut).buttonStyle(QuietButton())
         } else {
             Text("Play another person on Lichess. Sign in to find a game or resume one in progress.")
                 .foregroundStyle(Desk.muted)

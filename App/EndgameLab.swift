@@ -426,7 +426,7 @@ struct LabSession: View {
                     Text(run.seed.source.label)
                 } else {
                     Button(run.seed.source.label, systemImage: "book") { showingSource = true }
-                        .buttonStyle(.plain).foregroundStyle(Desk.accent).help("Replay the source game")
+                        .buttonStyle(QuietButton()).help("Replay the source game")
                         .workspaceDestination(isPresented: $showingSource) {
                             LabSourceReplay(seed: run.seed, library: library, runID: run.id)
                         }

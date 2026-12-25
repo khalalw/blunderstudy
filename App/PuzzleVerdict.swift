@@ -130,7 +130,7 @@ struct PracticeReflection: View {
                         Text("Optional").font(.callout).foregroundStyle(Desk.muted)
                     } else {
                         Button("Clear") { save(nil) }
-                            .buttonStyle(.plain).foregroundStyle(Desk.accent)
+                            .buttonStyle(QuietButton())
                             .accessibilityLabel("Clear reflection")
                     }
                 }
