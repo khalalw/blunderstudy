@@ -1,18 +1,22 @@
 use super::*;
 use shakmaty::attacks::between;
 
+fn value(role: Role) -> i32 {
+    match role {
+        Role::Queen => 9,
+        Role::Rook => 5,
+        Role::Knight | Role::Bishop => 3,
+        Role::Pawn => 1,
+        Role::King => 0,
+    }
+}
+
 fn balance(p: &Chess, side: Color) -> i32 {
-    p.board()
+    Role::ALL
         .into_iter()
-        .map(|(_, piece)| {
-            let value = match piece.role {
-                Role::Queen => 9,
-                Role::Rook => 5,
-                Role::Knight | Role::Bishop => 3,
-                Role::Pawn => 1,
-                Role::King => 0,
-            };
-            if piece.color == side { value } else { -value }
+        .map(|role| {
+            let count = |color| p.board().by_piece(role.of(color)).count() as i32;
+            value(role) * (count(side) - count(!side))
         })
         .sum()
 }
@@ -39,12 +43,10 @@ fn gain(pos: &Chess, side: Color, target: Square, depth: u32, budget: &mut usize
         return None;
     }
     *budget -= 1;
+    // The last capture landed here, so only a recapture can reach target.
+    debug_assert_eq!(pos.board().color_at(target), Some(!pos.turn()));
     let mut best = balance(pos, side);
-    for m in pos
-        .legal_moves()
-        .into_iter()
-        .filter(|&m| destination(m) == target)
-    {
+    for m in pos.capture_moves().into_iter().filter(|m| m.to() == target) {
         let value = gain(&played(pos, m), side, target, depth + 1, budget)?;
         best = if pos.turn() == side {
             best.max(value)

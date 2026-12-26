@@ -242,3 +242,18 @@ fn king_decoy_requires_a_complete_mating_line() {
     line.push(WireMove::default());
     assert_eq!(facts(&line), 0);
 }
+
+#[test]
+fn recaptures_follow_the_landing_square_and_respect_both_limits() {
+    for (fen, text, expected) in [
+        ("3r3k/8/8/3pP3/8/8/8/K7 w - d6 0 2", "e5d6", 0),
+        ("1rr4k/P7/8/8/8/8/8/K7 w - - 0 1", "a7b8q", 4),
+    ] {
+        let (pos, line) = trace(fen, text);
+        let take = line[0].resolve(&pos).unwrap();
+        assert_eq!(capture_gain(&pos, take), Some(expected));
+        let next = played(&pos, take);
+        assert_eq!(gain(&next, pos.turn(), take.to(), 10, &mut 256), None);
+        assert_eq!(gain(&next, pos.turn(), take.to(), 1, &mut 1), None);
+    }
+}
