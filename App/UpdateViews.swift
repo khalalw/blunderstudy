@@ -7,7 +7,8 @@ struct UpdateSettings: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Toggle("Check for new versions once a day", isOn: Binding(
-                    get: { updates.automatic }, set: updates.choose
+                    // Swift 6.3.3 crashes if the @MainActor method is passed directly as the setter.
+                    get: { updates.automatic }, set: { updates.choose($0) }
                 )).toggleStyle(.switch).disabled(!updates.isPublic)
                 Spacer()
                 if let current = updates.current { Text("Version \(current.label)").foregroundStyle(Desk.muted) }
