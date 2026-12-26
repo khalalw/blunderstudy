@@ -27,6 +27,48 @@ extension MoveExplanation {
 }
 
 extension MoveComment {
+    /// A piece can take something on the way out. The reply must win
+    /// more than that capture, including any further trades on the square.
+    func trappedPiece(in continuation: [(move: Move, san: String)] = []) -> String? {
+        guard !Task.isCancelled else { return nil }
+        let targets = after.newTargets(after: before)
+        guard !targets.isEmpty, let pass = after.afterPass else { return nil }
+        let moves = pass.legalMoves
+        let replies = after.legalMoves
+        guard !replies.isEmpty else { return nil }
+        let balance = after.balance(for: before.turn)
+        for target in targets {
+            guard moves.contains(where: { $0.to == target && pass.winsExchange($0, minimum: 1) }) else { continue }
+            let exits = replies.filter { $0.from == target }
+            guard exits.allSatisfy({ exit in
+                let next = after.playing(exit)
+                let cost = balance - next.balance(for: before.turn)
+                return next.legalMoves.contains { take in
+                    take.to == exit.to && next.winsExchange(take, minimum: UInt8(cost + 1))
+                }
+            }), !Task.isCancelled else { continue }
+
+            // Keep immediate mating threats ahead of a material observation.
+            guard !moves.contains(where: { pass.san($0).hasSuffix("#") }) else { return nil }
+            let idea = "\(san) attacks \(name(target)), which has no safe square."
+            // Follow this piece only, even if another piece later occupies its square.
+            var square = target
+            for (index, step) in continuation.enumerated() {
+                if step.san.hasPrefix("O-O"), square == step.move.from + (step.move.to > step.move.from ? 3 : -4) {
+                    square = (step.move.from + step.move.to) / 2
+                } else if step.move.from == square {
+                    square = step.move.to
+                } else if step.move.to == square, index > 0 {
+                    let victim = TacticalOpportunity.role(after.pieces[target])
+                    if index > 1 { return "\(idea) Later in this line, \(step.san) takes the \(victim)." }
+                    return "\(idea) After \(continuation[index - 1].san), \(step.san) takes the \(victim)."
+                }
+            }
+            return idea
+        }
+        return nil
+    }
+
     /// A check evasion can make an old attack legal again without creating
     /// it. A stationary attacker needs a genuinely new line to the target.
     func createsAttack(_ attack: ThreatMap.Threat) -> Bool {

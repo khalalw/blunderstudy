@@ -27,12 +27,19 @@ extension MoveComment {
             }
             return idea
         }
-        if let fact = facts.motifs.first(where: { $0.plies <= visible && $0.motif != .offer }) {
+        if let fact = facts.motifs.first(where: { $0.plies <= visible && $0.motif != .offer && $0.motif != .trap }) {
             if fact.motif == .discovery, line.shared.count >= 3 {
                 let follow = line.shared[2]
                 return "\(san) clears \(squareName(move.from)). After \(line.shared[1].san), \(name(follow.move.from)) can play \(follow.san)."
             }
             return facts.reviewMotif(fact)
+        }
+        // Practice shows the selected line. Game review may only cite the
+        // replies the searches share. The attack itself needs no saved reply.
+        let shown = revealed == nil ? line.shared : line.late.steps
+        if !line.mates(forMover: true),
+           let trap = trappedPiece(in: shown.prefix(visible).dropFirst().map { ($0.move, $0.san) }) {
+            return trap
         }
         guard visible >= 3, line.shared.count >= 3, let reply = line.reply else { return nil }
         let follow = line.shared[2]

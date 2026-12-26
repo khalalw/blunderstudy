@@ -3,7 +3,7 @@ extension MoveComment {
         guard !Task.isCancelled, !("Kk".contains(piece) && abs(move.from - move.to) == 2) else { return nil }
         if before.native.state.rights != after.native.state.rights {
             let lost = PositionDraft(before).castling.subtracting(PositionDraft(after).castling)
-            for side in [before.turn, after.turn] {
+            for side in [before.turn, after.turn] where !positiveOnly || side != before.turn {
                 let rights = lost.intersection(side == .white ? "KQ" : "kq")
                 guard let right = rights.first else { continue }
                 let wing = rights.count == 2 ? "" : ("Kk".contains(right) ? " kingside" : " queenside")
@@ -25,7 +25,7 @@ extension MoveComment {
             if inShield(move.to), before.pieces[move.to] == pawn {
                 return "\(san) removes a pawn from the shield around the king on \(square)."
             }
-            if piece == pawn, inShield(move.from), !inShield(move.to) {
+            if !positiveOnly, piece == pawn, inShield(move.from), !inShield(move.to) {
                 return "\(san) moves the pawn from \(squareName(move.from)) out of the shield around the king on \(square)."
             }
 
@@ -44,7 +44,7 @@ extension MoveComment {
             }
             if prior.count == 1, let exit = prior.first, current.isEmpty,
                before.pieces[exit] == " ", after.pieces.contains(where: { (white ? "rq" : "RQ").contains($0) }) {
-                if side == before.turn, move.to == exit {
+                if !positiveOnly, side == before.turn, move.to == exit {
                     return "\(san) blocks the king’s last escape from the back rank."
                 }
                 if side == after.turn, after.pieces[exit] == " ", after.attacked(exit, by: before.turn),

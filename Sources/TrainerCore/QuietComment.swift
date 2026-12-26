@@ -54,11 +54,11 @@ extension MoveComment {
         guard !Task.isCancelled, move.promotion == nil, !before.captures(move),
               !after.inCheck, !san.hasPrefix("O-O"), !after.legalMoves.isEmpty else { return nil }
         let replies = after.legalMoves
-        if reviewingGame, let mate = replies.first(where: { after.native.playing($0)?.notation.hasSuffix("#") == true }) {
+        if !positiveOnly, reviewingGame, let mate = replies.first(where: { after.native.playing($0)?.notation.hasSuffix("#") == true }) {
             return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(after.san(mate))."
         }
         if let response = matingReplyToCapture { return response }
-        if let take = playedReply, take.to == move.to, replies.contains(take), after.winsExchange(take, minimum: 1) {
+        if !positiveOnly, let take = playedReply, take.to == move.to, replies.contains(take), after.winsExchange(take, minimum: 1) {
             return "In the game, \(san) was met by \(after.san(take)), taking the \(role) on \(destination)."
         }
         if let tactic = prevention { return tactic }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TrainerCore
 
@@ -65,14 +66,52 @@ struct OpeningPrincipleTests {
         #expect(try note("Nh3 Nf6 b4 Nd5 d4 b6 Bh6 e5 Bxg7 e4 Nc3") == nil)
     }
 
-    @Test func aRevealedLessonUsesOnlyMatchingStandardStartHistory() throws {
-        let board = Position()
-        let steps = try #require(board.replay(["g1f3", "d7d5"]))
-        let history = try LabLine(start: board, moves: steps.map(\.move))
-        let expected = "Ng1 moves the knight again while the knight on b1 has yet to move."
-        #expect(PracticeLesson.line(from: board, moves: ["g1f3", "d7d5", "f3g1"], at: 2) == expected)
-        #expect(PracticeLesson.line(from: history.board, moves: ["f3g1"], history: history) == expected)
-        #expect(PracticeLesson.line(from: history.board, moves: ["f3g1"]) != expected)
-        #expect(PracticeLesson.line(from: history.board, moves: ["f3g1"], history: try LabLine(start: board)) != expected)
+    @Test func revealedSolutionsKeepPositiveOpeningObservations() throws {
+        let moves = ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3"]
+        let steps = try #require(Position().replay(moves))
+        let history = try LabLine(start: Position(), moves: steps.dropLast().map(\.move))
+        let result = Assessment(best: "b1c3", bestLine: ["b1c3"], playedLine: ["b1c3"], verdict: "", detail: "",
+                                stable: true, grade: .sound,
+                                witness: SearchWitness(discovery: "b1c3", best: ["b1c3"], played: ["b1c3"]))
+        let facts = try #require(MoveExplanation(history: history, assessment: result))
+        let text = try #require(PracticeLesson.reason(facts, through: 1))
+        #expect(text.contains("attacks the queen on d5"))
+        #expect(PracticeLesson.line(from: Position(), moves: moves, at: 4) == text)
+    }
+
+    @Test func openingWarningsStayOffSolutionsAndHighlyRatedMoves() throws {
+        for (pgn, alternative, warning) in [
+            ("1.Nf3 d5 2.Ng1 1/2-1/2", "d2d4", "has yet to move"),
+            ("1.a3 Nf6 2.h3 Nc6 3.b3 1/2-1/2", "d2d4", "still to develop"),
+            ("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.O-O a6 1/2-1/2", "f8c5", "leaves Black’s king"),
+            ("1.e4 d5 2.exd5 Qxd5 1/2-1/2", "g8f6", "lets White")
+        ] {
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            let ply = game.moves.count - 1
+            let history = try LabLine(start: Position(), moves: Array(game.moves.dropLast()))
+            let item = LibraryGame(game: game, side: history.board.turn, imported: .distantPast)
+            let move = game.moves[ply]
+            let lesson = PracticeLesson.line(from: history.board, moves: [move.uci], history: history)
+            #expect(lesson?.contains(warning) != true)
+            #expect(game.reviewExplanation(at: ply, analysis: nil)?.contains(warning) == true)
+
+            func trial(_ move: Move, cp: Int) throws -> MixedTrial {
+                let line = try #require(SearchLine("info depth 18 score cp \(cp) wdl 50 900 50 pv \(move.uci)"))
+                return MixedTrial(move: move, early: line, late: line)
+            }
+            let played = try trial(move, cp: 0)
+            let other = try #require(history.board.parse(alternative))
+            for (best, mark) in [(played, MoveQuality.best), (try trial(other, cp: 10), .excellent),
+                                 (try trial(other, cp: 30), .good)] {
+                let result = played.assessment(against: best)
+                var job = GameAnalysis(item)
+                try job.record(.init(assessment: result, engine: "Fixture", checked: .distantPast), at: ply, in: item)
+                #expect(game.quality(at: ply, analysis: job) == mark)
+                let text = try #require(game.reviewExplanation(at: ply, analysis: job))
+                #expect(text.contains(warning) == (mark == .good))
+                let facts = try #require(MoveExplanation(history: history, assessment: result, usePlayed: true))
+                #expect(PracticeLesson.reason(facts, through: 1)?.contains(warning) != true)
+            }
+        }
     }
 }

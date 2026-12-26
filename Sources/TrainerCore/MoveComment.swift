@@ -3,6 +3,8 @@ struct MoveComment {
     let before: Position
     let move: Move
     let after: Position
+    /// Solutions and top-rated moves should explain what worked.
+    var positiveOnly = false
 
     var san: String { before.san(move) }
     var piece: Character { before.pieces[move.from] }
