@@ -1,14 +1,26 @@
 #if os(macOS)
 import Foundation
 
+extension GameAnalysis {
+    var maiaSolutions: [Int: String] {
+        var solutions = [Int: String]()
+        for (ply, review) in results where grade(at: ply) == .miss {
+            solutions[ply] = review.assessment.best
+        }
+        return solutions
+    }
+}
+
 /// One human-side decision from the completed game, never a practice submission.
 struct MaiaMistake: Sendable {
     let moment: GameMoment
     let best: String
 
-    var level: Int {
-        let key = moment.item.side == .white ? "WhiteElo" : "BlackElo"
-        guard let raw = moment.item.game.tags[key], let value = Int(raw), value > 0 else { return 1500 }
+    var level: Int { Self.level(for: moment.item) }
+
+    static func level(for item: LibraryGame) -> Int {
+        let key = item.side == .white ? "WhiteElo" : "BlackElo"
+        guard let raw = item.game.tags[key], let value = Int(raw), value > 0 else { return 1500 }
         return min(2400, max(600, value))
     }
 
@@ -23,12 +35,12 @@ struct MaiaMistake: Sendable {
         var result = [Self]()
         for item in games {
             if Task.isCancelled { break }
-            guard let job = analyses[item.id] else { continue }
-            for ply in job.results.keys.sorted() {
+            guard let job = analyses[item.id], job.gameID == item.id else { continue }
+            let solutions = job.maiaSolutions
+            for ply in solutions.keys.sorted() {
                 let moment = GameMoment(item: item, ply: ply)
                 guard item.game.moves.indices.contains(ply), moment.ours,
-                      moment.grade(in: analyses) == .miss,
-                      let best = job.results[ply]?.assessment.best, best != item.game.moves[ply].uci,
+                      let best = solutions[ply], best != item.game.moves[ply].uci,
                       moment.position.parse(best) != nil else { continue }
                 result.append(Self(moment: moment, best: best))
             }

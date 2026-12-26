@@ -43,6 +43,61 @@ struct MaiaMistakeTests {
         #expect(MaiaMistake.confirmed(in: [item], analyses: [:]).isEmpty)
     }
 
+    @MainActor @Test func onlyChangesToMistakesInvalidateRanks() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let initial = library.maiaRevision
+        library.setAnalysis(.paused, for: [item])
+        #expect(library.maiaRevision == initial)
+
+        let job = try analysis(item)
+        library.checkpoint([job])
+        let ranked = library.maiaRevision
+        #expect(ranked > initial)
+        let id = Exercise.game(item.id, 2)
+        let score = MaiaScore(best: "e2e4", first: "d2d4", rank: 2)
+        library.maiaScores[id] = score
+        library.checkpoint([job])
+        #expect(library.maiaRevision == ranked)
+        #expect(library.maiaScores[id] == score)
+
+        var raw = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as? [String: Any])
+        raw["disputes"] = ["2": 42]
+        let disputed = try JSONDecoder().decode(GameAnalysis.self, from: JSONSerialization.data(withJSONObject: raw))
+        library.checkpoint([disputed])
+        #expect(library.maiaRevision > ranked && library.maiaScores.isEmpty)
+        let removed = library.maiaRevision
+        library.checkpoint([job])
+        #expect(library.maiaRevision > removed)
+        library.maiaScores[id] = score
+        library.remove(item)
+        #expect(library.maiaScores.isEmpty)
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
+    func ranksANewMistakeAndReusesDecodedScores() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = Library()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        await library.open(file: root.appendingPathComponent("test.sqlite"))
+        let item = try game()
+        library.confirmImport([item])
+        let file = root.appendingPathComponent("scores.json")
+        library.maiaCache = MaiaScoreCache(file: file)
+        library.checkpoint([try analysis(item)])
+        await library.refreshMaiaRanks()
+        let scores = library.maiaScores
+        try #require(scores[.game(item.id, 2)]?.best == "e2e4")
+        try FileManager.default.removeItem(at: file)
+        library.clearMaiaRanks()
+        await library.refreshMaiaRanks()
+        #expect(library.maiaScores == scores)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func commonChoiceRequiresADifferentLegalMoveAndTheSameSolution() throws {
         let item = try game()
         let decision = try #require(Decision(.game(item.id, 2), library: [item]))

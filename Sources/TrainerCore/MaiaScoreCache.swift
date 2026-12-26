@@ -47,12 +47,12 @@ struct MaiaScoreCache: Sendable {
         if (try? data.write(to: file, options: .atomic)) != nil { dirty = false }
     }
 
-    static func collect(games: [LibraryGame], analyses: [String: GameAnalysis],
-                        publish: @MainActor @Sendable ([Exercise: MaiaScore]) -> Void) async {
-        guard await MaiaOpponent.verifiedInstallation(), !Task.isCancelled else { await publish([:]); return }
-        var cache = Self()
+    static func collect(cache: Self?, games: [LibraryGame], analyses: [String: GameAnalysis],
+                        publish: @MainActor @Sendable ([Exercise: MaiaScore]) -> Void) async -> Self {
+        var cache = cache ?? Self()
         await cache.collect(MaiaMistake.confirmed(in: games, analyses: analyses),
                             ranker: MaiaRanker(), publish: publish)
+        return cache
     }
 
     mutating func collect(_ queries: [MaiaMistake], ranker: MaiaRanker,
@@ -101,11 +101,17 @@ struct MaiaScoreCache: Sendable {
 extension Library {
     public func clearMaiaRanks() { maiaScores = [:] }
 
-    public func refreshMaiaRanks() async {
-        guard ready, !temporary, !Task.isCancelled else { return }
-        await MaiaScoreCache.collect(games: games, analyses: analyses) { scores in
-            if !Task.isCancelled { self.maiaScores = scores }
+    @discardableResult
+    public func refreshMaiaRanks() async -> Bool {
+        guard ready, !temporary, !Task.isCancelled else { return false }
+        let available = await MaiaOpponent.verifiedInstallation()
+        guard !Task.isCancelled else { return false }
+        guard available else { clearMaiaRanks(); return false }
+        let revision = maiaRevision
+        maiaCache = await MaiaScoreCache.collect(cache: maiaCache, games: games, analyses: analyses) { scores in
+            if !Task.isCancelled, self.maiaRevision == revision { self.maiaScores = scores }
         }
+        return true
     }
 }
 #endif

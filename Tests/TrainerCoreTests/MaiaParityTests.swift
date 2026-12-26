@@ -96,12 +96,18 @@ struct MaiaParityTests {
         try files.copyItem(at: MaiaModel.location, to: copy)
         try #require(MaiaModel.verified(copy))
         let graph = copy.appendingPathComponent("model.mil")
+        let date = try #require(files.attributesOfItem(atPath: graph.path)[.modificationDate] as? Date)
         var bytes = try Data(contentsOf: graph)
         bytes[0] ^= 1
         try bytes.write(to: graph, options: .atomic)
+        // A same-size atomic replacement can preserve the original date.
+        try files.setAttributes([.modificationDate: date], ofItemAtPath: graph.path)
         #expect(!MaiaModel.verified(copy))
         let model = MaiaModel(url: copy)
         await #expect(throws: MaiaOpponent.Failure.unavailable) { try await model.load() }
+        bytes[0] ^= 1
+        try bytes.write(to: graph, options: .atomic)
+        #expect(MaiaModel.verified(copy))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))

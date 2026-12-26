@@ -26,6 +26,7 @@ extension CommandAccess {
 final class MaiaRankQueue {
     private var latest: Int?
     private var completed: Int?
+    private var notBefore = ContinuousClock.now
     private(set) var task: Task<Void, Never>?
 
     func stop() {
@@ -38,13 +39,21 @@ final class MaiaRankQueue {
         completed = nil
     }
 
-    func update(_ revision: Int?, run: @escaping @MainActor () async -> Void) {
+    func update(_ revision: Int?, debounce: Duration = .zero, run: @escaping @MainActor () async -> Void) {
         guard let revision else { stop(); return }
         latest = revision
+        notBefore = .now + debounce
         guard revision != completed, task == nil || task?.isCancelled == true else { return }
         task = Task(priority: .utility) { [previous = task] in
             await previous?.value
-            while !Task.isCancelled, let requested = latest, requested != completed {
+            while !Task.isCancelled, latest != completed {
+                // Wait for a quiet spell, but make progress even during a long import.
+                let deadline = ContinuousClock.now + .seconds(15)
+                while ContinuousClock.now < min(notBefore, deadline) {
+                    do { try await Task.sleep(until: min(notBefore, deadline), clock: .continuous) }
+                    catch { return }
+                }
+                guard !Task.isCancelled, let requested = latest else { return }
                 await run()
                 guard !Task.isCancelled else { return }
                 completed = requested
@@ -92,9 +101,9 @@ struct BackgroundAnalysis: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let rankable = maiaAvailable && library.ready && !library.temporary && !library.analyses.isEmpty
+        let rankable = maiaAvailable && library.ready && !library.temporary && library.maiaRevision > 0 && !library.analyses.isEmpty
         let monitoring = engine.url != nil || needsEndings || rankable
-        let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.changeNumber : nil
+        let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.maiaRevision : nil
         let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
             completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
             paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
@@ -127,7 +136,13 @@ struct BackgroundAnalysis: ViewModifier {
                 if !canRunIdleAnalysis { pool.stopWitnessChecks() }
             }
             .onChange(of: rankRevision, initial: true) { _, revision in
-                ranks.update(revision) { await library.refreshMaiaRanks() }
+                ranks.update(revision, debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                    let available = await library.refreshMaiaRanks()
+                    if !available && !Task.isCancelled {
+                        maiaAvailable = false
+                        ranks.unavailable()
+                    }
+                }
             }
             .onReceive(workspace.publisher(for: NSWorkspace.willSleepNotification)) { _ in
                 ranks.stop()
