@@ -91,6 +91,7 @@ extension Library {
 
     /// One batch, its checkpoint and any new analysis work share a single commit.
     func merge(_ incoming: [LibraryGame], fromSync: Bool, analyze: Bool, state: SyncAccounts) throws {
+        finishPendingWrite()
         let existing = Dictionary(grouping: games, by: { $0.game.id })
         var added = [LibraryGame]()
         var updated = [String: LibraryGame]()

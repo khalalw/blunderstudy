@@ -101,6 +101,8 @@ public final class Library {
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
     #endif
     @ObservationIgnored private var store: LocalStore?
+    private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
+    @ObservationIgnored private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
     private var revision = 0
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
@@ -125,7 +127,7 @@ public final class Library {
                 guard var job = analyses[item.id], job.queueUpgrade(in: item) else { return nil }
                 return job
             }
-            checkpoint(upgrades)
+            await checkpoint { upgrades }
             if let notice { problem = [notice, problem].compactMap { $0 }.joined(separator: "\n") }
         } catch {
             problem = "Couldn’t open the library. Your saved data has been left intact. \(error.localizedDescription)"
@@ -306,6 +308,7 @@ public final class Library {
 
     @discardableResult
     public func edit(context: TrainingContext? = nil, _ change: (inout Practice) -> Void) -> Bool {
+        finishPendingWrite()
         var next = practice
         change(&next)
         guard next.validDaily else { return false }
@@ -318,6 +321,7 @@ public final class Library {
         // A 429 can arrive during file parsing or practice selection. Record
         // that deadline without changing the inputs of the ongoing work.
         guard ready, busy == nil || providerDelayOnly else { return false }
+        finishPendingWrite()
         var next = providerDelayOnly ? practice : next
         if case .study = next.daily?.current {
             // An edit may not invalidate the answers already on screen. A
@@ -332,11 +336,12 @@ public final class Library {
         }
         do {
             if let store {
-                try store.save(adding: adding.map(\.record), removing: removing,
-                               revision: revision, analyses: jobs, updating: updating.map(\.record),
-                               sync: try state?.encoded()) { db in
-                    try PracticeHistory(old: practice, new: next).write(db)
-                }
+                let history = PracticeHistory(old: practice, new: next)
+                try LibraryWrite(on: writer) { [revision] in
+                    try store.save(adding: adding.map(\.record), removing: removing,
+                                   revision: revision, analyses: jobs, updating: updating.map(\.record),
+                                   sync: try state?.encoded(), history: history.write)
+                }.finish()
             } else if !memoryOnly { return false }
             revision += 1
             if let state { accounts = state }
@@ -478,6 +483,7 @@ extension Library {
     /// invalidates outstanding work, including after deletion and re-import of the same PGN.
     public func setAnalysis(_ state: GameAnalysis.State, for items: [LibraryGame]) {
         guard ready, busy == nil else { return }
+        finishPendingWrite()
         let ids = Set(items.map(\.id))
         let changes = games.compactMap { item -> GameAnalysis? in
             guard ids.contains(item.id) else { return nil }
@@ -495,6 +501,7 @@ extension Library {
     }
 
     public func toggleDispute(gameID: String, ply: Int) {
+        finishPendingWrite()
         guard var job = analyses[gameID] else { return }
         let wasDisputed = job.disputed(ply)
         job.toggleDispute(ply)
@@ -595,19 +602,68 @@ extension Library {
         }
     }
 
+    /// Prepare from committed state, without a suspension between checking
+    /// the ticket, reading sibling results and submitting the new snapshot.
+    @discardableResult
+    func checkpoint(_ prepare: () throws -> [GameAnalysis]) async rethrows -> Bool {
+        while let pendingWrite {
+            await pendingWrite.write.wait()
+            finish(pendingWrite.write)
+        }
+        guard !Task.isCancelled else { return false }
+        let changes = try prepare()
+        guard !changes.isEmpty else { return false }
+        guard let write = submit(changes) else { return memoryOnly }
+        await write.wait()
+        return finish(write)
+    }
+
+    /// Explicit queue edits and disputes have synchronous callers.
     func checkpoint(_ changes: [GameAnalysis]) {
         guard !changes.isEmpty else { return }
-        do {
-            if let store {
-                try store.checkpoint(changes, revision: revision)
-            } else if !memoryOnly { return }
-            revision += 1
-            for job in changes { analyses[job.gameID] = job }
-            if !hasQueuedAnalysis { analysisProblem = nil }
-        } catch {
-            analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
-            problem = analysisProblem
+        finishPendingWrite()
+        if let write = submit(changes) { finish(write) }
+    }
+
+    private func submit(_ changes: [GameAnalysis]) -> LibraryWrite? {
+        guard let store else {
+            if memoryOnly { publish(changes) }
+            return nil
         }
+        let write = LibraryWrite(on: writer) { [revision] in
+            try store.checkpoint(changes, revision: revision)
+        }
+        pendingWrite = (write, changes)
+        return write
+    }
+
+    public func finishPendingWrite() {
+        if let pendingWrite { finish(pendingWrite.write) }
+    }
+
+    @discardableResult
+    private func finish(_ write: LibraryWrite) -> Bool {
+        do {
+            try write.finish()
+            if let pendingWrite, pendingWrite.write === write {
+                self.pendingWrite = nil
+                publish(pendingWrite.jobs)
+            }
+            return true
+        } catch {
+            if pendingWrite?.write === write {
+                pendingWrite = nil
+                analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
+                problem = analysisProblem
+            }
+            return false
+        }
+    }
+
+    private func publish(_ changes: [GameAnalysis]) {
+        revision += 1
+        for job in changes { analyses[job.gameID] = job }
+        if !hasQueuedAnalysis { analysisProblem = nil }
     }
 
     public func nextAnalysis(engine: LocalEngine, hold: AnalysisHold?) -> AnalysisTicket? {

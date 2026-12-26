@@ -138,13 +138,75 @@ struct GameAnalysisTests {
         let item = try game()
         library.confirmImport([item], analyze: true)
         let ticket = try #require(library.nextAnalysis(session: session))
+        let revision = library.changeNumber
         let concurrent = try await open()
         concurrent.remove(item)
         await library.analyze(ticket, engineName: "Fixture") { decision in assessment(decision) }
-        #expect(library.problem != nil)
+        #expect(library.analysisProblem != nil && library.problem == library.analysisProblem)
+        #expect(library.changeNumber == revision)
         #expect(library.analyses[item.id]?.results.isEmpty == true)
         let empty = try await open()
         #expect(empty.games.isEmpty && empty.analyses.isEmpty)
+    }
+
+    @Test func concurrentScreenersCommitBothPlies() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let revision = library.changeNumber
+        let first = try #require(library.nextAnalysis(session: session))
+        let second = try #require(library.nextAnalysis(session: session, excluding: [.game(item.id, first.ply)]))
+        let sibling = Task {
+            await library.analyze(second, engineName: "Second") { decision in
+                #expect(library.changeNumber == revision)
+                return assessment(decision)
+            }
+        }
+        await library.analyze(first, engineName: "First") { assessment($0) }
+        await sibling.value
+        let reopened = try await open()
+        for copy in [library, reopened] {
+            #expect(copy.changeNumber == revision + 2)
+            #expect(copy.analyses[item.id]?.results[first.ply]?.engine == "First")
+            #expect(copy.analyses[item.id]?.results[second.ply]?.engine == "Second")
+            #expect(!copy.hasQueuedAnalysis)
+        }
+    }
+
+    @Test(arguments: ["edit", "delete", "quit"])
+    func pendingCheckpointBeforeSynchronousChange(_ action: String) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let revision = library.changeNumber
+        let ticket = try #require(library.nextAnalysis(session: session))
+        let exercise = Exercise.game(item.id, ticket.ply)
+        // Queue the command on this actor before the writer can notify it.
+        let command = Task {
+            #expect(library.changeNumber == revision)
+            #expect(library.analyses[item.id]?.results.isEmpty == true)
+            switch action {
+            case "edit": #expect(library.edit { $0.start(items: [exercise], minutes: 5) })
+            case "delete": library.remove(item)
+            default: library.finishPendingWrite()
+            }
+            #expect(library.changeNumber == revision + (action == "quit" ? 1 : 2))
+        }
+        await library.analyze(ticket, engineName: "Fixture") { assessment($0) }
+        await command.value
+        let reopened = try await open()
+        for copy in [library, reopened] {
+            #expect(copy.problem == nil && copy.analysisProblem == nil)
+            #expect(copy.changeNumber == revision + (action == "quit" ? 1 : 2))
+            if action == "delete" {
+                #expect(copy.games.isEmpty && copy.analyses.isEmpty)
+            } else {
+                #expect(copy.analyses[item.id]?.results[ticket.ply] != nil)
+                if action == "edit" { #expect(copy.practice.active?.current == exercise) }
+            }
+        }
     }
 
     @Test func batchPrioritizesNewestAndCanPauseAndResumeAll() async throws {

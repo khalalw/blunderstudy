@@ -125,6 +125,7 @@ struct BlunderstudyApp: App {
                 .frame(minWidth: 860, minHeight: 570)
                 .tint(Desk.accent)
                 .onAppear {
+                    imports.library = library
                     applyAppearance()
                     NSApplication.shared.setActivationPolicy(.regular)
                     if let icon = Self.appIcon { NSApplication.shared.applicationIconImage = icon }
