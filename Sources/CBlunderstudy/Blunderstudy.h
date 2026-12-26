@@ -45,7 +45,8 @@ int32_t st_pattern(STBoard start, const uint8_t *data, size_t length, int8_t res
 uint64_t st_targets(STBoard current, STBoard previous);
 int32_t st_balance(STBoard current);
 uint8_t st_small_ending(STBoard current);
-// Current rules only. -1 invalid, 0 ongoing, 2 draw, 3 mate, 5 automatic draw, 6 possible claim.
+// Supply a legal history. Only the current board and possible repetitions are validated.
+// -1 invalid, 0 ongoing, 2 draw, 3 mate, 5 automatic draw, 6 possible claim.
 int32_t st_status(const STBoard *history, size_t count);
 uint8_t st_dead_material(STBoard current);
 // Side-specific possible mate on timeout. -1 invalid, 0 impossible, 1 possible.
