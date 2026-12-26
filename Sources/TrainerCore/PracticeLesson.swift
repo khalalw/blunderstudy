@@ -474,7 +474,9 @@ public enum PracticeLesson {
         if !capture || first.position.inCheck, let tactic = note.doubleAttack(followedBy: follow?.move) {
             return withPayoff(tactic)
         }
-        if let pin = note.pin { return withPayoff(pin, nameVictim: true) }
+        if let pin = note.pin(includingMateDefense: !capture && follow == nil) {
+            return withPayoff(pin, nameVictim: true)
+        }
         if let trap = note.trappedPiece(in: Array(frames.dropFirst(ply + 1))) { return trap }
         if !capture, let stop = note.preventsMate { return stop }
         if let attack = note.freshAttack {

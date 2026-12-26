@@ -15,7 +15,9 @@ struct MoveComment {
         "the \(TacticalOpportunity.role(after.pieces[square])) on \(squareName(square))"
     }
 
-    var pin: String? {
+    var pin: String? { pin(includingMateDefense: false) }
+
+    func pin(includingMateDefense: Bool) -> String? {
         guard !after.inCheck else { return nil }
         for shape in TacticalShape.candidates(on: before, move: move, after: after)
             where shape.skill == .pin && "KkQqRr".contains(after.pieces[shape.second]) {
@@ -23,8 +25,10 @@ struct MoveComment {
                before.captures(move) || shape.first % 8 == shape.second % 8 { continue }
             guard !after.canTakeAttacker(shape.attacker, pinnedSquare: shape.first),
                   after.afterPass?.legalMoves.contains(Move(shape.attacker, shape.first)) == true else { continue }
-            let subject = shape.attacker == move.to ? san : "After \(san), \(name(shape.attacker))"
-            return "\(subject) pins \(name(shape.first)) to \(name(shape.second))."
+            let action = "pins \(name(shape.first)) to \(name(shape.second))."
+            if shape.attacker != move.to { return "After \(san), \(name(shape.attacker)) \(action)" }
+            if includingMateDefense, let stop = preventsMate { return "\(stop.dropLast()) and \(action)" }
+            return "\(san) \(action)"
         }
         return nil
     }
