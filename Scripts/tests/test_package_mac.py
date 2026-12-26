@@ -1,4 +1,5 @@
 """Exercise release guards without building, signing or sending anything."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -56,3 +57,66 @@ class MacPackageTests(unittest.TestCase):
                      ("--typo", "Developer ID Application: Example", "profile")]:
             with self.subTest(args=args):
                 self.assertIn("requires an explicit", self.rejected(*args))
+
+    def simulate(self, outcome):
+        # Preserve the packager's control flow. Replace system tools and engine builds.
+        def stub(name, body=":"):
+            tool = self.root / name
+            tool.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+            tool.chmod(0o755)
+
+        for name in ("codesign", "spctl", "lipo", "shasum", "env", "Scripts/package-maia.sh"):
+            stub(name)
+        for name in ("THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue"):
+            (self.root / name).touch()
+        stub("uname", '[[ "$1" = -s ]] && echo Darwin || echo arm64')
+        stub("ditto", """
+case "$1" in
+    --noextattr) mkdir -p "$5/Contents/"{Resources,MacOS}; touch "$5/Contents/MacOS/Blunderstudy" ;;
+    -c) touch "$5" ;;
+    -x) mkdir "$4" ;;
+esac""")
+        stub("tar", r"""
+cd "$4"
+mkdir -p Stockfish-sf_19/src
+touch Stockfish-sf_19/{AUTHORS,Copying.txt,README.md}
+printf '#!/bin/sh\necho Stockfish 19 test\necho bestmove e2e4\n' > Stockfish-sf_19/src/stockfish""")
+        stub("plutil", 'cat "$4"')
+        stub("xcrun", """
+echo "$2" >> "$HOME/events"
+case "$2" in
+    submit) [[ "$OUTCOME" != no-id ]] || exit 1; echo test-id; [[ "$OUTCOME" != submit-error ]] ;;
+    wait) [[ "$OUTCOME" != wait-error ]] || exit 1; echo "$OUTCOME" ;;
+    log) [[ "$3" = test-id && "$4" = --keychain-profile && "$5" = profile ]]
+         echo 'Rejected Contents/Helpers/stockfish' ;;
+esac""")
+        events = self.root / "events"
+        events.write_text("")
+        args = [] if outcome == "local" else ["--notarize", "Developer ID Application: Example", "profile"]
+        result = subprocess.run(["bash", self.script, self.root, self.app, *args],
+                                env=dict(PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root), OUTCOME=outcome),
+                                capture_output=True, text=True)
+        self.assertNotIn("profile", result.stdout + result.stderr)
+        return result, events.read_text().splitlines()
+
+    def test_notary_failure_shows_apple_log_if_available_and_never_staples(self):
+        for outcome in ("Invalid", "submit-error", "wait-error", "no-id"):
+            with self.subTest(outcome=outcome):
+                result, events = self.simulate(outcome)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("staple", events)
+                self.assertFalse(list((self.root / ".build").glob("distribution.*")))
+                if outcome == "no-id":
+                    self.assertEqual(events, ["submit"])
+                    self.assertIn("no submission ID", result.stderr)
+                else:
+                    self.assertIn("Rejected Contents/Helpers/stockfish", result.stderr)
+
+    def test_only_accepted_build_gets_the_public_filename(self):
+        for outcome, suffix, expected in [("local", "-local", []),
+                                          ("Accepted", "", ["submit", "wait", "staple", "validate"])]:
+            with self.subTest(outcome=outcome):
+                result, events = self.simulate(outcome)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(events, expected)
+                self.assertTrue(result.stdout.strip().endswith(f"/Blunderstudy-arm64{suffix}.zip"))

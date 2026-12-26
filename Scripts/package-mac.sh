@@ -76,14 +76,25 @@ grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smoke.txt"
 
 if [[ "$identity" != - ]]; then
     ditto -c -k --keepParent "$app" "$work/submit.zip"
-    xcrun notarytool submit "$work/submit.zip" --keychain-profile "$5" --wait --output-format plist > "$work/result.plist"
-    plutil -extract id raw "$work/result.plist"
-    [[ "$(plutil -extract status raw "$work/result.plist")" = Accepted ]] || fail "Apple did not accept this submission."
+    # Keep the submission ID even if polling fails without a result.
+    submit_status=0
+    xcrun notarytool submit "$work/submit.zip" --keychain-profile "$5" --no-wait --output-format plist \
+        > "$work/submission.plist" || submit_status=$?
+    submission="$(plutil -extract id raw "$work/submission.plist" 2>/dev/null)" || submission=
+    [[ -n "$submission" && "$submission" != -* ]] ||
+        fail "Apple returned no submission ID. No notarization log is available."
+    echo "Apple submission $submission"
+    if [[ "$submit_status" != 0 ]] ||
+        ! xcrun notarytool wait "$submission" --keychain-profile "$5" --output-format plist > "$work/result.plist" ||
+        ! status="$(plutil -extract status raw "$work/result.plist")" || [[ "$status" != Accepted ]]; then
+        xcrun notarytool log "$submission" --keychain-profile "$5" >&2 ||
+            echo "Could not retrieve Apple's log for $submission." >&2
+        fail "Notarization did not complete successfully."
+    fi
     xcrun stapler staple "$app"
 fi
 
-version="$(plutil -extract CFBundleShortVersionString raw Packaging/Info.plist)"
-zip="Blunderstudy-$version-arm64$suffix.zip"
+zip="Blunderstudy-arm64$suffix.zip"
 ditto -c -k --keepParent "$app" "$work/$zip"
 ditto -x -k "$work/$zip" "$work/verify"
 verified="$work/verify/Blunderstudy.app"
@@ -92,6 +103,25 @@ if [[ "$identity" != - ]]; then
     xcrun stapler validate "$verified"
     spctl --assess --type execute "$verified"
 fi
+# Test the shipped ZIP with its own Python and a fresh home, away from build inputs.
+(
+cd "$work/verify"
+env -i PATH=/usr/bin:/bin HOME="$work/verify" LANG=en_US.UTF-8 \
+    "$verified/Contents/Resources/Maia/venv/bin/python" -I -B - <<'PY'
+import chess.engine
+
+board = chess.Board()
+board.push_uci("e2e4")
+for name, path, limit in [
+    ("Stockfish 19", "Helpers/stockfish", chess.engine.Limit(depth=1)),
+    ("Maia3", "Resources/Maia/maia3-uci", chess.engine.Limit(nodes=1)),
+]:
+    with chess.engine.SimpleEngine.popen_uci("Blunderstudy.app/Contents/" + path, timeout=90) as engine:
+        if engine.id.get("name") != name or engine.play(board, limit).move not in board.legal_moves:
+            raise SystemExit(f"Invalid reply from packaged {name}.")
+        print(f"Verified legal reply from packaged {name}.")
+PY
+)
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
 mv "$work/$zip" "$output/"
 (cd "$output" && shasum -a 256 "$zip" > SHA256SUMS)

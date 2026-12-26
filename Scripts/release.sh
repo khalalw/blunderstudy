@@ -1,0 +1,141 @@
+#!/bin/bash
+# Build from a checked source export. Only the two-argument form can submit a draft.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$(pwd -P)"
+export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
+export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
+unset GH_DEBUG
+fail() { echo "$1" >&2; exit 1; }
+
+if [[ $# = 1 && ( "$1" = --prepare || "$1" = --dry-run ) ]]; then
+    mode="$1"
+elif [[ $# = 2 && ( "$1" = 'Developer ID Application: '?* || "$1" = --auto-identity ) && -n "$2" && "$2" != -* ]]; then
+    mode=release
+    identity="$1"
+    profile="$2"
+else
+    fail "Usage: bash Scripts/release.sh --prepare | --dry-run | ('Developer ID Application: ...' | --auto-identity) KEYCHAIN_PROFILE"
+fi
+
+sha="$(git rev-parse --verify HEAD)"
+check_checkout() {
+    local changes
+    changes="$(git status --porcelain --untracked-files=all)"
+    [[ -z "$changes" ]] || fail "Commit or remove all local changes before building."
+    [[ "$(git rev-parse HEAD)" = "$sha" ]] || fail "HEAD changed during the build."
+    if [[ "$mode" = release ]]; then
+        [[ "$(git symbolic-ref -q HEAD)" = refs/heads/main ]] || fail "Release only from main."
+        [[ "$(git rev-parse --verify refs/remotes/origin/main)" = "$sha" ]] || fail "HEAD must match origin/main."
+    fi
+}
+
+version="$(plutil -extract CFBundleShortVersionString raw Packaging/Info.plist)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid app version."
+tag="v$version"
+repo=github.com/khalalw/blunderstudy
+check_remote() {
+    python3 Scripts/release-checks.py "$sha"
+    local tags
+    tags="$(gh api --hostname github.com "repos/khalalw/blunderstudy/git/matching-refs/tags/$tag" \
+        --jq '.[].ref' 2>/dev/null)" || fail "Could not verify release tags."
+    if grep -Fxq "refs/tags/$tag" <<< "$tags"; then fail "$tag already exists."; fi
+}
+
+check_checkout
+if [[ "$mode" = release ]]; then
+    # Ask only for valid signing identities (certificate paired with a private key).
+    names="$(security find-identity -v -p codesigning | awk -F'"' '$2 ~ /^Developer ID Application: / {print $2}')"
+    if [[ "$identity" = --auto-identity ]]; then
+        [[ "$names" != *$'\n'* ]] || fail "Multiple Developer ID Application identities. Specify the exact certificate name."
+        identity="$names"
+    fi
+    [[ -n "$identity" && "$identity" != *$'\n'* ]] && grep -Fxq "$identity" <<< "$names" ||
+        fail "Missing valid Developer ID Application certificate and private key in Keychain. Check the certificate name."
+    check_remote
+fi
+
+[[ "$(uname -sm)" = "Darwin arm64" ]] || fail "Use an Apple silicon Mac."
+xcodebuild -version
+xcodebuild -checkFirstLaunchStatus
+uv --version
+work="$(mktemp -d /private/tmp/blunderstudy-release.XXXXXXXX)"
+trap 'rm -rf "$work"' EXIT
+cache="$HOME/Library/Caches/Blunderstudy-release"
+mkdir -p "$cache" "$work/inputs" "$work/dependencies" "$work/assets"
+python3 Scripts/check-public-source.py --output "$work/assets/Blunderstudy-source.tar.gz"
+tar -xzf "$work/assets/Blunderstudy-source.tar.gz" -C "$work"
+cd "$work/Blunderstudy"
+
+# Copy only the named, verified files. Never ship arbitrary cache contents.
+get_files() {
+    local manifest="$1" directory="$2" hash name url
+    while read -r hash name url; do
+        if [[ ! -f "$cache/$name" ]]; then
+            [[ "$mode" != --dry-run ]] || fail "Missing $name. Run bash Scripts/release.sh --prepare first."
+            curl -q -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$url" -o "$work/download"
+            echo "$hash  $work/download" | shasum -a 256 -c -
+            mv "$work/download" "$cache/$name"
+        fi
+        cat "$cache/$name" > "$directory/$name"
+        (cd "$directory" && echo "$hash  $name" | shasum -a 256 -c -) ||
+            fail "Invalid cached $name. Remove that file from the release cache and prepare again."
+    done < "$manifest"
+}
+get_files Scripts/release-inputs.txt "$work/inputs"
+get_files Scripts/maia/downloads.txt "$work/inputs"
+get_files Scripts/dependency-sources.txt "$work/dependencies"
+
+url="$(plutil -extract pins.0.location raw Package.resolved)"
+revision="$(plutil -extract pins.0.state.revision raw Package.resolved)"
+mirror="$cache/swift-fsrs-$revision.git"
+if [[ "$mode" != --dry-run ]]; then
+    if [[ ! -d "$mirror" ]]; then git clone --bare "$url" "$mirror"; fi
+    (cd ChessCore && cargo fetch --locked)
+    # Prewarm the same offline uv cache and Python ABI used by package-maia.sh.
+    tar -xf "$work/inputs/cpython-3.12.16.tar.zst" -C "$work" python/install
+    uv --no-config venv --python "$work/python/install/bin/python3.12" "$work/warm"
+    grep '^setuptools==' Scripts/maia/requirements.txt |
+        uv --no-config pip install --python "$work/warm" --require-hashes --only-binary :all: -r -
+    uv --no-config pip install --python "$work/warm" --require-hashes --no-build-isolation -r Scripts/maia/requirements.txt
+fi
+git -C "$mirror" archive --prefix=swift-fsrs/ --format=tar.gz "$revision" > "$work/dependencies/swift-fsrs.tar.gz" ||
+    fail "Missing pinned Swift source. Run bash Scripts/release.sh --prepare first."
+if [[ "$mode" = --prepare ]]; then echo "Prepared the offline release cache."; exit 0; fi
+
+# Constrain SwiftPM's git transport even when its own repository cache is cold.
+export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$mirror.insteadOf" GIT_CONFIG_VALUE_0="$url"
+export CARGO_NET_OFFLINE=true UV_OFFLINE=1
+(cd ChessCore && cargo vendor --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
+COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
+    -czf "$work/assets/Blunderstudy-dependencies.tar.gz" -C "$work" dependencies
+cp "$work/inputs/"{Stockfish-sf_19.tar.gz,nn-1a298aa575a0.nnue,maia3-5m.pt,MODEL.md} LICENSE THIRD_PARTY_NOTICES.md "$work/assets/"
+cp "$work/inputs/source.tar.gz" "$work/assets/Maia3-source.tar.gz"
+
+BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only
+# This source tree was freshly extracted and has exactly one public app.
+app=(.build/public.????????/Blunderstudy.app)
+[[ ${#app[@]} = 1 && -d "${app[0]}" ]] || fail "Expected one fresh public build."
+if [[ "$mode" = release ]]; then
+    (cd "$root"; check_checkout; check_remote)
+    bash Scripts/package-mac.sh "$work/inputs" "${app[0]}" --notarize "$identity" "$profile"
+    zip=Blunderstudy-arm64.zip
+else
+    bash Scripts/package-mac.sh "$work/inputs" "${app[0]}"
+    zip=Blunderstudy-arm64-local.zip
+fi
+mv .build/distribution.????????/"$zip" "$work/assets/"
+cd "$root"
+mkdir -p .build
+output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
+assets=("$zip" Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz Stockfish-sf_19.tar.gz
+        nn-1a298aa575a0.nnue Maia3-source.tar.gz maia3-5m.pt MODEL.md LICENSE THIRD_PARTY_NOTICES.md)
+(cd "$work/assets" && mv "${assets[@]}" "$output/")
+(cd "$output" && shasum -a 256 "${assets[@]}" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+echo "Verified $output/$zip"
+if [[ "$mode" = release ]]; then
+    check_checkout
+    check_remote
+    cd "$output"
+    gh release create "$tag" --repo "$repo" --target "$sha" --draft --title "$tag" --generate-notes "${assets[@]}" SHA256SUMS
+fi
