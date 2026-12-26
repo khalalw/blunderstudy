@@ -274,6 +274,13 @@ To update, quit Blunderstudy, download the new version, replace the app in Appli
 
 Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Blunderstudy doesn’t encrypt them. Keep them private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.
 
+### Storage
+
+Open **Settings → Storage** (⌘,) to see file sizes for your library, reference files, position indexes, caches and automatic backups. **Refresh** updates the totals.
+
+- Choose **Compact history…** from the main screen when imports, sync and writes have finished. Allow three times the library size in free space. Cleanup saves a verified backup before removing obsolete history, then reloads the library. The backup can temporarily increase total disk use.
+- To permanently remove old automatic backups, select them by reason and date, choose **Delete selected…** and confirm. Keep a verified copy on another drive first. Blunderstudy never deletes backups automatically.
+
 ### Backup and restore
 
 Quit Blunderstudy before copying or restoring data. Back up `~/Library/Application Support/Blunderstudy/` to a private location on another drive. Keep **Library.sqlite**, its companion files and **References** together. Preserve paths and modification dates. PGN alone cannot restore grades or schedules.

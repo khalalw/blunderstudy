@@ -65,7 +65,7 @@ struct SettingsPageTests {
         try #require(hardware.sendAction(hardware.action, to: hardware.target))
         await refresh()
         #expect(defaults.bool(forKey: ChessnutPreference.key))
-        for pane in [SettingsPane.analysis, .training] {
+        for pane in [SettingsPane.analysis, .training, .storage] {
             host.rootView = settings(pane)
             await refresh()
             #expect(button("Back to app", in: host) != nil)

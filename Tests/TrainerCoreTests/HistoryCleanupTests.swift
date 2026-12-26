@@ -1,3 +1,4 @@
+import CSQLite
 import Foundation
 import Testing
 @testable import TrainerCore
@@ -6,6 +7,86 @@ struct HistoryCleanupTests {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var file: URL { folder.appendingPathComponent("Library.sqlite") }
     private func clean() { try? FileManager.default.removeItem(at: folder) }
+
+    @MainActor @Test func appReloadsAfterCleanupAndAfterAStaleRevision() async throws {
+        defer { clean() }
+        let store = try LocalStore(file: file)
+        let game = try ThinkingTests().timed()
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(Practice()), revision: 0)
+        try Connection.transaction(path: file.path) { db in
+            try db.run("INSERT INTO attempts(slot,record) VALUES(0,zeroblob(150000))")
+        }
+        let library = Library()
+        await library.open(file: file)
+        library.syncProgress = "Checking"
+        await #expect(throws: StorageError.self) { try await library.compactHistory() }
+        library.syncProgress = nil
+        library.pending = ImportBatch(game: game.game, existing: [])
+        await #expect(throws: StorageError.self) { try await library.compactHistory() }
+        library.pending = nil
+        let cancelled = Task { try await library.compactHistory() }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let old = library.changeNumber
+        try store.checkpoint([], revision: old)
+        await #expect(throws: StorageError.self) { try await library.compactHistory() }
+        #expect(library.canCompactHistory && library.changeNumber == old + 1)
+        #expect(try HistoryCleanup.inspect(file).removable == 1)
+        let result = try await library.compactHistory()
+        let backup = try #require(result.backup)
+        #expect(try HistoryCleanup.inspect(backup).removable == 1)
+        #expect(result.after.removable == 0 && result.after.bytes < result.before.bytes)
+        #expect(library.games.first?.game.raw == game.game.raw)
+        #expect(library.ready && library.changeNumber == old + 2)
+        #expect(library.edit { $0.finish() })
+        #expect(try store.read().revision == old + 3)
+    }
+
+    @MainActor @Test func failedMaintenanceDoesNotRecreateOrRepairTheLibrary() async throws {
+        defer { clean() }
+        let library = Library()
+        await library.open(file: file)
+        let moved = folder.appendingPathComponent("moved.sqlite")
+        try FileManager.default.moveItem(at: file, to: moved)
+        await #expect(throws: StorageError.self) { try await library.compactHistory() }
+        #expect(!library.ready && library.busy == nil && library.problem != nil)
+        #expect(!library.edit { $0.finish() })
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try FileManager.default.moveItem(at: moved, to: file)
+        await library.open(file: file)
+        #expect(library.canCompactHistory)
+    }
+
+    @MainActor @Test func cleanupCannotOverlapAQueuedCheckpoint() async throws {
+        defer { clean() }
+        let game = try ThinkingTests().timed()
+        let store = try LocalStore(file: file)
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(Practice()), revision: 0)
+        let library = Library()
+        await library.open(file: file)
+        // Hold SQLite's writer lock until the main actor observes the queued write.
+        var handle: OpaquePointer?
+        guard sqlite3_open(file.path, &handle) == SQLITE_OK, let handle else {
+            Issue.record("Could not open the test library")
+            return
+        }
+        defer { sqlite3_close(handle) }
+        let db = Connection(handle: handle)
+        try db.run("BEGIN IMMEDIATE")
+        let (submitted, signal) = AsyncStream<Void>.makeStream()
+        let checkpoint = Task {
+            await library.checkpoint {
+                signal.finish()
+                return [GameAnalysis(game)]
+            }
+        }
+        for await _ in submitted {}
+        #expect(!library.canCompactHistory)
+        await #expect(throws: StorageError.self) { try await library.compactHistory() }
+        try db.run("ROLLBACK")
+        #expect(await checkpoint.value)
+        #expect(library.canCompactHistory)
+    }
 
     @MainActor @Test func compactsWithoutChangingSessionSchedulesOrOrder() async throws {
         defer { clean() }

@@ -26,6 +26,7 @@ public struct StorageError: LocalizedError {
 /// Keep connections scoped to a transaction. A failed decode must never replace stored data.
 public struct LocalStore: Sendable {
     private let path: String
+    var file: URL { URL(fileURLWithPath: path) }
     static let schemaVersion = 26
 
     public init(file: URL) throws {
