@@ -96,15 +96,16 @@ extension MoveComment {
 
     /// Describe the new targets, never a forced gain. A king in check
     /// cannot pass, so require a real evasion that permits the follow-up.
-    var doubleAttack: String? { doubleAttack(followedBy: nil) }
+    var doubleAttack: String? { doubleAttack(followedBy: nil, forkCaptures: []) }
 
     /// A published line can choose a different target in a three-way fork.
-    func doubleAttack(followedBy capture: Move?) -> String? {
+    func doubleAttack(followedBy capture: Move?, forkCaptures: [Move]?) -> String? {
         guard !Task.isCancelled else { return nil }
+        let shapes = TacticalShape.candidates(on: before, move: move, after: after)
+        guard !shapes.isEmpty else { return nil }
         let replies = after.legalMoves
         guard !replies.isEmpty else { return nil }
-        for shape in TacticalShape.candidates(on: before, move: move, after: after)
-            where shape.skill == .fork || shape.skill == .skewer {
+        for shape in shapes where shape.skill == .fork || shape.skill == .skewer {
             let attacker = shape.attacker
             let subject = attacker == move.to ? san : "After \(san), \(name(attacker))"
             let targets = [shape.first, shape.second]
@@ -121,25 +122,57 @@ extension MoveComment {
                               after.playing(reply).legalMoves.contains { $0.to == attacker }
                       }) else { continue }
             }
-            func canTake(_ target: Int, on board: Position) -> Bool {
-                let take = Move(attacker, target)
-                return board.legalMoves.contains(take) && board.winsExchange(take, minimum: 1)
-            }
+            guard canWinTargets(of: shape, replies: replies) else { continue }
             if let king = after.checkedKing {
-                guard targets.contains(king) else { continue }
                 let target = shape.first == king ? shape.second : shape.first
-                guard replies.contains(where: { reply in
-                    reply.from == king && reply.to != attacker && canTake(target, on: after.playing(reply))
-                }) else { continue }
                 if shape.skill == .skewer {
                     return "\(subject) skewers \(name(king)) with \(name(target)) behind it."
                 }
                 return "\(subject) forks \(name(king)) and \(name(target))."
             }
-            guard shape.skill == .fork, let pass = after.afterPass,
-                  targets.allSatisfy({ canTake($0, on: pass) }) else { continue }
             return "\(subject) forks \(name(shape.first)) and \(name(shape.second))."
         }
-        return nil
+        // Keep existing skewers and more specific lessons ahead of additional forks.
+        guard let forkCaptures, let fork = directFork(captures: forkCaptures, shapes: shapes),
+              pin == nil, trappedPiece() == nil, preventsMate == nil,
+              endgameActivity == nil, move.promotion == nil else { return nil }
+        return "\(san) forks \(name(fork.first)) and \(name(fork.second))."
+    }
+
+    /// Only the moving piece can be the subject of “forks”. A capture of
+    /// that piece must lose material, even if made by one of the targets.
+    func directFork(captures: [Move], shapes: [TacticalShape]? = nil) -> TacticalShape? {
+        guard !Task.isCancelled else { return nil }
+        let candidates = shapes ?? TacticalShape.candidates(on: before, move: move, after: after)
+        let forks = candidates.filter { shape in
+            shape.skill == .fork && shape.attacker == move.to && captures.allSatisfy {
+                $0.from == shape.attacker && ($0.to == shape.first || $0.to == shape.second)
+            }
+        }
+        guard !forks.isEmpty else { return nil }
+        let replies = after.legalMoves
+        guard !replies.isEmpty, !replies.contains(where: { reply in
+            // An en passant reply takes the advancing pawn off its square.
+            if after.pieces[reply.to] == " " && after.captures(reply) { return true }
+            return reply.to == move.to && after.exchangeResult(reply, minimum: 0) != .disproved
+        }) else { return nil }
+        return forks.first { canWinTargets(of: $0, replies: replies) }
+    }
+
+    private func canWinTargets(of shape: TacticalShape, replies: [Move]) -> Bool {
+        func canTake(_ target: Int, on board: Position) -> Bool {
+            board.legalMoves.contains {
+                $0.from == shape.attacker && $0.to == target && board.winsExchange($0, minimum: 1)
+            }
+        }
+        if let king = after.checkedKing {
+            guard shape.first == king || shape.second == king else { return false }
+            let target = shape.first == king ? shape.second : shape.first
+            return replies.contains { reply in
+                reply.from == king && reply.to != shape.attacker && canTake(target, on: after.playing(reply))
+            }
+        }
+        guard shape.skill == .fork, let pass = after.afterPass else { return false }
+        return canTake(shape.first, on: pass) && canTake(shape.second, on: pass)
     }
 }

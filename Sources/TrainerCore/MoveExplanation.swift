@@ -43,6 +43,18 @@ struct VerifiedVariation {
         }
     }
 
+    /// Use the local exchange at the capture. The net balance can include
+    /// unrelated material taken before the fork.
+    func forkCaptures(at index: Int) -> [Move]? {
+        var captures = [Move]()
+        for line in [early, late] {
+            guard line.steps.indices.contains(index), line.steps[index].target != nil,
+                  (line.steps[index].gain ?? 0) > 0 else { return nil }
+            captures.append(line.steps[index].move)
+        }
+        return captures
+    }
+
     var losesToCapture: Bool {
         guard let reply, reply.target != nil, (reply.gain ?? 0) > 0 else { return false }
         return keepsMaterialGain(forMover: false)
@@ -136,6 +148,29 @@ struct MoveExplanation {
                 guard let line else { return false }
                 return !line.steps.count.isMultiple(of: 2) && line.steps.last?.san.hasSuffix("#") == true
             } && ((scores?.best.mate ?? 0) > 0 || best.mates(forMover: true))
+    }
+
+    /// The searches can save different pieces, but the same attacker
+    /// must take one of the original targets on its next turn.
+    var allowedFork: (reason: String, escape: String?)? {
+        guard !Task.isCancelled, !allowsMate, !missesMate, let played, let reply = played.reply,
+              [best.early, best.late].allSatisfy({ $0.steps.count >= 2 && $0.steps[1].move != reply.move })
+        else { return nil }
+        let attack = MoveComment(before: played.first.position, move: reply.move, after: reply.position)
+        guard let captures = played.forkCaptures(at: 3),
+              let fork = attack.directFork(captures: captures) else { return nil }
+        let targets = "\(attack.name(fork.first)) and \(attack.name(fork.second))"
+        let reason = "\(played.first.san) allows \(reply.san), forking \(targets)."
+        let better = best.first
+        let square = better.move.from == played.first.move.from ? played.first.move.to : better.move.from
+        guard square == fork.first || square == fork.second,
+              better.position.legalMoves.contains(reply.move) else { return (reason, nil) }
+        // Moving a target can leave a different pair under attack.
+        let retry = TacticalShape.candidates(on: better.position, move: reply.move,
+            after: better.position.playing(reply.move), includeExisting: true)
+        guard !retry.contains(where: { $0.skill == .fork && $0.attacker == reply.move.to }) else { return (reason, nil) }
+        let piece = TacticalOpportunity.role(root.pieces[better.move.from])
+        return (reason, "\(better.san) moves the \(piece) away first.")
     }
 
     var balances: (best: Int, played: Int)? {

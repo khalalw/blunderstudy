@@ -28,6 +28,24 @@ struct MoveExplanationTests {
     }
 
     @Test(arguments: [false, true])
+    func knightForksWithAndWithoutCheck(flip: Bool) throws {
+        let quiet = try facts("7k/8/6n1/8/8/3Q1R2/7P/K7 w - - 0 1",
+                              "f3f4 h8g8", "h2h3 g6e5 d3d2 e5f3", flip: flip)
+        let check = try facts("7k/8/6n1/8/8/3K1R2/7P/8 w - - 0 1",
+                              "f3f4 h8g8", "h2h3 g6e5 d3c3 e5f3", flip: flip)
+        let advance = flip ? "h6 allows Ne4" : "h3 allows Ne5"
+        let rank = flip ? 6 : 3
+        #expect(quiet.allowedFork?.reason == "\(advance), forking the queen on d\(rank) and the rook on f\(rank).")
+        #expect(check.allowedFork?.reason == "\(advance)+, forking the king on d\(rank) and the rook on f\(rank).")
+        for result in [quiet, check] {
+            let tried = try #require(result.played)
+            let reply = try #require(tried.reply)
+            let note = MoveComment(before: tried.first.position, move: reply.move, after: reply.position)
+            #expect(note.doubleAttack?.contains("forks") == true)
+        }
+    }
+
+    @Test(arguments: [false, true])
     func temptingMovesNeedAConfirmedDifference(flip: Bool) throws {
         let rook = "6k1/7p/8/3n4/8/8/P6P/3R2K1 w - - 0 1"
         let examples: [(MoveExplanation.Failure, String, String, String, String)] = [

@@ -252,6 +252,10 @@ extension MoveExplanation {
             }
             return comparing ? "\(solution) leads to mate. \(move) doesn't." : "\(move) misses a mating line starting with \(solution)."
         }
+        if let fork = allowedFork {
+            let idea = shape.flatMap { sharedTactic ? nil : $0.tactic.practiceIdea }
+            return [fork.reason, fork.escape, idea].compactMap { $0 }.joined(separator: " ")
+        }
         // An agreed capturing reply can be an even trade, an unfinished
         // exchange or a temporary gain. Do not cite it as the refutation.
         if !comparing, played.reply?.target != nil, !played.losesToCapture {
