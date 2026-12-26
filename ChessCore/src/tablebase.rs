@@ -157,7 +157,10 @@ unsafe extern "C" fn st_status(history: *const Frame, count: usize) -> i32 {
         let board = current.position()?;
         let mut times = 1;
         for frame in previous.iter().rev().take(board.halfmoves() as usize) {
-            if frame.position()? == board {
+            if frame.black == current.black
+                && frame.pieces == current.pieces
+                && frame.position()? == board
+            {
                 times += 1;
             }
         }

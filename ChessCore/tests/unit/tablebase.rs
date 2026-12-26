@@ -2,6 +2,10 @@ use super::*;
 use crate::tests::position;
 use shakmaty_syzygy::{AmbiguousWdl, Dtz, MaybeRounded};
 
+fn history_status(history: &[Frame]) -> i32 {
+    unsafe { st_status(history.as_ptr(), history.len()) }
+}
+
 #[test]
 fn repeated_positions_and_claims_are_distinct_from_termination() {
     let board = Chess::default();
@@ -16,6 +20,58 @@ fn repeated_positions_and_claims_are_distinct_from_termination() {
     let mate = b"k6R/8/1K6/8/8/8/8/8 b - - 150 89";
     let frame = unsafe { st_load(mate.as_ptr(), mate.len()) };
     assert_eq!(unsafe { st_status(&frame, 1) }, LOSS);
+}
+
+#[test]
+fn threefold_after_a_long_reversible_line() {
+    let mut pos = position("7k/8/8/8/8/8/2P5/K7 w - - 0 1")
+        .position()
+        .unwrap();
+    let mut history = vec![Frame::from_pos(&pos)];
+    // The kings' four- and five-move circuits coincide every 40 plies.
+    let white = ["a1b1", "b1b2", "b2a2", "a2a1"];
+    let black = ["h8g8", "g8f8", "f8g7", "g7h7", "h7h8"];
+    for turn in 0..40 {
+        for uci in [white[turn % white.len()], black[turn % black.len()]] {
+            let mv = uci.parse::<UciMove>().unwrap().to_move(&pos).unwrap();
+            pos.play_unchecked(mv);
+            history.push(Frame::from_pos(&pos));
+            let ply = history.len() - 1;
+            assert_eq!(
+                history_status(&history),
+                if ply == 80 { CLAIM } else { 0 },
+                "ply {ply}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_legal_en_passant_distinguishes_repetitions() {
+    for (fen, expected) in [
+        ("7k/8/8/3pP3/8/8/8/K7 w - d6 0 2", 0),
+        ("7k/8/8/3p4/8/8/8/K7 w - d6 0 2", CLAIM),
+    ] {
+        let mut pos = position(fen).position().unwrap();
+        let mut history = vec![Frame::from_pos(&pos)];
+        for uci in ["a1b1", "h8g8", "b1a1", "g8h8"].repeat(2) {
+            let mv = uci.parse::<UciMove>().unwrap().to_move(&pos).unwrap();
+            pos.play_unchecked(mv);
+            history.push(Frame::from_pos(&pos));
+        }
+        assert_eq!(history_status(&history), expected, "{fen}");
+    }
+}
+
+#[test]
+fn status_only_reconstructs_possible_repetitions() {
+    let current = position("7k/8/8/8/8/8/2P5/K7 w - - 4 3");
+    let mut invalid = current;
+    invalid.fullmove = 0;
+    assert_eq!(history_status(&[invalid, current]), -1);
+    invalid.black = 1;
+    assert_eq!(history_status(&[invalid, current]), 0);
+    assert_eq!(history_status(&[Frame::default(), current]), 0);
 }
 
 #[test]
@@ -45,10 +101,7 @@ fn repetition_claim_and_automatic_draw_survive_table_unavailability() {
             pos.play_unchecked(mv);
             history.push(Frame::from_pos(&pos));
         }
-        assert_eq!(
-            unsafe { st_status(history.as_ptr(), history.len()) },
-            expected
-        );
+        assert_eq!(history_status(&history), expected);
         // Before automatic termination, either side could decline a claim.
         let code = if expected == AUTOMATIC {
             AUTOMATIC
