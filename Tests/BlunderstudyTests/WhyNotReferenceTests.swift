@@ -33,7 +33,7 @@ struct WhyNotReferenceTests {
         defaults.set(true, forKey: "showThreats")
         let view = ReferenceTurn(seed: puzzle, sources: [], remaining: 1, directed: false, reason: nil,
                                  leave: {}, next: { _ in }, invitation: invitation, daily: turn, turnID: id)
-        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1380, height: 1060),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let host = NSHostingView(rootView: view.analysisHost("Back to practice").defaultAppStorage(defaults)
             .environment(library).environment(LocalEngine(preferences: defaults)).environment(\.accessibilityEnabled, true))
@@ -44,28 +44,30 @@ struct WhyNotReferenceTests {
             try #require(control.accessibilityPerformPress?() == true)
             await Task.yield()
         }
-        func checkThreats(_ available: Bool) async {
-            host.layoutSubtreeIfNeeded()
-            await Task.yield()
+        func checkThreats(_ available: Bool, waitingFor label: String) async throws {
+            try await host.waitForUI { whyNotControl(label, in: host) != nil }
+            if available {
+                try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
+            }
             #expect((whyNotControl("Show threats", in: host) != nil) == available)
             #expect((whyNotControl("Inspect a piece", in: host) != nil) == available)
         }
-        await checkThreats(false)
+        try await checkThreats(false, waitingFor: "Analyze from here")
         let line = try #require(invitation.example.solution)
         let expected = try #require(PracticeLesson.revealedMiss(for: puzzle, published: line, at: 0,
                                                                move: miss, checked: nil))
         #expect(!accessiblePracticeText(host).contains(expected))
         #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Analyze from here")
-        await checkThreats(true)
+        try await checkThreats(true, waitingFor: "Back to practice")
         try await press("Back to practice")
-        await checkThreats(false)
+        try await checkThreats(false, waitingFor: "Try again")
         try await press("Try again")
-        await checkThreats(false)
+        try await checkThreats(false, waitingFor: "Show solution")
         #expect(!accessiblePracticeText(host).contains(expected))
         #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Show solution")
-        await checkThreats(true)
+        try await checkThreats(true, waitingFor: "Your line")
         #expect(!accessiblePracticeText(host).contains("What would you try instead?"))
         try await press("Your line")
         for _ in 0..<30 {
