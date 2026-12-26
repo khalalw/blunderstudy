@@ -18,6 +18,8 @@ python3 Scripts/check-public-source.py --staged
 
 [CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. Both workflows also run independently for each merge group and each push to main.
 
+On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging.
+
 Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 
 Use full Xcode 26 or 27 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
@@ -162,7 +164,7 @@ git pull --ff-only origin main
 bash Scripts/release.sh --auto-identity blunderstudy
 ```
 
-The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the three required Actions jobs. An existing release tag blocks the run.
+The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the four required Actions jobs. An existing release tag blocks the run.
 
 On rejection the script prints Apple’s log when a submission ID is available. After acceptance it staples the ticket and rechecks the extracted signature, ticket, Gatekeeper assessment and players. It requests [generated notes](https://cli.github.com/manual/gh_release_create) for the checked commit and leaves the release as a **draft**. It never pushes a tag or publishes. If upload fails, inspect any incomplete draft before retrying.
 
@@ -195,7 +197,7 @@ python3 Scripts/configure-public-repo.py OWNER/REPO
 python3 Scripts/configure-public-repo.py OWNER/REPO --apply
 ```
 
-Verify private [vulnerability reporting](../SECURITY.md) and all three required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
+Verify private [vulnerability reporting](../SECURITY.md) and all four required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
 
 For the first public launch, check that Issues and the `good first issue` label are available. Preview the three starter tasks with `python3 Scripts/configure-public-repo.py OWNER/REPO --community`. Review the titles and examples before adding `--apply`. This enables Discussions and posts missing tasks publicly. It skips matching titles or bodies, including closed issues. Check that both issue forms and the pull request template appear on GitHub.
 
