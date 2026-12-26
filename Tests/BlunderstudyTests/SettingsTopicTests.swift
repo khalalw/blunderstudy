@@ -28,6 +28,8 @@ struct SettingsTopicTests {
         #expect(SettingsTopic.matches("board dark") == [.appearance])
         #expect(SettingsTopic.matches("analysis trust") == [.stockfish])
         #expect(SettingsTopic.matches("training rating") == [.range])
+        #expect(SettingsTopic.matches(".csv.zst") == [.puzzles])
+        #expect(SettingsTopic.matches("download collections") == [.referenceGames])
         #expect(SettingsTopic.matches("resources stockfish") == [.installStockfish])
     }
 

@@ -205,11 +205,11 @@ swift test --filter StarterPuzzleTests
 
 The [offline checker](../Scripts/check-starter-puzzles.py) compares bundled records against the exact uncompressed CSV. Swift checks legal replay. Neither command resamples or repeats engine screening. There is no single command to regenerate the identical selection.
 
-Optional CSV imports checkpoint batches of 2,000 by file digest and rating bounds. Verify the digest again before publication. Incomplete imports supply nothing. Deduplicate IDs and positions without merging conflicting answers. Tags nominate candidates only. Preparation and manual checks can verify new rows locally.
+For optional `.csv.zst` imports, ChessCore expands complete frames into a temporary file with a 4 GiB output limit. Both formats checkpoint batches of 2,000 by uncompressed CSV digest and rating bounds. Resume at the saved byte offset in the uncompressed CSV. Verify the digest again before publication. Incomplete imports supply nothing. Deduplicate IDs and positions without merging conflicting answers. Tags nominate candidates only. Preparation and manual checks can verify new rows locally.
 
 ### Reference collections
 
-No game archive ships in the app. [ReferencePack](../Sources/TrainerCore/ReferencePack.swift) pins source URLs, byte limits and SHA-256 for both compressed data and complete PGN bytes. Use the Library importer with Homebrew zstd. Preserve original accepted bytes, record numbers, source digest, attribution and edits.
+No game archive ships in the app. [ReferencePack](../Sources/TrainerCore/ReferencePack.swift) pins source URLs, byte limits and SHA-256 for both compressed data and complete PGN bytes. ChessCore streams the verified archive through bundled Zstandard with a 128 MiB window limit. Only the pinned January range can end mid-frame. Preserve original accepted bytes, record numbers, source digest, attribution and edits.
 
 - November 2026 Lichess broadcasts use CC BY-SA 4.0. Check the [published hashes](https://database.lichess.org/broadcast/sha256sums.txt). Broadcasts can include online events.
 - The CC0 January 2025 rated sample uses the first 16 MiB through the last complete record. Require the exact HTTP 206 range. Never substitute the entire month. Select eligible rapid games with public IDs, normal or time-forfeit endings and named players without BOT titles, both rated 1200–1799. Timing and rating filters bias the sample.

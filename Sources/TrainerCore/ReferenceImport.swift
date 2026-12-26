@@ -40,7 +40,7 @@ extension ReferenceSource {
                 """)
             try db.statement("INSERT INTO games VALUES(?,?,?,?,?,?,?,?,?,?,?)") { insert in
                 try PGN.stream {
-                    let chunk = try handle.read(upToCount: 1 << 20)
+                    let chunk = try handle.readImportChunk()
                     if let chunk { hash.update(data: chunk) }
                     return chunk
                 } visit: { game in

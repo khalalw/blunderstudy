@@ -1,6 +1,6 @@
 # Blunderstudy player guide
 
-[Install and run](../README.md#install) · [Import](#import-a-game-or-paste-a-position) · [Sync](#sync-completed-games) · [Chessnut](#practice-with-chessnut) · [Resources](#resources) · [Backups](#backup-and-restore)
+[Download](../README.md#download) · [Build from source](../README.md#build-from-source) · [Import](#import-a-game-or-paste-a-position) · [Sync](#sync-completed-games) · [Chessnut](#practice-with-chessnut) · [Resources](#resources) · [Backups](#backup-and-restore)
 
 | Shortcut | Open | Try this |
 | --- | --- | --- |
@@ -68,13 +68,9 @@ In **Puzzles**, press Return for **Start mix** across your games, Lichess and sc
 
 ### Add Lichess puzzles
 
-First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, follow the database link in **Settings → Resources → Lichess puzzles**. Install `zstd` with `brew install zstd` if needed. Use Terminal to decompress the file in your download folder.
+First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.
 
-```sh
-zstd -d lichess_db_puzzle.csv.zst
-```
-
-In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the uncompressed CSV. Resume with the same file and range. Reimport after widening the range. Stockfish checks candidates from completed imports before practice. Set **Training → Ready per skill** to control automatic preparation.
+In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. Stockfish checks candidates from completed imports before practice. Set **Training → Ready per skill** to control automatic preparation.
 
 ## Choose practice
 
@@ -186,7 +182,7 @@ With local Stockfish, choose **Train → Beyond preparation** in a chapter where
 
 ## Local reference games
 
-Choose **Library → Reference games → Add collection**. Import PGNs offline or run `brew install zstd` for optional Lichess downloads. Reference games stay separate from personal results. The club rapid sample covers limited ratings and dates.
+Choose **Library → Reference games → Add collection**. Import PGNs offline or download a collection from Lichess. Reference games stay separate from personal results. The club rapid sample covers limited ratings and dates.
 
 - **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes.
 - **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.

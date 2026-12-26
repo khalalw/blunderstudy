@@ -1,6 +1,9 @@
 # Blunderstudy
 
-Blunderstudy is a native macOS chess app that turns decisions from your completed games into daily practice. Play a move before you see the theme, the source or the evaluation.
+Blunderstudy is a free, open source Mac app that turns the mistakes in your own chess games into daily practice. Add your games, and the positions you got wrong come back as puzzles.
+
+<a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
+Apple silicon · macOS 15 or later · Free
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/practice-dark.png">
@@ -9,25 +12,57 @@ Blunderstudy is a native macOS chess app that turns decisions from your complete
 
 *In this sample, Nb4 saves the knight. Ne7+ saves it with check and wins the queen after Kh8 and Nxc8.*
 
-## How it works
+## Why Blunderstudy
 
-1. On first launch, choose **Add my games** to import a completed game or confirm a Chess.com or Lichess username. **Try a puzzle first** starts Today offline without an account. Later, press **⌘O** to import or open **Settings → Accounts**.
-2. Open **Today** and press **Return**. Reviews come first. Most new positions come from your games when available. Mistakes get priority, with some moves you played well mixed in. Puzzles fill the gaps, especially on themes you often miss.
-3. Compare your line with the suggested move. Retry without changing your first result. The recap explains why positions appeared and when reviews are due. **Progress** separates recall from first tries and later game results.
+Lichess and Chess.com are great for playing and analyzing. The hard part is knowing what to practice next. Blunderstudy takes care of that and works alongside them.
 
-Use **Library** for studies and repertoire, **Analyze** to explore a position, or **Play** to spar offline against Maia or Stockfish. You can practice with a Chessnut board.
+- **It starts with your games.** Stockfish finds your mistakes, and they become your practice.
+- **It brings them back.** Scheduled reviews let you try the same position again days later.
+- **It picks the rest.** When there’s enough evidence, extra puzzles focus on themes you miss more than usual.
+- **It explains the move.** Explanations come from the position, Stockfish’s lines and published puzzle solutions. No chatbot is involved.
 
 ## Download
 
-[Download Blunderstudy for Mac](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) for **Apple silicon and macOS 15 or later**. Unzip the file and move **Blunderstudy** to **Applications**. Stockfish and Maia are included and run offline.
+[Download Blunderstudy for Mac](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) for **Apple silicon and macOS 15 or later**. Unzip it and drag **Blunderstudy** to **Applications**. Stockfish and Maia are included, so there’s nothing else to install for practice, analysis or sparring.
 
-Use **Blunderstudy → Check for Updates…** or enable daily checks in **Settings → Resources**. [Update notices](docs/guide.md#app-updates) appear on Today. To update, quit Blunderstudy, download the new version, replace the app in Applications and open it again. Your games and reviews are kept. Before an update changes how the library is stored, Blunderstudy saves a copy of the library database.
+Use **Blunderstudy → Check for Updates…** or [daily checks](docs/guide.md#app-updates). To update, quit Blunderstudy, download and unzip the new version, replace the app in Applications and reopen it. Your games and reviews are kept.
 
-## Install
+This is an early version. If something goes wrong, [report a problem](https://github.com/khalalw/blunderstudy/issues/new?template=bug_report.yml).
 
-To build from source, install [Xcode compatible with your Mac](https://developer.apple.com/xcode/system-requirements) and open it once. We test with Xcode 26 and 27 using Swift 6. Check `xcodebuild -version` in Terminal. If needed, select Xcode in **Xcode → Settings → Locations → Command Line Tools**.
+## How it works
 
-If you don't already have Rust 1.97 or later, install it with [Homebrew](https://brew.sh/).
+1. Choose **Add my games** to import completed games from a PGN file or sync with Chess.com or Lichess. Only rated rapid and blitz games from sync enter automatic practice.
+2. Press **Return** on **Today** for reviews and new positions. To start offline without games, choose **Try a puzzle first** on the welcome screen.
+3. Play your move before you see the theme, source or evaluation. Compare your line with the suggested move, then retry without changing your first result.
+
+## Privacy
+
+Your games, mistakes and progress stay on your Mac by default. There’s no Blunderstudy account, no ads and no tracking. Practice, analysis and sparring work offline.
+
+These optional features send data outside your Mac. Online services also see your IP address.
+
+- Sync sends your username and the requested dates to Chess.com or Lichess.
+- Importing a Lichess link sends that game’s ID to Lichess.
+- When you sign in and look up an opening, the explorer sends Lichess the position, filters and any player you search for.
+- Online play uses a separate Lichess sign-in and sends game settings, moves and actions such as resigning.
+- Update checks ask GitHub for the latest version number.
+- Reference game and endgame table downloads request files from Lichess servers.
+- A [private worker](docs/worker-setup.md), if you set one up, receives positions and move histories that could identify games.
+- Chessnut boards receive light and sound commands over Bluetooth.
+
+Blunderstudy doesn’t encrypt your library. Keep [backups](docs/guide.md#backup-and-restore) and exported games somewhere private.
+
+## Fair play
+
+Live Lichess play uses the [Board API](https://lichess.org/page/eboards). Moves are yours alone. Analysis and training are locked until the game ends. Sign-in tokens use macOS Keychain. Blunderstudy is unaffiliated with Chess.com and Lichess.
+
+## Build from source
+
+**Downloaded the app? Skip this section.**
+
+Install [Xcode](https://developer.apple.com/xcode/system-requirements) 26 or 27 with Swift 6 and open it once. Check `xcodebuild -version` in Terminal.
+
+If needed, install Rust 1.97 or later with [Homebrew](https://brew.sh/).
 
 ```sh
 brew install rustup
@@ -35,16 +70,15 @@ brew install rustup
 "$(brew --prefix rustup)/bin/rustup" default stable
 ```
 
-In Terminal, change to the folder containing this README and run
+From the repository root, run
 
 ```sh
 bash run-mac.sh
 ```
 
-The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Choose **Try a puzzle first** on the welcome screen or press **Return** on **Today** to practice without an engine or account.
+The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#optional-stockfish) separately for analysis and [Maia](docs/guide.md#install-maia-once) for sparring on Apple silicon.
 
-- **Analyze your games.** Run `brew install stockfish`, open **Settings → Resources**, expand **Stockfish** and choose **Use Homebrew copy…**. [Check the executable before trusting it](docs/guide.md#optional-stockfish).
-- **Spar against Maia** on Apple silicon. [Install Maia once](docs/guide.md#install-maia-once), then use **Play → Sparring**. Both engines run locally.
+## Links
 
 [Player guide](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Build and release](docs/release.md) · [Security](SECURITY.md)
 
@@ -57,9 +91,3 @@ Copyright © 2026 Blunderstudy contributors. The original code is [GPL version 3
 Thanks to [Lichess](https://lichess.org) for its free [puzzles and game database](https://database.lichess.org/), [opening names](https://github.com/lichess-org/chess-openings), opening explorer, public API and official board play. Consider [supporting them](https://lichess.org/patron).
 
 Thanks also to [Stockfish](https://stockfishchess.org), [Maia](https://github.com/CSSLab/maia3), [Shakmaty](https://github.com/niklasf/shakmaty) and the artists behind the [pieces and boards](App/Pieces/Artwork-Credits.txt).
-
-## Privacy and fair play
-
-Games and training records stay local by default. Keep [unencrypted libraries and backups](docs/architecture.md#storage-and-recovery) private. Optional version checks ask GitHub for the latest release without sending anything from your library. Optional sync sends your username to the provider after you confirm the account is yours and enable automatic sync. Lichess link imports send a game ID after confirmation. Explorer lookups share the position, filters and any queried player. The optional [private worker](docs/worker-setup.md) receives positions and moves that could identify games.
-
-Live Lichess play uses the [Board API](https://lichess.org/page/eboards). Moves are yours alone. Analysis and training are locked until the game ends. Sign-in tokens use macOS Keychain. Blunderstudy is unaffiliated with Chess.com and Lichess.

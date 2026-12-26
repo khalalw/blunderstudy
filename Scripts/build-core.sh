@@ -6,6 +6,8 @@ if ! command -v cargo >/dev/null; then
     echo "Set up the Rust toolchain as described in README.md." >&2
     exit 1
 fi
+# Always compile the locked C sources, even on Macs with system zstd.
+unset ZSTD_SYS_USE_PKG_CONFIG
 export MACOSX_DEPLOYMENT_TARGET=15.0
 cargo build --release --locked --target-dir target
 # SwiftPM does not track changes to a separately linked archive. Regenerate a

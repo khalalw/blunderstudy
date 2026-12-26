@@ -104,7 +104,7 @@ VERIFY_LIBRARY_COPY="$copy" VERIFY_MIXED_LIMIT=5 swift test --no-parallel \
 shasum -a 256 -c "$copy/input.sha256"
 ```
 
-Run integrations separately. The archive test contacts Lichess and requires `zstd`. The Keychain test creates, reopens and removes a synthetic grant.
+Run integrations separately. The archive test contacts Lichess and uses the bundled decoder. The Keychain test creates, reopens and removes a synthetic grant.
 
 ```sh
 VERIFY_REFERENCE_PACKS=1 swift test --filter ReferencePackTests
