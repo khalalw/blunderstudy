@@ -52,6 +52,32 @@ struct AttackCandidateTests {
         #expect(!missing.supportsAttack(revision: 13))
     }
 
+    @Test func quietRiskPreservesTiesAndIncludesRecoveryAwayFromTheTarget() throws {
+        let board = try Position(fen: "6k1/2p5/n7/4p3/3B4/8/1PP3PP/RN2K1N1 w - - 0 1")
+        let moves = try ["g1h3", "b1a3", "b1c3", "d4e3"].map { try #require(board.parse($0)) }
+        let attack = try #require(board.afterPass?.parse("e5d4"))
+        let ranked = board.rankQuietMoves(moves, attacks: [attack, attack], minimumGain: 2)
+        #expect(ranked.map(\.move.uci) == ["b1a3", "g1h3", "b1c3", "d4e3"])
+        #expect(ranked.map(\.risk) == [0, 2, 2, 3])
+
+        // ...bxa6 answers Rxa6. A noncapturing promotion still counts as recovery.
+        let guarded = try Position(fen: "6k1/1pp5/n7/4p3/3B4/8/1PP3PP/RN2K1N1 w - - 0 1")
+        let promotion = try Position(fen: "6k1/P1p5/n7/4p3/3B4/8/1PP3PP/1N2K1N1 w - - 0 1")
+        #expect(guarded.rankQuietMoves([moves[0]], attacks: [attack], minimumGain: 2).first?.risk == 1)
+        #expect(promotion.rankQuietMoves([moves[0]], attacks: [attack], minimumGain: 2).first?.risk == 2)
+    }
+
+    @Test func cancelledWitnessExchangesAreIncomplete() async throws {
+        let board = try Position(fen: "6k1/2p5/n7/4p3/3B4/8/1PP3PP/RN2K1N1 w - - 0 1")
+        let quiet = try #require(board.parse("b1a3"))
+        let attack = try #require(board.afterPass?.parse("e5d4"))
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            #expect(board.recoveryStop(after: quiet, capture: attack) == .exchangeIncomplete)
+            #expect(board.rankQuietMoves([quiet], attacks: [attack], minimumGain: 2).first?.risk == 3)
+        }.value
+    }
+
     @Test func witnessCannotBlockAnOtherwiseSoundCountercapture() throws {
         func stop(_ fen: String, _ quiet: String, _ capture: String) throws -> PreviewStop? {
             let board = try Position(fen: fen)

@@ -53,6 +53,14 @@ int32_t st_possible_mate(STBoard current, uint8_t black);
 uint8_t st_sacrifice(STBoard current, const STMove *line, size_t count);
 // Occupied target only. 0 incomplete or unsupported, 1 proved, 2 disproved.
 uint8_t st_exchange_at_least(STBoard current, STMove capture, uint8_t minimum);
+// Same exchange codes. Only test the quiet branch if the pass proved recovery.
+// Both searches poll cancelled synchronously before each exchange.
+typedef struct { uint8_t passed, quiet; } STRecovery;
+STRecovery st_recovery(STBoard board, STMove quiet, STMove capture, uint8_t tolerance, uint8_t (*cancelled)(void));
+// Input order. 0 no recovery, 1 recapturable, 2 otherwise, 3 no proved attack.
+typedef struct { STMove move; uint8_t risk; } STQuiet;
+uint8_t st_quiet_risks(STBoard board, STQuiet *rows, size_t count, const STMove *attacks,
+                       size_t length, uint8_t minimum, uint8_t (*cancelled)(void));
 // One row per positive capture, including alternatives on a shared victim.
 // Leave previous.fullmove zero when there is no preceding board.
 typedef struct { STMove move; uint8_t target, gain, isNew; } STThreat;

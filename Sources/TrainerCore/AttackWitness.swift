@@ -1,3 +1,4 @@
+import CBlunderstudy
 import Foundation
 
 extension MaterialSearch {
@@ -18,57 +19,24 @@ extension Position {
     /// Called only for a verified legal quiet move and the same legal capture
     /// on both branches. Did the quiet move itself prevent a compensating trade?
     func recoveryStop(after quiet: Move, capture: Move) -> PreviewStop? {
-        guard !needsTables, !inCheck, let passed = afterPass else { return nil }
-        let floor = balance(for: turn) - 1
-        func recovery(_ taken: Position) -> ExchangeResult {
-            guard let minimum = UInt8(exactly: floor - taken.balance(for: turn)), minimum > 0 else {
-                return .incomplete
-            }
-            for reply in taken.legalMoves where reply.to != capture.to && taken.captures(reply) {
-                let result = taken.exchangeResult(reply, minimum: minimum)
-                if result != .disproved { return result }
-            }
-            return .disproved
-        }
-        switch recovery(passed.playing(capture)) {
-        case .incomplete: return .exchangeIncomplete
-        case .disproved: return nil
-        case .proved: break
-        }
-        switch recovery(playing(quiet).playing(capture)) {
-        case .incomplete: return .exchangeIncomplete
-        case .disproved: return .recoveryRemoved
-        case .proved: return nil
+        guard !needsTables, !inCheck else { return nil }
+        let result = st_recovery(native.state, quiet.wire, capture.wire, 1) { Task.isCancelled ? 1 : 0 }
+        switch (ExchangeResult(rawValue: result.passed), ExchangeResult(rawValue: result.quiet)) {
+        case (.disproved, _), (.proved, .proved): return nil
+        case (.proved, .disproved): return .recoveryRemoved
+        default: return .exchangeIncomplete
         }
     }
 
-    /// Order only already eligible moves. Look for an immediate recovery
-    /// anywhere on the board, including counterplay away from the target.
-    /// This is a search priority, never a substitute for either engine line.
+    /// Keep the caller's order on ties. Risk only prioritizes trials.
     func rankQuietMoves(_ moves: [Move], attacks: [Move], minimumGain: UInt8) -> [(move: Move, risk: Int)] {
-        let ceiling = balance(for: turn) - Int(minimumGain)
-        func risk(after taken: Position) -> Int {
-            var recapturable = false
-            for reply in taken.legalMoves where taken.captures(reply) || reply.promotion != nil {
-                let next = taken.playing(reply)
-                guard next.balance(for: turn) > ceiling else { continue }
-                guard reply.promotion == nil, next.legalMoves.contains(where: { recapture in
-                    recapture.to == reply.to && recapture.promotion == nil &&
-                        next.playing(recapture).balance(for: turn) <= ceiling
-                }) else { return 2 }
-                recapturable = true
-            }
-            return recapturable ? 1 : 0
+        guard !attacks.isEmpty, !moves.isEmpty else { return moves.map { ($0, 3) } }
+        var rows = moves.map { STQuiet(move: $0.wire, risk: 3) }
+        let ok = st_quiet_risks(native.state, &rows, moves.count, attacks.map(\.wire), attacks.count, minimumGain) {
+            Task.isCancelled ? 1 : 0
         }
-        return moves.map { move in
-            let after = playing(move)
-            let risks = after.legalMoves.compactMap { capture -> Int? in
-                guard attacks.contains(capture), after.exchangeResult(capture, minimum: minimumGain) == .proved
-                else { return nil }
-                return risk(after: after.playing(capture))
-            }
-            return (move: move, risk: risks.min() ?? 3)
-        }.sorted { $0.risk < $1.risk }
+        precondition(ok != 0, "Expected legal quiet moves")
+        return rows.map { (move: Move($0.move), risk: Int($0.risk)) }.sorted { $0.risk < $1.risk }
     }
 }
 

@@ -45,9 +45,7 @@ fn gain(pos: &Chess, side: Color, target: Square, depth: u32, budget: &mut usize
         .into_iter()
         .filter(|&m| destination(m) == target)
     {
-        let mut next = pos.clone();
-        next.play_unchecked(m);
-        let value = gain(&next, side, target, depth + 1, budget)?;
+        let value = gain(&played(pos, m), side, target, depth + 1, budget)?;
         best = if pos.turn() == side {
             best.max(value)
         } else {
@@ -66,15 +64,31 @@ fn exchange_gain(pos: &Chess, capture: Move) -> Option<i32> {
 // The map also admits en passant. Recaptures are on the landing square.
 fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     let target = destination(capture);
+    Some(gain(&played(pos, capture), pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+}
+
+fn played(pos: &Chess, m: Move) -> Chess {
     let mut next = pos.clone();
-    next.play_unchecked(capture);
-    Some(gain(&next, pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+    next.play_unchecked(m);
+    next
+}
+
+type Cancelled = extern "C" fn() -> u8;
+
+// Match Swift's exchangeResult: poll once immediately before each exchange.
+fn exchange_at_least(pos: &Chess, m: Move, minimum: u8, cancelled: Cancelled) -> Option<bool> {
+    if cancelled() != 0 {
+        return None;
+    }
+    Some(exchange_gain(pos, m)? >= i32::from(minimum))
 }
 
 #[path = "explanation.rs"]
 mod explanation;
 #[path = "threats.rs"]
 mod threats;
+#[path = "witness.rs"]
+mod witness;
 
 fn wins(pos: &Chess, capture: Move) -> bool {
     exchange_gain(pos, capture).is_some_and(|v| v >= 3)
