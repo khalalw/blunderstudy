@@ -66,9 +66,19 @@ struct MaiaParityTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
+    func verifiedModelLoadFailureIsDistinctAndRetryable() async throws {
+        let model = MaiaModel(url: MaiaModel.location)
+        await #expect(throws: MaiaOpponent.Failure.loadFailed) {
+            try await model.load { _, _ in throw CocoaError(.fileReadUnknown) }
+        }
+        #expect(MaiaOpponent.Failure.loadFailed.localizedDescription != MaiaOpponent.Failure.unavailable.localizedDescription)
+        try await model.load()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func nativePlayerAndRankerUseLegalMovesForBothSides() async throws {
         try #require(MaiaOpponent.installed)
-        try #require(await MaiaOpponent.verifiedInstallation(checkLoad: true))
+        try await MaiaOpponent.checkInstallation()
         let player = MaiaOpponent()
         let ranker = MaiaRanker()
         var line = try LabLine(start: Position())

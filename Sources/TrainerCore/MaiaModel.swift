@@ -2,6 +2,7 @@
 import CoreML
 import CryptoKit
 import Foundation
+import OSLog
 import Synchronization
 
 /// Eight square histories in CSSLab Maia-3's order. Keep the app's fixed
@@ -170,20 +171,36 @@ package actor MaiaModel {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func load() throws {
+    private static let log = Logger(subsystem: "io.github.khalalw.blunderstudy", category: "Maia")
+
+    private static func logFailure(_ error: NSError) {
+        // Descriptions and userInfo can contain local paths.
+        let domain = error.domain.allSatisfy { $0.isLetter || $0.isNumber || ".-_".contains($0) }
+            ? error.domain : "unknown"
+        log.error("Core ML load error (\(domain, privacy: .public), code \(error.code))")
+    }
+
+    func load(using open: @Sendable (URL, MLModelConfiguration) throws -> MLModel = {
+        try MLModel(contentsOf: $0, configuration: $1)
+    }) throws {
         try Task.checkCancellation()
-        if model == nil {
-            guard Self.verified(url) else { throw MaiaOpponent.Failure.unavailable }
-            let config = MLModelConfiguration()
-            config.computeUnits = .cpuOnly
-            model = try? MLModel(contentsOf: url, configuration: config)
+        guard model == nil else { return }
+        guard Self.verified(url) else { throw MaiaOpponent.Failure.unavailable }
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuOnly
+        do {
+            model = try open(url, config)
+        } catch {
+            let failure = error as NSError
+            Self.logFailure(failure)
+            if let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError { Self.logFailure(cause) }
+            throw MaiaOpponent.Failure.loadFailed
         }
-        guard model != nil else { throw MaiaOpponent.Failure.unavailable }
     }
 
     package func predict(_ input: MaiaInput) throws -> MaiaPolicy {
         try load()
-        guard let model else { throw MaiaOpponent.Failure.unavailable }
+        guard let model else { throw MaiaOpponent.Failure.loadFailed }
         try Task.checkCancellation()
         let features: [String: MLMultiArray] = [
             "tokens": MLMultiArray(MLShapedArray(scalars: input.tokens, shape: [1, 64, 97])),

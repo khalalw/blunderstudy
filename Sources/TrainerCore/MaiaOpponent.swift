@@ -4,11 +4,12 @@ import Foundation
 /// One local opponent per sparring game.
 public actor MaiaOpponent {
     public enum Failure: LocalizedError, Equatable {
-        case unavailable, invalidRequest, invalidResponse
+        case unavailable, loadFailed, invalidRequest, invalidResponse
 
         public var errorDescription: String? {
             switch self {
             case .unavailable: "Install or repair the local Maia player to start sparring."
+            case .loadFailed: "Core ML couldn’t load the verified Maia model. Try again or restart Blunderstudy."
             case .invalidRequest: "Choose an unfinished position and a Maia level from 600 to 2400."
             case .invalidResponse: "Maia did not return a legal move. Try again."
             }
@@ -22,8 +23,11 @@ public actor MaiaOpponent {
         FileManager.default.isReadableFile(atPath: MaiaModel.location.appendingPathComponent("weights/weight.bin").path)
     }
 
-    public static func verifiedInstallation(checkLoad: Bool = false) async -> Bool {
-        if checkLoad { return (try? await MaiaModel(url: MaiaModel.location).load()) != nil }
+    public static func checkInstallation() async throws {
+        try await MaiaModel(url: MaiaModel.location).load()
+    }
+
+    public static func verifiedInstallation() async -> Bool {
         return await Task.detached(priority: .utility) { MaiaModel.verified(MaiaModel.location) }.value
     }
 
