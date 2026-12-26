@@ -17,6 +17,10 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 ## First session
 
+When you first open a public build with an empty library, choose **Add my games** (Return) for [PGN import](#import-a-game-or-paste-a-position) or [account setup](#sync-completed-games). Confirm that the username is yours before syncing. **Try a puzzle first** (P) starts a normal Today session. As Stockfish checks imported games, practice positions appear on Today when they’re ready.
+
+The daily update checkbox starts on. Change it with **⌘U** before choosing either button. Blunderstudy saves your choice when you continue. If you already have games, answer the update question on **Today** instead. No update request goes out before you choose. You can change [update settings](#app-updates) later.
+
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
@@ -256,6 +260,16 @@ Choose **Settings → Resources → Refresh**, expand **Maia-3 5M** and click **
 ### Syzygy endgames
 
 Choose **Resources → Syzygy endgames → Download**. Allow 1.2 GB free for the 984 MB download. Alternatively choose **Use local folder** with all 290 original files together. Keep Settings open. Cancellation preserves the prior selection. **Verify** checks the [local tables](architecture.md#syzygy).
+
+## App updates
+
+In **Settings → Resources**, search for **Updates** to see your version and change **Check for new versions once a day**. Public builds can ask GitHub while the app is open. Checks wait during online play. Nothing from your library is sent. Private builds only check manually.
+
+Choose **Blunderstudy → Check for Updates…** to check now, even if daily checks are off. The menu waits for a check already in progress or reuses a result less than a minute old. Each request starts a new 24-hour wait for the next automatic check. Automatic checks fail silently. You can retry from the menu.
+
+On **Today**, **Skip this version** hides only that notice. **See what's new** opens the release page in your browser. The app never downloads or installs an update.
+
+To update, quit Blunderstudy, download the new version, replace the app in Applications and open it again. Your games and reviews are kept. Before an update changes how the library is stored, Blunderstudy saves a copy of the library database. For an optional backup that includes puzzle collections and reference files, see [Backup and restore](#backup-and-restore).
 
 ## Privacy and recovery
 

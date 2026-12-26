@@ -12,12 +12,18 @@ struct TodayOptions: Hashable {
     var includeStudies = true
 }
 
+extension EnvironmentValues {
+    @Entry var startToday: Binding<Bool> = .constant(false)
+}
+
 struct TodayStart: View {
     let library: Library
     @Binding var sync: SyncRequests
     let options: TodayOptions
     let now: Date
     @Binding var training: Bool
+    @Environment(\.startToday) private var startToday
+    @Environment(\.analysisHold) private var hold
     @Environment(\.reviewBadge) private var badge
     var resources = TodayResources()
     var store = ReferencePuzzleStore.shared
@@ -84,6 +90,16 @@ struct TodayStart: View {
                     Label("Set up Stockfish to check new moves", systemImage: "cpu")
                         .font(.callout)
                 }.buttonStyle(QuietButton()).disabled(starting)
+            }
+            if library.hasQueuedAnalysis, resources.engineAvailable, hold == nil, library.analysisProblem == nil {
+                Text("Stockfish is still checking your games. Practice positions will appear here as they’re ready.")
+                    .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: startToday.wrappedValue, initial: true) {
+            if startToday.wrappedValue {
+                startToday.wrappedValue = false
+                launch = .daily
             }
         }
         .onChange(of: enabled) {

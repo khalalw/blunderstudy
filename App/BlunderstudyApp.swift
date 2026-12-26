@@ -16,6 +16,7 @@ struct BlunderstudyApp: App {
     @AppStorage(ChessnutPreference.key) private var chessnutEnabled = ChessnutPreference.enabled()
     @State private var trainingBoard = TrainingBoard()
     @State private var online = OnlinePlay()
+    @State private var updates = AppUpdates()
     @State private var ranks = MaiaRankQueue()
     @State private var explorer = ExplorerSession()
     @State private var workspace = WorkspaceNavigation()
@@ -91,6 +92,14 @@ struct BlunderstudyApp: App {
                         .task { await connection.restore() }
                 }
             }
+                .environment(updates)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let request = updates.manualRequest, !online.locked, !training {
+                        ManualUpdateResult(updates: updates, online: online).id(request)
+                    }
+                }
+                .task(id: updates.automatic && !online.locked) { await updates.monitor(online: online) }
+                .onChange(of: training || online.locked) { updates.manualRequest = nil }
                 .dropDestination(for: URL.self) { urls, _ in imports.enqueue(urls) }
                 .environment(\.chessnutEnabled, chessnutEnabled)
                 .onChange(of: chessnutEnabled, initial: true) {
@@ -126,6 +135,13 @@ struct BlunderstudyApp: App {
         .defaultSize(width: 1140, height: 760)
         .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    openWindow(id: "main")
+                    if !updates.checking || updates.manualRequest == nil { updates.manualRequest = UUID() }
+                }
+                .disabled(online.locked || training || showingPalette)
+            }
             CommandGroup(replacing: .appSettings) {
                 menuItem(.settings(nil))
             }
@@ -266,6 +282,8 @@ struct RootView: View {
     @Environment(\.showSettingsPage) private var showSettings
     @State private var boardFocused = false
     @State private var attemptedOpen = false
+    @Environment(AppUpdates.self) private var updates: AppUpdates?
+    @State private var startToday = false
     @SceneStorage("practice.focus") private var practiceFocus = StartView.Focus.games
     @State private var coordinates: CoordinateRound?
     @State private var recall = PuzzleRecall()
@@ -316,6 +334,10 @@ struct RootView: View {
                 ThinkingSession(library: library, session: session, set: set) { training = false }
             } else if training, !showingExamples, let session = library.practice.active {
                 SessionView(library: library, session: session) { training = false }
+            } else if page == .today, !training, let updates,
+                      WelcomeView.shouldShow(library: library, updates: updates, locked: online.locked) {
+                WelcomeView(updates: updates) { startToday = true }
+                    .disabled(library.busy != nil)
             } else {
                 HStack(spacing: 0) {
                     if !showingExamples && !boardFocused {
@@ -329,7 +351,7 @@ struct RootView: View {
                                           page: $page, focus: $practiceFocus) { round in
                                     coordinates = round
                                     training = true
-                                }.id(page)
+                                }.id(page).environment(\.startToday, $startToday)
                             case .play:
                                 PlayView(library: library, page: $page)
                             case .puzzles:
@@ -352,6 +374,9 @@ struct RootView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if page == .today, !training, !library.temporary, !library.hasPausedPractice, let updates {
+                            TodayUpdates(updates: updates, hasGames: !library.games.isEmpty)
+                        }
                         if !showingExamples && !boardFocused { WorkspaceStatus(library: library) }
                     }
                 }
