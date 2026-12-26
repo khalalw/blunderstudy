@@ -12,7 +12,7 @@ Update an existing doc only when behavior changes. Explain the reason for a deci
 
 ## Try a change offline
 
-The app targets macOS 15 and later. For builds, use Xcode 26 with Swift 6 and Rust 1.97 or later. Xcode 16 is unverified. Follow [Install](README.md#install) for toolchain setup. The first build fetches dependencies. The minimal Rustup profile needs the extra `rustfmt` component for the formatting check. From the repository root, build without launching and run the tests in a fresh shell with no optional integration checks enabled.
+The app targets macOS 15 and later. For builds, use Xcode 26 with Swift 6 and Rust 1.97 or later. Xcode 16 is unverified. Follow [Build from source](README.md#build-from-source) for toolchain setup. The first build fetches dependencies. The minimal Rustup profile needs the extra `rustfmt` component for the formatting check. From the repository root, build without launching and run the tests in a fresh shell with no optional integration checks enabled.
 
 ```sh
 (
