@@ -1,6 +1,6 @@
 # Blunderstudy player guide
 
-[Install and run](../README.md#install) · [Import](#import-a-game-or-paste-a-position) · [Sync](#sync-completed-games) · [Chessnut](#practice-with-chessnut) · [Resources](#resources) · [Backups](#backup-and-restore)
+[Download](../README.md#download) · [Build from source](../README.md#build-from-source) · [Import](#import-a-game-or-paste-a-position) · [Sync](#sync-completed-games) · [Chessnut](#practice-with-chessnut) · [Resources](#resources) · [Backups](#backup-and-restore)
 
 | Shortcut | Open | Try this |
 | --- | --- | --- |
