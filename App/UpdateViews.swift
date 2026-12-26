@@ -33,7 +33,7 @@ struct VersionLine: View {
                 Button("Skip this version", action: skip).buttonStyle(.plain).foregroundStyle(Desk.muted)
             }
             Spacer(minLength: 0)
-            Text("Quit and back up your library before replacing the app.")
+            Text("Quit, then replace the app. Your games are kept.")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
         }
         .font(.callout)
@@ -43,7 +43,6 @@ struct VersionLine: View {
 struct ManualUpdateResult: View {
     let updates: AppUpdates
     let online: OnlinePlay
-    @State private var finished = false
 
     var body: some View {
         HStack(spacing: 16) {
@@ -54,14 +53,17 @@ struct ManualUpdateResult: View {
                     Text("Ask GitHub for the latest version number? Nothing from your library is sent.")
                     Button("Check once") { updates.choose(false) }
                 }
-            } else if updates.checking || !finished {
-                Text("Checking for updates…")
-            } else if let available = updates.available {
-                VersionLine(version: available)
-            } else if updates.latest != nil {
-                Text("Blunderstudy is up to date.")
             } else {
-                Text("Couldn’t check for updates. Try again tomorrow.")
+                switch updates.manualResult {
+                case nil:
+                    Text("Checking for updates…")
+                case .newer(let version):
+                    VersionLine(version: version)
+                case .upToDate:
+                    Text("Blunderstudy is up to date.")
+                case .failed:
+                    Text("Couldn't check for updates. Check your connection and try again.")
+                }
             }
             Spacer(minLength: 0)
             Button("Dismiss", systemImage: "xmark") { updates.manualRequest = nil }
@@ -71,8 +73,8 @@ struct ManualUpdateResult: View {
         .background(Desk.surface)
         .task(id: updates.choice != nil) {
             guard updates.choice != nil else { return }
-            await updates.check(manual: true, locked: online.locked)
-            finished = true
+            let result = await updates.check(manual: true, locked: online.locked)
+            if !Task.isCancelled { updates.manualResult = result }
         }
     }
 }

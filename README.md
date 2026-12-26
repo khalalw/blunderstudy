@@ -21,7 +21,7 @@ Use **Library** for studies and repertoire, **Analyze** to explore a position, o
 
 [Download Blunderstudy for Mac](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) for **Apple silicon and macOS 15 or later**. Unzip the file and move **Blunderstudy** to **Applications**. Stockfish and Maia are included and run offline.
 
-Use **Blunderstudy → Check for Updates…** or enable daily checks in **Settings → Resources**. [Update notices](docs/guide.md#app-updates) appear on Today. You download and install updates yourself. Before updating, quit Blunderstudy and [back up your library](docs/guide.md#backup-and-restore) by copying the entire `~/Library/Application Support/Blunderstudy/` folder to a private location on another drive. Then download the new version and replace the app in Applications.
+Use **Blunderstudy → Check for Updates…** or enable daily checks in **Settings → Resources**. [Update notices](docs/guide.md#app-updates) appear on Today. To update, quit Blunderstudy, download the new version, replace the app in Applications and open it again. Your games and reviews are kept. Before an update changes how the library is stored, Blunderstudy saves a copy of the library database.
 
 ## Install
 

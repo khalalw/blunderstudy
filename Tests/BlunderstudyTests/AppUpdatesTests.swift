@@ -70,12 +70,84 @@ struct AppUpdatesTests {
         await first.check(manual: false, locked: false, now: now)
         #expect(first.latest == nil && first.notice == nil)
         let next = AppUpdates(defaults: defaults, identifier: identifier, version: "0.1.0", fetch: fetch)
-        for manual in [false, true] {
-            await next.check(manual: manual, locked: false, now: now.addingTimeInterval(86_399))
-        }
+        await next.check(manual: false, locked: false, now: now.addingTimeInterval(86_399))
         #expect(calls == 1)
         await next.check(manual: false, locked: false, now: now.addingTimeInterval(86_400))
         #expect(calls == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func manualRefreshAfterAnHourResetsDailyTimer(offline: Bool) async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var calls = 0
+        let updates = AppUpdates(defaults: defaults, identifier: identifier, version: "0.1.0") { request in
+            calls += 1
+            if calls == 1 && offline { throw URLError(.notConnectedToInternet) }
+            return try simulated(request, tag: calls == 1 ? "0.1.0" : "0.2.0")
+        }
+        updates.choose(true)
+        let first = await updates.check(manual: false, locked: false, now: now)
+        #expect(first == (offline ? .failed : .upToDate))
+        let later = now.addingTimeInterval(3600)
+        let result = await updates.check(manual: true, locked: false, now: later)
+        let newer = try #require(AppVersion("0.2.0"))
+        #expect(result == .newer(newer) && updates.notice == newer && calls == 2)
+        await updates.check(manual: false, locked: false, now: later.addingTimeInterval(86_399))
+        #expect(calls == 2)
+        await updates.check(manual: false, locked: false, now: later.addingTimeInterval(86_400))
+        #expect(calls == 3)
+    }
+
+    @Test func repeatedClicksReuseOnlyTheLastMinuteAndFailuresKeepTheNotice() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var calls = 0
+        let fetch: AppUpdates.Fetch = { request in
+            calls += 1
+            if calls > 1 { throw URLError(.notConnectedToInternet) }
+            return try simulated(request, tag: "0.2.0")
+        }
+        let updates = AppUpdates(defaults: defaults, identifier: identifier, version: "0.1.0", fetch: fetch)
+        updates.choose(true)
+        let first = await updates.check(manual: true, locked: false, now: now)
+        let second = await updates.check(manual: true, locked: false, now: now.addingTimeInterval(59))
+        let known = try #require(updates.notice)
+        #expect(first == .newer(known) && second == first && calls == 1)
+        updates.manualRequest = UUID()
+        updates.manualResult = await updates.check(manual: true, locked: false, now: now.addingTimeInterval(60))
+        #expect(calls == 2 && updates.manualResult == .failed && updates.notice == known)
+        let reopened = AppUpdates(defaults: defaults, identifier: identifier, version: "0.1.0", fetch: fetch)
+        let last = await reopened.check(manual: true, locked: false, now: now.addingTimeInterval(61))
+        #expect(last == .failed && calls == 2 && reopened.notice == known)
+    }
+
+    @Test func manualCheckWaitsForPendingReplyAndKeepsKnownVersion() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var calls = 0
+        var reply: CheckedContinuation<Void, Never>?
+        let updates = AppUpdates(defaults: defaults, identifier: identifier, version: "0.1.0") { request in
+            calls += 1
+            if calls == 2 { await withCheckedContinuation { reply = $0 } }
+            return try simulated(request, tag: calls == 1 ? "0.2.0" : "0.1.0")
+        }
+        updates.choose(true)
+        await updates.check(manual: false, locked: false, now: now)
+        let tomorrow = now.addingTimeInterval(86_400)
+        let automatic = Task { await updates.check(manual: false, locked: false, now: tomorrow) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while reply == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let pending = try #require(reply)
+        updates.manualRequest = UUID()
+        #expect(updates.checking && updates.notice?.label == "0.2.0")
+        Task { pending.resume() }
+        let manual = await updates.check(manual: true, locked: false, now: tomorrow)
+        #expect(manual == .upToDate && calls == 2 && updates.notice == nil)
+        #expect(await automatic.value == manual)
     }
 
     @Test func cancellationDiscardsLateReplies() async throws {
@@ -87,8 +159,8 @@ struct AppUpdatesTests {
             return try simulated(request)
         }
         updates.choose(true)
-        await Task { await updates.check(manual: false, locked: false) }.value
-        #expect(!updates.checking && updates.latest == nil)
+        let result = await Task { await updates.check(manual: false, locked: false) }.value
+        #expect(result == .failed && !updates.checking && updates.latest == nil)
     }
 
     @Test func choiceBuildLockAndSkipping() async throws {
@@ -113,7 +185,7 @@ struct AppUpdatesTests {
         let version = try #require(updates.notice)
         updates.skip(version)
         let next = AppUpdates(defaults: defaults, identifier: identifier, version: "0.9.0", fetch: fetch)
-        await next.check(manual: true, locked: false, now: now.addingTimeInterval(60))
+        await next.check(manual: true, locked: false, now: now.addingTimeInterval(59))
         #expect(calls == 1 && next.notice == nil && next.available == version)
         await next.check(manual: false, locked: false, now: now.addingTimeInterval(86_400))
         #expect(next.notice?.label == "0.11.0")

@@ -50,7 +50,15 @@ final class AppUpdates {
     let current: AppVersion?
     private let defaults: UserDefaults
     private let fetch: Fetch
-    var manualRequest: UUID?
+    enum Result: Equatable {
+        case upToDate, newer(AppVersion), failed
+    }
+
+    var manualRequest: UUID? {
+        didSet { manualResult = nil }
+    }
+    var manualResult: Result?
+    @ObservationIgnored private var waiters: [CheckedContinuation<Result, Never>] = []
     private(set) var choice: Bool?
     private(set) var checking = false
     private(set) var latest: AppVersion?
@@ -76,7 +84,8 @@ final class AppUpdates {
         return latest
     }
     var notice: AppVersion? {
-        guard automatic, manualRequest == nil, let available, available.label != skipped else { return nil }
+        guard automatic, let available, available.label != skipped else { return nil }
+        if manualResult == .newer(available) { return nil }
         return available
     }
 
@@ -91,9 +100,15 @@ final class AppUpdates {
         defaults.set(skipped, forKey: "updates.skipped")
     }
 
-    private func remaining(at now: Date) -> TimeInterval {
+    private func remaining(at now: Date, manual: Bool = false) -> TimeInterval {
         guard let lastAttempt else { return 0 }
-        return max(0, 86_400 - now.timeIntervalSince(lastAttempt))
+        return max(0, (manual ? 60 : 86_400) - now.timeIntervalSince(lastAttempt))
+    }
+
+    // The most recent attempt can fail while Today still has a valid release to show.
+    private var lastResult: Result {
+        guard defaults.bool(forKey: "updates.succeeded"), latest != nil else { return .failed }
+        return available.map(Result.newer) ?? .upToDate
     }
 
     func monitor(online: OnlinePlay) async {
@@ -103,24 +118,34 @@ final class AppUpdates {
         }
     }
 
-    func check(manual: Bool, locked: Bool, now: Date = .now) async {
-        guard !locked, !Task.isCancelled, choice != nil, manual || automatic,
-              current != nil, !checking, remaining(at: now) == 0 else { return }
-        // Reserve the day before suspending, including failures and interrupted checks.
+    @discardableResult
+    func check(manual: Bool, locked: Bool, now: Date = .now) async -> Result {
+        guard !locked, !Task.isCancelled, choice != nil, manual || automatic, current != nil else { return .failed }
+        if checking {
+            return await withCheckedContinuation { waiters.append($0) }
+        }
+        guard remaining(at: now, manual: manual) == 0 else { return lastResult }
+
+        // Every request, including a manual one, starts a new automatic interval.
         lastAttempt = now
+        defaults.set(false, forKey: "updates.succeeded")
         defaults.set(now, forKey: "updates.attempt")
-        latest = nil
-        defaults.removeObject(forKey: "updates.latest")
         checking = true
-        defer { checking = false }
+        defer {
+            checking = false
+            for waiter in waiters { waiter.resume(returning: lastResult) }
+            waiters.removeAll()
+        }
 
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/khalalw/blunderstudy/releases/latest")!)
         request.setValue(blunderstudyUserAgent, forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await fetch(request), !Task.isCancelled,
               (response as? HTTPURLResponse)?.statusCode == 200,
               let release = try? JSONDecoder().decode(Release.self, from: data),
-              !release.draft, !release.prerelease, let version = AppVersion(release.tag_name) else { return }
+              !release.draft, !release.prerelease, let version = AppVersion(release.tag_name) else { return .failed }
         latest = version
         defaults.set(version.tag, forKey: "updates.latest")
+        defaults.set(true, forKey: "updates.succeeded")
+        return lastResult
     }
 }

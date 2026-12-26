@@ -265,9 +265,11 @@ Choose **Resources → Syzygy endgames → Download**. Allow 1.2 GB free for the
 
 In **Settings → Resources**, search for **Updates** to see your version and change **Check for new versions once a day**. Public builds can ask GitHub while the app is open. Checks wait during online play. Nothing from your library is sent. Private builds only check manually.
 
-Choose **Blunderstudy → Check for Updates…** for a result even if daily checks are off. Checks share a 24-hour limit across restarts. The menu shows the last result during that time. If the connection fails, GitHub limits requests or there’s no release yet, automatic checks stay quiet until the next day.
+Choose **Blunderstudy → Check for Updates…** to check now, even if daily checks are off. The menu waits for a check already in progress or reuses a result less than a minute old. Each request starts a new 24-hour wait for the next automatic check. Automatic checks fail silently. You can retry from the menu.
 
-On **Today**, **Skip this version** hides only that notice. **See what's new** opens the release page in your browser. Quit and [back up your library](#backup-and-restore) before replacing Blunderstudy in Applications. The app never downloads or installs an update.
+On **Today**, **Skip this version** hides only that notice. **See what's new** opens the release page in your browser. The app never downloads or installs an update.
+
+To update, quit Blunderstudy, download the new version, replace the app in Applications and open it again. Your games and reviews are kept. Before an update changes how the library is stored, Blunderstudy saves a copy of the library database. For an optional backup that includes puzzle collections and reference files, see [Backup and restore](#backup-and-restore).
 
 ## Privacy and recovery
 
