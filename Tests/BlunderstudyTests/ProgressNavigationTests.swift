@@ -87,9 +87,9 @@ struct ProgressNavigationTests {
         }
 
         func chooseReport(_ title: String) async throws {
-            func reportsMenu(_ view: NSView) -> NSMenu? {
+            func reportsMenu(_ view: NSView) -> NSPopUpButton? {
                 if let button = view as? NSPopUpButton, button.accessibilityTitle() == "More reports" {
-                    return button.menu
+                    return button
                 }
                 for child in view.subviews {
                     if let match = reportsMenu(child) { return match }
@@ -97,11 +97,21 @@ struct ProgressNavigationTests {
                 return nil
             }
             host.layoutSubtreeIfNeeded()
-            let menu = try #require(reportsMenu(host))
-            // SwiftUI builds these items lazily. Ask for them without displaying the menu.
-            menu.delegate?.menuWillOpen?(menu)
-            defer { menu.delegate?.menuDidClose?(menu) }
-            host.needsLayout = true
+            let button = try #require(reportsMenu(host))
+            let menu = try #require(button.menu)
+            // SwiftUI builds this menu lazily. On macOS 15 it needs the native
+            // tracking loop, so dismiss it as soon as AppKit has built the items.
+            if #available(macOS 26, *) {
+                menu.delegate?.menuWillOpen?(menu)
+            } else {
+                menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil,
+                             afterDelay: 0, inModes: [.eventTracking])
+                button.performClick(nil)
+            }
+            defer {
+                if #available(macOS 26, *) { menu.delegate?.menuDidClose?(menu) }
+            }
+            host.refreshHost()
             for _ in 0..<100 {
                 host.layoutSubtreeIfNeeded()
                 if let item = menu.item(withTitle: title) {
@@ -127,7 +137,7 @@ struct ProgressNavigationTests {
                 }
                 return nil
             }
-            host.layoutSubtreeIfNeeded()
+            try await host.waitForUI { picker(host) != nil }
             let control = try #require(picker(host), "Missing segment \(label)")
             control.selectedSegment = try #require((0..<control.segmentCount).first { control.label(forSegment: $0) == label })
             try #require(control.sendAction(control.action, to: control.target))

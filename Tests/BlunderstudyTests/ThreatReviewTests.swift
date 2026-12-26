@@ -111,7 +111,7 @@ struct ThreatReviewTests {
         online.confirmPreviousGameEnded()
         await Task.yield()
         try #require(whyNotControl("Show threats", in: host) != nil)
-        try #require(whyNotControl("Inspect a piece", in: host) != nil)
+        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
         try #require(library.edit { $0.start(items: [.sample(Sample.all[0].id)], minutes: 0) })
         await Task.yield()
         #expect(whyNotControl("Show threats", in: host) == nil)
@@ -163,13 +163,15 @@ struct ThreatReviewTests {
         try await refresh()
         #expect(whyNotControl("Inspect a piece", in: host) == nil)
         try await press("Show threats")
-        #expect(text(in: host).contains("Counts trades on that square only. Not checked by Stockfish."))
+        try await host.waitForUI { text(in: host).contains("Counts trades on that square only. Not checked by Stockfish.") }
         try await mouse(.leftMouseDown, at: "d5, Black Pawn")
         try await mouse(.leftMouseDragged, at: "d4, Empty")
         try await mouse(.leftMouseUp, at: "d4, Empty")
         try #require(session.tree.ply == 1)
+        try await host.waitForUI {
+            whyNotControl("c3, White Rook, new threat from Pawn d4 if it were their turn", in: host) != nil
+        }
         try await snapshot("easy-threat", of: host, scheme: scheme)
-        #expect(whyNotControl("c3, White Rook, new threat from Pawn d4 if it were their turn", in: host) != nil)
         try await mouse(.leftMouseDown, at: "c3, White Rook")
         try await mouse(.leftMouseUp, at: "c3, White Rook")
         try await snapshot("pinned-defender", of: host, scheme: scheme)
@@ -186,16 +188,15 @@ struct ThreatReviewTests {
         #expect(session.tree.position == start)
         #expect(whyNotControl("c3, White Rook, new threat from Pawn d4 if it were their turn", in: host) == nil)
         try session.reset(to: Position(), side: .white)
-        try await refresh()
+        try await host.waitForUI { text(in: host).contains("No immediate captures win material.") }
         #expect(defaults.bool(forKey: "showThreats"))
-        #expect(text(in: host).contains("No immediate captures win material."))
         #expect(text(in: host).contains("Counts trades on that square only. Not checked by Stockfish."))
         try await snapshot("no-threats", of: host, scheme: scheme)
         #expect(whyNotControl("e2, White Pawn", in: host) != nil)
 
         let support = try Position(fen: "6k1/8/r2r1n2/6B1/7Q/8/8/6K1 w - - 0 1")
         try session.reset(to: support, side: .white)
-        try await refresh()
+        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
         try await mouse(.leftMouseDown, at: "f6, Black Knight")
         try await mouse(.leftMouseUp, at: "f6, Black Knight")
         #expect(whyNotControl("h4, White Queen, attacker behind the bishop on g5", in: host) != nil)
@@ -207,7 +208,7 @@ struct ThreatReviewTests {
         session.tree = try AnalysisBoard(line: LabLine(start: Position()), continuation: [
             "e2e4", "e7e5", "d1h5", "b8c6", "f1c4"
         ])
-        try await refresh()
+        try await host.waitForUI { text(in: host).contains("Qxf7#") }
         let threats = text(in: host)
         #expect(threats.contains("Qxf7#") && threats.contains("Checkmate"))
         #expect(whyNotControl("e8, Black King, new threat from Queen h5 if it were their turn, checkmate with Qxf7#", in: host) != nil)

@@ -19,7 +19,7 @@ struct PreviousPuzzleTests {
     }
 
     @Test(arguments: ["c5", "d5", nil])
-    func advancingStudyKeepsTheFirstAnswerAndEachSavedReply(response: String?) throws {
+    func advancingStudyKeepsTheFirstAnswerAndEachSavedReply(response: String?) async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -63,12 +63,12 @@ struct PreviousPuzzleTests {
             #expect(tree.position == prompt.position.playing(reply))
         }
         let revision = library.changeNumber
+        let host = try #require(window.contentView)
         recall.open()
-        window.contentView?.layoutSubtreeIfNeeded()
-        #expect(!workspace.isEmpty)
+        try await host.waitForUI { !workspace.isEmpty }
         recall.close()
-        window.contentView?.layoutSubtreeIfNeeded()
-        #expect(workspace.isEmpty && library.changeNumber == revision)
+        try await host.waitForUI { workspace.isEmpty }
+        #expect(library.changeNumber == revision)
         #expect(library.practice.studyCards?.first?.due == due)
         #expect(library.practice.studyCards?.first?.card?.reps == 1)
         #expect(library.practice.attempts.isEmpty)

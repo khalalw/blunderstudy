@@ -59,7 +59,7 @@ struct ReplayControlsTests {
 
     // Dispatch through SwiftUI's shortcut registration without showing a window.
     @MainActor private func press(_ key: Int, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
-        window.contentView?.layoutSubtreeIfNeeded()
+        window.contentView?.refreshHost()
         let character = String(try #require(Unicode.Scalar(key)))
         let event = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]),

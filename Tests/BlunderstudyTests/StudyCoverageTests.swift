@@ -99,7 +99,7 @@ struct StudyCoverageTests {
             for text in ["1.e5 *", original] {
                 input.string = text
                 input.didChangeText()
-                host.layoutSubtreeIfNeeded()
+                host.refreshHost()
                 try #require(try await key(window))
                 if text != original { #expect(saved.isEmpty) }
             }
