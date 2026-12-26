@@ -89,21 +89,20 @@ public struct SkillSummary: Sendable, Identifiable {
 }
 
 public struct SkillReport: Sendable {
+    public static let noStandout = "Nothing stands out from your usual mistakes."
     public let groups: [SkillSummary]
-    /// Suggest a review only after misses in independent games. The ranking
-    /// is local to a single player, clock, rated status, source and period.
+    /// Rank above-average miss rates within one player, clock, rated status,
+    /// source and period.
     public let recommendation: SkillSummary?
     public let recurring: [SkillSummary]
     public let patterns: [DecisionPattern]
-    private static func recurringGroups(_ groups: [SkillSummary]) -> [SkillSummary] {
-        groups.map { group in
-            var boards = Set<String>()
-            return SkillSummary(group.id, group.examples.reversed().filter {
-                ($0.option == nil || $0.engineChoice) && boards.insert($0.moment.position.practiceKey).inserted
-            })
-        }.filter { group in
-            guard group.rate != nil else { return false }
-            return Set(group.examples.filter { $0.grade == .miss }.map { $0.moment.item.id }).count >= 3
+    private static func recurringGroups(_ groups: [SkillSummary], patterns: [DecisionPattern]) -> [SkillSummary] {
+        // Use the pattern's first encounters for recommendations. The chart
+        // continues to show all of the player's observations.
+        groups.compactMap { group -> SkillSummary? in
+            guard let pattern = patterns.first(where: { $0.id == .skill(group.id) && $0.recurring }) else { return nil }
+            let decisions = Set(pattern.examples.map(\.id))
+            return SkillSummary(group.id, group.examples.reversed().filter { decisions.contains($0.id) })
         }.sorted { ($0.rate ?? 1) < ($1.rate ?? 1) }
     }
 
@@ -150,6 +149,7 @@ public struct SkillReport: Sendable {
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice = Practice(),
                 confirmedEndings: Set<Exercise> = [], includeMotifs: Bool = true) {
         var examples = [Skill: [SkillExample]]()
+        var decisions = [String: Assessment.Grade]()
         var checked = 0, total = 0, disputed = 0
         var seen = Set<String>()
         let distinct = items.filter { seen.insert($0.game.id).inserted }.sorted {
@@ -163,7 +163,14 @@ public struct SkillReport: Sendable {
                 guard job.results[ply] != nil else { continue }
                 checked += 1
                 if job.disputed(ply) { disputed += 1; continue }
-                for (skill, row) in Self.examples(item: item, ply: ply, analyses: analyses, includeMotifs: includeMotifs) {
+                let rows = Self.examples(item: item, ply: ply, analyses: analyses, includeMotifs: includeMotifs)
+                // All overlapping skills share the move grade. Keep the first
+                // graded encounter with each board for the comparison pool.
+                if let grade = rows.values.first?.grade {
+                    let key = item.game.positions[ply].practiceKey
+                    if decisions[key] == nil { decisions[key] = grade }
+                }
+                for (skill, row) in rows {
                     examples[skill, default: []].append(row)
                 }
             }
@@ -172,12 +179,12 @@ public struct SkillReport: Sendable {
         self.total = total
         self.disputed = disputed
         let observed = Skill.allCases.map { SkillSummary($0, examples[$0] ?? []) }
-        patterns = DecisionPattern.build(items: distinct, groups: observed, analyses: analyses, practice: practice,
-                                         confirmedEndings: confirmedEndings)
+        patterns = DecisionPattern.build(items: distinct, groups: observed, decisions: decisions,
+                                         analyses: analyses, practice: practice, confirmedEndings: confirmedEndings)
         groups = observed.map { group in
             SkillSummary(group.id, group.examples.reversed().filter { !practice.contested(.skill(group.id), at: $0.id) })
         }
-        recurring = patterns.isEmpty ? [] : Self.recurringGroups(groups)
+        recurring = Self.recurringGroups(groups, patterns: patterns)
         recommendation = recurring.first
     }
 }

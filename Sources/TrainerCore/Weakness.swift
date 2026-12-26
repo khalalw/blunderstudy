@@ -41,13 +41,23 @@ struct WeaknessComparison {
     let otherMisses: Int
 
     init?(_ skill: ExampleSkill, in pool: FocusPool) {
-        guard let theme = pool.themes[skill], pool.decisions > theme.chances else { return nil }
+        guard let theme = pool.themes[skill] else { return nil }
+        self.init(theme: theme, other: pool.decisions - theme.chances, otherMisses: pool.mistakes - theme.mistakes)
+    }
+
+    init?(theme: FocusPool.Theme, other: Int, otherMisses: Int) {
+        guard other > 0 else { return nil }
         self.theme = theme
-        other = pool.decisions - theme.chances
-        otherMisses = pool.mistakes - theme.mistakes
+        self.other = other
+        self.otherMisses = otherMisses
     }
 
     var expected: Double { Double(theme.chances) * Double(otherMisses) / Double(other) }
+
+    static func aboveAverage(_ pools: [Self]) -> Bool {
+        let observed = pools.reduce(0) { $0 + $1.theme.misses }
+        return Double(observed) > pools.reduce(0.0) { $0 + $1.expected }
+    }
 
     private func distribution() -> [Double] {
         func logChoose(_ n: Int, _ k: Int) -> Double {

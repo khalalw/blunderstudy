@@ -254,10 +254,9 @@ public struct ExampleFocus: Sendable {
             chances[skill] = total
             if observed > 0 { misses[skill] = observed }
             guard total >= 10, !comparisons.isEmpty else { continue }
-            let expected = comparisons.reduce(0.0) { $0 + $1.expected }
             let missGames = Set(rows.flatMap(\.missGames))
             let qualifies = observed >= 4 && missGames.count >= 3 && missGames.contains { $0 < 20 }
-                && Double(observed) > expected
+                && WeaknessComparison.aboveAverage(comparisons)
             let probability = qualifies ? WeaknessComparison.probability(comparisons, atLeast: observed) : 1
             tests.append((skill, probability, rows.reduce(0) { $0 + $1.loss }))
         }

@@ -620,7 +620,7 @@ public extension ReferencePuzzleStore {
         defer { scanning = false }
         let focus = try ReferenceFocus(games: games, analyses: analyses, practice: practice)
         guard !focus.targets.isEmpty else {
-            return ReferenceSelection(message: "No recurring pattern confirmed in recent games yet. You can still practice the regular set.")
+            return ReferenceSelection(message: SkillReport.noStandout)
         }
         let history = try ReferenceExposure(games: games, practice: practice)
         let previous = try load()

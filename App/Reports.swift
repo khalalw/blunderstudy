@@ -58,6 +58,7 @@ private struct SkillsView: View {
 
     var body: some View {
         let selection = review.selection(in: data)
+        let recurring = data.patterns.contains(where: \.recurring)
         ScrollViewReader { proxy in
           ReportScroll {
             VStack(alignment: .leading, spacing: 14) {
@@ -65,7 +66,7 @@ private struct SkillsView: View {
                     Text("Skills in your games").font(.displayTitle)
                     Spacer()
                     if !data.patterns.isEmpty {
-                        Button("Recurring decisions", systemImage: "square.stack.3d.up") { patterns = true }
+                        Button(recurring ? "Recurring decisions" : "Explore decisions", systemImage: "square.stack.3d.up") { patterns = true }
                             .buttonStyle(DeskButton())
                     }
                 }
@@ -86,12 +87,14 @@ private struct SkillsView: View {
                                 Image(systemName: "scope").font(.title2)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Suggested review · \(priority.id.rawValue)").font(.headline)
-                                    Text("\(priority.misses) misses in \(priority.resolved) distinct graded positions across \(priority.distinctGames) games. Review the moves together.")
+                                    Text("You missed \(priority.misses) of \(priority.resolved) distinct graded positions across \(priority.distinctGames) games. Your miss rate was higher here than on your other graded decisions in the selected group.")
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
                             }.padding(12).background(Desk.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                         }.buttonStyle(.plain)
+                    } else if !recurring {
+                        Text(SkillReport.noStandout)
                     }
                     DisclosureGroup("Show chart") {
                         Radar(groups: data.groups, focus: selection?.summary.id) { review = SkillReview(group: $0) }

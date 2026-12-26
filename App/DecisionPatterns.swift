@@ -97,6 +97,9 @@ struct PatternBrowser: View {
             HStack(spacing: 12) {
                 WorkspaceBackButton { dismiss() }
                 Text("Decision patterns").font(.title2.bold())
+                if !report.patterns.contains(where: \.recurring) {
+                    Text(SkillReport.noStandout).foregroundStyle(.secondary)
+                }
             }
             HStack(alignment: .top, spacing: 20) {
                 ScrollView {
@@ -151,7 +154,7 @@ struct PatternBrowser: View {
             }
             Text(group.id.test).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 7) {
-                Text("\(group.misses) misses across \(group.missGames) games  ·  \(group.resolved - group.misses) sound  ·  \(group.games) games graded")
+                Text("\(Desk.count(group.misses, "miss", plural: "misses")) across \(Desk.count(group.missGames, "game"))  ·  \(group.resolved - group.misses) sound  ·  \(Desk.count(group.games, "game")) graded")
                     .fontWeight(.medium)
                 Text("\(group.unclear) unclear  ·  \(group.disputed) disputed  ·  \(group.repeats) repeat boards excluded")
                 let replyCount = replies.isEmpty ? "No classified replies" :
@@ -164,7 +167,7 @@ struct PatternBrowser: View {
                         group.id.provisional ? "Experimental · excluded from automatic targeting" :
                         group.eligibleForFocus ? "Repeated in later games · eligible for daily focus" :
                         group.recurring ? "Recurring · needs more evidence for daily focus" :
-                        "Recurring requires 10 graded boards and misses in 3 games.")
+                        "Recurring requires 10 distinct graded positions, misses in at least 3 games and a higher miss rate than on your other graded decisions in this group of games.")
                     .foregroundStyle(.secondary)
             }.font(.callout).monospacedDigit().deskPanel(12)
             Picker("Examples", selection: $filter) {
@@ -261,7 +264,7 @@ private struct PatternReview: View {
             }
         }
         .onAppear { library.sawDecision(row.id) }
-        .workspaceDestination(isPresented: $game) { MomentReview(library: library, moment: moment, title: "Recurring decisions") }
+        .workspaceDestination(isPresented: $game) { MomentReview(library: library, moment: moment, title: "Decision patterns") }
         .task(id: request) {
             guard let id = request else { return }
             do {

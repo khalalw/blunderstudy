@@ -346,7 +346,10 @@ struct ExampleHub: View {
                         row(nil)
                         ForEach(ExampleSkill.allCases) { row($0) }
                     }.disabled(busy)
-                    Text("Match my misses checks your last 60 eligible games for skills you miss more often than usual. A skill needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
+                    if skill == nil, let focus, focus.games > 0, focus.ranked.isEmpty {
+                        Text(SkillReport.noStandout)
+                    }
+                    Text("Match my misses looks for skills you miss more often than your other graded decisions. In your last 60 eligible games, a skill needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
                         .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     if source == nil && library.practice.active != nil {
                         Text("End your current session before starting personal puzzles.").foregroundStyle(Desk.muted)

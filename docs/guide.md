@@ -185,7 +185,8 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 ## Explore your games
 
 - **Dashboard** filters results and analysis coverage by player, source and period. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
-- **Skills** groups graded decisions by themes that can overlap. Use **Misses only** or **Recurring decisions** to inspect examples. **This week’s habit** on Today suggests something to try when a pattern repeats. It can’t tell you why you missed a move.
+- **Skills** groups graded decisions by themes that can overlap. A theme is recurring if you miss more often than on your other graded decisions in the selected group of games, with at least 10 distinct graded positions and misses in 3 or more games. Use **Recurring decisions** to inspect examples. When nothing stands out, you can still **Explore decisions** and filter by **Misses only**.
+- **Today** checks for misses in newer games before giving a pattern priority. If nothing qualifies, Today keeps its usual mix and hides **This week’s habit**.
 - **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → … → Confidence**.
 - In **Reports**, browse calendar weeks or months. **Today** returns to the current period. **… → Transfer · Experimental** looks at defense in later synced rated rapid and blitz games with known timing. Each account, provider and exact clock has its own comparison. Check new positions separately from repeats. These counts cannot establish that training caused improvement.
 

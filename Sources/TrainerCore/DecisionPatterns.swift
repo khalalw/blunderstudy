@@ -125,7 +125,7 @@ public struct DecisionPattern: Sendable, Identifiable {
     public let eligibleForFocus: Bool
     public var unclear: Int { examples.count - resolved - disputed }
 
-    private init(id: DecisionContext, rows: [PatternExample], repeats: Int) {
+    private init(id: DecisionContext, rows: [PatternExample], repeats: Int, other: Int, otherMisses: Int) {
         self.id = id
         examples = rows.reversed()
         self.repeats = repeats
@@ -136,7 +136,13 @@ public struct DecisionPattern: Sendable, Identifiable {
         let missed = graded.filter { $0.grade == .miss }
         misses = missed.count
         missGames = Set(missed.map { $0.moment.item.id }).count
-        recurring = resolved >= 10 && missGames >= 3
+        let theme = FocusPool.Theme(chances: resolved, misses: misses)
+        if resolved >= 10, missGames >= 3,
+           let comparison = WeaknessComparison(theme: theme, other: other, otherMisses: otherMisses) {
+            recurring = WeaknessComparison.aboveAverage([comparison])
+        } else {
+            recurring = false
+        }
         let first = graded.filter { !$0.heldOut && $0.moment.item.game.playedAt != nil }
         let recent = graded.filter(\.heldOut)
         earlier = first.count
@@ -144,11 +150,11 @@ public struct DecisionPattern: Sendable, Identifiable {
         later = recent.count
         laterMisses = recent.filter { $0.grade == .miss }.count
         let priorGames = Set(first.filter { $0.grade == .miss }.map { $0.moment.item.id })
-        eligibleForFocus = !id.provisional && earlier >= 10 && priorGames.count >= 3 && laterMisses > 0
+        eligibleForFocus = recurring && !id.provisional && earlier >= 10 && priorGames.count >= 3 && laterMisses > 0
     }
 
-    static func build(items: [LibraryGame], groups: [SkillSummary], analyses: [String: GameAnalysis],
-                      practice: Practice, confirmedEndings: Set<Exercise>) -> [DecisionPattern] {
+    static func build(items: [LibraryGame], groups: [SkillSummary], decisions: [String: Assessment.Grade],
+                      analyses: [String: GameAnalysis], practice: Practice, confirmedEndings: Set<Exercise>) -> [DecisionPattern] {
         guard let first = items.first else { return [] }
         let pool = MaterialPool(first)
         guard items.allSatisfy({ MaterialPool($0) == pool }) else { return [] }
@@ -186,6 +192,7 @@ public struct DecisionPattern: Sendable, Identifiable {
                 }
             }
         }
+        let mistakes = decisions.values.filter { $0 == .miss }.count
         return rows.map { context, observations in
             let ordered = observations.sorted {
                 ($0.moment.item.game.playedAt ?? .distantFuture, $0.moment.item.id, $0.moment.ply)
@@ -193,7 +200,11 @@ public struct DecisionPattern: Sendable, Identifiable {
             }
             var seen = Set<String>()
             let distinct = ordered.filter { seen.insert($0.moment.position.practiceKey).inserted }
-            return Self(id: context, rows: distinct, repeats: observations.count - distinct.count)
+            // Exclude the whole decision even if the context has its own grade
+            // (e.g. the player saved a piece but made another mistake).
+            let excluded = seen.compactMap { decisions[$0] }
+            return Self(id: context, rows: distinct, repeats: observations.count - distinct.count,
+                        other: decisions.count - excluded.count, otherMisses: mistakes - excluded.count { $0 == .miss })
         }.sorted {
             func order(_ p: Self) -> (Int, Double, String) {
                 let rate = Double(p.earlierMisses) / Double(max(1, p.earlier))

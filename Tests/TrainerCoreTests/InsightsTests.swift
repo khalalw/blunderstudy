@@ -4,6 +4,14 @@ import Testing
 
 struct InsightsTests {
     private let time = Date(timeIntervalSince1970: 1_795_000_000)
+
+    // Extend each 2.Nf3 opening with a distinct comparison position at 11.g3.
+    static let intoMiddlegame = " d6 3.a3 Nf6 4.b3 Nc6 5.Bb2 Bd7 6.h3 Qc8 7.Nc3 Rb8 8.Rb1 Nd8 9.Ra1 Ng8 10.h4 Ra8 11.g3"
+
+    static func middlegameMove(missed: Bool = false) -> ReviewedMove {
+        GameReportTests().move(played: "g2g3", best: missed ? "g2g4" : "g2g3", before: 1100, after: missed ? 500 : 1100)
+    }
+
     func game(_ moves: String, id: Int, side: BoardPerspective = .white, clock: String = "600+5",
                       result: String = "1-0", end: Date? = nil) throws -> LibraryGame {
         let link = "https://www.chess.com/game/live/\(id)"
@@ -146,7 +154,7 @@ struct InsightsTests {
         var jobs = [String: GameAnalysis]()
         for white in ["e4","d4"] {
             for black in ["a5","a6","h6","e6","b6"] {
-                let item = try game("1.\(white) \(black) 2.Nf3", id: items.count)
+                let item = try game("1.\(white) \(black) 2.Nf3" + Self.intoMiddlegame, id: items.count)
                 let best = "b1c3"
                 let grade: Assessment.Grade = items.count < 3 ? .miss : .sound
                 let result = Assessment(best: best, bestLine: [best], playedLine: ["g1f3"], verdict: "Fixture",
@@ -156,6 +164,12 @@ struct InsightsTests {
                 jobs[item.id] = job
                 items.append(item)
             }
+        }
+        let openingOnly = SkillReport(items: items, analyses: jobs)
+        #expect(openingOnly.groups[0].rate == 0.7 && openingOnly.recommendation == nil)
+        #expect(openingOnly.recurring.isEmpty && openingOnly.patterns.allSatisfy { !$0.recurring })
+        for item in items {
+            try jobs[item.id]?.record(Self.middlegameMove(), at: 20, in: item)
         }
         let few = SkillReport(items: Array(items.prefix(9)), analyses: jobs)
         #expect(few.recommendation == nil && few.groups[0].rate == nil)
@@ -269,12 +283,13 @@ struct InsightsTests {
         var jobs = [String: GameAnalysis]()
         for white in ["e4","d4"] {
             for black in ["a5","a6","h6","e6","b6"] {
-                let item = try game("1.\(white) \(black) 2.Nf3", id: games.count,
+                let item = try game("1.\(white) \(black) 2.Nf3" + Self.intoMiddlegame, id: games.count,
                                     end: time.addingTimeInterval(Double(games.count)))
                 let result = Assessment(best: "b1c3", bestLine: ["b1c3"], playedLine: ["g1f3"],
                     verdict: "", detail: "", stable: true, grade: games.count < 3 ? .miss : .sound)
                 var job = GameAnalysis(item)
                 try job.record(.init(assessment: result, engine: "Fixture", checked: time), at: 2, in: item)
+                try job.record(Self.middlegameMove(), at: 20, in: item)
                 jobs[item.id] = job
                 games.append(item)
             }
@@ -297,11 +312,13 @@ struct InsightsTests {
         let context = DecisionContext.skill(.opening)
         var practice = Practice()
         func add(_ moves: String, missed: Bool, clock: String = "600+5") throws {
-            let item = try game(moves, id: games.count, clock: clock, end: time.addingTimeInterval(Double(games.count)))
+            let item = try game(moves + Self.intoMiddlegame, id: games.count, clock: clock,
+                                end: time.addingTimeInterval(Double(games.count)))
             let best = missed ? "b1c3" : "g1f3"
             let source = GameReportTests().move(played: "g1f3", best: best, before: 1100, after: missed ? 500 : 1100)
             var job = GameAnalysis(item)
             try job.record(source, at: 2, in: item)
+            try job.record(Self.middlegameMove(missed: missed), at: 20, in: item)
             jobs[item.id] = job
             games.append(item)
         }
@@ -314,6 +331,14 @@ struct InsightsTests {
         func current() throws -> DecisionPattern {
             let data = SkillReport(items: games.reversed(), analyses: jobs, practice: practice)
             return try #require(data.patterns.first(where: { $0.id == context }))
+        }
+        // The same four misses in both phases satisfy the minimums but neither is above average.
+        let tied = try current()
+        #expect(tied.misses == 4 && tied.resolved == 14 && tied.laterMisses == 1)
+        #expect(!tied.recurring && !tied.eligibleForFocus)
+        #expect(SkillReport(items: games, analyses: jobs).recurring.isEmpty)
+        for item in games {
+            try jobs[item.id]?.record(Self.middlegameMove(), at: 20, in: item)
         }
         let initial = try current()
         #expect(initial.examples.allSatisfy { $0.context == context })

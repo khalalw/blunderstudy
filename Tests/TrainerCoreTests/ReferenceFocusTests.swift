@@ -11,17 +11,64 @@ struct ReferenceFocusTests {
         var games = [LibraryGame](), jobs = [String: GameAnalysis]()
         for reply in ["a5","a6","b6","b5","g6","c5","e6","e5","f6","h6","h5","g5","Nf6","Nh6"] {
             let i = games.count
-            let item = try InsightsTests().game("1.e4 d5 2.Nf3 \(reply) 3.h3", id: i,
+            let moves = "1.e4 d5 2.Nf3 \(reply) 3.h3 Qd6 4.a3 Qd8 5.b3 Qd6 6.Bb2 Qd8 7.Nc3 Qd6 8.Ra2 Qd8 9.Ra1 Qd6 10.d3 Qd8 11.g3"
+            let item = try InsightsTests().game(moves, id: i,
                 clock: split && i == 12 ? "180" : "600+5", end: date.addingTimeInterval(Double(i)))
             let missed = [0,1,2,12].contains(i)
             let move = GameReportTests().move(played: "h2h3", best: missed ? "f1b5" : "h2h3",
                 before: 1500, after: missed ? 900 : 1500, agreed: !unstable || i != 12)
             var job = GameAnalysis(item)
             try job.record(move, at: 4, in: item)
+            try job.record(InsightsTests.middlegameMove(), at: 20, in: item)
             jobs[item.id] = job
             games.append(item)
         }
         return (games, jobs)
+    }
+
+    @Test(arguments: [0, 10, 12])
+    func progressAndTodayAgreeOnFrequentOpeningMisses(otherMisses: Int) async throws {
+        let (games, original) = try sample()
+        var jobs = original
+        for (i, item) in games.enumerated() {
+            // Both phases have misses in the newest fifth when their rate is high.
+            let missed = i >= 4
+            var move = GameReportTests().move(played: "h2h3", best: missed ? "f1b5" : "h2h3",
+                                              before: 1500, after: missed ? 900 : 1500).assessment
+            move.material = MaterialReview([], .clear, "")
+            try jobs[item.id]?.record(.init(assessment: move, engine: "Fixture", checked: date), at: 4, in: item)
+            try jobs[item.id]?.record(InsightsTests.middlegameMove(missed: i >= games.count - otherMisses), at: 20, in: item)
+        }
+        let practice = Practice()
+        let report = SkillReport(items: games, analyses: jobs, practice: practice)
+        let opening = try #require(report.patterns.first { $0.id == .skill(.opening) })
+        try #require(opening.misses == 10 && opening.laterMisses > 0)
+        let qualifies = otherMisses < opening.misses
+        #expect(opening.recurring == qualifies && opening.eligibleForFocus == qualifies)
+        #expect(report.recurring.contains { $0.id == .opening } == qualifies)
+        let focus = try ReferenceFocus(games: games, analyses: jobs, practice: practice)
+        #expect(focus.targets.contains { $0.context == .opening } == qualifies)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600,
+                                       settings: .init(), store: ReferencePuzzleStore(file: file))
+        let planner = DailyPlanner(practice: practice, games: games, analyses: jobs, resources: resources, now: ready,
+                                   session: .init(minutes: 20, count: 10, samples: false, seed: 7))
+        let choices = await planner.choices()
+        let firstMiss = try #require(choices.first { $0.original == .miss })
+        #expect((firstMiss.slot.use.focus == .skill(.opening)) == qualifies)
+        #expect(choices.contains { $0.slot.use.focus == .skill(.opening) } == qualifies)
+        if otherMisses == opening.misses {
+            #expect(choices.allSatisfy { $0.slot.use.focus == nil })
+            #expect(report.recommendation == nil)
+            let habit = await practice.suggestedHabit(games: games, analyses: jobs, now: ready)
+            #expect(habit == nil)
+            #if os(macOS)
+            let puzzles = try await resources.store.personalized(games: games, analyses: jobs, practice: practice,
+                sources: [], engine: LocalEngine()) { _ in Issue.record("Unexpected puzzle scan") }
+            #expect(puzzles.puzzles.isEmpty && puzzles.message == "Nothing stands out from your usual mistakes.")
+            #endif
+        }
     }
 
     @Test func needsRecentIndependentMissesInOnePool() throws {

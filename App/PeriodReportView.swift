@@ -200,11 +200,10 @@ struct PeriodReportView: View {
 
     @ViewBuilder private func mistakes(_ data: PeriodReport) -> some View {
         Text("Recurring mistakes in games").font(.system(size: 16, weight: .semibold))
-        Text("A group needs 10 graded choices and misses in three different games and positions. A move can appear in several groups.")
+        Text("A recurring theme needs 10 distinct graded positions, misses in at least 3 games and a higher miss rate than on your other graded decisions in this period. Themes can overlap.")
             .foregroundStyle(.secondary)
         if data.skills.recurring.isEmpty {
-            Text(data.skills.groups.contains { $0.rate != nil } ?
-                 "No group meets the recurrence threshold." : "Too little evidence to identify recurring mistakes.")
+            Text(SkillReport.noStandout)
         }
         let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
         openingNotice(hasGames: !data.skills.recurring.isEmpty || !misses.isEmpty)

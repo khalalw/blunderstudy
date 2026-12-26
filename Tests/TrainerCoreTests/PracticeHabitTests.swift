@@ -9,12 +9,13 @@ struct PracticeHabitTests {
         var analyses = [String: GameAnalysis]()
         var practice = Practice()
         func add(_ moves: String, miss: Bool, clock: String = "600+5") throws {
-            let item = try InsightsTests().game(moves, id: games.count, clock: clock,
+            let item = try InsightsTests().game(moves + InsightsTests.intoMiddlegame, id: games.count, clock: clock,
                                                end: now.addingTimeInterval(Double(games.count) - 20))
             var job = GameAnalysis(item)
             let result = GameReportTests().move(played: "g1f3", best: miss ? "b1c3" : "g1f3",
                                                 before: 1100, after: miss ? 500 : 1100)
             try job.record(result, at: 2, in: item)
+            try job.record(InsightsTests.middlegameMove(), at: 20, in: item)
             games.append(item)
             analyses[item.id] = job
         }
@@ -65,7 +66,7 @@ struct PracticeHabitTests {
             for black in ["a5", "a6", "h6", "e6", "b6", "g6", "c5"] {
                 let tags = white == "e4" ? #"[Date "2026.01.12"]"# :
                     "[UTCDate \"2026.01.12\"]\n[UTCTime \"12:00:00\"]\n[Date \"2020.01.01\"]"
-                let game = try pgn(tags, "1.\(white) \(black) 2.Nf3")
+                let game = try pgn(tags, "1.\(white) \(black) 2.Nf3" + InsightsTests.intoMiddlegame)
                 let item = LibraryGame(game: game, side: .white, imported: now)
                 var job = GameAnalysis(item)
                 let result = GameReportTests().move(played: "g1f3", best: "b1c3", before: 1100, after: 500)
@@ -75,6 +76,11 @@ struct PracticeHabitTests {
             }
         }
         let practice = Practice()
+        let withoutComparison = await practice.suggestedHabit(games: games, analyses: analyses, now: now)
+        #expect(withoutComparison == nil)
+        for item in games {
+            try analyses[item.id]?.record(InsightsTests.middlegameMove(), at: 20, in: item)
+        }
         let habit = await practice.suggestedHabit(games: games, analyses: analyses, now: now)
         #expect(habit?.games == 14 && habit?.approximateDates == true)
         #expect(games.allSatisfy { $0.game.playedAt == nil })
