@@ -609,6 +609,38 @@ struct EngineTests {
         #expect(engine.url != nil)
     }
 
+    @Test @MainActor func idleExpiryTerminatesTheProcessAndReuseCancelsExpiry() async throws {
+        let file = try fixture("""
+            echo $$ > "$0.pid"
+            echo 'info depth 10 score cp 2 wdl 1 998 1 pv e2e4'
+            echo 'bestmove e2e4'
+        """)
+        let marker = file.appendingPathExtension("pid")
+        defer {
+            try? FileManager.default.removeItem(at: marker)
+            try? FileManager.default.removeItem(at: file)
+        }
+        let pool = AnalysisWorkers(limit: 1, idleTimeout: .milliseconds(150))
+        func search(_ worker: EngineWorker) async throws -> Int32 {
+            _ = try await EngineAnalysis.grade(executable: file, initialFEN: initial, prefix: [],
+                                                move: "e2e4", refresh: true, worker: worker)
+            let text = try String(contentsOf: marker, encoding: .utf8)
+            return try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let pid = try await pool.run(.routine) { try await search($0) }
+        try await pool.run(.requested) { worker in
+            // Keep this reservation across the original deadline.
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(try await search(worker) == pid)
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while kill(pid, 0) == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(kill(pid, 0) == -1)
+        #expect(try await pool.run(.routine) { try await search($0) } != pid)
+    }
+
     @Test func cancelAndRestart() async throws {
         let worker = EngineWorker()
         let cycles = ProcessInfo.processInfo.environment["ENGINE_STRESS"] == "1" ? 100 : 1

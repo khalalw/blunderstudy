@@ -77,6 +77,24 @@ struct AnalysisWorkersTests {
         #expect(count == 2 && pool.waitingCount == 0)
     }
 
+    @Test func cancellationDrainsBeforeIdleExpiryAndHeldWorkSurvives() async throws {
+        let pool = AnalysisWorkers(limit: 1, idleTimeout: .milliseconds(30))
+        weak var original: EngineWorker?
+        let current = Task {
+            try await pool.run(.routine) { worker in
+                original = worker
+                try await Task.sleep(for: .seconds(5))
+            }
+        }
+        try await wait { original != nil }
+        pool.update(hold: .hot, reduced: true)
+        await #expect(throws: CancellationError.self) { try await current.value }
+        let next = Task { try await pool.run(.requested) { _ in 42 } }
+        try await wait { pool.waitingCount == 1 && original == nil }
+        pool.update(hold: nil, reduced: false)
+        #expect(try await next.value == 42)
+    }
+
     @Test func resetDropsActiveAndPendingWork() async throws {
         let pool = AnalysisWorkers(limit: 1)
         var started = false

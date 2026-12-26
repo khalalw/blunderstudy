@@ -22,7 +22,8 @@ final class AnalysisWorkers {
         var retire = false
     }
 
-    private var idle = [EngineWorker]()
+    private let idleTimeout: Duration
+    private var idle = [(worker: EngineWorker, expiry: Task<Void, Never>)]()
     private var pending = [Request]()
     private var active = [UUID: Active]()
     private var limit: Int
@@ -33,9 +34,10 @@ final class AnalysisWorkers {
 
     let batch: BatchWorker?
 
-    init(limit: Int, batch: BatchWorker? = nil) {
+    init(limit: Int, batch: BatchWorker? = nil, idleTimeout: Duration = .seconds(60)) {
         self.limit = limit
         self.batch = batch
+        self.idleTimeout = idleTimeout
     }
 
     func update(hold: AnalysisHold?, reduced: Bool) {
@@ -54,6 +56,7 @@ final class AnalysisWorkers {
     /// old processes still count against the new limit.
     func reset(limit: Int) {
         self.limit = limit
+        for slot in idle { slot.expiry.cancel() }
         idle.removeAll()
         for request in pending { request.reject() }
         pending.removeAll()
@@ -120,7 +123,9 @@ final class AnalysisWorkers {
             // At most one opportunistic job, only on an otherwise idle pool.
             guard pending[index].priority != .opportunistic || active.isEmpty else { return }
             let request = pending.remove(at: index)
-            let worker = idle.popLast() ?? EngineWorker(quality: .utility, batch: batch)
+            let slot = idle.popLast()
+            slot?.expiry.cancel()
+            let worker = slot?.worker ?? EngineWorker(quality: .utility, batch: batch)
             active[request.id] = Active(request: request, task: request.start(worker))
         }
     }
@@ -138,7 +143,16 @@ final class AnalysisWorkers {
     /// suspended and restart that unit from scratch once admission reopens.
     private func finish(_ id: UUID, worker: EngineWorker) -> Bool {
         guard let work = active.removeValue(forKey: id) else { return false }
-        if !work.retire { idle.append(worker) }
+        if !work.retire {
+            // Admission and expiry run on the same actor. A canceled timer
+            // must never remove a later reservation of this same worker.
+            let expiry = Task { [weak self, weak worker, idleTimeout] in
+                do { try await Task.sleep(for: idleTimeout) } catch { return }
+                guard !Task.isCancelled, let worker else { return }
+                self?.idle.removeAll { $0.worker === worker }
+            }
+            idle.append((worker, expiry))
+        }
         if work.retry { pending.append(work.request) }
         admit()
         return !work.retry
