@@ -89,7 +89,12 @@ public struct SkillSummary: Sendable, Identifiable {
 }
 
 public struct SkillReport: Sendable {
-    public static let noStandout = "Nothing stands out from your usual mistakes."
+    static func emptyMessage(hasEnough: Bool) -> String {
+        hasEnough ? "Nothing stands out from your usual mistakes." : "Not enough analyzed games yet."
+    }
+
+    public var hasEnoughForRecurrence: Bool { patterns.contains { $0.resolved >= WeaknessComparison.minimumChances } }
+    public var emptyMessage: String { Self.emptyMessage(hasEnough: hasEnoughForRecurrence) }
     public let groups: [SkillSummary]
     /// Rank above-average miss rates within one player, clock, rated status,
     /// source and period.
@@ -147,7 +152,7 @@ public struct SkillReport: Sendable {
     }
 
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice = Practice(),
-                confirmedEndings: Set<Exercise> = [], includeMotifs: Bool = true) {
+                confirmedEndings: Set<Exercise> = []) {
         var examples = [Skill: [SkillExample]]()
         var decisions = [String: Assessment.Grade]()
         var checked = 0, total = 0, disputed = 0
@@ -163,7 +168,7 @@ public struct SkillReport: Sendable {
                 guard job.results[ply] != nil else { continue }
                 checked += 1
                 if job.disputed(ply) { disputed += 1; continue }
-                let rows = Self.examples(item: item, ply: ply, analyses: analyses, includeMotifs: includeMotifs)
+                let rows = Self.examples(item: item, ply: ply, analyses: analyses)
                 // All overlapping skills share the move grade. Keep the first
                 // graded encounter with each board for the comparison pool.
                 if let grade = rows.values.first?.grade {

@@ -71,6 +71,10 @@ private struct AccountEditor: View {
     }
 }
 
+extension DecisionPattern {
+    static let recurrenceRule = "A recurring theme needs 10 distinct graded positions and misses in at least 3 games. Your miss rate must be higher than on your other graded moves in this group, with a gap unlikely to occur by chance."
+}
+
 struct PatternBrowser: View {
     let library: Library
     let report: SkillReport
@@ -98,7 +102,7 @@ struct PatternBrowser: View {
                 WorkspaceBackButton { dismiss() }
                 Text("Decision patterns").font(.title2.bold())
                 if !report.patterns.contains(where: \.recurring) {
-                    Text(SkillReport.noStandout).foregroundStyle(.secondary)
+                    Text(report.emptyMessage).foregroundStyle(.secondary)
                 }
             }
             HStack(alignment: .top, spacing: 20) {
@@ -167,7 +171,7 @@ struct PatternBrowser: View {
                         group.id.provisional ? "Experimental · excluded from automatic targeting" :
                         group.eligibleForFocus ? "Repeated in later games · eligible for daily focus" :
                         group.recurring ? "Recurring · needs more evidence for daily focus" :
-                        "Recurring requires 10 distinct graded positions, misses in at least 3 games and a higher miss rate than on your other graded decisions in this group of games.")
+                        DecisionPattern.recurrenceRule)
                     .foregroundStyle(.secondary)
             }.font(.callout).monospacedDigit().deskPanel(12)
             Picker("Examples", selection: $filter) {

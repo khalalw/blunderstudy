@@ -2,11 +2,22 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
+extension GameAnalysis {
+    // Three distinct comparison positions per opening keep the three-game minimum testable.
+    mutating func recordSoundMiddlegame(in item: LibraryGame) throws {
+        for ply in [20, 22, 24] {
+            let move = item.game.moves[ply].uci
+            let review = GameReportTests().move(played: move, best: move, before: 1100, after: 1100)
+            try record(review, at: ply, in: item)
+        }
+    }
+}
+
 struct InsightsTests {
     private let time = Date(timeIntervalSince1970: 1_795_000_000)
 
-    // Extend each 2.Nf3 opening with a distinct comparison position at 11.g3.
-    static let intoMiddlegame = " d6 3.a3 Nf6 4.b3 Nc6 5.Bb2 Bd7 6.h3 Qc8 7.Nc3 Rb8 8.Rb1 Nd8 9.Ra1 Ng8 10.h4 Ra8 11.g3"
+    static let intoMiddlegame = " d6 3.a3 Nf6 4.b3 Nc6 5.Bb2 Bd7 6.h3 Qc8 7.Nc3 Rb8 8.Rb1 Nd8 9.Ra1 Ng8 10.h4 Ra8" +
+        " 11.g3 Nf6 12.Bg2 Bc6 13.O-O"
 
     static func middlegameMove(missed: Bool = false) -> ReviewedMove {
         GameReportTests().move(played: "g2g3", best: missed ? "g2g4" : "g2g3", before: 1100, after: missed ? 500 : 1100)
@@ -166,10 +177,17 @@ struct InsightsTests {
             }
         }
         let openingOnly = SkillReport(items: items, analyses: jobs)
+        #expect(openingOnly.emptyMessage == "Nothing stands out from your usual mistakes.")
         #expect(openingOnly.groups[0].rate == 0.7 && openingOnly.recommendation == nil)
         #expect(openingOnly.recurring.isEmpty && openingOnly.patterns.allSatisfy { !$0.recurring })
         for item in items {
             try jobs[item.id]?.record(Self.middlegameMove(), at: 20, in: item)
+        }
+        // Three misses in ten versus none in ten is still too little evidence.
+        let small = SkillReport(items: items, analyses: jobs)
+        #expect(small.recurring.isEmpty && small.recommendation == nil)
+        for item in items {
+            try jobs[item.id]?.recordSoundMiddlegame(in: item)
         }
         let few = SkillReport(items: Array(items.prefix(9)), analyses: jobs)
         #expect(few.recommendation == nil && few.groups[0].rate == nil)
@@ -289,7 +307,7 @@ struct InsightsTests {
                     verdict: "", detail: "", stable: true, grade: games.count < 3 ? .miss : .sound)
                 var job = GameAnalysis(item)
                 try job.record(.init(assessment: result, engine: "Fixture", checked: time), at: 2, in: item)
-                try job.record(Self.middlegameMove(), at: 20, in: item)
+                try job.recordSoundMiddlegame(in: item)
                 jobs[item.id] = job
                 games.append(item)
             }
@@ -338,7 +356,7 @@ struct InsightsTests {
         #expect(!tied.recurring && !tied.eligibleForFocus)
         #expect(SkillReport(items: games, analyses: jobs).recurring.isEmpty)
         for item in games {
-            try jobs[item.id]?.record(Self.middlegameMove(), at: 20, in: item)
+            try jobs[item.id]?.recordSoundMiddlegame(in: item)
         }
         let initial = try current()
         #expect(initial.examples.allSatisfy { $0.context == context })
@@ -356,6 +374,7 @@ struct InsightsTests {
         practice.toggleFinding(context, at: key)
         let excluded = try current()
         #expect(excluded.disputed == 1 && excluded.resolved == 13 && !excluded.eligibleForFocus)
+        #expect(excluded.recurring && excluded.laterMisses == 0)
         #expect(!practice.contested(.material, at: key))
         practice.toggleFinding(context, at: key)
         #expect(try current().eligibleForFocus)

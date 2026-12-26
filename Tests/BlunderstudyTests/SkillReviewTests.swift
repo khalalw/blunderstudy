@@ -19,7 +19,7 @@ struct SkillReviewTests {
             """
             let game = try #require(PGN.parse(Data(text.utf8)).games.first)
             let item = LibraryGame(game: game, side: .white, imported: .distantPast)
-            let grade: Assessment.Grade? = index == 11 ? nil : (index < 3 || index == 10 ? .miss : .sound)
+            let grade: Assessment.Grade? = index == 11 ? nil : (index < 6 || index == 10 ? .miss : .sound)
             let result = Assessment(best: "b1c3", bestLine: ["b1c3"], playedLine: ["c2c3"], verdict: "Fixture",
                                     detail: "", stable: grade != nil, grade: grade)
             let other: Assessment.Grade? = aboveBaseline ? .sound : grade
@@ -33,7 +33,7 @@ struct SkillReviewTests {
         }
         let data = SkillReport(items: games.reversed(), analyses: jobs)
         let full = try #require(SkillReview(group: .check).selection(in: data))
-        #expect(!full.suggested && full.rows.count == 12 && full.summary.misses == 4)
+        #expect(!full.suggested && full.rows.count == 12 && full.summary.misses == 7)
         if !aboveBaseline {
             #expect(data.recommendation == nil)
             #expect(SkillReview().selection(in: data)?.suggested == false)
@@ -46,6 +46,6 @@ struct SkillReviewTests {
         #expect(suggested.rows.count == priority.resolved && suggested.rows.count == 10)
         #expect(Set(suggested.rows.map { $0.moment.position.practiceKey }).count == 10)
         let misses = try #require(SkillReview(missesOnly: true).selection(in: data))
-        #expect(misses.rows.count == priority.misses && priority.misses == 3)
+        #expect(misses.rows.count == priority.misses && priority.misses == 6)
     }
 }

@@ -618,9 +618,9 @@ public extension ReferencePuzzleStore {
         guard !scanning else { throw StorageError("A reference scan is already running.") }
         scanning = true
         defer { scanning = false }
-        let focus = try ReferenceFocus(games: games, analyses: analyses, practice: practice)
+        let focus = try await ReferenceFocus(games: games, analyses: analyses, practice: practice)
         guard !focus.targets.isEmpty else {
-            return ReferenceSelection(message: SkillReport.noStandout)
+            return ReferenceSelection(message: focus.emptyMessage)
         }
         let history = try ReferenceExposure(games: games, practice: practice)
         let previous = try load()

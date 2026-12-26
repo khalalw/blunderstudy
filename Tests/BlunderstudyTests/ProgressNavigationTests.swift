@@ -218,7 +218,7 @@ struct ProgressNavigationTests {
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")
-            _ = try await require("Nothing stands out from your usual mistakes.")
+            _ = try await require("Not enough analyzed games yet.")
         }
     }
 

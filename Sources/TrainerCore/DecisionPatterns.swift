@@ -117,15 +117,16 @@ public struct DecisionPattern: Sendable, Identifiable {
     public let games: Int
     public let disputed: Int
     public let missGames: Int
-    public let recurring: Bool
+    public private(set) var recurring = false
     public let earlier: Int
     public let earlierMisses: Int
     public let later: Int
     public let laterMisses: Int
-    public let eligibleForFocus: Bool
+    private let repeatedLater: Bool
+    public var eligibleForFocus: Bool { recurring && !id.provisional && repeatedLater }
     public var unclear: Int { examples.count - resolved - disputed }
 
-    private init(id: DecisionContext, rows: [PatternExample], repeats: Int, other: Int, otherMisses: Int) {
+    private init(id: DecisionContext, rows: [PatternExample], repeats: Int) {
         self.id = id
         examples = rows.reversed()
         self.repeats = repeats
@@ -136,13 +137,6 @@ public struct DecisionPattern: Sendable, Identifiable {
         let missed = graded.filter { $0.grade == .miss }
         misses = missed.count
         missGames = Set(missed.map { $0.moment.item.id }).count
-        let theme = FocusPool.Theme(chances: resolved, misses: misses)
-        if resolved >= 10, missGames >= 3,
-           let comparison = WeaknessComparison(theme: theme, other: other, otherMisses: otherMisses) {
-            recurring = WeaknessComparison.aboveAverage([comparison])
-        } else {
-            recurring = false
-        }
         let first = graded.filter { !$0.heldOut && $0.moment.item.game.playedAt != nil }
         let recent = graded.filter(\.heldOut)
         earlier = first.count
@@ -150,7 +144,20 @@ public struct DecisionPattern: Sendable, Identifiable {
         later = recent.count
         laterMisses = recent.filter { $0.grade == .miss }.count
         let priorGames = Set(first.filter { $0.grade == .miss }.map { $0.moment.item.id })
-        eligibleForFocus = recurring && !id.provisional && earlier >= 10 && priorGames.count >= 3 && laterMisses > 0
+        repeatedLater = earlier >= 10 && priorGames.count >= 3 && laterMisses > 0
+    }
+
+    /// Correct for the whole group before applying the independent-game
+    /// minimum or the extra requirements for automatic practice.
+    static func significantThemes(_ comparisons: [DecisionContext: WeaknessComparison]) -> Set<DecisionContext> {
+        let tests = comparisons.compactMapValues { comparison -> Double? in
+            guard comparison.theme.chances >= WeaknessComparison.minimumChances else { return nil }
+            return WeaknessComparison.probability([comparison], atLeast: comparison.theme.misses)
+        }
+        return WeaknessComparison.passingHolm(tests).filter { context in
+            guard let comparison = comparisons[context] else { return false }
+            return WeaknessComparison.aboveAverage([comparison])
+        }
     }
 
     static func build(items: [LibraryGame], groups: [SkillSummary], decisions: [String: Assessment.Grade],
@@ -193,7 +200,8 @@ public struct DecisionPattern: Sendable, Identifiable {
             }
         }
         let mistakes = decisions.values.filter { $0 == .miss }.count
-        return rows.map { context, observations in
+        var comparisons = [DecisionContext: WeaknessComparison]()
+        var patterns = rows.map { context, observations in
             let ordered = observations.sorted {
                 ($0.moment.item.game.playedAt ?? .distantFuture, $0.moment.item.id, $0.moment.ply)
                 < ($1.moment.item.game.playedAt ?? .distantFuture, $1.moment.item.id, $1.moment.ply)
@@ -203,9 +211,17 @@ public struct DecisionPattern: Sendable, Identifiable {
             // Exclude the whole decision even if the context has its own grade
             // (e.g. the player saved a piece but made another mistake).
             let excluded = seen.compactMap { decisions[$0] }
-            return Self(id: context, rows: distinct, repeats: observations.count - distinct.count,
-                        other: decisions.count - excluded.count, otherMisses: mistakes - excluded.count { $0 == .miss })
-        }.sorted {
+            let pattern = Self(id: context, rows: distinct, repeats: observations.count - distinct.count)
+            let theme = FocusPool.Theme(chances: pattern.resolved, misses: pattern.misses)
+            comparisons[context] = WeaknessComparison(theme: theme, other: decisions.count - excluded.count,
+                                                       otherMisses: mistakes - excluded.count { $0 == .miss })
+            return pattern
+        }
+        let significant = significantThemes(comparisons)
+        for index in patterns.indices {
+            patterns[index].recurring = patterns[index].missGames >= 3 && significant.contains(patterns[index].id)
+        }
+        return patterns.sorted {
             func order(_ p: Self) -> (Int, Double, String) {
                 let rate = Double(p.earlierMisses) / Double(max(1, p.earlier))
                 return (p.eligibleForFocus ? 0 : p.recurring ? 1 : 2, -rate, p.id.title)

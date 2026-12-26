@@ -167,7 +167,7 @@ private struct PracticeSelection {
         for group in groups {
             guard !Task.isCancelled else { return false }
             let profile = SkillReport(items: group, analyses: analyses, practice: practice,
-                                      confirmedEndings: confirmedEndings, includeMotifs: false)
+                                      confirmedEndings: confirmedEndings)
             onPatterns(profile.patterns)
             let pattern = profile.patterns.first(where: \.eligibleForFocus)
             let focus = Set(pattern?.examples.filter { !$0.disputed && $0.grade == .miss }.map(\.id) ?? [])

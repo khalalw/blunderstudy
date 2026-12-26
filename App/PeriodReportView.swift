@@ -84,7 +84,7 @@ struct PeriodReportView: View {
                 let hasResults = report.skills.checked > 0 || !report.retention.isEmpty || !report.transfer.later.rows.isEmpty
                 if hasResults {
                     HStack(spacing: 10) {
-                        metric(0, "Recurring themes", report.skills.groups.contains { $0.rate != nil } ? "\(report.skills.recurring.count)" : "—", "arrow.triangle.2.circlepath")
+                        metric(0, "Recurring themes", report.skills.hasEnoughForRecurrence ? "\(report.recurringThemes.count)" : "—", "arrow.triangle.2.circlepath")
                         metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
                         metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
                     }
@@ -102,7 +102,10 @@ struct PeriodReportView: View {
                     }.foregroundStyle(.secondary).font(.callout)
                 }
                 let unchecked = report.skills.checked == 0 && (!hasResults || focus == 0)
-                if unchecked { analysisStatus(report) }
+                if unchecked {
+                    if report.skills.total > 0 { Text(report.skills.emptyMessage) }
+                    analysisStatus(report)
+                }
                 if !unchecked || !report.games.isEmpty {
                     Divider()
                     ScrollView {
@@ -128,7 +131,10 @@ struct PeriodReportView: View {
         .task(id: Load(window: window, revision: library.changeNumber)) {
             let games = library.games, analyses = library.analyses, practice = library.practice
             let task = Task.detached(priority: .userInitiated) { [pool, window] in
-                PeriodReport(games: games, analyses: analyses, practice: practice, pool: pool, window: window)
+                let items = games.filter { MaterialPool($0) == pool && $0.game.playedAt.map(window.contains) == true }
+                let exact = await EndgameTables.shared.confirmedChoices(items: items, analyses: analyses)
+                return PeriodReport(games: games, analyses: analyses, practice: practice, pool: pool, window: window,
+                                    confirmedEndings: exact)
             }
             let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             if !Task.isCancelled { report = result }
@@ -200,16 +206,17 @@ struct PeriodReportView: View {
 
     @ViewBuilder private func mistakes(_ data: PeriodReport) -> some View {
         Text("Recurring mistakes in games").font(.system(size: 16, weight: .semibold))
-        Text("A recurring theme needs 10 distinct graded positions, misses in at least 3 games and a higher miss rate than on your other graded decisions in this period. Themes can overlap.")
+        Text("\(DecisionPattern.recurrenceRule) Themes can overlap.")
             .foregroundStyle(.secondary)
-        if data.skills.recurring.isEmpty {
-            Text(SkillReport.noStandout)
+        let themes = data.recurringThemes
+        if themes.isEmpty {
+            Text(data.skills.emptyMessage)
         }
         let misses = data.skills.groups.prefix(3).flatMap(\.examples).filter { $0.grade == .miss }
-        openingNotice(hasGames: !data.skills.recurring.isEmpty || !misses.isEmpty)
-        ForEach(data.skills.recurring) { group in
-            DisclosureGroup("\(group.id.rawValue) · \(group.misses) missed of \(group.resolved) graded") {
-                ForEach(group.examples.filter { $0.grade == .miss }) { example in
+        openingNotice(hasGames: !themes.isEmpty || !misses.isEmpty)
+        ForEach(themes) { group in
+            DisclosureGroup("\(group.id.title) · \(group.misses) missed of \(group.resolved) graded") {
+                ForEach(group.examples.filter { !$0.disputed && $0.grade == .miss }) { example in
                     moment(example.moment, value: example.moment.san)
                 }
             }.deskPanel(12)

@@ -15,7 +15,7 @@ struct PracticeHabitTests {
             let result = GameReportTests().move(played: "g1f3", best: miss ? "b1c3" : "g1f3",
                                                 before: 1100, after: miss ? 500 : 1100)
             try job.record(result, at: 2, in: item)
-            try job.record(InsightsTests.middlegameMove(), at: 20, in: item)
+            try job.recordSoundMiddlegame(in: item)
             games.append(item)
             analyses[item.id] = job
         }

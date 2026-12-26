@@ -341,15 +341,15 @@ struct ExampleHub: View {
             HStack(alignment: .top, spacing: 22) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(source == nil ? "Personal puzzles" : "Unfamiliar examples").font(.title3.bold())
-                    Text((focus?.games ?? 0) > 0 ? "Misses / chances · last \(focus?.games ?? 0) eligible games" : "No eligible games yet").foregroundStyle(Desk.muted)
+                    Text((focus?.games ?? 0) > 0 ? "Misses / chances · last \(focus?.games ?? 0) eligible games" : "Misses / chances").foregroundStyle(Desk.muted)
                     VStack(spacing: 3) {
                         row(nil)
                         ForEach(ExampleSkill.allCases) { row($0) }
                     }.disabled(busy)
-                    if skill == nil, let focus, focus.games > 0, focus.ranked.isEmpty {
-                        Text(SkillReport.noStandout)
+                    if skill == nil, let focus, focus.ranked.isEmpty {
+                        Text(focus.emptyMessage)
                     }
-                    Text("Match my misses looks for skills you miss more often than your other graded decisions. In your last 60 eligible games, a skill needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
+                    Text("Match my misses looks for a higher miss rate than on your other graded moves, with a gap unlikely to occur by chance. In your last 60 eligible games, a skill needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
                         .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     if source == nil && library.practice.active != nil {
                         Text("End your current session before starting personal puzzles.").foregroundStyle(Desk.muted)

@@ -13,18 +13,19 @@ public struct PeriodReport: Sendable {
     public let games: [LibraryGame]
     public let undated: Int
     public let skills: SkillReport
+    public var recurringThemes: [DecisionPattern] { skills.patterns.filter(\.recurring) }
     public let retention: [Attempt]
     public let transfer: TransferReport
 
     public init(games all: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
-                pool: MaterialPool, window: DateInterval, now: Date = .now) {
+                pool: MaterialPool, window: DateInterval, now: Date = .now, confirmedEndings: Set<Exercise> = []) {
         func includes(_ date: Date) -> Bool { date >= window.start && date < window.end && date <= now }
         var seen = Set<String>()
         let scope = all.filter { MaterialPool($0) == pool && seen.insert($0.game.id).inserted }
         let index = Dictionary(scope.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         undated = scope.filter { $0.game.playedAt == nil }.count
         games = scope.filter { $0.game.playedAt.map(includes) == true }
-        skills = SkillReport(items: games, analyses: analyses, practice: practice)
+        skills = SkillReport(items: games, analyses: analyses, practice: practice, confirmedEndings: confirmedEndings)
         retention = practice.attempts.reversed().filter { attempt in
             guard includes(attempt.submitted), attempt.wasDueReview == true, attempt.score != nil,
                   attempt.puzzle?.retry != true, case let .game(id, ply) = attempt.exercise,

@@ -71,7 +71,7 @@ extension Practice {
         let sample = Array(group.prefix(20))
         let exact = await EndgameTables.shared.confirmedChoices(items: sample, analyses: analyses)
         let report = SkillReport(items: sample, analyses: analyses, practice: self,
-                                 confirmedEndings: exact, includeMotifs: false)
+                                 confirmedEndings: exact)
         // Approximate dates bound this sample only. Require the extra miss
         // in a fourth game without comparing periods or inventing a finish.
         let dated = report.patterns.first(where: \.eligibleForFocus)

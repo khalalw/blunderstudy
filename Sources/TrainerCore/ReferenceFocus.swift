@@ -135,14 +135,18 @@ struct ReferenceFocus: Sendable {
     }
 
     let targets: [Target]
+    let emptyMessage: String
 
-    init(games: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice) throws {
+    init(games: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice) async throws {
         let eligible = games.filter { $0.automaticPractice && $0.game.playedAt != nil }
+        let confirmedEndings = await EndgameTables.shared.confirmedChoices(items: eligible, analyses: analyses)
         let groups = Dictionary(grouping: eligible, by: MaterialPool.init)
         var result = [Target]()
-        for (pool, items) in groups where items.count >= 5 {
+        var hasEnough = false
+        for (pool, items) in groups {
             try Task.checkCancellation()
-            let report = SkillReport(items: items, analyses: analyses, practice: practice, includeMotifs: false)
+            let report = SkillReport(items: items, analyses: analyses, practice: practice, confirmedEndings: confirmedEndings)
+            hasEnough = hasEnough || report.hasEnoughForRecurrence
             for pattern in report.patterns where pattern.eligibleForFocus {
                 guard case .skill(let context) = pattern.id else { continue }
                 var earlier = [Action: Set<String>](), later = [Action: Set<String>]()
@@ -165,6 +169,7 @@ struct ReferenceFocus: Sendable {
             }
         }
         try Task.checkCancellation()
+        emptyMessage = SkillReport.emptyMessage(hasEnough: hasEnough)
         targets = result.sorted {
             (-$0.earlierGames, $0.context.rawValue, $0.action.rawValue, $0.pool.label) <
             (-$1.earlierGames, $1.context.rawValue, $1.action.rawValue, $1.pool.label)
