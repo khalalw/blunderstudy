@@ -10,9 +10,8 @@ extension MoveComment {
         // leave another piece hanging. Don't suggest it in that case.
         func hasCounterplay(_ board: Position) -> Bool {
             board.legalMoves.contains {
-                (board.captures($0) && board.winsExchange($0, minimum: 1)) ||
-                    board.native.playing($0)?.notation.hasSuffix("#") == true
-            }
+                board.captures($0) && board.winsExchange($0, minimum: 1)
+            } || board.native.firstMate != nil
         }
         if !positiveOnly, !before.captures(move), "BbNn".contains(piece),
            let reply = after.legalMoves.first(where: { $0.to == move.to && after.winsExchange($0, minimum: 1) }) {

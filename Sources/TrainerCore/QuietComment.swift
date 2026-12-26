@@ -3,10 +3,9 @@ extension MoveComment {
     /// position as well, including other ways the opponent could give mate.
     var preventsMate: String? {
         guard !Task.isCancelled, !after.inCheck, let opponent = before.afterPass,
-              let threat = opponent.legalMoves.first(where: { opponent.native.playing($0)?.notation.hasSuffix("#") == true }),
-              !after.legalMoves.contains(where: { after.native.playing($0)?.notation.hasSuffix("#") == true })
+              let threat = opponent.native.firstMate, after.native.firstMate == nil
         else { return nil }
-        return "\(san) stops the threat of \(opponent.san(threat))."
+        return "\(san) stops the threat of \(threat.notation)."
     }
 
     /// Count a new defender only if the opponent can take and the moved
@@ -52,10 +51,11 @@ extension MoveComment {
     func quietPurpose(allowAttack: Bool = true, reviewingGame: Bool = false, playedReply: Move? = nil,
                       describeStructure: Bool = true, opening: [Move]? = nil) -> String? {
         guard !Task.isCancelled, move.promotion == nil, !before.captures(move),
-              !after.inCheck, !san.hasPrefix("O-O"), !after.legalMoves.isEmpty else { return nil }
+              !after.inCheck, !san.hasPrefix("O-O") else { return nil }
         let replies = after.legalMoves
-        if !positiveOnly, reviewingGame, let mate = replies.first(where: { after.native.playing($0)?.notation.hasSuffix("#") == true }) {
-            return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(after.san(mate))."
+        guard !replies.isEmpty else { return nil }
+        if !positiveOnly, reviewingGame, let mate = after.native.firstMate {
+            return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(mate.notation)."
         }
         if let response = matingReplyToCapture { return response }
         if !positiveOnly, let take = playedReply, take.to == move.to, replies.contains(take), after.winsExchange(take, minimum: 1) {

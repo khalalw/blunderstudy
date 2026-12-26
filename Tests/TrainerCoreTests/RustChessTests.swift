@@ -35,6 +35,32 @@ struct RustChessTests {
         }
     }
 
+    @Test func firstMateMatchesLegalSANOrder() throws {
+        let url = try #require(Bundle.module.url(forResource: "reference", withExtension: "pgn", subdirectory: "Fixtures"))
+        let games = PGN.parse(try Data(contentsOf: url)).games
+        #expect(games.count == 100)
+        for position in games.flatMap(\.positions) {
+            let expected = position.legalMoves.first { position.san($0).hasSuffix("#") }
+            let mate = position.native.firstMate
+            #expect(mate.map { Move($0.move) } == expected)
+            #expect(mate?.notation == expected.map(position.san))
+            #expect(mate.map { Position($0.board) } == expected.map(position.playing))
+        }
+    }
+
+    @Test func firstMateHandlesPromotionsAndTerminalBoards() throws {
+        let board = try Position(fen: "k7/7P/1K6/8/8/8/8/8 w - - 0 1")
+        let mates = board.legalMoves.filter { board.san($0).hasSuffix("#") }
+        #expect(mates.count == 2)
+        let first = try #require(board.native.firstMate)
+        #expect(Move(first.move) == mates.first)
+        #expect(first.notation == board.san(mates[0]))
+        #expect(st_first_mate(first.board).board.fullmove == 0)
+        #expect(st_first_mate(STBoard()).board.fullmove == 0)
+        let stalemate = try Position(fen: "k7/8/1QK5/8/8/8/8/8 b - - 0 1")
+        #expect(stalemate.native.firstMate == nil)
+    }
+
     @Test func rejectsSkippedAndAmbiguousMoves() throws {
         let board = try #require(RustBoard(Position().fen))
         for line in [["e4", "e5", "Nf3#"], ["e2e4", "bad"], ["e4", "e7e6", "e4"], ["e4+"], ["e4", "--"]] {

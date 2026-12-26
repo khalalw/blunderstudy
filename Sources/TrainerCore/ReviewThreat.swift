@@ -61,9 +61,7 @@ extension ReviewAction {
             let allows = replies.filter { after.playing($0).native.playing(mate.move)?.notation == finish }
             guard !allows.isEmpty else { continue }
             guard let defense, !mating else { return sentence("threatens mate with \(finish).") }
-            guard !allows.contains(defense.move), !defense.position.legalMoves.contains(where: {
-                defense.position.san($0).hasSuffix("#")
-            }) else { return nil }
+            guard !allows.contains(defense.move), defense.position.native.firstMate == nil else { return nil }
             let only = allows.count == replies.count - 1 ? "only " : ""
             return "\(san) threatens \(finish), which \(only)\(defense.san) stops."
         }

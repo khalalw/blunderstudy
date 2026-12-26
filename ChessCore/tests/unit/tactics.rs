@@ -257,3 +257,13 @@ fn recaptures_follow_the_landing_square_and_respect_both_limits() {
         assert_eq!(gain(&next, pos.turn(), take.to(), 1, &mut 1), None);
     }
 }
+
+#[test]
+fn first_mate_returns_the_complete_step_or_an_empty_board() {
+    let board = position("k7/7R/1K6/8/8/8/8/8 w - - 149 90");
+    let mate = st_first_mate(board);
+    assert_eq!(&mate.san[..4], b"Rh8#");
+    assert_eq!(mate.board.halfmove, 150);
+    assert_eq!(st_first_mate(mate.board).board.fullmove, 0);
+    assert_eq!(st_first_mate(Frame::default()).board.fullmove, 0);
+}

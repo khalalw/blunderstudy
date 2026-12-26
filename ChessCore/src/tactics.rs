@@ -69,6 +69,18 @@ fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     Some(gain(&played(pos, capture), pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn st_first_mate(board: Frame) -> Step {
+    guard(|| {
+        let mut pos = board.position()?;
+        let mate = pos
+            .legal_moves()
+            .into_iter()
+            .find(|&m| played(&pos, m).is_checkmate())?;
+        Some(Step::play(&mut pos, mate))
+    })
+}
+
 fn played(pos: &Chess, m: Move) -> Chess {
     let mut next = pos.clone();
     next.play_unchecked(m);
