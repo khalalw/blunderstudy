@@ -140,6 +140,45 @@ struct RetryShortcutTests {
         #expect(library.practice.dueDate(exercise) == due)
     }
 
+    @Test(arguments: [true, false])
+    func puzzleDetailsExplainOnlyCountedGameMistakes(counted: Bool) async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.d4 d5 1/2-1/2".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        let exercise = Exercise.game(item.id, 0)
+        let decision = try #require(Decision(exercise, library: [item]))
+        let best = try #require(SearchLine("info depth 18 score cp 0 wdl 0 1000 0 pv e2e4"))
+        let score = counted ? "cp -180 wdl 0 1000 0" : "cp -30 wdl 0 700 300"
+        let played = try #require(SearchLine("info depth 18 score \(score) pv d2d4"))
+        let pair = Comparison(best: best, played: played, practiceTolerance: false)
+        var result = pair.assessment(earlier: pair)
+        result.witness = SearchWitness(discovery: best.root, best: best.moves, played: played.moves)
+        result.scores = MatchedScores(earlyBest: best.expected, earlyPlayed: played.expected,
+                                      best: best.expected, played: played.expected, agreed: true)
+        result.reviewEvidence = ReviewEvidence(early: ReviewStanding(pair), late: ReviewStanding(pair), playedWasBest: false)
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 0, in: item)
+        try #require((result.grade == .miss) != counted && (job.grade(at: 0) == .miss) == counted)
+        library.checkpoint([job])
+
+        let attempt = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: best.root, san: "e4", puzzleSet: UUID())
+        let host = NSHostingView(rootView: DecisionView(library: library, decision: decision, exercise: exercise,
+                                                       answer: attempt, history: true)
+            .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1000, height: 900),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let details = try #require(whyNotControl("Details", in: host))
+        try #require(details.accessibilityPerformPress?() == true)
+        await Task.yield()
+        #expect(whyNotControl("Full engine line · e4", in: host) != nil)
+        #expect((whyNotControl("Why the original move fell short", in: host) != nil) == counted)
+    }
+
     @Test func returnOnUnfamiliarMissDoesNotRevealOrAdvance() throws {
         var retried = false
         var revealed = false

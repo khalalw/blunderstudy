@@ -30,7 +30,7 @@ enum ReviewBalance: String {
 
 extension Assessment {
     func reviewChange(mine: Bool) -> String? {
-        guard let scores, (stable && scores.usable) || (hasTrainingScores && trainingGrade == .miss) else { return nil }
+        guard let scores, hasTrainingScores ? trainingGrade == .miss : stable && scores.usable else { return nil }
         let before, after: ReviewBalance
         if let pair = reviewEvidence {
             guard pair.valid, !pair.playedWasBest,
@@ -67,20 +67,6 @@ extension Assessment {
         return ExplanationLine(root: board, moves: Array(playedLine.prefix(2)))?.steps.last
     }
 
-    /// Current misses can have a stable pair of evaluations even when the
-    /// historical verdicts differ. Use the same test that counted the miss.
-    var reviewableMiss: Bool {
-        (hasTrainingScores && trainingGrade == .miss) || (stable && grade == .miss && scores?.usable != false)
-    }
-
-    public func reviewScore(mine: Bool) -> String? {
-        guard reviewableMiss, exactReview != true else { return nil }
-        if let change = reviewChange(mine: mine) { return change }
-        let who = mine ? "your" : "your opponent’s"
-        let loss = reviewEvidence?.loss ?? scores?.loss ?? 0
-        return "This made \(who) position \(loss >= 20 ? "much " : "")worse."
-    }
-
     /// Do not imply a precise balance when the two evaluations disagree.
     func reviewBalance(mine: Bool) -> String? {
         guard let scores, scores.usable else { return nil }
@@ -108,21 +94,46 @@ extension Assessment {
     }
 }
 
+/// Keep the fallback for a refuted threat and the optional exchange lesson
+/// tied to the same decision as the main commentary.
+public struct ReviewNote {
+    public let text: String
+    public let score: String?
+    public let exchangeLesson: AttackLesson?
+
+    init(_ text: String, score: String? = nil, exchangeLesson: AttackLesson? = nil) {
+        self.text = text
+        self.score = score
+        self.exchangeLesson = exchangeLesson
+    }
+}
+
+extension Assessment {
+    fileprivate func mistakeScore(mine: Bool) -> String? {
+        guard hasTrainingScores || scores?.usable != false else { return nil }
+        if let change = reviewChange(mine: mine) { return change }
+        let who = mine ? "your" : "your opponent’s"
+        let loss = reviewEvidence?.loss ?? scores?.loss ?? 0
+        return "This made \(who) position \(loss >= 20 ? "much " : "")worse."
+    }
+}
+
 extension Game {
-    func mistakeExplanation(at index: Int, result: Assessment, mine: Bool, mark: MoveQuality?)
-        -> (text: String, includeNotes: Bool)? {
-        guard result.reviewableMiss || mark == .mistake || mark == .blunder || mark == .missed,
-              mark != .forced, result.playedLine.first == moves[index].uci, result.best != moves[index].uci,
+    func mistakeExplanation(at index: Int, result: Assessment, mine: Bool, inReport: Bool) -> ReviewNote? {
+        guard result.playedLine.first == moves[index].uci, result.best != moves[index].uci,
               let better = positions[index].parse(result.best) else { return nil }
         let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index)))
         if let history, history.claimable || !history.intendedClaims.isEmpty {
-            return ("A draw claim was available here.", false)
+            return ReviewNote("A draw claim was available here.")
         }
-        let facts = history.flatMap { MoveExplanation(history: $0, assessment: result, reviewing: true) }
-        let score = result.reviewScore(mine: mine) ?? result.reviewChange(mine: mine)
+        let score = result.mistakeScore(mine: mine)
+        let previous = index > 0 ? positions[index - 1] : nil
+        let lesson = inReport ? result.exchangeLesson(at: positions[index], previous: previous) : nil
+        let facts = history.flatMap { MoveExplanation(history: $0, assessment: result, reviewingMistake: true) }
         if let facts, let reason = facts.review {
-            guard !facts.allowsMate, !facts.missesMate, !reason.contains(". "), let score else { return (reason, false) }
-            return ("\(reason) \(score)", false)
+            let appendScore = !facts.allowsMate && !facts.missesMate && !reason.contains(". ")
+            let text = appendScore ? [reason, score].compactMap { $0 }.joined(separator: " ") : reason
+            return ReviewNote(text, score: score, exchangeLesson: lesson)
         }
 
         // Never infer a refutation from the game continuation or just the
@@ -134,6 +145,6 @@ extension Game {
         } else {
             first = ReviewAction(game: self, index: index, result: result, alternative: (better, facts)).text()
         }
-        return ([first, score].compactMap { $0 }.joined(separator: " "), facts?.played?.losesToCapture == true)
+        return ReviewNote([first, score].compactMap { $0 }.joined(separator: " "), score: score, exchangeLesson: lesson)
     }
 }

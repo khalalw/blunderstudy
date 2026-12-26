@@ -206,7 +206,7 @@ struct GameWorkspaceTests {
             try await press(window, "Game report")
             try checkExplanationOrder(explanation, in: host)
             #expect(whyNotControl("What happened?", in: host) != nil)
-            #expect(whyNotControl("1. f3, You, No agreed score", in: host) != nil)
+            #expect(whyNotControl("1. f3, You, Mistake", in: host) != nil)
             #expect(controls(window)["Learn from mistakes (1)"] != nil)
             let retry = try #require(whyNotControl("Retry blind", in: host))
             try #require(retry.accessibilityPerformPress?() == true)
@@ -223,6 +223,41 @@ struct GameWorkspaceTests {
                 try await press(window, button)
             }
             #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func keyMomentsShowMoveLabelsEvenWhenExpectedScoreLossIsZero() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        for (ply, best) in ["e2e4", "d7d5"].enumerated() {
+            let played = game.moves[ply].uci
+            let top = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv \(best)"))
+            func standing(_ cp: Int) throws -> ReviewStanding {
+                let line = try #require(SearchLine("info depth 12 score cp \(cp) wdl 0 1000 0 pv \(played)"))
+                return ReviewStanding(Comparison(best: top, played: line, practiceTolerance: false))
+            }
+            // Both searches count a miss, but only the opponent's searches agree on severity.
+            let evidence = try ReviewEvidence(early: standing(ply == 0 ? -180 : -300), late: standing(-300), playedWasBest: false)
+            let assessment = Assessment(best: best, bestLine: [best], playedLine: [played], verdict: "", detail: "",
+                                        stable: false, scores: .init(earlyBest: 1000, earlyPlayed: 1000,
+                                                                    best: 1000, played: 1000, agreed: true),
+                                        reviewEvidence: evidence)
+            let review = ReviewedMove(assessment: assessment, engine: "Fixture", checked: .distantPast)
+            if ply == 0 { try job.record(review, at: ply, in: item) }
+            else { try job.recordReply(review, at: ply, in: item) }
+        }
+        library.checkpoint([job])
+        try #require(game.quality(at: 0, analysis: job) == nil)
+        try #require(game.quality(at: 1, analysis: job) == .blunder)
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            let host = try #require(window.contentView)
+            try await press(window, "Game report")
+            #expect(whyNotControl("1. f3, You, Mistake", in: host) != nil)
+            #expect(whyNotControl("1… e5, Opponent, Blunder", in: host) != nil)
         }
     }
 
