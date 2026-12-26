@@ -205,7 +205,7 @@ swift test --filter StarterPuzzleTests
 
 The [offline checker](../Scripts/check-starter-puzzles.py) compares bundled records against the exact uncompressed CSV. Swift checks legal replay. Neither command resamples or repeats engine screening. There is no single command to regenerate the identical selection.
 
-Optional CSV imports checkpoint batches of 2,000 by file digest and rating bounds. Verify the digest again before publication. Incomplete imports supply nothing. Deduplicate IDs and positions without merging conflicting answers. Tags nominate candidates only. Preparation and manual checks can verify new rows locally.
+For optional `.csv.zst` imports, ChessCore expands complete frames into a temporary file with a 4 GiB output limit. Both formats checkpoint batches of 2,000 by uncompressed CSV digest and rating bounds. Resume at the saved byte offset in the uncompressed CSV. Verify the digest again before publication. Incomplete imports supply nothing. Deduplicate IDs and positions without merging conflicting answers. Tags nominate candidates only. Preparation and manual checks can verify new rows locally.
 
 ### Reference collections
 

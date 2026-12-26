@@ -16,7 +16,6 @@ final class ResourceSetup {
     private(set) var tables = Tables.missing
     private(set) var tableMessage: String?
     private(set) var completed: Int?
-    private(set) var zstd = false
     private(set) var packs = "Checking…"
     private(set) var puzzles = "Checking…"
     private var task: Task<Void, Never>?
@@ -26,7 +25,6 @@ final class ResourceSetup {
     func refresh() async {
         stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
-        zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"].contains(where: FileManager.default.isExecutableFile(atPath:))
         maia = MaiaOpponent.installed
         if !busy { maiaMessage = nil }
         let hasTables = await EndgameTables.shared.hasSelection
@@ -273,11 +271,9 @@ struct ResourceSettings<Controls: View>: View {
     }
 
     @ViewBuilder private var puzzles: some View {
-        Text("A verified set is included for offline practice. For more puzzles, download the CC0 database and decompress it in Terminal.")
+        Text("A verified set is included for offline practice. For more puzzles, download the CC0 database.")
         Link("Get the Lichess puzzle database", destination: URL(string: "https://database.lichess.org/#puzzles")!)
-        if !setup.zstd { ResourceCommand(command: "brew install zstd") }
-        ResourceCommand(command: "zstd -d lichess_db_puzzle.csv.zst")
-        Text("In Puzzles, choose Lichess and Import or resume. Reuse the same file and Training range to resume. Stockfish checks candidates before practice.").foregroundStyle(Desk.muted)
+        Text("In Puzzles, choose Lichess and Import or resume. Select the downloaded .csv.zst file or a plain CSV. Resume with the same export and Training range. Stockfish checks candidates before practice.").foregroundStyle(Desk.muted)
         route("Open Puzzles", .puzzles)
     }
 

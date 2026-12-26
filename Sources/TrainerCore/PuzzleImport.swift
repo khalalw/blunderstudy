@@ -109,6 +109,7 @@ struct PuzzleRow: Codable, Sendable {
 enum ImportIssue: Error { case history }
 
 #if os(macOS)
+import CBlunderstudy
 import CryptoKit
 
 // Lichess uses one physical line per puzzle. Reject multiline fields and
@@ -122,7 +123,7 @@ private struct PuzzleCSV {
         if names.first?.first == "\u{feff}" { names[0].removeFirst() }
         let required = ["PuzzleId", "FEN", "Moves", "Rating", "Themes"]
         guard Set(names).count == names.count, Set(names).isSuperset(of: required) else {
-            throw StorageError("Select a decompressed Lichess puzzle CSV with its header.")
+            throw StorageError("Select a Lichess puzzle CSV with its header.")
         }
         fields = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0) })
         count = names.count
@@ -259,10 +260,29 @@ public actor PuzzleImport {
 
     public func read(_ url: URL, range: ClosedRange<Int> = 1000...1600, batch: Int = 2000,
                      progress: @Sendable (PuzzleImportReport) -> Void = { _ in }) throws -> PuzzleImportReport {
+        try Task.checkCancellation()
         guard url.isFileURL, (1...10000).contains(batch),
               try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw LabError.invalid }
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
+        if url.pathExtension.lowercased() == "zst" {
+            // Use an anonymous, seekable file so both formats share the same
+            // CSV digest and byte offsets. Never checkpoint an incomplete frame.
+            guard let scratch = tmpfile() else { throw StorageError("Could not create a temporary puzzle CSV.") }
+            defer { fclose(scratch) }
+            let csv = FileHandle(fileDescriptor: fileno(scratch), closeOnDealloc: false)
+            let status = st_zstd(input.fileDescriptor, csv.fileDescriptor, 4 << 30) { Task.isCancelled ? 1 : 0 }
+            try Task.checkCancellation()
+            guard status == 1 else {
+                throw StorageError("Could not expand the puzzle archive. Check the download and free disk space. The CSV limit is 4 GiB.")
+            }
+            return try readCSV(csv, range: range, batch: batch, progress: progress)
+        }
+        return try readCSV(input, range: range, batch: batch, progress: progress)
+    }
+
+    private func readCSV(_ input: FileHandle, range: ClosedRange<Int>, batch: Int,
+                         progress: @Sendable (PuzzleImportReport) -> Void) throws -> PuzzleImportReport {
         let digest = try hash(input)
         let key = "\(digest)/\(range.lowerBound)/\(range.upperBound)"
         var reader = PuzzleReader(file: input)

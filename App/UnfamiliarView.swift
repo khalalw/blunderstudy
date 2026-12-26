@@ -439,8 +439,8 @@ struct ExampleHub: View {
     private var csvPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Local Lichess puzzles").font(.headline)
-            Text(partial ? "Paused · select the same CSV and range to resume." :
-                 imported > 0 ? "\(Desk.count(imported, "candidate")) imported" : "Starter puzzles are included. To add more, import an uncompressed CSV.")
+            Text(partial ? "Paused · select the same export and range to resume." :
+                 imported > 0 ? "\(Desk.count(imported, "candidate")) imported" : "Starter puzzles are included. To add more, import a .csv.zst or .csv file.")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             if imported > 0 {
                 Text("Difficulty adapts to first attempts within your Training range.")
@@ -660,7 +660,7 @@ struct ExampleHub: View {
 
     private func chooseFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.allowedContentTypes = ["csv", "zst"].compactMap { UTType(filenameExtension: $0) }
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let file = panel.url else { return }
         notice = "Checking file…"
@@ -670,7 +670,7 @@ struct ExampleHub: View {
                     Task { @MainActor in notice = "\(stats.rows.formatted()) rows read" }
                 }
             }
-            notice = "\(report.accepted) candidates · \(report.filtered) filtered · \(report.missingHistory) missing history · \(report.duplicates) duplicates · \(report.rejected) invalid"
+            notice = "\(Desk.count(report.accepted, "candidate")) · \(report.filtered) filtered · \(report.missingHistory) missing history · \(Desk.count(report.duplicates, "duplicate")) · \(report.rejected) invalid"
         }
     }
 

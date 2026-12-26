@@ -83,7 +83,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .maia: ["maia3 install test model sparring opponent human moves Homebrew uv"]
         case .syzygy: ["tablebases tables endings download install verify local folder"]
         case .referenceGames: ["open import PGN download collections database"]
-        case .puzzles: ["open import resume CSV download database zstd"]
+        case .puzzles: ["open import resume CSV .csv.zst compressed download database"]
         }
     }
 
