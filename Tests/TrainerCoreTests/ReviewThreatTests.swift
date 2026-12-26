@@ -164,6 +164,15 @@ struct ReviewThreatTests {
         #expect(restored.validate(in: entry))
         let text = try #require(entry.game.reviewThreat(at: 4, analysis: restored))
         let defense = try #require(decision.position.replay(result.playedLine)?.dropFirst().first)
-        #expect(text.contains("Qxf7#") && text.contains(defense.san))
+        #expect(restored.results[4]?.assessment.witness == result.witness)
+        if let witness = result.witness {
+            #expect(witness.played.starts(with: result.playedLine.prefix(2)))
+            #expect(text.contains("Qxf7#") && text.contains(defense.san))
+        } else {
+            // Stockfish 19 can give Qh5 no historical grade. The board proves
+            // the mate threat, but the later line alone cannot name a defense.
+            #expect(!result.stable && result.trainingGrade == .sound)
+            #expect(text == "Threatens mate with Qxf7#.")
+        }
     }
 }

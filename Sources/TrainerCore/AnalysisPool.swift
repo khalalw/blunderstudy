@@ -22,7 +22,7 @@ public struct AnalysisThermals: Sendable {
 /// one lane never restarts an unrelated search. SQLite remains single-writer.
 @MainActor @Observable
 public final class AnalysisPool {
-    enum Kind: CaseIterable, Sendable { case screen, episode, puzzle, mixed }
+    enum Kind: CaseIterable, Sendable { case screen, episode, puzzle, mixed, witness }
     struct Work {
         let kind: Kind
         let ticket: AnalysisTicket
@@ -40,8 +40,17 @@ public final class AnalysisPool {
         running.removeAll()
     }
 
+    public func stopWitnessChecks() {
+        request = UUID()
+        for (slot, work) in running where work.kind == .witness {
+            work.task.cancel()
+            running[slot] = nil
+        }
+    }
+
     public func update(library: Library, engine: LocalEngine, hold: AnalysisHold?,
-                       reduced: Bool = false, puzzles: Bool = true, mixed: Bool = true, episodes: Bool = true, now: Date = .now) async {
+                       reduced: Bool = false, puzzles: Bool = true, mixed: Bool = true, episodes: Bool = true,
+                       recheckWitnesses: Bool = true, now: Date = .now) async {
         guard !Task.isCancelled else { return }
         engine.updatePool(hold: hold, reduced: reduced)
         guard hold == nil, let epoch = engine.backgroundSession, library.ready,
@@ -53,11 +62,15 @@ public final class AnalysisPool {
             case .episode: episodes && library.episodeProblem == nil
             case .mixed: mixed && library.mixedProblem == nil
             case .puzzle: puzzles && library.puzzleProblem == nil
+            case .witness: recheckWitnesses && library.practice.daily == nil
             }
         }
         for (slot, work) in running {
-            let valid = work.kind == .screen ? library.validScreen(work.ticket, engine)
-                : library.validPreparation(work.ticket, engine)
+            let valid = switch work.kind {
+            case .screen: library.validScreen(work.ticket, engine)
+            case .witness: library.validWitnessCheck(work.ticket, engine)
+            default: library.validPreparation(work.ticket, engine)
+            }
             if slot >= engine.workerCount || !enabled(work.kind) || !valid {
                 work.task.cancel()
                 running[slot] = nil
@@ -88,6 +101,7 @@ public final class AnalysisPool {
                 case .episode: await library.prepareEpisode(ticket, using: engine)
                 case .mixed: await library.prepareMixed(ticket, using: engine)
                 case .puzzle: await library.preparePuzzle(ticket, using: engine)
+                case .witness: await AnalysisJobs(library: library).recheckWitness(ticket, using: engine)
                 }
                 // Cancelled tasks may have already been replaced in this slot.
                 guard !Task.isCancelled, let self else { return }
@@ -140,6 +154,7 @@ struct AnalysisCandidates: Sendable {
             case .episode: episode(skipping: preparing)
             case .puzzle: puzzle(skipping: preparing)
             case .mixed: mixed(skipping: preparing)
+            case .witness: witness(skipping: preparing)
             }
             guard let ticket else { remaining.remove(kind); continue }
             choices.append((kind, ticket, start))
@@ -147,6 +162,20 @@ struct AnalysisCandidates: Sendable {
             if kind != .screen { preparing.insert(ticket.gameID) }
         }
         return choices
+    }
+
+    // Never put a partially reviewed game back in the player screening queue.
+    func witness(skipping: Set<String>) -> AnalysisTicket? {
+        for item in games {
+            guard !Task.isCancelled else { return nil }
+            guard !reporting.contains(item.id), !skipping.contains(item.id),
+                  let job = analyses[item.id], job.state == .idle else { continue }
+            for ply in item.game.moves.indices where job.needsWitnessCheck(at: ply) &&
+                !practice.needsReviewSource(item.id, ply: ply) {
+                return AnalysisTicket(gameID: item.id, ply: ply, generation: job.generation, engineSession: session)
+            }
+        }
+        return nil
     }
 
     func episode(skipping: Set<String>) -> AnalysisTicket? {

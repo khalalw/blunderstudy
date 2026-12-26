@@ -514,11 +514,21 @@ extension Library {
 
     public func retryEpisodes() { episodeProblem = nil }
 
-    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
+    private func idleJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
         guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
               reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
               let job = analyses[ticket.gameID], job.state == .idle, job.generation == ticket.generation,
-              !job.disputed(ticket.ply), job.results[ticket.ply] != nil,
+              !job.disputed(ticket.ply) else { return nil }
+        return job
+    }
+
+    func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
+        ready && !temporary && practice.daily == nil && idleJob(ticket, engine)?.needsWitnessCheck(at: ticket.ply) == true &&
+            !practice.needsReviewSource(ticket.gameID, ply: ticket.ply)
+    }
+
+    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
+        guard idleJob(ticket, engine)?.results[ticket.ply] != nil,
               let item = gamesByID[ticket.gameID] else { return false }
         let key = Exercise.game(item.id, ticket.ply)
         return !waitingForTables.contains(key) &&
@@ -578,7 +588,7 @@ extension Library {
             return
         }
         switch kind {
-        case .screen: analysisProblem = error.localizedDescription
+        case .screen, .witness: analysisProblem = error.localizedDescription
         case .episode: episodeProblem = error.localizedDescription
         case .puzzle: puzzleProblem = error.localizedDescription
         case .mixed: mixedProblem = error.localizedDescription

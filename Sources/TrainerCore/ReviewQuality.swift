@@ -203,7 +203,7 @@ extension Game {
                 recent.append(Label(quality: .book, loss: 0))
                 continue
             }
-            guard let assessment = analysis.reportMove(at: ply)?.assessment else {
+            guard let assessment = analysis.badgeAssessment(at: ply) else {
                 recent.append(nil)
                 continue
             }

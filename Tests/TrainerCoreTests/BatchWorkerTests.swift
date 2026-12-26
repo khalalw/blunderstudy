@@ -337,6 +337,62 @@ struct BatchWorkerTests {
         #expect(reopened.nextAnalysis(engine: engine, hold: nil) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func trainingOnlyRemoteMissNeedsLocalAgreement(agrees: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        // Same WDL for both moves. Only the centipawn drop makes f3 a miss.
+        let file = dir.appendingPathComponent("stockfish")
+        let script = """
+        #!/bin/sh
+        if [ "$1" = remote ]; then
+            echo 'blunderstudy-worker-v1 \(stub.digest) \(BatchWorker.network) \(stub.name)'
+        fi
+        while IFS= read -r request; do
+            case "$request" in
+                uci) echo 'id name Stockfish 19'
+                     echo 'option name UCI_ShowWDL type check default false'
+                     echo uciok ;;
+                isready) echo readyok ;;
+                *quit*) exit 0 ;;
+                go*|*'"search"'*)
+                    case "$request" in
+                        *searchmoves*f2f3) root=f2f3; cp=\(agrees ? -180 : -20); : > "$0.checked" ;;
+                        *f2f3*) root=f2f3; cp=-180 ;;
+                        *) root=e2e4; cp=0 ;;
+                    esac
+                    echo "info depth 12 score cp $cp wdl 0 1000 0 pv $root"
+                    echo "bestmove $root" ;;
+            esac
+        done
+        """
+        try Data(script.utf8).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        let engine = LocalEngine(preferences: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        try await engine.connect(file)
+        defer { engine.disconnect() }
+        let batch = BatchWorker(testExecutable: file, arguments: ["remote"], name: stub.name, digest: stub.digest)
+        engine.useBatchWorker(batch, plan: plan())
+        let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        await library.analyze(ticket, using: engine)
+        #expect(engine.workerReturned == 1)
+        #expect(FileManager.default.fileExists(atPath: file.path + ".checked"))
+        if agrees {
+            let saved = try #require(library.analyses[item.id]?.results[0])
+            #expect(saved.assessment.grade == nil && saved.assessment.trainingGrade == .miss)
+            #expect(saved.engine == batch.provenance + " · verified locally")
+        } else {
+            #expect(!engine.remoteScreening && engine.workerVerified == 0)
+            #expect(library.analyses[item.id]?.results.isEmpty == true)
+            let retry = try #require(library.nextAnalysis(engine: engine, hold: nil))
+            await library.analyze(retry, using: engine)
+            let saved = try #require(library.analyses[item.id]?.results[0])
+            #expect(saved.engine == engine.name && saved.assessment.trainingGrade == .sound)
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func failedWorkerInvalidatesOldTicketsAndResumesLocally() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }

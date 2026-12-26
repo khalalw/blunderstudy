@@ -206,8 +206,7 @@ public enum EngineAnalysis {
         } else {
             result.material = probe.score(frozen, played: played)
         }
-        if let root = played.independentRoot, result.stable, result.grade != nil, played.agreesOnChoice {
-            let witness = SearchWitness(discovery: root, best: played.earlierBest, played: played.earlierPlayed)
+        if let witness = reviewWitness(played) {
             guard witness.valid(on: decision.position, move: decision.example, best: result.best) else {
                 throw Failure.invalidResponse
             }
@@ -228,11 +227,16 @@ public enum EngineAnalysis {
         let key = try request(executable, game.positions[0].fen, game.moves.prefix(ply).map(\.uci), move.uci)
         let checked = try await search(key, worker: worker, review: board)
         var result = checked.assessment
-        if let root = checked.independentRoot, result.stable, result.grade != nil, checked.agreesOnChoice {
-            result.witness = SearchWitness(discovery: root, best: checked.earlierBest, played: checked.earlierPlayed)
-        }
+        result.witness = reviewWitness(checked)
         guard Decision.validate(result, on: board, for: move) else { throw Failure.invalidResponse }
         return result
+    }
+
+    private static func reviewWitness(_ search: MaterialSearch) -> SearchWitness? {
+        let result = search.assessment
+        guard let root = search.independentRoot, search.agreesOnChoice,
+              (result.stable && result.grade != nil) || result.trainingGrade == .miss else { return nil }
+        return SearchWitness(discovery: root, best: search.earlierBest, played: search.earlierPlayed)
     }
 
     /// Read-only analysis. A free board can show progress from the same bounded

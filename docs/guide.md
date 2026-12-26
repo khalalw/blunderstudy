@@ -118,6 +118,8 @@ After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the 
 
 For a mistake, the app explains the tactic or trade when the saved lines agree. An even trade alone doesn’t explain a mistake. When the reason is unclear, the comment describes what the better move does and how the position changed. If the better move is quiet, the comment simply names it. A move can have a comment even when its score is missing from the graph. Disputed moves have no commentary. Exact endgames keep their tablebase results. Commentary stays hidden during practice.
 
+Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once on this Mac, including moves first checked by a private worker. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
+
 **Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.

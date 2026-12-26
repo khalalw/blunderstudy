@@ -64,7 +64,7 @@ struct BlunderstudyApp: App {
                              navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
                         .modifier(ReviewBadges(library: library))
                         .modifier(BackgroundAnalysis(library: library, ranks: ranks,
-                                                     canRank: commandAccess.allowsRanking(on: page)))
+                                                     canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
                         .environment(connection.engine)
                         .environment(online)
                         .environment(explorer)

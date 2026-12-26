@@ -217,6 +217,171 @@ struct EngineTests {
         }
     }
 
+    private func trainingFixture(agree: Bool, loss: Int = 180) throws -> URL {
+        // Both budgets use identical WDL values, even for a large centipawn loss.
+        // When they disagree on the best move, the earlier check prefers c4.
+        try fixture("""
+            case "$line" in
+                "go nodes 20000") root=\(agree ? "e2e4" : "c2c4"); score=0 ;;
+                *searchmoves*d2d4) root=d2d4; score=-\(loss) ;;
+                *600000*searchmoves*c2c4) root=c2c4; score=-20 ;;
+                *searchmoves*c2c4) root=c2c4; score=20 ;;
+                *) root=e2e4; score=0 ;;
+            esac
+            case "$line" in *600000*) reply=d7d5 ;; *) reply=e7e5 ;; esac
+            echo "info depth 12 score cp $score wdl 0 1000 0 pv $root $reply"
+            echo "bestmove $root"
+        """)
+    }
+
+    @Test(arguments: [true, false])
+    func trainingOnlyMissKeepsAgreedReviewLinesForEitherSide(agree: Bool) async throws {
+        let file = try trainingFixture(agree: agree)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let game = try #require(PGN.parse(Data("1.d4 d5 1/2-1/2".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let decision = try #require(Decision(.game(item.id, 0), library: [item]))
+        let mine = try await EngineAnalysis.review(executable: file, decision: decision, verify: {})
+        let theirs = try await EngineAnalysis.reviewReply(executable: file, game: game, at: 0, worker: EngineWorker())
+        for result in [mine, theirs] {
+            #expect(result.trainingGrade == .miss && !result.stable && result.grade == nil)
+            #expect(result.bestLine == ["e2e4", "d7d5"])
+            #expect(result.playedLine == ["d2d4", "d7d5"])
+            let earlier = SearchWitness(discovery: "e2e4", best: ["e2e4", "e7e5"], played: ["d2d4", "e7e5"])
+            #expect(result.witness == (agree ? earlier : nil))
+            #expect(!decision.acceptsReview(result))
+        }
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: mine, engine: "Fixture", checked: .now), at: 0, in: item)
+        #expect(!PersonalPuzzles.candidate(decision.exercise, item: item, job: job))
+        let other = LibraryGame(game: game, side: .black, imported: .distantPast)
+        var report = GameAnalysis(other)
+        try report.recordReply(.init(assessment: theirs, engine: "Fixture", checked: .now), at: 0, in: other)
+        #expect(report.reportMove(at: 0)?.assessment == theirs)
+    }
+
+    private func oldReviews(_ item: LibraryGame) throws -> GameAnalysis {
+        let game = item.game
+        var job = GameAnalysis(item)
+        func legacy(_ ply: Int, best: String, miss: Bool = true, paired: Bool = false) throws {
+            let played = game.moves[ply].uci
+            let top = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv \(best)"))
+            let move = try #require(SearchLine("info depth 12 score cp \(miss ? -180 : -20) wdl 0 1000 0 pv \(played)"))
+            let pair = ReviewStanding(Comparison(best: top, played: move, practiceTolerance: false))
+            var result = Assessment(best: best, bestLine: [best], playedLine: [played], verdict: "", detail: "", stable: false,
+                scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 1000, agreed: true),
+                reviewEvidence: .init(early: pair, late: pair, playedWasBest: false))
+            if paired { result.witness = SearchWitness(discovery: best, best: [best], played: [played]) }
+            let review = ReviewedMove(assessment: result, engine: "Old remote", checked: .distantPast)
+            let data = try JSONEncoder().encode(review)
+            var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            json["witnessCheck"] = nil
+            let old = try JSONDecoder().decode(ReviewedMove.self, from: JSONSerialization.data(withJSONObject: json))
+            if item.side == game.positions[ply].turn {
+                try job.record(old, at: ply, in: item)
+            } else {
+                try job.recordReply(old, at: ply, in: item)
+            }
+        }
+        try legacy(0, best: "e2e4")
+        try legacy(1, best: "g8f6", miss: false)
+        try legacy(2, best: "g1f3", paired: true)
+        return job
+    }
+
+    @Test func failedWitnessCheckKeepsTheReviewAndDoesNotRepeat() throws {
+        let game = try #require(PGN.parse(Data("1.d4 d5 2.c4 e6 1/2-1/2".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        var job = try oldReviews(item)
+        let old = try #require(job.results[0])
+        #expect(job.needsWitnessCheck(at: 0))
+        job.markWitnessCheckFailed(at: 0)
+        let saved = try JSONDecoder().decode(GameAnalysis.self, from: JSONEncoder().encode(job))
+        #expect(!saved.needsWitnessCheck(at: 0))
+        #expect(saved.results[0]?.assessment == old.assessment && saved.results[0]?.checked == old.checked)
+        #expect(saved.earlier == nil)
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func missingWitnessRechecksOnlyOldMissAndSurvivesRestart(player: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = folder.appendingPathComponent("Library.sqlite")
+        let fixture = try trainingFixture(agree: player, loss: player ? 20 : 180)
+        let engine = LocalEngine()
+        let pool = AnalysisPool()
+        defer {
+            pool.stop()
+            engine.disconnect()
+            try? FileManager.default.removeItem(at: fixture)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try await engine.connect(fixture)
+        // No castling rights, so the book badge cannot hide a changed evaluation.
+        let game = try #require(PGN.parse(Data("""
+        [SetUp "1"]
+        [FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1"]
+
+        1.d4 d5 2.c4 e6 3.Nc3 Nf6 1/2-1/2
+        """.utf8)).games.first)
+        let item = LibraryGame(game: game, side: player ? .white : .black, imported: .distantPast)
+        let key = Exercise.game(item.id, 0)
+        let job = try oldReviews(item)
+        var practice = Practice()
+        if player {
+            practice.start(items: [key], minutes: 5)
+            let answered = practice.submit(game.moves[0], library: [item], analyses: [item.id: job])
+            try #require(answered)
+            practice.finish()
+            practice.scheduleReview(key, days: 5)
+        }
+        let store = try LocalStore(file: file)
+        try store.save(adding: [item.record], practice: JSONEncoder().encode(practice), revision: 0, analyses: [job])
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.ready && library.problem == nil && !library.hasQueuedAnalysis)
+        func update(_ library: Library, idle: Bool = true) async {
+            await pool.update(library: library, engine: engine, hold: nil, puzzles: false, mixed: false,
+                              episodes: false, recheckWitnesses: idle)
+        }
+        await update(library, idle: false)
+        #expect(pool.running.isEmpty)
+        await update(library)
+        let cancelled = try #require(pool.running[0])
+        pool.stopWitnessChecks()
+        await cancelled.task.value
+        #expect(library.analyses[item.id]?.needsWitnessCheck(at: 0) == true)
+        library.edit { $0.start(items: [.game(item.id, item.playerPlies[1])], minutes: 5) }
+        await update(library)
+        #expect(pool.running.isEmpty)
+        library.edit { $0.finish() }
+
+        let resumed = Library()
+        await resumed.open(file: file)
+        await update(resumed)
+        let work = try #require(pool.running[0])
+        #expect(work.kind == .witness && work.ticket.ply == 0 && pool.running.count == 1)
+        await work.task.value
+        let done = Library()
+        await done.open(file: file)
+        let saved = try #require(done.analyses[item.id])
+        let result = try #require(saved.reportMove(at: 0))
+        #expect(result.engine == engine.name)
+        #expect(saved.earlier?.count == 1 && saved.earlier?[0]?.count == 1)
+        #expect(saved.earlier?[0]?.first?.engine == "Old remote")
+        #expect(game.quality(at: 0, analysis: job) == .mistake)
+        #expect(game.quality(at: 0, analysis: saved) == .mistake)
+        #expect(saved.results.keys.sorted() == job.results.keys.sorted())
+        #expect(result.assessment.trainingGrade == (player ? .sound : .miss))
+        if player {
+            #expect(done.practice.attempts == practice.attempts)
+            #expect(done.practice.dueDate(key) == practice.dueDate(key))
+        } else {
+            #expect(result.assessment.witness == nil && saved.results[0] == nil)
+        }
+        await update(done)
+        #expect(pool.running.isEmpty && !done.hasQueuedAnalysis)
+    }
+
     @Test func puzzleAlternativesUseSavedCandidateAndSameHumanThreshold() async throws {
         for (gap, cp, grade) in [(200, 45, Assessment.Grade.sound), (201, 45, .sound), (80, 120, .miss), (80, 0, nil)] {
             let file = try fixture("""

@@ -54,6 +54,28 @@ struct AnalysisJobs {
         }
     }
 
+    /// Reuse the local Standard report path, including for old remote results.
+    /// Cancellations leave the original pending. A finished attempt is final.
+    func recheckWitness(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
+        guard library.validWitnessCheck(ticket, engine), let name = engine.name,
+              let item = library.gamesByID[ticket.gameID] else { return }
+        let ply = ticket.ply
+        do {
+            let result = try await engine.reportMove(item, ply: ply, priority: .routine)
+            guard library.validWitnessCheck(ticket, engine), var job = library.analyses[item.id] else { return }
+            let review = ReviewedMove(assessment: result, engine: name, checked: .now)
+            try job.finishWitnessCheck(at: ply, with: review, in: item)
+            library.checkpoint([job])
+        } catch is CancellationError {
+            return
+        } catch {
+            // Keep the original evidence if the engine returned no valid result.
+            guard library.validWitnessCheck(ticket, engine), var job = library.analyses[item.id] else { return }
+            job.markWitnessCheckFailed(at: ply)
+            library.checkpoint([job])
+        }
+    }
+
     func prepareEpisode(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
         guard library.validPreparation(ticket, engine),
               let item = library.gamesByID[ticket.gameID],

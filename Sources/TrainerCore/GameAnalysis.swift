@@ -7,6 +7,9 @@ public struct ReviewedMove: Codable, Sendable {
     public let checked: Date
     // Decodes as nil for historical results lacking move comparisons.
     private(set) var compared: Bool? = true
+    // Absent on older reviews. A new search can legitimately find no agreed line.
+    enum WitnessCheck: String, Codable { case current, rechecked, unavailable }
+    fileprivate(set) var witnessCheck: WitnessCheck? = .current
     // Both cores implement the same rule set. Old records implicitly use v1.
     static let rulesVersion = 1
     private(set) var rules: Int? = Self.rulesVersion
@@ -30,7 +33,7 @@ public struct GameAnalysis: Codable, Sendable {
     public let gameID: String
     public private(set) var state = State.idle
     public private(set) var results: [Int: ReviewedMove] = [:]
-    // Keep opponent moves out of every player-only metric, queue and puzzle.
+    // Keep opponent moves out of player metrics, screening and puzzles.
     private var replies: [Int: ReviewedMove]?
     private(set) var earlier: [Int: [ReviewedMove]]?
     private(set) var endings: [Int: [EndingReview]]?
@@ -131,6 +134,42 @@ public struct GameAnalysis: Codable, Sendable {
 
     public func reportMove(at index: Int) -> ReviewedMove? {
         results[index] ?? replies?[index]
+    }
+
+    func needsWitnessCheck(at ply: Int) -> Bool {
+        guard let review = reportMove(at: ply), review.witnessCheck == nil,
+              review.assessment.witness == nil, review.assessment.trainingGrade == .miss,
+              review.assessment.exactReview != true, !disputed(ply), !hasEnding(at: ply),
+              mixed?[ply]?.qualified?.exact != true, episode(at: ply)?.exact != true else { return false }
+        return true
+    }
+
+    // Filling in evaluations on older reviews would also relabel later replies
+    // that depend on the previous move. Keep the original inputs for badges only.
+    func badgeAssessment(at ply: Int) -> Assessment? {
+        guard let review = reportMove(at: ply) else { return nil }
+        if review.witnessCheck == .rechecked, let previous = earlier?[ply]?.last { return previous.assessment }
+        return review.assessment
+    }
+
+    mutating func finishWitnessCheck(at ply: Int, with review: ReviewedMove, in item: LibraryGame) throws {
+        var review = review
+        review.witnessCheck = .rechecked
+        if let old = results[ply] {
+            // An independent mixed check never used either ungraded verdict.
+            let independent = mixed?[ply]
+            try record(review, at: ply, in: item, screening: true)
+            if !old.assessment.stable && !review.assessment.stable { mixed?[ply] = independent }
+        } else {
+            try recordReply(review, at: ply, in: item)
+        }
+        generation = UUID()
+    }
+
+    mutating func markWitnessCheckFailed(at ply: Int) {
+        results[ply]?.witnessCheck = .unavailable
+        replies?[ply]?.witnessCheck = .unavailable
+        generation = UUID()
     }
 
     mutating func recordReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame) throws {
