@@ -253,6 +253,8 @@ struct EngineTests {
         }
         var job = GameAnalysis(item)
         try job.record(.init(assessment: mine, engine: "Fixture", checked: .now), at: 0, in: item)
+        let review = GameReport(item: item, analysis: job)
+        #expect(review.turningPoints == [0] && review.canPractice(0, item: item) == agree)
         #expect(!PersonalPuzzles.candidate(decision.exercise, item: item, job: job))
         let other = LibraryGame(game: game, side: .black, imported: .distantPast)
         var report = GameAnalysis(other)

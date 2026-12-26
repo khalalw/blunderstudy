@@ -112,7 +112,9 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Open **Key moments** or **Game report**. Select a move by either side to read what it did. When there’s a saved evaluation, the next sentence can tell you how good the move was or who has the advantage. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
+Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. A dash means the move counts even though its score is missing from the graph.
+
+Select a move by either side to read what it did. When there’s a saved evaluation, the next sentence can tell you how good the move was or who has the advantage. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn. Nothing else was as good.” [See the position](images/review-bb6-after.png).
 
@@ -124,7 +126,7 @@ Some older mistakes have scores but lack the earlier lines. With Stockfish conne
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
-**Learn from mistakes** and **Retry blind** hide the report while you play. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
+Use **Learn from mistakes** to replay your mistakes with paired saved lines, or **Retry blind** for one move. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
 
 ### Free analysis
 

@@ -10,15 +10,8 @@ public struct GameMoment: Identifiable, Sendable {
     public var ours: Bool { position.turn == item.side }
 
     public func grade(in analyses: [String: GameAnalysis]) -> Assessment.Grade? {
-        guard let job = analyses[item.id], job.gameID == item.id, !job.disputed(ply) else { return nil }
-        if let ending = job.ending(at: ply), let goal = ending.before?.labOutcome,
-           let after = ending.played?.labOutcome {
-            guard goal != .loss else { return nil }
-            return after.opposite.preserves(goal) ? .sound : .miss
-        }
-        if let mixed = job.mixed?[ply], mixed.qualified?.exact == true { return mixed.original }
-        if job.episode(at: ply)?.exact == true { return .miss }
-        return job.results[ply]?.assessment.trainingGrade
+        guard let job = analyses[item.id], job.gameID == item.id else { return nil }
+        return job.grade(at: ply)
     }
 }
 

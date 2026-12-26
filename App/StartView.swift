@@ -171,7 +171,7 @@ struct StartView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Latest game · \(result) · \(item.timeControl)").font(.headline)
-                    Text(report.measured > 0 ? Desk.count(report.turningPoints.count, "key moment") : item.date)
+                    Text(report.hasReview ? Desk.count(report.turningPoints.count, "key moment") : item.date)
                         .font(.callout).foregroundStyle(Desk.muted)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer()

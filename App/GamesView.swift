@@ -413,7 +413,7 @@ struct GameReview: View {
 
     var body: some View {
         if let index = blind.first, let decision = Decision(.game(item.id, index), library: library.gamesByID),
-           let result = decision.savedReview(in: library.analyses) {
+           let result = decision.reportRetry(in: job) {
             BlindReportRetry(decision: decision, solution: result,
                              reveal: { library.revealedSolution(.game(item.id, index)) },
                              next: blind.count > 1 ? { blind.removeFirst() } : nil,
@@ -497,7 +497,7 @@ struct GameReview: View {
 
     private var reviewHeader: some View {
         let report = GameReport(item: item, analysis: job)
-        let ready = report.measured > 0
+        let ready = report.hasReview
         let reviewing = reportMode || exploring
         return VStack(spacing: 10) {
             HStack {
