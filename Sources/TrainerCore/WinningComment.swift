@@ -126,7 +126,7 @@ extension ReviewAction {
               let other = result.comparison?.otherLine, other.count >= 2, other.first != move.uci,
               let line = ExplanationLine(root: before, moves: other) else { return nil }
         let start = line.steps[0], reply = line.steps[1]
-        if reply.san.hasSuffix("#"), !after.legalMoves.contains(where: { after.san($0).hasSuffix("#") }) {
+        if reply.san.hasSuffix("#"), after.native.firstMate == nil {
             return "\(san) avoids immediate mate. \(start.san) allows \(reply.san)."
         }
         guard !after.legalMoves.contains(reply.move), let target = reply.target, (reply.gain ?? 0) > 0, reply.change < 0,

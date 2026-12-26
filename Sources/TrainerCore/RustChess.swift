@@ -41,6 +41,11 @@ struct RustBoard: Sendable {
         st_attacked(state, UInt8(square), side == .black ? 1 : 0) == 1
     }
 
+    var firstMate: STStep? {
+        let step = st_first_mate(state)
+        return step.board.fullmove == 0 ? nil : step
+    }
+
     func playing(_ move: Move) -> STStep? {
         let step = st_play(state, move.wire)
         return step.board.fullmove == 0 ? nil : step

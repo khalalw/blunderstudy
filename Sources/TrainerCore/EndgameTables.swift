@@ -19,7 +19,17 @@ public enum EndgameOutcome: Int32, Codable, Sendable {
 }
 
 extension Position {
-    public var smallEnding: Bool { st_small_ending(native.state) == 1 }
+    public var smallEnding: Bool {
+        guard native.state.rights == 0 else { return false }
+        return withUnsafeBytes(of: native.state.pieces) { pieces in
+            var count = 0
+            for piece in pieces where piece != UInt8(ascii: " ") {
+                count += 1
+                if count > 5 { return false }
+            }
+            return true
+        }
+    }
 }
 
 /// All disk access and probing run off the main actor. Only completed game

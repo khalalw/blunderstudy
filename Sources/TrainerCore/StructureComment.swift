@@ -21,8 +21,8 @@ extension MoveComment {
         guard !Task.isCancelled, !after.inCheck, !before.captures(move) else { return nil }
         for take in after.legalMoves where take.to == move.to && after.captures(take) {
             let next = after.playing(take)
-            if let mate = next.legalMoves.first(where: { next.native.playing($0)?.notation.hasSuffix("#") == true }) {
-                return "After \(san), taking the \(role) with \(after.san(take)) allows \(next.san(mate))."
+            if let mate = next.native.firstMate {
+                return "After \(san), taking the \(role) with \(after.san(take)) allows \(mate.notation)."
             }
         }
         return nil

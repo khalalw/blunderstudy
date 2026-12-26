@@ -180,7 +180,7 @@ fn newly_attacked_targets_exclude_prior_attacks_and_pawns() {
     let before = Frame::from_pos(&start);
     let after = st_play(before, line[0]).board;
     assert_eq!(st_targets(after, before), 1 << Square::B4 as u8);
-    assert_eq!(st_balance(after), 4);
+    assert_eq!(balance(&after.position().unwrap(), Color::White), 4);
     assert_eq!(st_dead_material(after), 0);
     assert_eq!(
         st_dead_material(position("4k3/8/8/8/8/8/8/4K3 w - - 0 1")),
@@ -241,4 +241,80 @@ fn king_decoy_requires_a_complete_mating_line() {
     assert_eq!(facts(&line) & 4, 4);
     line.push(WireMove::default());
     assert_eq!(facts(&line), 0);
+}
+
+#[test]
+fn recaptures_follow_the_landing_square_and_respect_both_limits() {
+    for (fen, text, expected) in [
+        ("3r3k/8/8/3pP3/8/8/8/K7 w - d6 0 2", "e5d6", 0),
+        ("1rr4k/P7/8/8/8/8/8/K7 w - - 0 1", "a7b8q", 4),
+    ] {
+        let (pos, line) = trace(fen, text);
+        let take = line[0].resolve(&pos).unwrap();
+        assert_eq!(capture_gain(&pos, take), Some(expected));
+        let next = played(&pos, take);
+        assert_eq!(gain(&next, pos.turn(), take.to(), 10, &mut 256), None);
+        assert_eq!(gain(&next, pos.turn(), take.to(), 1, &mut 1), None);
+    }
+}
+
+#[test]
+fn first_mate_returns_the_complete_step_or_an_empty_board() {
+    let board = position("k7/7R/1K6/8/8/8/8/8 w - - 149 90");
+    let mate = st_first_mate(board);
+    assert_eq!(&mate.san[..4], b"Rh8#");
+    assert_eq!(mate.board.halfmove, 150);
+    assert_eq!(st_first_mate(mate.board).board.fullmove, 0);
+    assert_eq!(st_first_mate(Frame::default()).board.fullmove, 0);
+}
+
+#[test]
+fn material_offers_use_legal_attackers_and_the_original_piece_values() {
+    for (fen, text, expected) in [
+        // An undefended rook can be taken by a king. A defended rook cannot.
+        ("7k/8/8/8/8/8/8/K5R1 w - - 0 1", "g1g7", 1),
+        ("7k/8/5K2/8/8/8/8/6R1 w - - 0 1", "g1g7", 0),
+        // A cheaper attacker counts even with a defender, unless pinned.
+        ("4k3/8/8/4p3/8/2P5/8/K2R4 w - - 0 1", "d1d4", 1),
+        ("4k3/8/8/4p3/8/2P5/8/K2RR3 w - - 0 1", "d1d4", 0),
+        ("7k/8/8/4p3/3r4/8/8/K2R4 w - - 0 1", "d1d4", 0),
+        // In check, count the blocking rook but never an exposed second piece.
+        ("4r2k/8/8/8/8/3p4/3R4/4K3 w - - 0 1", "d2e2", 1),
+        ("4r2k/8/8/8/8/8/4K3/4Q3 w - - 0 1", "e2d2", 0),
+        // En passant uncovers the queen. A promotion still moved a pawn.
+        ("4r2k/8/8/3pP3/8/4Q3/8/K7 w - d6 0 2", "e5d6", 1),
+        ("1r5k/P7/8/8/8/8/8/K7 w - - 0 1", "a7a8q", 0),
+    ] {
+        let (pos, line) = trace(fen, text);
+        let board = Frame::from_pos(&pos);
+        assert_eq!(st_offers_material(board, line[0], 64), expected, "{fen}");
+    }
+}
+
+#[test]
+fn leaving_an_attacked_piece_requires_a_recent_attack_and_a_safe_quiet_escape() {
+    let (pos, line) = trace("7k/8/8/4p3/3R4/8/8/K7 w - - 0 1", "a1a2");
+    let board = Frame::from_pos(&pos);
+    let mv = line[0];
+    assert_eq!(st_offers_material(board, mv, 64), 0);
+    assert_eq!(st_offers_material(board, mv, Square::H8.into()), 0);
+    assert_eq!(st_offers_material(board, mv, Square::E5.into()), 1);
+    assert_eq!(st_offers_material(board, mv, 65), -1);
+    assert_eq!(st_offers_material(board, WireMove::default(), 64), -1);
+    assert_eq!(st_offers_material(Frame::default(), mv, 64), -1);
+
+    for (fen, text, previous, expected) in [
+        // Both knight exits are blocked.
+        ("7k/8/8/8/8/1P6/1bP5/N6K w - - 0 1", "h1h2", Square::B2, 0),
+        // Saving a rook offsets another rook, but not a queen.
+        ("7k/8/8/4p1p1/3R1R2/8/8/K7 w - - 0 1", "d4d1", Square::G5, 0),
+        ("7k/8/8/4p1p1/3R1Q2/8/8/K7 w - - 0 1", "d4d1", Square::G5, 1),
+    ] {
+        let (pos, line) = trace(fen, text);
+        assert_eq!(
+            st_offers_material(Frame::from_pos(&pos), line[0], previous.into()),
+            expected,
+            "{fen}"
+        );
+    }
 }

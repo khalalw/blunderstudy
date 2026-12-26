@@ -129,7 +129,23 @@ public struct Position: Equatable, Sendable {
     var deadMaterial: Bool { st_dead_material(native.state) == 1 }
 
     func balance(for side: BoardPerspective) -> Int {
-        let white = Int(st_balance(native.state))
+        let white = withUnsafeBytes(of: native.state.pieces) { pieces in
+            var total = 0
+            for piece in pieces {
+                switch piece {
+                case UInt8(ascii: "P"): total += 1
+                case UInt8(ascii: "N"), UInt8(ascii: "B"): total += 3
+                case UInt8(ascii: "R"): total += 5
+                case UInt8(ascii: "Q"): total += 9
+                case UInt8(ascii: "p"): total -= 1
+                case UInt8(ascii: "n"), UInt8(ascii: "b"): total -= 3
+                case UInt8(ascii: "r"): total -= 5
+                case UInt8(ascii: "q"): total -= 9
+                default: break
+                }
+            }
+            return total
+        }
         return side == .white ? white : -white
     }
 

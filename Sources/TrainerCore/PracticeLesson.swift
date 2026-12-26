@@ -195,7 +195,7 @@ public enum PracticeLesson {
         let start = "\(source) \(tried.first.san), allowing \(reply.san)"
         let best = facts.best.first
         if facts.allowsMate, reply.san.hasSuffix("#"),
-           !best.position.legalMoves.contains(where: { best.position.san($0).hasSuffix("#") }) {
+           best.position.native.firstMate == nil {
             let reason = idea ?? "\(best.san) avoids immediate checkmate."
             return "\(reason) \(start)."
         }
@@ -321,9 +321,8 @@ public enum PracticeLesson {
         }
         guard published != nil else { return nil }
         let note = MoveComment(before: board, move: move, after: board.playing(move))
-        if let mate = note.after.legalMoves.first(where: { note.after.san($0).hasSuffix("#") }),
-           !frames[ply].position.legalMoves.contains(where: { frames[ply].position.san($0).hasSuffix("#") }) {
-            return note.captureLead("\(note.san) allows checkmate with \(note.after.san(mate)).")
+        if let mate = note.after.native.firstMate, frames[ply].position.native.firstMate == nil {
+            return note.captureLead("\(note.san) allows checkmate with \(mate.notation).")
         }
         if frames[ply].san.hasSuffix("#") { return note.captureLead("You missed checkmate with \(frames[ply].san).") }
         let difference = "The published line uses \(frames[ply].san) instead of \(note.san)."

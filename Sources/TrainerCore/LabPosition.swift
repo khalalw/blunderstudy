@@ -80,11 +80,19 @@ public struct LabLine: Codable, Sendable {
     public init(start: Position, moves: [Move] = []) throws {
         self.boards = [start]
         self.moves = []
-        guard moves.count <= 8192 else { throw LabError.invalid }
-        for move in moves {
-            guard ended == nil, board.legalMoves.contains(move) else { throw LabError.invalid }
+        guard advance(to: moves.count, in: moves) else { throw LabError.invalid }
+    }
+
+    // Validate only up to the next candidate. A later automatic draw
+    // must not invalidate an earlier exercise from the same game.
+    mutating func advance(to ply: Int, in game: [Move]) -> Bool {
+        guard moves.count <= ply, ply <= game.count, ply <= 8192 else { return false }
+        while moves.count < ply {
+            let move = game[moves.count]
+            guard ended == nil, board.legalMoves.contains(move) else { return false }
             append(move)
         }
+        return true
     }
 
     mutating func append(_ move: Move) {
@@ -236,10 +244,11 @@ extension EndgameTables {
         for item in games.sorted(by: { ($0.game.playedAt ?? $0.imported) > ($1.game.playedAt ?? $1.imported) }) {
             try Task.checkCancellation()
             let game = item.game
+            var line = try LabLine(start: game.positions[0])
             for i in game.moves.indices where game.positions[i].turn == item.side && game.positions[i].smallEnding {
                 guard item.automaticPractice || saved[.game(item.id, i)]?.manual == true,
                       analyses[item.id]?.disputed(i) != true, game.positions[i].legalMoves.count > 1,
-                      let line = try? LabLine(start: game.positions[0], moves: Array(game.moves.prefix(i))),
+                      line.advance(to: i, in: game.moves),
                       let exercise = try? exercise(line, source: .personal(item.id,i)) else { continue }
                 result.append(exercise)
                 break

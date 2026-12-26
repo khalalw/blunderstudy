@@ -54,7 +54,7 @@ extension MoveComment {
             }), !Task.isCancelled else { continue }
 
             // Keep immediate mating threats ahead of a material observation.
-            guard !moves.contains(where: { pass.san($0).hasSuffix("#") }) else { return nil }
+            guard pass.native.firstMate == nil else { return nil }
             let start = preventsMate.map { "\($0.dropLast()) and" } ?? san
             let idea = "\(start) attacks \(name(target)), which has no safe square."
             // The shown defense can give up a different piece. Name the

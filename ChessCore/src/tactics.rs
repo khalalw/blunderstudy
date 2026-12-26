@@ -1,18 +1,22 @@
 use super::*;
 use shakmaty::attacks::between;
 
+fn value(role: Role) -> i32 {
+    match role {
+        Role::Queen => 9,
+        Role::Rook => 5,
+        Role::Knight | Role::Bishop => 3,
+        Role::Pawn => 1,
+        Role::King => 0,
+    }
+}
+
 fn balance(p: &Chess, side: Color) -> i32 {
-    p.board()
+    Role::ALL
         .into_iter()
-        .map(|(_, piece)| {
-            let value = match piece.role {
-                Role::Queen => 9,
-                Role::Rook => 5,
-                Role::Knight | Role::Bishop => 3,
-                Role::Pawn => 1,
-                Role::King => 0,
-            };
-            if piece.color == side { value } else { -value }
+        .map(|role| {
+            let count = |color| p.board().by_piece(role.of(color)).count() as i32;
+            value(role) * (count(side) - count(!side))
         })
         .sum()
 }
@@ -39,12 +43,10 @@ fn gain(pos: &Chess, side: Color, target: Square, depth: u32, budget: &mut usize
         return None;
     }
     *budget -= 1;
+    // The last capture landed here, so only a recapture can reach target.
+    debug_assert_eq!(pos.board().color_at(target), Some(!pos.turn()));
     let mut best = balance(pos, side);
-    for m in pos
-        .legal_moves()
-        .into_iter()
-        .filter(|&m| destination(m) == target)
-    {
+    for m in pos.capture_moves().into_iter().filter(|m| m.to() == target) {
         let value = gain(&played(pos, m), side, target, depth + 1, budget)?;
         best = if pos.turn() == side {
             best.max(value)
@@ -65,6 +67,18 @@ fn exchange_gain(pos: &Chess, capture: Move) -> Option<i32> {
 fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     let target = destination(capture);
     Some(gain(&played(pos, capture), pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn st_first_mate(board: Frame) -> Step {
+    guard(|| {
+        let mut pos = board.position()?;
+        let mate = pos
+            .legal_moves()
+            .into_iter()
+            .find(|&m| played(&pos, m).is_checkmate())?;
+        Some(Step::play(&mut pos, mate))
+    })
 }
 
 fn played(pos: &Chess, m: Move) -> Chess {
@@ -105,6 +119,89 @@ extern "C" fn st_exchange_at_least(board: Frame, mv: WireMove, minimum: u8) -> u
         let value = exchange_gain(&pos, mv.resolve(&pos)?)?;
         Some(if value >= i32::from(minimum) { 1 } else { 2 })
     })
+}
+
+// The defender can be pinned. The opponent must have a legal move, and
+// a king only counts against an undefended piece.
+fn hanging(pos: &Chess, side: Color, target: Square, attacks: &[Move]) -> bool {
+    attacks.iter().any(|&m| {
+        destination(m) == target
+            && (!attacked(pos, target, side)
+                || (m.role() != Role::King
+                    && value(m.role()) < pos.board().role_at(target).map_or(0, value)))
+    })
+}
+
+fn offers_material(pos: &Chess, mv: Move, previous: Option<Square>) -> bool {
+    let side = pos.turn();
+    let after = played(pos, mv);
+    let replies = after.capture_moves();
+    let moved = value(mv.role());
+    let taken = mv.capture().map_or(0, value);
+    let landing = destination(mv);
+    if moved >= 3 && moved > taken && hanging(&after, side, landing, &replies) {
+        return true;
+    }
+    if pos.is_check() {
+        return false;
+    }
+
+    // A pass can fail. As in legalThreats, that leaves no prior threats.
+    // Use all moves here: the rook's landing square was empty before castling.
+    let threats = pos
+        .clone()
+        .swap_turn()
+        .map(|pass| pass.legal_moves())
+        .unwrap_or_default();
+    let rescued = if hanging(pos, side, mv.from().unwrap(), &threats) {
+        moved
+    } else {
+        0
+    };
+    for (square, piece) in after.board() {
+        let cost = value(piece.role);
+        if piece.color != side
+            || square == landing
+            || cost < 3
+            || cost <= taken.max(rescued)
+            || !hanging(&after, side, square, &replies)
+        {
+            continue;
+        }
+        if !hanging(pos, side, square, &threats) {
+            return true;
+        }
+        let Some(attacker) = previous else { continue };
+        if !threats
+            .iter()
+            .any(|&m| m.from() == Some(attacker) && destination(m) == square)
+        {
+            continue;
+        }
+        if pos.legal_moves().into_iter().any(|escape| {
+            if escape.from() != Some(square) || escape.is_capture() {
+                return false;
+            }
+            let next = played(pos, escape);
+            !hanging(&next, side, destination(escape), &next.capture_moves())
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn st_offers_material(board: Frame, mv: WireMove, previous: u8) -> i32 {
+    guard(|| {
+        let pos = board.position()?;
+        let previous = match previous {
+            0..64 => Some(Square::new(previous.into())),
+            64 => None,
+            _ => return None,
+        };
+        Some(1 + offers_material(&pos, mv.resolve(&pos)?, previous) as i32)
+    }) - 1
 }
 
 fn new_targets(pos: &Chess, prev: &Chess) -> shakmaty::Bitboard {
@@ -148,11 +245,6 @@ fn capture_on(p: &Chess, target: Square) -> bool {
     p.legal_moves()
         .into_iter()
         .any(|m| destination(m) == target)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn st_balance(board: Frame) -> i32 {
-    guard(|| Some(balance(&board.position()?, Color::White)))
 }
 
 #[unsafe(no_mangle)]
