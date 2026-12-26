@@ -124,7 +124,7 @@ struct RustChessTests {
         var seen = Set<Data>()
         return game.positions.enumerated().compactMap { ply, board in
             guard seen.insert(board.referenceKey).inserted else { return nil }
-            let next = game.moves.indices.contains(ply) ? game.moves[ply].uci : ""
+            let next = game.moves.indices.contains(ply) ? game.moves[ply] : nil
             return ReferenceRecord.Entry(key: board.referenceKey, ply: ply, next: next)
         }
     }

@@ -219,6 +219,8 @@ New `.stgames` collections use SQLite user version 2. Each `games.raw` holds one
 - The CC0 January 2025 rated sample uses the first 16 MiB through the last complete record. Require the exact HTTP 206 range. Never substitute the entire month. Select eligible rapid games with public IDs, normal or time-forfeit endings and named players without BOT titles, both rated 1200–1799. Timing and rating filters bias the sample.
 - For local PGNs require permission, completed standard games and legal replay. Preserve the distinction between personal perspective and reference results counted for White.
 
+The disposable `positions-v2-<digest>.sqlite` index stores the first 64 bits of SHA-256 over the exact position key in hits and frequent totals. Each hit packs a move (15 bits, zero for an ending), result (2 bits) and ply into one integer. Each batch commits its hits, totals and cursor together. Keep the v1 file until the final v2 commit. A hash collision can mix counts, so show only moves legal on the queried board and check the full position again on replay.
+
 ### Public timing table
 
 The same CC0 January prefix supplies fallback clock counts under separate clock filters. Its SHA-256 is `6420cf36861ef9b067e3e1af92126f3b9fef87931ef7425ec3aa91b723d6352d`. Use Python 3 and zstd. Omit `--write` to verify the existing table.

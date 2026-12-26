@@ -184,7 +184,7 @@ With local Stockfish, choose **Train → Beyond preparation** in a chapter where
 
 Choose **Library → Reference games → Add collection**. Import PGNs offline or download a collection from Lichess. Reference games stay separate from personal results. The club rapid sample covers limited ratings and dates.
 
-- **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes.
+- **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes. To switch to the smaller index, choose **Build index**. The old index stays on disk until the new one finishes.
 - **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.
 - In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
 
