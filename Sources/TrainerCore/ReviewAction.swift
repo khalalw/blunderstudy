@@ -26,38 +26,99 @@ struct ReviewAction {
     }
 
     func text(refuted: Set<Move> = []) -> String {
-        let piece = before.pieces[move.from]
-        let role = TacticalOpportunity.role(piece)
-        if san.hasSuffix("#") { return alternative == nil ? "Checkmate." : "\(san) is checkmate." }
+        let note = MoveComment(before: before, move: move, after: after)
+        let action = observation(note, refuted: refuted)
+        return alternative == nil ? note.captureLead(action) : action
+    }
 
+    private func observation(_ note: MoveComment, refuted: Set<Move>) -> String {
+        let piece = note.piece
+        let role = note.role
+        if san.hasSuffix("#") { return note.checkmate ?? "\(san) is checkmate." }
+        if alternative == nil, after.labEnding, after.deadMaterial || after.legalMoves.isEmpty,
+           let ending = note.endingIdea { return ending }
+        let facts = proof
+        let describeStructure = alternative == nil && (result == nil || result?.best == move.uci)
+        if alternative == nil, refuted.isEmpty {
+            if let facts, let reason = note.winningIdea(facts) { return reason }
+            if let played = gameSequence { return played }
+            if let attack = note.doubleAttack { return attack }
+            if let idea = note.openingIdea { return idea }
+        }
+        let opening = alternative == nil && refuted.isEmpty && index < 20 && game.positions.first == Position()
+            ? Array(game.moves.prefix(index)) : nil
+        // An incomplete search can withhold a variation, but it cannot
+        // invalidate a mate in one demonstrated by a legal reply.
+        if alternative == nil, move.promotion == nil {
+            let describeCapture = before.captures(move) && ("RrQq".contains(before.pieces[move.to]) || evenTrade)
+            if !describeCapture, let attack = threat(refuted: refuted) { return attack }
+            if !describeCapture, let result, result.exactReview != true, result.trainingGrade != .miss,
+               result.playedLine.first == move.uci, result.mateOpportunity == nil,
+               result.reviewEvidence?.early.played.mate == nil, result.reviewEvidence?.late.played.mate == nil,
+               let observation = ReviewAction(game: game, index: index, result: nil).threat(refuted: refuted) {
+                return observation
+            }
+            if !before.captures(move), let save = note.preventsMate ?? defense { return save }
+            if before.captures(move), let opening, let chase = note.openingPrinciple(history: opening) {
+                return chase
+            }
+            if !describeCapture, let pin = note.pin { return pin }
+        }
         let promotion = move.promotion.map { " and promotes to a \(TacticalOpportunity.role($0))" } ?? ""
         if before.captures(move) {
+            if describeStructure, game.moves.dropFirst(index + 1).first?.to != move.to,
+               facts?.best.reply?.recapture != true, let change = note.captureStructure { return change }
             let suffix = before.pieces[move.to] == " " ? " en passant" : ""
             let victim = suffix.isEmpty ? TacticalOpportunity.role(before.pieces[move.to]) : "pawn"
             if index > 0, game.moves[index - 1].to == move.to,
                game.positions[index - 1].captures(game.moves[index - 1]) {
-                let target = alternative == nil ? "on \(squareName(move.to))" : "the \(victim)"
-                return sentence("takes back \(target)\(promotion).")
+                if victim == "queen", alternative == nil {
+                    return "\(san) takes the queen in return\(promotion)."
+                }
+                return sentence("takes back the \(victim)\(promotion).")
             }
             if move.promotion == nil {
-                let line = proof?.best
+                let line = facts?.best
                 let amount = line?.puzzleMaterial
                 if let line, (line.first.gain ?? 0) > 0, let amount, amount > 0 {
                     if amount == line.first.change { return sentence("wins a \(victim)\(suffix).") }
                     return sentence("wins material by taking the \(victim)\(suffix).")
                 }
+                if alternative == nil, "NnBb".contains(piece), "NnBb".contains(before.pieces[move.to]),
+                   role != victim, let reply = game.moves.dropFirst(index + 1).first, reply.to == move.to {
+                    let side = after.turn == .white ? "White" : "Black"
+                    return "\(san) takes the \(victim). \(side) took the \(role) back with \(after.san(reply))."
+                }
                 if (line?.reply?.recapture == true && line?.reply?.change == 0 && amount == 0) ||
-                    (result == nil && alternative == nil && evenTrade) {
+                    (alternative == nil && evenTrade) {
                     return sentence(role == victim ? "trades \(role)s\(suffix)." : "trades a \(role) for a \(victim).")
                 }
             }
+            if alternative == nil, move.promotion == nil, suffix.isEmpty, victim == "pawn", "Pp".contains(piece),
+               let observation = note.activity { return observation }
             return sentence("takes the \(victim)\(suffix)\(promotion).")
         }
+        if move.promotion != nil, alternative == nil, let ending = note.endingIdea { return ending }
         if let promoted = move.promotion { return sentence("promotes to a \(TacticalOpportunity.role(promoted)).") }
-        if let save = defense { return save }
+        if alternative != nil, let save = defense { return save }
         if san.hasPrefix("O-O") { return sentence(move.to > move.from ? "castles kingside." : "castles queenside.") }
-        if let threat = threat(refuted: refuted) { return threat }
+        if alternative != nil, let threat = threat(refuted: refuted) { return threat }
         if after.inCheck { return sentence("gives check.") }
+        if alternative == nil {
+            // An off-square recapture can refund the whole attack in the saved line.
+            let refund = facts?.best.shared.dropFirst(3).first
+            let capture = facts?.best.shared.dropFirst(2).first
+            let refunded = capture?.move.from == move.to && capture?.target != nil &&
+                refund?.target != nil && (refund?.change ?? 0) <= 0
+            let reply = game.moves.dropFirst(index + 1).first
+            if refuted.isEmpty,
+               let plan = note.quietPurpose(allowAttack: !refunded, reviewingGame: true, playedReply: reply,
+                                            describeStructure: describeStructure, opening: opening),
+               !repeated(plan) {
+                return plan
+            }
+            if let activity = note.activity, !repeated(activity) { return activity }
+        }
         let file = move.from % 8
         if move.from / 8 == (before.turn == .white ? 0 : 7),
            ("Nn".contains(piece) && [1, 6].contains(file)) || ("Bb".contains(piece) && [2, 5].contains(file)),

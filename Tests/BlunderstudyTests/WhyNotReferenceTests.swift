@@ -51,14 +51,30 @@ struct WhyNotReferenceTests {
             #expect((whyNotControl("Inspect a piece", in: host) != nil) == available)
         }
         await checkThreats(false)
+        let line = try #require(invitation.example.solution)
+        let expected = try #require(PracticeLesson.revealedMiss(for: puzzle, published: line, at: 0,
+                                                               move: miss, checked: nil))
+        #expect(!accessiblePracticeText(host).contains(expected))
+        #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Analyze from here")
         await checkThreats(true)
         try await press("Back to practice")
         await checkThreats(false)
         try await press("Try again")
         await checkThreats(false)
+        #expect(!accessiblePracticeText(host).contains(expected))
+        #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Show solution")
         await checkThreats(true)
+        #expect(!accessiblePracticeText(host).contains("What would you try instead?"))
+        try await press("Your line")
+        for _ in 0..<30 {
+            if accessiblePracticeText(host).contains(expected) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let text = accessiblePracticeText(host)
+        #expect(text.contains(expected))
+        #expect(!text.contains("What would you try instead?") && !text.contains("What’s your opponent’s best reply?"))
         #expect(defaults.bool(forKey: "showThreats"))
     }
 

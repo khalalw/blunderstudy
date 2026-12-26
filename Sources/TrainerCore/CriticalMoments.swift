@@ -31,24 +31,42 @@ public struct CenterChoice: Sendable {
         }
     }
 
-    public func explain(_ move: Move, on board: Position) -> String? {
-        guard board.legalMoves.contains(move) else { return nil }
-        let child = board.playing(move)
+    enum PawnChange {
+        case open, halfOpen, blocked(Int)
+    }
+
+    func pawnChange(_ move: Move, on board: Position, after child: Position) -> PawnChange? {
         if captures.contains(move) {
-            let file = String(squareName(move.from).prefix(1))
             let pawns = child.pieces.indices.filter { $0 % 8 == move.from % 8 && child.pieces[$0].lowercased() == "p" }
-            if pawns.isEmpty { return "The capture opens the \(file)-file. Which rook could use it?" }
+            if pawns.isEmpty { return .open }
             if !pawns.contains(where: { child.pieces[$0] == board.pieces[move.from] }) {
-                return "The \(file)-file becomes half-open for you. Check the recapture."
+                return .halfOpen
             }
-            return "The pawn leaves \(squareName(move.from)). Check what can recapture on \(squareName(move.to))."
         }
         if pushes.contains(move) {
             let next = move.to + (board.turn == .white ? 8 : -8)
-            let enemy: Character = board.turn == .white ? "p" : "P"
-            if child.pieces.indices.contains(next), child.pieces[next] == enemy {
-                return "The pawns on \(squareName(move.to)) and \(squareName(next)) block each other. Where is the next pawn break?"
+            if child.pieces.indices.contains(next), child.pieces[next] == (board.turn == .white ? "p" : "P") {
+                return .blocked(next)
             }
+        }
+        return nil
+    }
+
+    public func explain(_ move: Move, on board: Position) -> String? {
+        guard board.legalMoves.contains(move) else { return nil }
+        let child = board.playing(move)
+        let file = squareName(move.from).prefix(1)
+        switch pawnChange(move, on: board, after: child) {
+        case .open: return "The capture opens the \(file)-file. Which rook could use it?"
+        case .halfOpen: return "The \(file)-file becomes half-open for you. Check the recapture."
+        case .blocked(let next):
+            return "The pawns on \(squareName(move.to)) and \(squareName(next)) block each other. Where is the next pawn break?"
+        case nil: break
+        }
+        if captures.contains(move) {
+            return "The pawn leaves \(squareName(move.from)). Check what can recapture on \(squareName(move.to))."
+        }
+        if pushes.contains(move) {
             return "The pawn gains space on \(squareName(move.to)). Check which pawn could challenge it."
         }
         if waiting.contains(move), let capture = captures.first {

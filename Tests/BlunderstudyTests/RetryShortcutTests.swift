@@ -5,6 +5,32 @@ import Testing
 @testable import TrainerCore
 
 @MainActor
+func accessiblePracticeText(_ host: NSView) -> String {
+    var fields = Set<String>()
+    func collect(_ element: AnyObject) {
+        if let label = element.accessibilityLabel?() { fields.insert(label) }
+        if element.accessibilityRole?() == .staticText, let value: String = element.accessibilityValue?() {
+            fields.insert(value)
+        }
+        if let help = element.accessibilityHelp?() { fields.insert(help) }
+    }
+    host.layoutSubtreeIfNeeded()
+    for child in host.accessibilityChildren() ?? [] { collect(child as AnyObject) }
+    // SwiftUI omits scroll contents from the root's accessibility children.
+    // Hit-test the leading text and both columns of actions in the inspector.
+    if let window = host.window, host.bounds.width >= 860 {
+        let left = host.bounds.maxX - 24 - TrainingInspector.practice
+        for x in [left + 10, left + 84, left + 220] {
+            for y in stride(from: CGFloat(4), to: host.bounds.height, by: 10) {
+                let point = window.convertPoint(toScreen: host.convert(CGPoint(x: x, y: y), to: nil))
+                if let hit = host.accessibilityHitTest(point) { collect(hit as AnyObject) }
+            }
+        }
+    }
+    return fields.sorted().joined(separator: "\n")
+}
+
+@MainActor
 struct RetryShortcutTests {
     private func press(_ key: String, code: UInt16, in view: some View) throws {
         _ = NSApplication.shared
@@ -22,6 +48,137 @@ struct RetryShortcutTests {
 
     private func pressReturn(_ view: some View) throws {
         try press("\r", code: 36, in: view)
+    }
+
+    @Test func noLessonOnPromptPartialCombinationMissOrUncheckedMove() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let pgn = """
+        [SetUp "1"]
+        [FEN "2q2rk1/pp3ppp/2p5/3N4/8/2P5/PP3PPP/3R2K1 w - - 0 26"]
+        [Result "1/2-1/2"]
+
+        26.Nb4 a6 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        let exercise = Exercise.game(item.id, 0)
+        let decision = try #require(Decision(exercise, library: [item]))
+        let moves = ["d5e7", "g8h8", "e7c8"]
+        let plan = try #require(PuzzlePlan(root: decision.position, best: moves, earlier: moves))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        func inspect(_ view: some View) async -> String {
+            let host = NSHostingView(rootView: view.environment(library).environment(LocalEngine())
+                .environment(\.accessibilityEnabled, true))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+            return accessiblePracticeText(host)
+        }
+        for ply in [0, 2] {
+            let prompt = PuzzlePlayer(library: library, exercise: exercise, decision: decision,
+                                      run: PuzzleRun(line: moves, ply: ply), next: {})
+            let text = await inspect(prompt.environment(\.blindMix, true))
+            #expect(text.contains("Hint"))
+            #expect(!text.contains("Nxc8") && !text.contains("Nb4") && !text.contains("fork"))
+            if ply == 0 { #expect(!text.contains("Ne7+") && !text.contains("Kh8")) }
+        }
+        var run = PuzzleRun(line: moves, ply: 2)
+        run.pending = "e7d5"
+        let puzzle = PuzzleResult(run: run, plan: plan, root: decision.position, retry: false)
+        var answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: moves[0], san: "Nd5", puzzle: puzzle)
+        let unchecked = await inspect(DecisionView(library: library, decision: decision, exercise: exercise, answer: answer))
+        #expect(unchecked.contains("Replay solution"))
+        #expect(!unchecked.contains("Nxc8") && !unchecked.contains(decision.note))
+        answer.assessment = Assessment(best: moves[0], bestLine: moves, playedLine: puzzle.moves,
+                                       verdict: "Miss", detail: plan.explanation, stable: true, grade: .miss)
+        let miss = await inspect(DecisionView(library: library, decision: decision, exercise: exercise, answer: answer))
+        #expect(miss.contains("Try again"))
+        #expect(!miss.contains("Nxc8") && !miss.contains(decision.note))
+    }
+
+    @Test func yourLineExplainsTheSubmittedMissOnlyAfterReveal() async throws {
+        _ = NSApplication.shared
+        for (pgn, ply, best) in [("1.f3 e5 2.g4 Qh4# 0-1", 2, "e2e4"),
+                                 ("1.e4 e5 2.Bc4 Nc6 3.Qh5 Nf6 4.Qxf7# 1-0", 5, "g7g6")] {
+            let library = Library()
+            library.useTemporaryLibrary()
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            let item = LibraryGame(game: game, side: game.positions[ply].turn, imported: .distantPast)
+            library.confirmImport([item])
+            let exercise = Exercise.game(item.id, ply)
+            let decision = try #require(Decision(exercise, library: [item]))
+            let played = game.moves[ply...].map(\.uci)
+            let mate = game.san[ply + 1]
+            let result = Assessment(best: best, bestLine: [best], playedLine: played,
+                                    verdict: "Miss", detail: "", stable: true, grade: .miss)
+            let answer = Attempt(id: UUID(), exercise: exercise, submitted: .distantPast, uci: played[0],
+                                 san: game.san[ply], assessment: result)
+            let host = NSHostingView(rootView: DecisionView(library: library, decision: decision,
+                                                           exercise: exercise, answer: answer)
+                .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+            let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = host
+            defer { window.contentView = nil }
+            let before = accessiblePracticeText(host)
+            #expect(before.contains("Try again") && !before.contains(mate))
+            #expect(whyNotControl("Your line", in: host) == nil)
+            for label in ["Show solution", "Your line"] {
+                let button = try #require(whyNotControl(label, in: host))
+                try #require(button.accessibilityPerformPress?() == true)
+                await Task.yield()
+                host.layoutSubtreeIfNeeded()
+            }
+            let expected = "After \(game.san[ply]), \(mate) is checkmate."
+            for _ in 0..<30 {
+                if accessiblePracticeText(host).contains(expected) { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let shown = accessiblePracticeText(host)
+            #expect(shown.contains(expected))
+            #expect(!shown.contains("What would you try instead?"))
+        }
+    }
+
+    @Test func revealedAlternativeAndSolutionUseTheirOwnAccessibleNotes() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample("sample-03")
+        let decision = try #require(Decision(exercise, library: library.gamesByID))
+        let moves = ["d5e7", "g8h8", "e7c8"]
+        let plan = try #require(PuzzlePlan(root: decision.position, best: moves, earlier: moves))
+        var run = PuzzleRun(line: moves, ply: 2)
+        run.pending = "e7g6"
+        let puzzle = PuzzleResult(run: run, plan: plan, root: decision.position, retry: false)
+        let result = Assessment(best: moves[0], bestLine: moves, playedLine: puzzle.moves,
+                                verdict: "Good alternative", detail: "", stable: true, grade: .sound)
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: moves[0], san: "Ng6+",
+                             assessment: result, puzzle: puzzle)
+        func view(_ ply: Int, solution: Bool) -> some View {
+            PracticeIdea(library: library, decision: decision, answer: answer, fallback: "",
+                         ply: ply, showingSolution: solution).environment(\.accessibilityEnabled, true)
+        }
+        let host = NSHostingView(rootView: view(2, solution: false))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 320, height: 200),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        for (ply, solution, san) in [(2, false, "Ng6+"), (2, true, "Nxc8"), (0, true, "Ne7+"), (2, false, "Ng6+")] {
+            host.rootView = view(ply, solution: solution)
+            for _ in 0..<100 {
+                if accessiblePracticeText(host).contains(san) { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let text = accessiblePracticeText(host)
+            #expect(text.contains(san))
+            if !solution { #expect(!text.contains("Nxc8")) }
+        }
     }
 
     @Test func onlyTheFinalAnswerCompletesAFiniteSet() throws {
@@ -75,7 +232,7 @@ struct RetryShortcutTests {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
-        let exercise = Exercise.sample(Sample.all[0].id)
+        let exercise = Exercise.sample("sample-09")
         try #require(library.edit {
             $0.start(items: [exercise], minutes: 0)
             _ = $0.requestHint(for: exercise, expectedPly: 0, library: [], analyses: [:])
@@ -89,9 +246,11 @@ struct RetryShortcutTests {
         defer { window.contentView = nil }
         #expect(whyNotControl("Compare a move", in: host) == nil)
         #expect(whyNotControl("Show threats", in: host) == nil)
+        #expect(!accessiblePracticeText(host).contains("Re8"))
         let reveal = try #require(whyNotControl("Show solution", in: host))
         try #require(reveal.accessibilityPerformPress?() == true)
         await Task.yield()
+        #expect(accessiblePracticeText(host).contains("Re8#"))
         let compare = try #require(whyNotControl("Compare a move", in: host))
         let frame = try #require(compare.accessibilityFrame?())
         #expect(frame.width >= TrainingInspector.practice - 1)

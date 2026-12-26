@@ -43,13 +43,13 @@ struct ExplanationAuditTests {
             #expect(!blank, "Counted mistake with no explanation at sample \(index)")
             if blank {
                 blanks += 1
-            } else if facts?.review != nil || facts?.played?.losesToCapture == true || note != nil {
+            } else if facts?.mistakeReason != nil || note != nil {
                 reasons += 1
             } else {
                 let alternative = board.san(best)
-                #expect(review?.hasPrefix("\(alternative) ") == true)
+                #expect(review?.contains(alternative) == true && review?.contains("better") == true)
                 #expect(report?.text == review)
-                if review?.hasPrefix("\(alternative) was better.") == true {
+                if review?.hasPrefix("\(alternative) was better.") == true, review?.contains(" It ") != true {
                     named += 1
                 } else {
                     described += 1

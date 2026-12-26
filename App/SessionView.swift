@@ -668,19 +668,18 @@ struct DecisionView: View {
                         .accessibilityLabel("Your move \(san)")
                 }
             }
-            if let tactic = confirmedTactic {
-                ExplanationText(tactic.explanation, at: position, lines: [result.bestLine, result.playedLine])
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if result.stable, result.grade != nil {
+            if result.stable, result.grade != nil {
                 let run = attempt.puzzle?.run
-                let solution = line == result.bestLine
+                let visible = line ?? attempt.moves
+                let solution = visible == result.bestLine || visible == run?.line
                 let frame = solution ? replay.current : min(replay.current, run?.ply ?? 0)
-                if let ply = PracticeLesson.turn(in: run?.line, step: frame, revealed: true) {
+                if line == nil || solution || line == result.playedLine || line == attempt.moves,
+                   let ply = PracticeLesson.turn(in: run?.line, step: frame, revealed: true) {
                     PracticeIdea(library: library, decision: decision, answer: attempt,
-                                 fallback: attempt.pair?.episode.consequence ?? result.practiceDetail,
+                                 fallback: solution ? confirmedTactic?.explanation ?? result.practiceDetail : result.practiceDetail,
                                  ply: ply, showingSolution: solution)
                 }
-            } else {
+            } else if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
                 Text(result.practiceDetail)
             }
             let alternative = alternative(for: attempt, result: result)
@@ -729,10 +728,15 @@ struct DecisionView: View {
             }
         }
         if let puzzle = attempt.puzzle {
-            if attempt.hint != nil || attempt.assessment == nil {
-                Text(attempt.pair?.episode.consequence ?? puzzle.explanation)
-            }
             let visible = line ?? attempt.moves
+            // The saved puzzle text can name a later move and the original
+            // game's reply. An unchecked attempt isn't a solution reveal.
+            if attempt.assessment == nil, line == puzzle.run.line,
+               !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise),
+               let ply = PracticeLesson.turn(in: visible, step: replay.current, revealed: solutionRevealed),
+               let idea = PracticeLesson.line(from: position, moves: visible, at: ply) {
+                ExplanationText(idea, at: position, lines: [visible]).fixedSize(horizontal: false, vertical: true)
+            }
             let played = attempt.assessment?.playedLine ?? attempt.moves
             let canShowPlayed = !attempt.moves.isEmpty && attempt.moves != puzzle.run.line && visible != played
             if (puzzle.run.pending == nil || attempt.assessment == nil || attempt.hint != nil) &&
@@ -787,9 +791,6 @@ struct DecisionView: View {
         if let puzzle = attempt.puzzle {
             Text("\(puzzle.difficulty)  ·  \(Int(puzzle.run.seconds.rounded()))s\(puzzle.retry ? "  ·  Retry" : "")")
                 .font(Desk.caption).foregroundStyle(Desk.muted)
-            if attempt.assessment != nil {
-                Text(attempt.pair?.episode.consequence ?? puzzle.explanation)
-            }
         }
         if let summary = library.firstMoveSummary(attempt.id) {
             Text(summary).font(.callout).foregroundStyle(.secondary)
@@ -816,7 +817,9 @@ struct DecisionView: View {
         if line != nil && attempt.assessment == nil && attempt.puzzle == nil && attempt.hint == nil {
             Button("Show my move") { show(attempt.moves) }
         }
-        Text(decision.note)
+        if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
+            Text(decision.note)
+        }
         if attempt.puzzleSet != nil || attempt.puzzle != nil, case let .game(id, ply) = exercise,
            let job = library.analyses[id], !job.disputed(ply), let result = job.results[ply]?.assessment,
            result.witness != nil, let best = position.parse(result.best) {

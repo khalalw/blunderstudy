@@ -302,7 +302,8 @@ struct DailyHighlightTests {
         #expect(item.cardIdea == nil)
         let summary = await practice.dailySummary(games: [:], analyses: [:], shownReferences: [id], store: store)
         #expect(summary.graded == 1 && summary.sound == 0 && summary.ungraded.isEmpty)
-        #expect(summary.highlights.first?.cardIdea == "Nf7# is checkmate.")
+        #expect(summary.highlights.first?.cardIdea ==
+                "Nf7# is smothered mate. The knight on f7 checks the king, boxed in by Black’s own pieces.")
         let unshown = await practice.dailySummary(games: [:], analyses: [:], store: store)
         #expect(unshown.picks == [1: reason] && unshown.highlights.first?.cardIdea == nil)
         #expect(summary.picks == [1: reason])

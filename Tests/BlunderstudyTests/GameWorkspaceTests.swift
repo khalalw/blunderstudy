@@ -201,7 +201,7 @@ struct GameWorkspaceTests {
             let host = try #require(window.contentView)
             try checkExplanationOrder(explanation, in: host)
             try #require(try await key(window, "\u{f703}", code: 124))
-            try checkExplanationOrder("A quiet move.", in: host)
+            try checkExplanationOrder("e5 controls d4 and opens a diagonal for the bishop on f8.", in: host)
             try #require(try await key(window, "\u{f702}", code: 123))
             try await press(window, "Game report")
             try checkExplanationOrder(explanation, in: host)

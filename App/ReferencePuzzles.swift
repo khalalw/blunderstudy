@@ -510,7 +510,7 @@ struct ReferenceTurn: View {
         }
         .task(id: lessonTurn) {
             guard let turn = lessonTurn else { return }
-            let note = await Self.lesson(puzzle, turn.published, turn.ply, checked)
+            let note = await Self.lesson(puzzle, turn)
             if !Task.isCancelled { savedIdea = note.map { (turn, $0) } }
         }
         .task(id: replying) {
@@ -527,21 +527,33 @@ struct ReferenceTurn: View {
         let attempt: UUID
         let published: [String]?
         let ply: Int
+        let check: Assessment?
+        let missed: Move?
+        let yourLine: Bool
     }
 
     private var lessonTurn: LessonTurn? {
-        // A missing check can mean the engine failed. Never put a solution
-        // note on the player's branch of an ungraded comparison.
-        let alternative = solution == nil && solved && attempt?.uci != puzzle.proof.best
         let published = solvedLine ?? solution
-        guard solvedLine != nil || played == alternative,
-              let ply = PracticeLesson.turn(in: published, step: step, revealed: review) else { return nil }
-        return LessonTurn(puzzle: puzzle.id, attempt: attemptID, published: published, ply: ply)
+        guard let ply = PracticeLesson.turn(in: published, step: step, revealed: review) else { return nil }
+        // A root proof must never explain a later miss in a published line.
+        let missed = retry && !solved && self.ply == ply && (published != nil || checked?.grade == .miss)
+            ? attempt : nil
+        if played, solvedLine == nil, missed == nil, published == nil {
+            guard solved, let checked, checked.playedLine.first == attempt?.uci else { return nil }
+        }
+        if published == nil, attempt != nil, checked?.grade == nil { return nil }
+        return LessonTurn(puzzle: puzzle.id, attempt: attemptID, published: published, ply: ply,
+                          check: !played && checked?.grade == .sound ? nil : checked,
+                          missed: missed, yourLine: played)
     }
 
-    private nonisolated static func lesson(_ puzzle: ReferencePuzzle, _ published: [String]?,
-                                           _ ply: Int, _ checked: Assessment?) async -> String? {
-        PracticeLesson.idea(for: puzzle, published: published, at: ply, checked: checked)
+    private nonisolated static func lesson(_ puzzle: ReferencePuzzle, _ turn: LessonTurn) async -> String? {
+        if turn.yourLine, let missed = turn.missed {
+            return PracticeLesson.revealedMiss(for: puzzle, published: turn.published, at: turn.ply,
+                                               move: missed, checked: turn.check)
+        }
+        return PracticeLesson.idea(for: puzzle, published: turn.published, at: turn.ply, checked: turn.check,
+                                   afterMiss: turn.missed != nil)
     }
 
     private func restore(_ state: ReferenceCursor) {
@@ -733,7 +745,7 @@ struct ReferenceTurn: View {
         let reason: PuzzleFeedback = solution == nil
             ? .miss(checked?.puzzleFeedback)
             : .publishedMiss(at: ply, cached: puzzle.cached(move))
-        return PuzzleVerdict(feedback: reason, san: history.frame().position.san(move))
+        return PuzzleVerdict(feedback: reason, san: history.frame().position.san(move), revealed: review)
     }
 
     // For an imported puzzle, compare at the missed decision. The saved

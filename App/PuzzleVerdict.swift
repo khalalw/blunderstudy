@@ -68,6 +68,7 @@ struct PuzzleVerdict: View {
     let feedback: PuzzleFeedback
     let san: String
     var graded = true
+    var revealed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -77,7 +78,7 @@ struct PuzzleVerdict: View {
                 Text(san).font(.title3.monospacedDigit().bold()).foregroundStyle(Desk.accent)
                     .fixedSize().accessibilityLabel("Your move \(san)")
             }
-            if let detail = feedback.retryQuestion ?? feedback.explanation(graded: graded) {
+            if !revealed, let detail = feedback.retryQuestion ?? feedback.explanation(graded: graded) {
                 Text(detail).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -106,10 +107,13 @@ struct PracticeIdea: View {
         if library.isDisputed(answer.exercise) ||
             (answer.mixed != nil && library.practice.mixedDisputed(answer.exercise)) {
             Text("This position was flagged for review.")
-        } else if let result = answer.assessment {
+        } else if let result = answer.assessment, result.stable, answer.score != nil {
             let turn = Turn(id: answer.id, ply: ply, solution: showingSolution)
             let idea = savedIdea?.turn == turn ? savedIdea?.text : nil
-            ExplanationText(idea ?? fallback, at: decision.position, lines: [result.bestLine, result.playedLine])
+            let lines = result.grade == .sound
+                ? [showingSolution ? result.bestLine : result.playedLine]
+                : [result.bestLine, result.playedLine]
+            ExplanationText(idea ?? fallback, at: decision.position, lines: lines)
                 .fixedSize(horizontal: false, vertical: true)
                 .task(id: turn) {
                     let note = await Self.lesson(answer, decision, library.analyses, turn)

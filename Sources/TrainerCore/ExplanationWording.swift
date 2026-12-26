@@ -3,16 +3,16 @@ extension MoveExplanation {
         abs(amount) == 1 ? "1 point" : "\(abs(amount)) points"
     }
 
-    private func immediatePayoff(_ tactic: TacticalOpportunity, includingFirst: Bool) -> String? {
+    func immediatePayoff(_ tactic: TacticalOpportunity, includingFirst: Bool) -> String? {
         let line = best.late.steps
-        guard tactic.capture == 2, let target = line[2].target else { return nil }
+        guard tactic.capture == 2, line.count >= 3, let target = line[2].target else { return nil }
         let piece = TacticalOpportunity.role(line[1].position.pieces[target])
         let start = includingFirst ? "\(line[0].san) " : ""
         return "After \(start)\(line[1].san), \(line[2].san) takes the \(piece)."
     }
 
     private func tacticText(payoff: Bool, visiblePlies: Int = .max) -> String? {
-        if let (_, tactic) = shape {
+        if let (_, tactic) = payoff ? reviewShape : shape {
             guard payoff, visiblePlies >= 3, let finish = immediatePayoff(tactic, includingFirst: false)
             else { return tactic.practiceIdea }
             return "\(tactic.practiceIdea) \(finish)"
@@ -24,7 +24,7 @@ extension MoveExplanation {
             guard !payoff, let first = fact.text.firstIndex(of: ".") else { return fact.text }
             return String(fact.text[...first])
         }
-        if let threat = created {
+        if let threat = payoff ? reviewAttack : created {
             let piece = TacticalOpportunity.role(best.first.position.pieces[threat.target])
             let start = "\(best.first.san) attacks the \(piece) on \(squareName(threat.target))."
             return payoff && visiblePlies >= 3 ? "\(start) After \(best.shared[1].san), \(best.shared[2].san) takes it." : start

@@ -80,6 +80,7 @@ struct WhyNotReportTests {
         #expect(control("e2, White Pawn") != nil)
         #expect(control("Compare a move") == nil)
         #expect(control("Show threats") == nil)
+        #expect(!accessiblePracticeText(host).contains("Qh4#"))
 
         window.alphaValue = 0.01
         window.orderFrontRegardless()
@@ -87,13 +88,22 @@ struct WhyNotReportTests {
         try #require(control("g4, White Pawn") != nil)
         #expect(control("Show threats") == nil)
         #expect(control("Inspect a piece") == nil)
+        #expect(control("Replay line") == nil)
+        #expect(!accessiblePracticeText(host).contains("Qh4#"))
         try await press("Show solution")
         #expect(control("Show threats") != nil)
+        for _ in 0..<20 {
+            if accessiblePracticeText(host).contains("In your game") { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let solution = accessiblePracticeText(host)
+        #expect(solution.contains("In your game") && solution.contains("Qh4#"))
         try await press("Your line")
         #expect(control("Show threats") != nil)
         try await press("Try again")
         #expect(control("Show threats") == nil)
         #expect(control("Inspect a piece") == nil)
+        #expect(!accessiblePracticeText(host).contains("Qh4#"))
         try await drag("e2", to: "e4")
         try #require(control("e4, White Pawn") != nil)
         #expect(control("Show threats") != nil)

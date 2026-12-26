@@ -31,6 +31,63 @@ struct ReviewThreatTests {
         return job
     }
 
+    private func game(_ fen: String, _ line: String) throws -> Game {
+        try item("""
+        [SetUp "1"]
+        [FEN "\(fen)"]
+
+        \(line) 1/2-1/2
+        """).game
+    }
+
+    @Test func aTargetThatCanWinTheAttackerIsNotAThreat() throws {
+        for (exposed, safe, capture, flight, square) in [
+            ("6k1/8/8/8/8/2P1q3/1P6/7K b - - 0 1", "6k1/8/8/8/8/2P1q3/1R6/7K b - - 0 1",
+             "1...Qxc3 2.bxc3", "1...Qxc3 2.Rb3", "b2"),
+            ("7k/1p6/2p1Q3/8/8/8/8/6K1 w - - 0 1", "7k/1r6/2p1Q3/8/8/8/8/6K1 w - - 0 1",
+             "1.Qxc6 bxc6", "1.Qxc6 Rb6", "b7")
+        ] {
+            let bad = try game(exposed, capture)
+            #expect(bad.reviewThreat(at: 0, analysis: nil) == nil)
+            let good = try game(safe, flight)
+            #expect(good.reviewThreat(at: 0, analysis: nil) == "Attacks the rook on \(square).")
+        }
+    }
+
+    @Test func blockingACheckDoesNotCreateAnUnrelatedPawnAttack() throws {
+        for (fen, unrelated, direct, target) in [
+            ("1n2k3/2p5/8/1B6/8/8/1p6/2B4K b - - 0 1", "1...c6 2.Bf4", "1...c6 2.Ba4", "b5"),
+            ("2b4k/1P6/8/8/1b6/8/2P5/1N2K3 w - - 0 1", "1.c3 Bf5", "1.c3 Ba5", "b4")
+        ] {
+            let blocked = try game(fen, unrelated)
+            #expect(blocked.positions[0].inCheck)
+            #expect(blocked.reviewThreat(at: 0, analysis: nil) == nil)
+            let challenged = try game(fen, direct)
+            #expect(challenged.reviewThreat(at: 0, analysis: nil) == "Attacks the bishop on \(target).")
+        }
+    }
+
+    @Test func theBlockerMustNotHaveAnEvenTradeAgainstThePinningPiece() throws {
+        func pin(_ fen: String, _ san: String) throws -> String? {
+            let board = try Position(fen: fen)
+            let move = try #require(board.parse(san))
+            return MoveComment(before: board, move: move, after: board.playing(move)).pin
+        }
+        // Bxb5 axb5 and Bxb4 axb4 simply exchange bishops.
+        #expect(try pin("4k3/8/2b5/8/P7/8/8/5BK1 w - - 0 1", "Bb5") == nil)
+        #expect(try pin("5bk1/8/8/p7/8/2B5/8/4K3 b - - 0 1", "Bb4") == nil)
+        // A different knight can exchange without giving the pinned knight a legal move.
+        #expect(try pin("4k3/n7/2n5/8/P7/8/8/5BK1 w - - 0 1", "Bb5")?.contains("pins the knight on c6") == true)
+        #expect(try pin("5bk1/8/8/p7/8/2N5/N7/4K3 b - - 0 1", "Bb4")?.contains("pins the knight on c3") == true)
+        for (rear, piece) in [("r", "rook"), ("q", "queen"), ("k", "king")] {
+            let king = rear == "k" ? "3" : "2k"
+            let white = "4\(rear)\(king)/8/2n5/8/P7/8/8/5BK1 w - - 0 1"
+            let black = "5bk1/8/8/p7/8/2N5/8/4\(rear.uppercased())\(king.uppercased()) b - - 0 1"
+            #expect(try pin(white, "Bb5") == "Bb5 pins the knight on c6 to the \(piece) on e8.")
+            #expect(try pin(black, "Bb4") == "Bb4 pins the knight on c3 to the \(piece) on e1.")
+        }
+    }
+
     @Test func mateThreatNamesAnAvailableDefenseEvenWhenTheOpponentMissedIt() throws {
         let entry = try item(mateGame)
         let result = try assessment("d1h5 d8e7 h5e2", best: "g1f3 d7d6")

@@ -88,12 +88,17 @@ extension EndgameTables {
 
     /// Never trust a cached record on its own. Verify the files and replay the
     /// actual branches before displaying a claim, even after a library restore.
-    public func comparison(item: LibraryGame, job: GameAnalysis, index: Int) -> String? {
+    public func comparison(item: LibraryGame, job: GameAnalysis, index: Int, explaining: Bool = false) -> String? {
         guard item.id == job.gameID, item.game.moves.indices.contains(index),
               let saved = job.ending(at: index), let move = job.reportMove(at: index),
               let current = try? review(item.game, index: index, move: move),
               current.before == saved.before, current.best == saved.best, current.played == saved.played,
               !Task.isCancelled else { return nil }
-        return current.description(turn: item.game.positions[index].turn, side: item.side)
+        let board = item.game.positions[index]
+        let summary = current.description(turn: board.turn, side: item.side)
+        guard explaining else { return summary }
+        let other = board.parse(move.assessment.best).map(board.san)
+        guard let change = current.resultChange(played: item.game.san[index], alternative: other) else { return summary }
+        return change + "\n" + summary
     }
 }

@@ -132,39 +132,53 @@ public extension Game {
                     refuted: Set<Move> = []) -> ReviewNote? {
         guard !Task.isCancelled, moves.indices.contains(index),
               analysis == nil || analysis?.gameID == (legacyKey ?? id),
-              analysis?.disputed(index) != true, analysis?.hasEnding(at: index) != true else { return nil }
+              analysis?.disputed(index) != true else { return nil }
         let result = analysis?.reportMove(at: index)?.assessment
-        guard result?.exactReview != true else { return nil }
+        let step = MoveComment(before: positions[index], move: moves[index], after: positions[index + 1])
+        if analysis?.hasEnding(at: index) == true || result?.exactReview == true ||
+            analysis?.mixed?[index]?.qualified?.exact == true {
+            return step.exactObservation.map { ReviewNote(step.captureLead($0)) }
+        }
         let mine = analysis?.results[index] != nil
         let mark = quality(at: index, analysis: analysis)
         let mistake = analysis?.grade(at: index) == .miss
         if mistake, mark != .forced, let result,
            let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
-            return note
+            return ReviewNote(step.captureLead(note.text), score: note.score, exchangeLesson: note.exchangeLesson)
         }
-        let action = reviewAction(at: index, analysis: analysis, refuted: refuted)
+        let evidence = ReviewAction(game: self, index: index, result: result)
+        let action = evidence.text(refuted: refuted)
+        if mark == .only, !san[index].hasSuffix("#"), refuted.isEmpty, !action.contains(". "),
+           let comparison = evidence.challenger { return ReviewNote(step.captureLead(comparison)) }
         guard !Task.isCancelled else { return nil }
         if san[index].hasSuffix("#") { return ReviewNote(action) }
         if !mistake, let result, analysis?.mixed?[index]?.qualified?.exact != true,
            let comment = betterMoveComment(at: index, mark: mark, result: result, mine: mine) {
-            return ReviewNote("\(action) \(comment)")
+            let observation = action.prefix { $0 != "." }
+            return ReviewNote(action == Self.quietMove ? comment : "\(observation). \(comment)")
         }
+        if action.contains(". ") { return ReviewNote(action) }
         let quality: String?
         switch mark {
-        case .book: quality = "A known opening move."
-        case .forced: quality = "The only legal move."
-        case .great, .only: quality = "Nothing else was as good."
-        case .brilliant: quality = "A strong move."
+        case .forced: quality = "\(san[index]) was the only legal move."
         case .inaccuracy:
             if let result, result.hasTrainingScores, let better = positions[index].parse(result.best), better != moves[index] {
                 quality = "\(positions[index].san(better)) was slightly better."
             } else {
-                quality = "There was a slightly better move."
+                quality = nil
             }
-        case .best where action != Self.quietMove: quality = "The best move."
-        case .excellent where action != Self.quietMove: quality = "Nearly as good as the best move."
-        case .good where action != Self.quietMove: quality = "A good move."
-        default: quality = result?.reviewBalance(mine: mine)
+        case nil, .mistake, .blunder, .missed: quality = result?.reviewBalance(mine: mine)
+        default: quality = action == Self.quietMove ? result?.reviewBalance(mine: mine) : nil
+        }
+        // Named positions are sparse. An unlisted board between two
+        // matches is a gap in the index, not the end of the opening.
+        if (quality == nil || (action == Self.quietMove && mark != .inaccuracy && mark != .forced)),
+           mark != .book, openingName != nil, positions.first == Position(),
+           OpeningNames.byPosition[positions[index].referenceKey] != nil,
+           !positions[(index + 1)...].contains(where: { OpeningNames.byPosition[$0.referenceKey] != nil }) {
+            let exit = "This leaves the openings the app knows."
+            if action == Self.quietMove { return ReviewNote([exit, quality].compactMap { $0 }.joined(separator: " ")) }
+            return ReviewNote("\(action) \(exit)")
         }
         return ReviewNote([action, quality].compactMap { $0 }.joined(separator: " "))
     }
@@ -183,7 +197,7 @@ public extension Game {
         guard let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index))),
               !history.claimable, history.intendedClaims.isEmpty else { return nil }
         let board = positions[index]
-        guard let better = board.parse(result.best), better != moves[index] else { return "There was a better move." }
+        guard let better = board.parse(result.best), better != moves[index] else { return nil }
         let alternative = "\(board.san(better)) was better"
         return stillWinning ? "\(alternative), but \(mine ? "you’re" : "they’re") still winning." : "\(alternative)."
     }

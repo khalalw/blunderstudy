@@ -278,13 +278,18 @@ struct TacticalOpportunity {
 
     /// Only available after both saved searches establish a payoff. The
     /// exercise answer may differ from this line, even when it is sound.
-    var practiceIdea: String {
+    var attacker: Int { shape.attacker }
+    var pinnedSquare: Int? { shape.skill == .pin ? shape.first : nil }
+
+    var practiceIdea: String { "\(line[0]) \(action)" }
+
+    var action: String {
         let first = "the \(Self.role(history.board.pieces[shape.first])) on \(squareName(shape.first))"
         let second = "the \(Self.role(history.board.pieces[shape.second])) on \(squareName(shape.second))"
         switch shape.skill {
-        case .fork: return "\(line[0]) forks \(first) and \(second)."
-        case .pin: return "\(line[0]) pins \(first) to \(second)."
-        default: return "\(line[0]) skewers \(first) with \(second) behind it."
+        case .fork: return "forks \(first) and \(second)."
+        case .pin: return "pins \(first) to \(second)."
+        default: return "skewers \(first) with \(second) behind it."
         }
     }
 

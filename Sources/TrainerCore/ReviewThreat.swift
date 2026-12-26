@@ -40,9 +40,10 @@ extension ReviewAction {
             continuations = []
         }
         let map = ThreatMap(after, previous: root)
+        let note = MoveComment(before: root, move: move, after: after)
         let fresh = map.threats.filter {
             $0.isNew && after.pieces[$0.move.from].isUppercase == (root.turn == .white) &&
-                ($0.mateSAN != nil || !refuted.contains($0.move))
+                ($0.mateSAN != nil || (!refuted.contains($0.move) && note.createsAttack($0)))
         }
         guard !fresh.isEmpty || (result != nil && "Nn".contains(after.pieces[move.to])),
               var history = try? LabLine(start: game.positions[0], moves: Array(game.moves.prefix(index)) + [move]),
@@ -93,7 +94,7 @@ extension ReviewAction {
         // A profitable exchange on one square can still be a trap. Require
         // the payoff in both lines or a reply that actually saves the target.
         let target: Int
-        if let take = proof.created {
+        if let take = proof.reviewAttack {
             guard !refuted.contains(take.move) else { return nil }
             target = take.target
         } else {

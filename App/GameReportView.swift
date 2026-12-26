@@ -161,7 +161,7 @@ struct GameReportView: View {
                             step = 2
                         }
                         if let job = library.analyses[item.id], job.hasEnding(at: index) {
-                            EndingComparison(item: item, job: job, index: index)
+                            EndingComparison(item: item, job: job, index: index, explaining: true)
                                 .id("\(index)-\(job.generation)")
                         }
                         ThreatControls()
@@ -387,8 +387,33 @@ struct BlindReportRetry: View {
     @State private var request = UUID()
     private var board: Position { decision.position }
 
+    private struct Lesson: Equatable {
+        let request: UUID
+        let alternative: Assessment?
+    }
+
+    @State private var note: (lesson: Lesson, text: String)?
+
+    private var lesson: Lesson? {
+        guard let submitted, !library.isDisputed(decision.exercise) else { return nil }
+        if comparing { return Lesson(request: request, alternative: nil) }
+        guard let answer, answer.stable, answer.playedLine.first == submitted.uci else { return nil }
+        if revealed, answer.grade == .miss { return Lesson(request: request, alternative: answer) }
+        guard answer.grade == .sound else { return nil }
+        return Lesson(request: request, alternative: answer.playedLine == solution.bestLine ? nil : answer)
+    }
+
+    private nonisolated static func explanation(_ decision: Decision, _ solution: Assessment,
+                                                _ analyses: [String: GameAnalysis], _ lesson: Lesson) async -> String? {
+        PracticeLesson.reportRetry(decision: decision, solution: solution, analyses: analyses,
+                                   answer: lesson.alternative)
+    }
+
     var body: some View {
-        let moves = comparing ? solution.bestLine : answer?.playedLine ?? [submitted?.uci].compactMap { $0 }
+        // Before reveal, even keyboard replay must stop at the submitted move.
+        let canReplay = revealed || (answer?.stable == true && answer?.grade == .sound)
+        let played = canReplay ? answer?.playedLine : nil
+        let moves = comparing ? solution.bestLine : played ?? [submitted?.uci].compactMap { $0 }
         let replay = Replay(position: board, line: moves, step: step, limit: 255, comparisonFrom: 0)
         TrainingLayout(inspectorWidth: 288) {
             ChessBoard(position: replay.position, side: board.turn,
@@ -407,7 +432,9 @@ struct BlindReportRetry: View {
                               answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(answer.grade == .sound ? Desk.accent : Color.primary)
-                        Text(answer.practiceDetail)
+                        if !revealed, answer.grade == .miss {
+                            Text(PuzzleFeedback.miss(answer.puzzleFeedback).retryQuestion ?? "What would you try instead?")
+                        }
                     } else if engine.url == nil && !board.smallEnding {
                         Text("Your move is ungraded. Connect Stockfish to check it.").foregroundStyle(.secondary)
                         AnalysisSettingsLink { Text("Set up Stockfish") }
@@ -420,10 +447,9 @@ struct BlindReportRetry: View {
                     if comparing, let best = board.parse(solution.best) {
                         Text("Solution · \(board.san(best))").font(.headline)
                     }
-                    if solutionVisible,
-                       let idea = solution.tacticalNotes(for: decision).first
-                           ?? PracticeLesson.line(from: board, moves: solution.bestLine) {
-                        Text(idea).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    if let note, note.lesson == lesson {
+                        ExplanationText(note.text, at: board, lines: [moves])
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     ThreatControls()
                     replay.controls($step, playback: $playback)
@@ -475,6 +501,11 @@ struct BlindReportRetry: View {
         }
         .threatReview(replay.position, previous: replay.previous ?? decision.previous,
                       access: submitted == nil ? .hidden : .review, settled: revealed || answer?.grade == .sound)
+        .task(id: lesson) {
+            guard let lesson else { return }
+            let idea = await Self.explanation(decision, solution, library.analyses, lesson)
+            if !Task.isCancelled { note = idea.map { (lesson, $0) } }
+        }
         .task(id: "\(request)-\(engine.url?.path ?? "")") {
             guard let move = submitted, answer == nil, engine.url != nil || board.smallEnding else { return }
             error = nil
@@ -504,6 +535,7 @@ struct EndingComparison: View {
     let item: LibraryGame
     let job: GameAnalysis
     let index: Int
+    var explaining = false
     @State private var summary: String?
 
     var body: some View {
@@ -516,7 +548,7 @@ struct EndingComparison: View {
         }
         .task {
             while !Task.isCancelled {
-                let checked = await EndgameTables.shared.comparison(item: item, job: job, index: index)
+                let checked = await EndgameTables.shared.comparison(item: item, job: job, index: index, explaining: explaining)
                 guard !Task.isCancelled else { return }
                 summary = checked
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
