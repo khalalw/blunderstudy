@@ -144,13 +144,7 @@ public struct ReferencePack: Identifiable, Sendable, Hashable {
         guard status == 1 || (partial && status == 2),
               try file.seekToEnd() >= pgnBytes else { throw invalid }
         try file.truncate(atOffset: UInt64(pgnBytes))
-        try file.seek(toOffset: 0)
-        var hash = SHA256()
-        while let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty {
-            try Task.checkCancellation()
-            hash.update(data: chunk)
-        }
-        guard Self.hex(hash.finalize()) == pgnSHA256 else { throw invalid }
+        guard try file.importSHA256() == pgnSHA256 else { throw invalid }
         return pgn
     }
 }

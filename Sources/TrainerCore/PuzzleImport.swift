@@ -110,7 +110,6 @@ enum ImportIssue: Error { case history }
 
 #if os(macOS)
 import CBlunderstudy
-import CryptoKit
 
 // Lichess uses one physical line per puzzle. Reject multiline fields and
 // malformed quoting rather than allowing them to swallow the next puzzle.
@@ -192,7 +191,7 @@ private struct PuzzleReader {
         var line = Data()
         while true {
             if index == chunk.count {
-                chunk = try file.read(upToCount: 1 << 20) ?? Data()
+                chunk = try file.readImportChunk() ?? Data()
                 index = 0
                 if chunk.isEmpty { return line.isEmpty ? nil : line }
             }
@@ -247,17 +246,6 @@ public actor PuzzleImport {
         }
     }
 
-    private func hash(_ file: FileHandle) throws -> String {
-        try file.seek(toOffset: 0)
-        var hash = SHA256()
-        while let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty {
-            try Task.checkCancellation()
-            hash.update(data: bytes)
-        }
-        try file.seek(toOffset: 0)
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
     public func read(_ url: URL, range: ClosedRange<Int> = 1000...1600, batch: Int = 2000,
                      progress: @Sendable (PuzzleImportReport) -> Void = { _ in }) throws -> PuzzleImportReport {
         try Task.checkCancellation()
@@ -283,7 +271,7 @@ public actor PuzzleImport {
 
     private func readCSV(_ input: FileHandle, range: ClosedRange<Int>, batch: Int,
                          progress: @Sendable (PuzzleImportReport) -> Void) throws -> PuzzleImportReport {
-        let digest = try hash(input)
+        let digest = try input.importSHA256()
         let key = "\(digest)/\(range.lowerBound)/\(range.upperBound)"
         var reader = PuzzleReader(file: input)
         guard let header = try reader.next() else { throw StorageError("The puzzle CSV is empty.") }
@@ -321,7 +309,7 @@ public actor PuzzleImport {
                     candidates.append((row, line.key))
                 } catch { stats.rejected += 1 }
             }
-            if done, try hash(input) != digest {
+            if done, try input.importSHA256() != digest {
                 try access { try $0.run("DELETE FROM dumps WHERE id=? AND done=0", key: key) }
                 throw LabError.changed
             }
