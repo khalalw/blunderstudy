@@ -1,6 +1,6 @@
 # Build, test and release Blunderstudy
 
-For a first launch, see [Install](../README.md#install). Run commands from the repository root. Use a clean checkout and a disposable macOS account for app and integration tests. A temporary home still shares the login Keychain. Use synthetic completed games. Keep personal games, usernames, identifiers, credentials and private paths out of fixtures, logs and screenshots.
+For a first launch, see [Download](../README.md#download). Run commands from the repository root. Use a clean checkout and a disposable macOS account for app and integration tests. A temporary home still shares the login Keychain. Use synthetic completed games. Keep personal games, usernames, identifiers, credentials and private paths out of fixtures, logs and screenshots.
 
 ## Before committing
 
@@ -20,7 +20,7 @@ python3 Scripts/check-public-source.py --staged
 
 Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 
-Use full Xcode 26 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
+Use full Xcode 26 or 27 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
 
 ```sh
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
@@ -135,58 +135,43 @@ cd "$release/Blunderstudy"
 
 ## Package the Mac app
 
-Use the extracted source on Apple silicon, full Xcode and [uv](https://docs.astral.sh/uv/). Record `uv --version`. Run the following in one Bash session. Download the pinned inputs outside the checkout.
+Run [the release script](../Scripts/release.sh) from the **Git checkout root** on Apple silicon with the toolchain above and [uv](https://docs.astral.sh/uv/). The script checks and exports the committed tree, extracts it into a fresh directory and builds that exact source. Keep local changes out of the checkout.
 
-```bash
-set -euo pipefail
-inputs="$(mktemp -d)"
-curl -q -fsSL --proto '=https' https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz \
-    -o "$inputs/Stockfish-sf_19.tar.gz"
-curl -q -fsSL --proto '=https' https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue \
-    -o "$inputs/nn-1a298aa575a0.nnue"
-while read -r hash name url; do
-    curl -q -fsSL --proto '=https' --proto-redir '=https' "$url" -o "$inputs/$name"
-done < Scripts/maia/downloads.txt
-curl -q -fsSL --proto '=https' \
-    'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-pgo%2Blto-full.tar.zst' \
-    -o "$inputs/cpython-3.12.16.tar.zst"
+Ordinary `bash run-mac.sh` builds still honor the ignored `.local-bundle-id` and private service aliases. Keep your existing override and signing identity when rebuilding a private installation. If the old build used the previous default and you have no override, put `local.blunderstudy.mac` on one line in that file **before** rebuilding. Public builds always use `io.github.khalalw.blunderstudy` and omit private aliases. Both builds use the same [library folder](architecture.md#storage-and-recovery). Quit one before opening the other.
+
+### Rehearse offline
+
+Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step downloads [engine and runtime inputs](../Scripts/release-inputs.txt), [Maia](../Scripts/maia/downloads.txt), the Swift revision and [dependency sources](../Scripts/dependency-sources.txt) into `~/Library/Caches/Blunderstudy-release/`. It also warms Cargo and uv with the lockfile and [hashed requirements](../Scripts/maia/requirements.txt).
+
+```sh
+bash Scripts/release.sh --prepare
+bash Scripts/release.sh --dry-run
 ```
 
-Populate the same uv cache that packaging will use offline. Install the pinned build backend first for the source-only chess package.
+The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds Stockfish 19 for arm64 with its pinned network. [Maia packaging](../Scripts/package-maia.sh) verifies CPython, source, weights and dependencies, then signs nested code first. Only ad hoc Python omits the hardened runtime to load PyTorch. Both players must give legal replies to 1.e4 from the extracted ZIP.
 
-```bash
-warm="$(mktemp -d)"
-uv --no-config venv --managed-python --python 3.12.16 "$warm/venv"
-grep '^setuptools==' Scripts/maia/requirements.txt |
-    uv --no-config pip install --python "$warm/venv" --require-hashes --only-binary :all: -r -
-uv --no-config pip install --python "$warm/venv" --require-hashes --no-build-isolation \
-    -r Scripts/maia/requirements.txt
-BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only
-```
-
-The public build uses fresh directories, remaps Rust paths, skips private aliases and signs ad hoc. Replace the example path with the path printed after `Built`.
-
-```bash
-app=".build/public.XXXXXXXX/Blunderstudy.app"
-bash Scripts/package-mac.sh "$inputs" "$app"
-```
-
-[Packaging](../Scripts/package-mac.sh) verifies the Stockfish 19 source and NNUE hashes, builds for arm64 and checks a depth-one search. [Maia packaging](../Scripts/package-maia.sh) verifies CPython, [source and weights](../Scripts/maia/downloads.txt), installs [hashed dependencies](../Scripts/maia/requirements.txt) offline and checks a legal reply to 1.e4 after relocation. It signs nested code first. Only ad hoc Python omits the hardened runtime to load PyTorch.
-
-Find the ZIP and `SHA256SUMS` in a fresh `.build/distribution.XXXXXXXX/`. Run `shasum -a 256 -c SHA256SUMS` there. **Keep `-local` builds for testing only.**
+Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep Blunderstudy-arm64-local.zip for testing only.** Unzip and launch offline in a disposable account. Repeat the clean Mac checks below on the notarized download.
 
 ### Sign and release
 
-Only after distribution approval, install a Developer ID Application certificate and set up an [Apple Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep credentials out of shell history, CI and the checkout. From the extracted root, this command **submits the signed app to Apple**.
+After merging, update local main. Use [GitHub CLI](https://cli.github.com/) with release access, a valid Developer ID Application certificate with its private key and an [Apple Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep credentials out of shell history, logs, CI and the checkout. This command **submits the signed app to Apple and creates a GitHub draft**. It prepares all inputs automatically.
 
-```bash
-bash Scripts/package-mac.sh "$inputs" "$app" --notarize \
-    'Developer ID Application: Example (TEAMID)' 'keychain-profile-name'
+```sh
+git switch main
+git pull --ff-only origin main
+bash Scripts/release.sh --auto-identity blunderstudy
 ```
 
-The script requires acceptance, staples the ticket, rebuilds the ZIP and verifies the extracted signature, ticket and Gatekeeper assessment. Inspect the submission log using the printed ID. Complete the checks below before publishing.
+The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the three required Actions jobs. An existing release tag blocks the run.
 
-Offer the exact source export, [Stockfish source and network](../THIRD_PARTY_NOTICES.md#stockfish-in-the-packaged-mac-app), [Maia source and weights](../THIRD_PARTY_NOTICES.md#maia-in-the-packaged-mac-app), corresponding dependency sources, build scripts, lockfiles, notices and checksums alongside the ZIP. Recheck licenses, [Stockfish guidance](https://stockfishchess.org/about/) and the source archives and runtime notices inside the bundle.
+On rejection the script prints Apple’s log when a submission ID is available. After acceptance it staples the ticket and rechecks the extracted signature, ticket, Gatekeeper assessment and players. It requests [generated notes](https://cli.github.com/manual/gh_release_create) for the checked commit and leaves the release as a **draft**. It never pushes a tag or publishes. If upload fails, inspect any incomplete draft before retrying.
+
+Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), [Stockfish guidance](https://stockfishchess.org/about/) and these assets before publication.
+
+- `Blunderstudy-arm64.zip` keeps the README download link stable. `SHA256SUMS` covers every other attached file.
+- `Blunderstudy-source.tar.gz` contains the exact source, build scripts, lockfiles and notices. `LICENSE` and `THIRD_PARTY_NOTICES.md` are also attached separately.
+- `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package, vendored Rust crates, CPython and its build tooling, and Maia’s Python dependency sources.
+- `Stockfish-sf_19.tar.gz`, `nn-1a298aa575a0.nnue`, `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the engine sources, network, weights and model card.
 
 ## Open Mac and Chessnut checks
 
@@ -216,4 +201,6 @@ For the first public launch, check that Issues and the `good first issue` label 
 
 ## Later releases
 
-The [app](../Packaging/Info.plist) and [Rust library](../ChessCore/Cargo.toml) start at 1.0.0, app build 1. Update both versions and increment the build. Keep schema, grading and worker revisions independent. Review a [semantic-release](https://semantic-release.org/intro/) dry run on protected main before enabling automation.
+The first public version is **0.1.0**, build **1**. Fixes raise the last number. New features raise the middle number and reset the last to zero. Reserve **1.0.0** until the app and its saved data are stable.
+
+Keep `CFBundleShortVersionString` in the [app](../Packaging/Info.plist) and the Blunderstudy version in [Cargo.toml](../ChessCore/Cargo.toml) and [Cargo.lock](../ChessCore/Cargo.lock) in sync. Increment `CFBundleVersion` for every later release, including fixes. Keep schema, grading and worker revisions independent.

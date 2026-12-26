@@ -21,7 +21,7 @@ fi
 sha="$(git rev-parse --verify HEAD)"
 check_checkout() {
     local changes
-    changes="$(git status --porcelain --untracked-files=all)"
+    changes="$(git status --porcelain --untracked-files=all)" || fail "Could not verify checkout status."
     [[ -z "$changes" ]] || fail "Commit or remove all local changes before building."
     [[ "$(git rev-parse HEAD)" = "$sha" ]] || fail "HEAD changed during the build."
     if [[ "$mode" = release ]]; then
@@ -45,7 +45,8 @@ check_remote() {
 check_checkout
 if [[ "$mode" = release ]]; then
     # Ask only for valid signing identities (certificate paired with a private key).
-    names="$(security find-identity -v -p codesigning | awk -F'"' '$2 ~ /^Developer ID Application: / {print $2}')"
+    names="$(security find-identity -v -p codesigning | awk -F'"' '$2 ~ /^Developer ID Application: / {print $2}')" ||
+        fail "Could not check Developer ID Application certificates in Keychain."
     if [[ "$identity" = --auto-identity ]]; then
         [[ "$names" != *$'\n'* ]] || fail "Multiple Developer ID Application identities. Specify the exact certificate name."
         identity="$names"
@@ -106,7 +107,7 @@ if [[ "$mode" = --prepare ]]; then echo "Prepared the offline release cache."; e
 # Constrain SwiftPM's git transport even when its own repository cache is cold.
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$mirror.insteadOf" GIT_CONFIG_VALUE_0="$url"
 export CARGO_NET_OFFLINE=true UV_OFFLINE=1
-(cd ChessCore && cargo vendor --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
+(cd ChessCore && cargo vendor --quiet --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
 COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -czf "$work/assets/Blunderstudy-dependencies.tar.gz" -C "$work" dependencies
 cp "$work/inputs/"{Stockfish-sf_19.tar.gz,nn-1a298aa575a0.nnue,maia3-5m.pt,MODEL.md} LICENSE THIRD_PARTY_NOTICES.md "$work/assets/"

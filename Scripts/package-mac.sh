@@ -53,7 +53,8 @@ tar -xzf "$work/$archive" -C "$work"
 source_dir="$work/Stockfish-sf_19"
 mv "$work/$network" "$source_dir/src/"
 env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$work" MACOSX_DEPLOYMENT_TARGET=15.0 \
-    make -C "$source_dir/src" -j4 all ARCH=apple-silicon COMP=clang
+    make -C "$source_dir/src" -j4 all ARCH=apple-silicon COMP=clang \
+        mac_target_flags="-mmacosx-version-min=15.0 -arch arm64"
 install -m 755 "$source_dir/src/stockfish" "$engine"
 install -m 644 "$source_dir/AUTHORS" "$source_dir/Copying.txt" "$source_dir/README.md" "$work/$archive" "$resources/Stockfish/"
 for executable in "$contents/MacOS/Blunderstudy" "$engine"; do
