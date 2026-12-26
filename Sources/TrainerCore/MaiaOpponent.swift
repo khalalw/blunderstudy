@@ -2,8 +2,7 @@
 import CryptoKit
 import Foundation
 
-/// One local opponent per sparring game. Only the pipe transport is shared with
-/// analysis. There is no engine selection, network endpoint or substitute player.
+/// One local opponent per sparring game. Never switch players after a failure.
 public actor MaiaOpponent {
     public enum Failure: LocalizedError, Equatable {
         case unavailable, invalidRequest, wrongEngine, disconnected, timedOut, invalidResponse
@@ -81,20 +80,48 @@ public actor MaiaOpponent {
 
     static let local = Launcher.discover(in: Bundle.main.bundleURL, fallback: AppPaths.tool("Maia"))
 
-    public static var included: Bool { local.bundled }
-    public static var installed: Bool { local.installed }
+    // Phase 1 dual packages opt in at signing time. Selection never depends
+    // on the presence or integrity of the model or the legacy interpreter.
+    static let nativeURL: URL? = Bundle.main.object(forInfoDictionaryKey: "MaiaCoreML") as? Bool == true
+        ? Bundle.main.bundleURL.resolvingSymlinksInPath().appendingPathComponent("Contents/Resources/Maia.mlmodelc")
+        : nil
 
-    private let launcher: Launcher
-    private let timeout: Duration
-    private var idle: UCISession?
-    private var active: Task<(UCISession, Move), Error>?
-
-    public init() {
-        self.init(launcher: Self.local, timeout: .seconds(30))
+    public static var included: Bool { nativeURL != nil || local.bundled }
+    public static var installed: Bool {
+        guard let nativeURL else { return local.installed }
+        return FileManager.default.isReadableFile(atPath: nativeURL.appendingPathComponent("weights/weight.bin").path)
     }
 
-    init(launcher: Launcher, timeout: Duration) {
-        self.launcher = launcher
+    public static func verifiedInstallation(checkLoad: Bool = false) async -> Bool {
+        guard let nativeURL else { return local.installed }
+        if checkLoad { return (try? await MaiaModel(url: nativeURL).load()) != nil }
+        return await Task.detached(priority: .utility) { MaiaModel.verified(nativeURL) }.value
+    }
+
+    typealias Prediction = @Sendable (MaiaInput) async throws -> MaiaPolicy
+
+    enum Backend: Sendable {
+        case python(Launcher)
+        case coreML(Prediction)
+
+        static func configured() -> Self {
+            guard let url = MaiaOpponent.nativeURL else { return .python(MaiaOpponent.local) }
+            let model = MaiaModel(url: url)
+            return .coreML { try await model.predict($0) }
+        }
+    }
+
+    private let backend: Backend
+    private let timeout: Duration
+    private var idle: UCISession?
+    private var active: Task<(UCISession?, Move), Error>?
+
+    public init() { self.init(backend: .configured()) }
+    init(predict: @escaping Prediction) { self.init(backend: .coreML(predict)) }
+    init(launcher: Launcher, timeout: Duration) { self.init(backend: .python(launcher), timeout: timeout) }
+
+    private init(backend: Backend, timeout: Duration = .seconds(30)) {
+        self.backend = backend
         self.timeout = timeout
     }
 
@@ -109,11 +136,19 @@ public actor MaiaOpponent {
         try Task.checkCancellation()
         guard (600...2400).contains(elo), line.ended == nil else { throw Failure.invalidRequest }
 
-        // Maia processes commands serially and cannot interrupt inference. Give
-        // each search exclusive ownership of its pipes and discard on cancellation.
+        // A synchronous prediction may finish after cancellation. Only the
+        // current task can return a move, even on an identical new board.
         active?.cancel()
-        let task = Task { [idle, launcher, timeout] in
-            try await Self.search(line, elo: elo, reusing: idle, launcher: launcher, timeout: timeout)
+        let task = Task.detached(priority: .userInitiated) { [idle, backend, timeout] () throws -> (UCISession?, Move) in
+            try Task.checkCancellation()
+            switch backend {
+            case .coreML(let predict):
+                let policy = try await predict(MaiaInput(line: line, mover: elo, opponent: elo))
+                try Task.checkCancellation()
+                return (nil, policy.sample())
+            case .python(let launcher):
+                return try await Self.search(line, elo: elo, reusing: idle, launcher: launcher, timeout: timeout)
+            }
         }
         idle = nil
         active = task
@@ -124,7 +159,7 @@ public actor MaiaOpponent {
             task.cancel()
         }
         guard active == task, !Task.isCancelled else {
-            if case .success(let (session, _)) = result { session.close() }
+            if case .success(let (session, _)) = result { session?.close() }
             throw CancellationError()
         }
         let (session, move) = try result.get()

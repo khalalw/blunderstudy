@@ -22,7 +22,9 @@ struct MaiaScoreCache: Sendable {
         let start = max(0, moment.ply - 7)
         let game = moment.item.game
         let history = game.moves[start..<moment.ply].map(\.uci).joined(separator: " ")
-        let inputs = ["v1", MaiaOpponent.local.sha256, game.positions[start].fen, history,
+        let model = MaiaOpponent.nativeURL == nil
+            ? "ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f" : MaiaModel.sha256
+        let inputs = ["v2", model, MaiaInput.encoderVersion, game.positions[start].fen, history,
                       String(query.level), query.best]
         return Data(SHA256.hash(data: Data(inputs.joined(separator: "\n").utf8))).base64EncodedString()
     }
@@ -49,7 +51,7 @@ struct MaiaScoreCache: Sendable {
 
     static func collect(games: [LibraryGame], analyses: [String: GameAnalysis],
                         publish: @MainActor @Sendable ([Exercise: MaiaScore]) -> Void) async {
-        guard MaiaOpponent.installed else { await publish([:]); return }
+        guard await MaiaOpponent.verifiedInstallation(), !Task.isCancelled else { await publish([:]); return }
         var cache = Self()
         await cache.collect(MaiaMistake.confirmed(in: games, analyses: analyses),
                             ranker: MaiaRanker(), publish: publish)
@@ -74,6 +76,7 @@ struct MaiaScoreCache: Sendable {
                 try Task.checkCancellation()
                 if !skipped.isEmpty && skipped.contains(key(query)) { continue }
                 let score = try await query.score(using: ranker)
+                try Task.checkCancellation()
                 failures = 0
                 scores[query.moment.id] = score
                 insert(score, for: query)
@@ -98,6 +101,8 @@ struct MaiaScoreCache: Sendable {
 }
 
 extension Library {
+    public func clearMaiaRanks() { maiaScores = [:] }
+
     public func refreshMaiaRanks() async {
         guard ready, !temporary, !Task.isCancelled else { return }
         await MaiaScoreCache.collect(games: games, analyses: analyses) { scores in

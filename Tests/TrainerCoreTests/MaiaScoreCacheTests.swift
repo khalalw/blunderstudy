@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import CryptoKit
 import Testing
 @testable import TrainerCore
 
@@ -88,6 +89,21 @@ struct MaiaScoreCacheTests {
         let saved = MaiaScoreCache(file: file)
         #expect(saved.lookup(rows[0])?.rank == 1)
         #expect(saved.lookup(rows[1]) == nil)
+    }
+
+    @Test func oldLauncherCacheMissesAndCanBeRepopulated() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let request = try query(1200)
+        let score = MaiaScore(best: "a8b8", first: "a8b8", rank: 1)
+        let old = ["v1", MaiaOpponent.local.sha256, request.moment.position.fen, "", "1200", request.best]
+        let key = Data(SHA256.hash(data: Data(old.joined(separator: "\n").utf8))).base64EncodedString()
+        try JSONEncoder().encode([key: score]).write(to: file)
+        var cache = MaiaScoreCache(file: file)
+        #expect(cache.lookup(request) == nil)
+        cache.insert(score, for: request)
+        cache.flush()
+        #expect(MaiaScoreCache(file: file).lookup(request) == score)
     }
 
     @Test func cacheRebuildsAndDoesNotStoreTheGameOrLevel() throws {

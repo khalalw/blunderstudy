@@ -31,6 +31,7 @@ struct LocalGame {
     private(set) var claimed = false
     private var intended: Move?
     private var resigned = false
+    private var discarded = false
     private var assisted = false
     var localOnly = false
     private var started = Date.now
@@ -121,7 +122,10 @@ struct LocalGame {
         return grade
     }
     var teaching: Bool { grade != nil && !finished }
-    var finished: Bool { clock?.flagged != nil || claimed || resigned || miss != nil || !tree.canPlay || (sparring != nil && tree.ply >= 2048) }
+    var finished: Bool {
+        discarded || clock?.flagged != nil || claimed || resigned || miss != nil || !tree.canPlay ||
+            (sparring != nil && tree.ply >= 2048)
+    }
     var myTurn: Bool { !preparing && !finished && clock?.paused != true && tree.position.turn == side }
     var awaitingCoach: Bool {
         sparring != nil && settings.mode == .coach && !checked && tree.ply > 0 && !finished && !myTurn
@@ -249,6 +253,14 @@ struct LocalGame {
     }
 
     var canResign: Bool { sparring != nil && !finished && previousDecision != nil }
+
+    // Invalidate a pending move and deadline synchronously, before SwiftUI
+    // cancels the panel tasks. Quitting an unfinished game creates no record.
+    mutating func discard() {
+        guard sparring != nil, !finished else { return }
+        discarded = true
+        revision = UUID()
+    }
 
     mutating func resign(at now: Duration = SparringClock.now) {
         guard canResign, !expire(at: now) else { return }

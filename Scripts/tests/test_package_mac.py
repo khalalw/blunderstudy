@@ -58,7 +58,7 @@ class MacPackageTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertIn("requires an explicit", self.rejected(*args))
 
-    def simulate(self, outcome):
+    def simulate(self, outcome, coreml=False):
         # Preserve the packager's control flow. Replace system tools and engine builds.
         def stub(name, body=":"):
             tool = self.root / name
@@ -92,12 +92,27 @@ case "$2" in
 esac""")
         events = self.root / "events"
         events.write_text("")
+        env = dict(PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root), OUTCOME=outcome)
+        if coreml:
+            model = self.root / "Maia.mlmodelc"
+            for filename in ("analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"):
+                file = model / filename
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            env["BLUNDERSTUDY_MAIA_COREML"] = str(model)
         args = [] if outcome == "local" else ["--notarize", "Developer ID Application: Example", "profile"]
-        result = subprocess.run(["bash", self.script, self.root, self.app, *args],
-                                env=dict(PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root), OUTCOME=outcome),
+        result = subprocess.run(["bash", self.script, self.root, self.app, *args], env=env,
                                 capture_output=True, text=True)
         self.assertNotIn("profile", result.stdout + result.stderr)
         return result, events.read_text().splitlines()
+
+    def test_dual_runtime_requires_pinned_model_and_local_signing(self):
+        for mode, diagnostic in [("local", "Unexpected compiled Maia model"), ("Accepted", "local only")]:
+            with self.subTest(mode=mode):
+                result, events = self.simulate(mode, coreml=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(events, [])
 
     def test_notary_failure_shows_apple_log_if_available_and_never_staples(self):
         for outcome in ("Invalid", "submit-error", "wait-error", "no-id"):

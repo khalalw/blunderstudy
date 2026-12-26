@@ -33,6 +33,11 @@ final class MaiaRankQueue {
         task?.cancel()
     }
 
+    func unavailable() {
+        stop()
+        completed = nil
+    }
+
     func update(_ revision: Int?, run: @escaping @MainActor () async -> Void) {
         guard let revision else { stop(); return }
         latest = revision
@@ -55,6 +60,7 @@ struct BackgroundAnalysis: ViewModifier {
     let ranks: MaiaRankQueue
     let canRunIdleAnalysis: Bool
     @State private var maiaAvailable = false
+    @State private var installationCheck = 0
     @Environment(LocalEngine.self) private var engine
     @State private var hold: AnalysisHold? = .unknown
     @State private var sleeping = false
@@ -108,7 +114,15 @@ struct BackgroundAnalysis: ViewModifier {
                 let result = await worker.value
                 if !Task.isCancelled { summary = result }
             }
-            .onAppear { maiaAvailable = MaiaOpponent.installed }
+            .task(id: installationCheck) {
+                let available = await MaiaOpponent.verifiedInstallation()
+                guard !Task.isCancelled else { return }
+                maiaAvailable = available
+                if !available {
+                    ranks.unavailable()
+                    library.clearMaiaRanks()
+                }
+            }
             .onChange(of: canRunIdleAnalysis) {
                 if !canRunIdleAnalysis { pool.stopWitnessChecks() }
             }
@@ -127,7 +141,7 @@ struct BackgroundAnalysis: ViewModifier {
                 refresh()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                maiaAvailable = MaiaOpponent.installed
+                installationCheck += 1
                 // A table installation may have finished while the app was inactive.
                 scannedRevision = nil
                 library.retryTables()

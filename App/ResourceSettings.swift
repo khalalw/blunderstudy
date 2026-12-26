@@ -27,7 +27,9 @@ final class ResourceSetup {
         stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
         zstd = ReferencePack.zstdPath != nil
-        maia = MaiaOpponent.installed
+        let available = await MaiaOpponent.verifiedInstallation(checkLoad: true)
+        guard !Task.isCancelled else { return }
+        maia = available
         if !busy { maiaMessage = nil }
         let hasTables = await EndgameTables.shared.hasSelection
         guard !Task.isCancelled else { return }
@@ -61,6 +63,7 @@ final class ResourceSetup {
                 try Task.checkCancellation()
                 maiaMessage = "Maia played a legal test move offline."
             } catch {
+                if error as? MaiaOpponent.Failure == .unavailable { maia = false }
                 maiaMessage = Task.isCancelled ? "Test canceled." : error.localizedDescription
             }
             await opponent.stop()

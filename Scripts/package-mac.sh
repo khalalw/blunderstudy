@@ -66,6 +66,21 @@ done
 
 bash Scripts/package-maia.sh "$inputs" "$resources/Maia" "$identity" "$timestamp"
 
+# The migration gate uses a local dual-runtime bundle. Select the player
+# before signing, independently of any files that might later go missing.
+if [[ -n "${BLUNDERSTUDY_MAIA_COREML:-}" ]]; then
+    [[ "$identity" = - ]] || fail "Core ML validation builds are local only."
+    model="$resources/Maia.mlmodelc"
+    mkdir -p "$model/analytics" "$model/weights"
+    for file in analytics/coremldata.bin coremldata.bin metadata.json model.mil weights/weight.bin; do
+        install -m 644 "$BLUNDERSTUDY_MAIA_COREML/$file" "$model/$file"
+    done
+    hash="$(cd "$model" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256)"
+    [[ "${hash%% *}" = 17c4b6db6c3a706954e8107efdae0bd93ad4180892b9adee5e353c216fda0d82 ]] ||
+        fail "Unexpected compiled Maia model."
+    plutil -insert MaiaCoreML -bool true "$contents/Info.plist"
+fi
+
 for target in "$engine" "$app"; do
     codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
     codesign --verify --strict --deep "$target"

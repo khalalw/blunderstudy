@@ -122,11 +122,11 @@ struct SparringPanel: View {
                 Menu("End game") {
                     if game.canResign { Button("Resign and save") { game.resign() } }
                     if game.timed { Button("Restart game") { game.newGame() } }
-                    Button("Discard game", role: .destructive, action: close)
+                    Button("Discard game", role: .destructive, action: leave)
                 }
                 .menuStyle(.borderlessButton)
             } else {
-                Button("Leave game", action: close).buttonStyle(DeskButton(wide: true))
+                Button("Leave game", action: leave).buttonStyle(DeskButton(wide: true))
             }
         }
         .onChange(of: chessnutEnabled, initial: true) {
@@ -149,8 +149,16 @@ struct SparringPanel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             game.setSleeping(false)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            game.discard()
+        }
         .task(id: request) { await respond(to: request) }
         .onDisappear { Task { [maia] in await maia.stop() } }
+    }
+
+    private func leave() {
+        game.discard()
+        close()
     }
 
     private func watchFlag(_ revision: UUID) async {
@@ -280,10 +288,10 @@ struct SparringPanel: View {
                 case .stockfish:
                     move = try await engine.opponentMove(in: line, settings: game.settings)
                 }
+                try Task.checkCancellation()
+                guard request.revision == game.revision, request.retry == retry,
+                      !usesStockfish || request.stockfish == engine.interactiveSession else { return }
                 if game.timed {
-                    try Task.checkCancellation()
-                    guard request.revision == game.revision, request.retry == retry,
-                          !usesStockfish || request.stockfish == engine.interactiveSession else { return }
                     let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                     resumeSignal = signal
                     defer { signal.finish() }

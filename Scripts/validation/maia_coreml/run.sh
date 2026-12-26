@@ -41,7 +41,7 @@ xcrun coremlcompiler compile "$work/Maia.mlpackage" "$work"
 bash Scripts/build-core.sh
 swift build -c release --target TrainerCore
 bin="$(swift build -c release --show-bin-path)"
-swiftc -O -target arm64-apple-macosx15.0 -I "$bin" -I Sources/CSQLite -I Sources/CBlunderstudy \
+swiftc -O -package-name blunderstudy -target arm64-apple-macosx15.0 -I "$bin" -I Sources/CSQLite -I Sources/CBlunderstudy \
     -L ChessCore/target/release "$bin/TrainerCore.o" "$bin/FSRS.o" -Xlinker -dead_strip \
     "$lab/policy.swift" -o "$work/policy"
 strip -S -x "$work/policy"

@@ -123,3 +123,10 @@ if __name__ == "__main__":
     program.license = "AGPL-3.0"
     program.short_description = "Maia3-5M, policy only. Converted by Blunderstudy to Core ML."
     program.save(args.output)
+    # Apple embeds conversion date and unordered metadata in the compiled
+    # files. Keep author, license and description, and make the spec stable
+    # so the whole Xcode 27.3 output can be pinned before MLModel loads it.
+    spec = program.get_spec()
+    spec.description.metadata.ClearField("userDefined")
+    path = Path(args.output, "Data/com.apple.CoreML/model.mlmodel")
+    path.write_bytes(spec.SerializeToString(deterministic=True))

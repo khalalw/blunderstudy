@@ -20,6 +20,7 @@ struct SparringSetup: View {
     @State private var coaching = false
     @State private var timing = SparringTimeChoice()
     @State private var installed = false
+    @State private var installationCheck = 0
     @State private var editing = false
     @State private var problem: String?
     @Environment(LocalEngine.self) private var engine
@@ -153,10 +154,13 @@ struct SparringSetup: View {
             }
             if let problem { Text(problem).font(.callout).foregroundStyle(Desk.warning) }
         }
-        .onAppear { installed = MaiaOpponent.installed }
+        .task(id: installationCheck) {
+            let available = await MaiaOpponent.verifiedInstallation()
+            if !Task.isCancelled { installed = available }
+        }
         .onChange(of: chessnutEnabled) { if !chessnutEnabled { useChessnut = false } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            installed = MaiaOpponent.installed
+            installationCheck += 1
         }
     }
 
@@ -204,7 +208,7 @@ struct SparringSetup: View {
     }
 
     private func start(position: Position = Position(), side: BoardPerspective) {
-        installed = MaiaOpponent.installed
+        if maia && !MaiaOpponent.installed { installed = false }
         guard ready else { return }
         do {
             let line = try board?.history ?? LabLine(start: position)
