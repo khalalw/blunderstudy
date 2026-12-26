@@ -35,8 +35,9 @@ typedef struct {
 size_t st_explain(STBoard board, const char *text, size_t length, STPlyFact *out, size_t capacity);
 typedef struct { uint8_t key[26], length; STMove move; } STHit;
 STHit st_key(STBoard board);
-// Reference collection v1 stores two bytes per standard UCI move.
-int32_t st_pack_moves(const STMove *moves, size_t plies, uint8_t *out, size_t length);
+// Validate normalized PGN tokens as in st_replay and return the final board.
+// Supply exactly two bytes per ply (reference v1). Discard output if fullmove=0.
+STBoard st_pack_mainline(STBoard start, const char *text, size_t length, uint8_t *out, size_t capacity);
 int32_t st_reference(STBoard start, const uint8_t *data, size_t length, int8_t result, STStep *out, size_t capacity);
 int32_t st_index(STBoard start, const uint8_t *data, size_t length, int8_t result, STHit *out, size_t capacity);
 // 64 permitted-state masks, bits 0...12 for empty, PNBRQK, pnbrqk.

@@ -66,7 +66,15 @@ pub(super) fn token(
     Some(step)
 }
 
-pub(super) fn read(mut pos: Chess, line: &[u8], uci: bool, steps: &mut [Step]) -> i32 {
+// Personal replay keeps the steps. Reference imports keep just the encoded
+// move from each step and use the final position to check the result.
+pub(super) fn read<T>(
+    pos: &mut Chess,
+    line: &[u8],
+    uci: bool,
+    steps: &mut [T],
+    project: impl Fn(Step) -> Option<T>,
+) -> i32 {
     let moves = if !uci && steps.len() > 1 {
         Reader::new(line)
             .read_game(&mut MainLine)
@@ -81,7 +89,8 @@ pub(super) fn read(mut pos: Chess, line: &[u8], uci: bool, steps: &mut [Step]) -
         let parsed = moves.as_ref().map(|v| v[i]);
         let Some(value) = tokens
             .next()
-            .and_then(|word| token(&mut pos, word, parsed, uci))
+            .and_then(|word| token(pos, word, parsed, uci))
+            .and_then(&project)
         else {
             return -(i as i32 + 1);
         };

@@ -311,6 +311,54 @@ struct UnfamiliarTests {
         #expect(gone.isEmpty)
     }
 
+    @Test func validatesReorderedCSVBeforeFilteringAndResumesAtTheNextByte() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = try csv([
+            "mate,999,bad,bad,Low,,", // Moves and FEN are checked only in range.
+            "mate,\"1601\",bad,bad,High,,\"é, \"\"quoted\"\"\"",
+            "mate,999,bad,bad,Low,,é",
+            ",999,bad,bad,Empty,,",
+            "mate,999,bad,bad,Bad-ID,,",
+            "mate,999,bad,bad,\(String(repeating: "A", count: 65)),,",
+            "mate,0,bad,bad,Zero,,",
+            "mate,10000,bad,bad,Huge,,",
+            "mate,999x,bad,bad,Invalid,,",
+            "mate,999,bad,bad,Short,",
+            "mate,999,bad,bad,Extra,,,",
+            "mate,999,bad,bad,Nul,,\0",
+            "mate,999,bad,bad,Broken,,\"open",
+            "mate,999,bad,bad,Closed,,\"end\"x"
+        ])
+        var bytes = try Data(contentsOf: path)
+        bytes.append(contentsOf: "\r\nmate,999,bad,bad,Encoding,,".utf8)
+        bytes.append(0xff)
+        bytes.append(contentsOf: "\r\n".utf8)
+        let checkpoint = bytes.count
+        bytes.append(contentsOf: "mateIn1,+01000,g2g4 d8h4,\(setup),Black,,\r\n".utf8)
+        bytes.append(contentsOf: "\"defensiveMove\",1600,h8h4 d4h4,\"\(defense)\",White,\"a,\"\"b\"\"\",".utf8)
+        try bytes.write(to: path)
+
+        let importer = PuzzleImport(file: folder.appendingPathComponent("rows"))
+        let task = Task {
+            try await importer.read(path, batch: 15) { report in
+                struct Cursor: Decodable { let offset: Int }
+                let cursor = try? JSONDecoder().decode(Cursor.self, from: JSONEncoder().encode(report))
+                #expect(cursor?.offset == checkpoint)
+                #expect(report.filtered == 3 && report.rejected == 12)
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        let resumed = try await importer.read(path, batch: 1)
+        let fresh = PuzzleImport(file: folder.appendingPathComponent("fresh"))
+        #expect(try await fresh.read(path) == resumed)
+        #expect(resumed.complete && resumed.rows == 17 && resumed.accepted == 2)
+        let mate = try await importer.pending(.mate, range: 1000...1600, limit: 1).first
+        let white = try await importer.pending(.defense, range: 1000...1600, limit: 1).first
+        #expect(mate?.row == 16 && mate?.rating == 1000)
+        #expect(white?.row == 17 && white?.url == "a,\"b\"")
+    }
+
     @Test func invalidZstdTrailerCannotStageEvenACompleteCSV() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let importer = PuzzleImport(file: folder.appendingPathComponent("rows"))

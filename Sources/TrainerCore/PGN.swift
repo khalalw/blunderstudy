@@ -215,7 +215,7 @@ private struct Reader {
         return tags
     }
 
-    private mutating func annotation() throws -> String? {
+    private mutating func annotation(readClock: Bool) throws -> String? {
         let start = index
         while let c = next, c != 125 {
             guard index - start < 262_144 else { throw Invalid("Comment too long.") }
@@ -228,6 +228,7 @@ private struct Reader {
             index += 1
         }
         guard take(125) else { throw Invalid("Unclosed comment.") }
+        guard readClock else { return nil }
         let comment = decode(bytes[start..<(index - 1)])
         guard let prefix = comment.range(of: "[%clk "),
               let end = comment[prefix.upperBound...].firstIndex(of: "]") else { return nil }
@@ -252,6 +253,37 @@ private struct Reader {
     }
 
     mutating func readGame(start: Int) throws -> Game {
+        var positions = [Position](), moves = [Move](), san = [String]()
+        let record = try readRecord(start: start, keepClocks: true) { initial, tokens in
+            var position = initial
+            positions.append(initial)
+            for step in try initial.native.replay(tokens, uci: false) {
+                position = Position(step.board)
+                positions.append(position)
+                moves.append(Move(step.move))
+                san.append(step.notation)
+            }
+            return position
+        }
+        return Game(id: record.id, raw: record.raw, tags: record.tags, positions: positions,
+                    moves: moves, san: san, clocks: record.clocks, pgnFinish: Self.finishDate(record.tags))
+    }
+
+    mutating func readReference(start: Int) throws -> ReferenceReplay {
+        var packed = Data()
+        let record = try readRecord(start: start, keepClocks: false) { initial, tokens in
+            // A first-turn flag can be a valid record but has no moves to index.
+            guard !tokens.isEmpty else { return initial }
+            let replay = try ReferenceReplay.pack(tokens, from: initial)
+            packed = replay.moves
+            return replay.final
+        }
+        return ReferenceReplay(id: record.id, raw: record.raw, tags: record.tags, packed: packed)
+    }
+
+    private mutating func readRecord(start: Int, keepClocks: Bool,
+                                     replay: (Position, [String]) throws -> Position) throws
+        -> (id: String, raw: Data, tags: [String: String], clocks: [String?]) {
         while next == 37 || next == 59 { skipLine() }
         let tags = try readTags()
         let variant = tags["Variant"]?.lowercased() ?? "standard"
@@ -275,10 +307,7 @@ private struct Reader {
         } else {
             position = Position()
         }
-        var positions = [position]
         var tokens = [String]()
-        var moves: [Move] = []
-        var san: [String] = []
         var clocks: [String?] = []
         var depth = 0
         var result: String?
@@ -289,7 +318,7 @@ private struct Reader {
             if c == 91 { break } // Next game's tag roster
             if c == 59 || c == 37 { skipLine(); continue }
             if take(123) {
-                if let clock = try annotation(), depth == 0, result == nil, !clocks.isEmpty {
+                if let clock = try annotation(readClock: depth == 0 && result == nil && !clocks.isEmpty) {
                     clocks[clocks.count - 1] = clock
                 }
                 continue
@@ -327,22 +356,17 @@ private struct Reader {
             }
             while token.last == "!" || token.last == "?" { token.removeLast() }
             if token.isEmpty || token == "e.p." { continue }
-            guard clocks.count < 2_048 else { throw Invalid("Too many moves.") }
+            guard tokens.count < 2_048 else { throw Invalid("Too many moves.") }
             tokens.append(token.replacingOccurrences(of: "0", with: "O"))
-            clocks.append(nil)
+            if keepClocks { clocks.append(nil) }
         }
         do {
-            for step in try position.native.replay(tokens, uci: false) {
-                position = Position(step.board)
-                positions.append(position)
-                moves.append(Move(step.move))
-                san.append(step.notation)
-            }
+            position = try replay(position, tokens)
         } catch let failure as RustBoard.InvalidPly {
             throw Invalid("Illegal or ambiguous move at ply \(failure.number).")
         }
         guard depth == 0 else { throw Invalid("Unclosed variation.") }
-        guard let result, !moves.isEmpty || PGN.firstTurnFlag(tags: tags, result: result, start: position)
+        guard let result, !tokens.isEmpty || PGN.firstTurnFlag(tags: tags, result: result, start: position)
         else { throw Invalid("Missing moves or final result.") }
         guard tags["Result"] == nil || tags["Result"] == result else {
             throw Invalid("Result tag and final result disagree.")
@@ -354,8 +378,7 @@ private struct Reader {
         let raw = Data(bytes[start..<index])
         var metadata = tags
         metadata["Result"] = result
-        return Game(id: PGN.providerGameID(tags, legacyKeys: true) ?? Self.fingerprint(raw), raw: raw, tags: metadata, positions: positions,
-                    moves: moves, san: san, clocks: clocks, pgnFinish: Self.finishDate(tags))
+        return (PGN.providerGameID(tags, legacyKeys: true) ?? Self.fingerprint(raw), raw, metadata, clocks)
     }
 
     private static func permitsCompletedGame(key: String, value: String) -> Bool {
@@ -411,7 +434,7 @@ extension PGN {
     /// Reference files can be much larger than a personal import. Reuse the
     /// strict reader and carry one unfinished record across buffer boundaries.
     /// A rejected game still occupies its ordinal in the source.
-    static func stream(read: () throws -> Data?, visit: (Game?) throws -> Void) throws {
+    static func stream(read: () throws -> Data?, visit: (ReferenceReplay?) throws -> Void) throws {
         var pending = [UInt8]()
         var first = true
         while true {
@@ -425,8 +448,8 @@ extension PGN {
             var start = 0
             while reader.index < pending.count {
                 try Task.checkCancellation()
-                let game: Game?
-                do { game = try reader.readGame(start: start) }
+                let game: ReferenceReplay?
+                do { game = try reader.readReference(start: start) }
                 catch {
                     reader.recover(after: start)
                     game = nil

@@ -41,7 +41,7 @@ extern "C" fn st_key(board: Frame) -> Hit {
 // for knight, bishop, rook or queen respectively.
 const PROMOTIONS: [u8; 4] = *b"nbrq";
 
-pub(super) fn encode(mv: WireMove) -> Option<[u8; 2]> {
+fn encode(mv: WireMove) -> Option<[u8; 2]> {
     if mv.from >= 64 || mv.to >= 64 {
         return None;
     }
@@ -52,25 +52,32 @@ pub(super) fn encode(mv: WireMove) -> Option<[u8; 2]> {
     Some([mv.from | (role << 6), mv.to | 64])
 }
 
-// The PGN reader already resolved these moves from the initial board.
-// SAFETY: independent input and output spans live for this call.
+// SAFETY: independent spans live for this call. Discard partial output on error.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn st_pack_moves(
-    moves: *const WireMove,
-    plies: usize,
-    out: *mut u8,
+unsafe extern "C" fn st_pack_mainline(
+    start: Frame,
+    text: *const u8,
     len: usize,
-) -> i32 {
+    out: *mut u8,
+    capacity: usize,
+) -> Frame {
     guard(|| {
-        if moves.is_null() || out.is_null() || !(1..=4096).contains(&plies) || len != 2 * plies {
+        let plies = capacity / 2;
+        if text.is_null()
+            || out.is_null()
+            || !(1..=4096).contains(&plies)
+            || capacity != 2 * plies
+            || len > plies * 129
+        {
             return None;
         }
-        let moves = unsafe { slice::from_raw_parts(moves, plies) };
-        let out = unsafe { slice::from_raw_parts_mut(out, len) };
-        for (pair, &mv) in out.as_chunks_mut::<2>().0.iter_mut().zip(moves) {
-            *pair = encode(mv)?;
-        }
-        Some(1)
+        let line = unsafe { slice::from_raw_parts(text, len) };
+        let out = unsafe { slice::from_raw_parts_mut(out, capacity) };
+        let mut pos = start.position()?;
+        let count = replay::read(&mut pos, line, false, out.as_chunks_mut::<2>().0, |step| {
+            encode(step.mv)
+        });
+        (count == plies as i32).then(|| Frame::from_pos(&pos))
     })
 }
 

@@ -11,7 +11,7 @@ struct RustChessTests {
         #expect(games.count == 100)
         for game in games {
             let row = ReferenceRecord(id: 1, fen: game.positions[0].fen, result: try #require(game.tags["Result"]),
-                plies: game.moves.count, data: try ReferenceReplay.data(game.moves),
+                plies: game.moves.count, data: try ReferenceReplay.pack(game.san, from: game.positions[0]).moves,
                 white: nil, black: nil, event: nil, year: nil)
             let replay = try ReferenceGame(row)
             #expect(replay.positions == game.positions)
@@ -110,13 +110,14 @@ struct RustChessTests {
         let board = try Position(fen: fen)
         for role in "nbrq" {
             let move = try #require(board.parse("a7a8\(role)"))
-            let row = ReferenceRecord(id: 1, fen: fen, result: "1-0", plies: 1, data: try ReferenceReplay.data([move]),
+            let row = ReferenceRecord(id: 1, fen: fen, result: "1-0", plies: 1,
+                                      data: try ReferenceReplay.pack([move.uci], from: board).moves,
                                       white: nil, black: nil, event: nil, year: nil)
             let replayed = try ReferenceGame(row)
             #expect(replayed.moves == [move])
             #expect(try row.indexEntries() == entries(replayed))
         }
-        #expect(throws: StorageError.self) { try ReferenceReplay.data([]) }
+        #expect(throws: StorageError.self) { try ReferenceReplay.pack([], from: board) }
     }
 
     func entries(_ game: ReferenceGame) -> [ReferenceRecord.Entry] {

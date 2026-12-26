@@ -89,7 +89,8 @@ fn compact_promotion_bytes_drive_both_index_and_browser() {
         let mut step = Step::default();
         let result = i8::from(matches!(promotion, b'r' | b'q'));
         unsafe {
-            assert_eq!(st_pack_moves(&mv, 1, data.as_mut_ptr(), 2), 1);
+            let line = [b'a', b'7', b'a', b'8', promotion];
+            let last = st_pack_mainline(start, line.as_ptr(), line.len(), data.as_mut_ptr(), 2);
             assert_eq!(data, [from, 120]);
             assert_eq!(
                 st_index(start, data.as_ptr(), 2, result, hits.as_mut_ptr(), 2),
@@ -99,6 +100,7 @@ fn compact_promotion_bytes_drive_both_index_and_browser() {
                 st_reference(start, data.as_ptr(), 2, result, &mut step, 1),
                 1
             );
+            assert!(last == step.board);
         }
         assert!(hits[0].mv == mv && step.mv == mv);
         assert_eq!(hits[0].key, st_key(start).key);
@@ -138,24 +140,35 @@ fn index_rejects_malformed_moves_and_inconsistent_terminal_results() {
     }
     assert_eq!(index(start, &[12, 28], 2), 0);
     assert_eq!(index(start, &[12, 28, 52], 1), 0);
-    let mut data = [0; 2];
-    let push = WireMove {
-        from: 12,
-        to: 28,
-        promotion: 0,
+}
+
+#[test]
+fn packing_checks_every_token_and_requires_exact_space() {
+    let start = Frame::from_pos(&Chess::default());
+    let mut data = [0; 6];
+    let mut pack = |line: &[u8], capacity| unsafe {
+        st_pack_mainline(
+            start,
+            line.as_ptr(),
+            line.len(),
+            data.as_mut_ptr(),
+            capacity,
+        )
     };
-    assert_eq!(unsafe { st_pack_moves(&push, 1, data.as_mut_ptr(), 1) }, 0);
-    assert_eq!(unsafe { st_pack_moves(&push, 1, data.as_mut_ptr(), 2) }, 1);
-    assert_eq!(data, [12, 28]);
-    for mv in [
-        WireMove {
-            promotion: b'k',
-            ..push
-        },
-        WireMove { from: 64, ..push },
-    ] {
-        assert_eq!(unsafe { st_pack_moves(&mv, 1, data.as_mut_ptr(), 2) }, 0);
+    for capacity in [0, 2, 3, 5, 6] {
+        assert_eq!(pack(b"e4 e5", capacity).fullmove, 0);
     }
+    for line in [
+        b"e4+ e5".as_slice(),
+        b"e4 e7e5#",
+        b"e4 e4",
+        b"e4 Pe5",
+        b"e4  e5",
+    ] {
+        assert_eq!(pack(line, 4).fullmove, 0);
+    }
+    assert_eq!(pack(b"e2e4 e5", 4).fullmove, 2);
+    assert_eq!(data, [12, 28, 52, 36, 0, 0]);
 }
 
 #[test]

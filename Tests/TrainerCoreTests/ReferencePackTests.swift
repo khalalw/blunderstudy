@@ -33,7 +33,7 @@ struct ReferencePackTests {
     }
 
     @Test func selectsClubRapidWithoutConstrainingBroadcasts() throws {
-        func game(_ overrides: [String: String] = [:]) throws -> Game {
+        func game(_ overrides: [String: String] = [:]) throws -> ReferenceReplay {
             let defaults = [
                 "Site": "https://lichess.org/Ab12Cd34", "TimeControl": "600+0", "Termination": "Normal",
                 "White": "PlayerA", "Black": "PlayerB", "WhiteElo": "1200", "BlackElo": "1799"
@@ -41,7 +41,10 @@ struct ReferencePackTests {
             let headers = defaults.merging(overrides) { _, new in new }
                 .map { "[\($0.key) \"\($0.value)\"]" }.joined(separator: "\n")
             let pgn = "[Event \"Rated Rapid game\"]\n\(headers)\n\n1. e4 e5 2. Nf3 1-0\n"
-            return try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            var chunks = [Data(pgn.utf8)].makeIterator()
+            var record: ReferenceReplay?
+            try PGN.stream(read: { chunks.next() }) { record = $0 }
+            return try #require(record)
         }
         #expect(try rapid.includes(game()))
         #expect(try rapid.includes(game(["TimeControl": "900+10", "Termination": "Time forfeit"])))
