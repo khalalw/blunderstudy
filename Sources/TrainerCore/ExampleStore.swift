@@ -175,33 +175,35 @@ extension ReferencePuzzleStore {
                                 linked: Set<String>? = nil, onPuzzle: (ReferencePuzzle, Set<String>) -> Void = { _, _ in },
                                 onReady: (UnfamiliarExample) -> Void = { _ in }) throws -> ExampleSummary {
         var summary = ExampleSummary()
-        var links = try db.map(ReferenceLinks.init) ?? ReferenceLinks()
+        var puzzleLinks = try db.map(ReferenceLinks.init) ?? ReferenceLinks()
         if includeStats, let db { try addResults(db, summary: &summary) }
         // The optional import worker maintains its own target even when the
         // starter set is full. Join aliases before checking any source.
         let starters = supplyOnly ? [:] : try starterPuzzles()
         for (key, row) in starters {
             if let game = row.game {
-                links.sources[key, default: []].insert(game)
-                if links.seen.contains(key) { links.related.insert(game) }
+                puzzleLinks.sources[key, default: []].insert(game)
+                if puzzleLinks.seen.contains(key) { puzzleLinks.related.insert(game) }
             }
         }
         // Include older collections and links added since the skill check.
-        var connected = Set<String>()
+        var connectedIDs = Set<String>()
         try db?.records("SELECT id,record FROM puzzles") { key, data in
             guard let row = try? JSONDecoder().decode(ReferencePuzzle.self, from: data), row.id == key,
                   row.origins.allSatisfy(\.valid) else {
                 summary.unreadable += 1
-                links.seen.insert(key)
+                puzzleLinks.seen.insert(key)
                 return
             }
-            links.include(row)
+            puzzleLinks.include(row)
             if let linked, row.origins.contains(where: { linked.contains($0.digest) }) {
-                connected.insert(key)
-                onPuzzle(row, links.sources[key] ?? [])
+                connectedIDs.insert(key)
+                onPuzzle(row, puzzleLinks.sources[key] ?? [])
             }
         }
-        func consider(_ key: String, _ example: UnfamiliarExample) {
+        let links = puzzleLinks
+        let connected = connectedIDs
+        func consider(_ key: String, _ example: UnfamiliarExample, summary: inout ExampleSummary) {
             if let rating = example.rating {
                 guard source != .collection, range.contains(rating), !links.collectionIDs.contains(key) else { return }
                 guard example.solution != nil else { summary.unreadable += 1; return }
@@ -222,11 +224,11 @@ extension ReferencePuzzleStore {
                 summary.unreadable += 1
                 return
             }
-            consider(key, example)
+            consider(key, example, summary: &summary)
         }
         for (key, row) in starters where !installed.contains(key) {
             try Task.checkCancellation()
-            consider(key, row)
+            consider(key, row, summary: &summary)
         }
         return summary
     }
