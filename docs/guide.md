@@ -184,7 +184,7 @@ With local Stockfish, choose **Train → Beyond preparation** in a chapter where
 
 Choose **Library → Reference games → Add collection**. Import PGNs offline or download a collection from Lichess. Reference games stay separate from personal results. The club rapid sample covers limited ratings and dates.
 
-- **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes.
+- **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes. To switch to the smaller index, choose **Build index**. The old index stays on disk until the new one finishes.
 - **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.
 - In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
 
@@ -273,6 +273,13 @@ To update, quit Blunderstudy, download the new version, replace the app in Appli
 ## Privacy and recovery
 
 Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Blunderstudy doesn’t encrypt them. Keep them private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.
+
+### Storage
+
+Open **Settings → Storage** (⌘,) to see what uses space in the Blunderstudy support folder. **Endgame tables and tools** includes installed Syzygy tables and the Maia model installed for a source build. **Other** includes manual backups and remaining files. Both rows are read-only. Caches are stored separately. **Refresh** updates the totals.
+
+- Choose **Compact history…** from the main screen when imports, sync and writes have finished. Allow three times the library size in free space. Cleanup saves a verified backup before removing obsolete history, then reloads the library. The backup can temporarily increase total disk use.
+- To permanently remove old automatic backups, select them by reason and date, choose **Delete selected…** and confirm. Keep a verified copy on another drive first. Blunderstudy never deletes backups automatically.
 
 ### Backup and restore
 

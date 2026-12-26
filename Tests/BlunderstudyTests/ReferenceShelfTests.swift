@@ -46,7 +46,7 @@ struct ReferenceShelfTests {
         #expect(shelf.collections == [added])
         #expect(shelf.sources.count == 2)
         #expect(try Data(contentsOf: previous) == original)
-        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("positions-v1-\(added.id).sqlite").path))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("positions-v2-\(added.id).sqlite").path))
         let saved = try Data(contentsOf: v2)
         shelf.load()
         #expect(shelf.source == added)

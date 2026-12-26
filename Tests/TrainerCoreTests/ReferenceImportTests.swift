@@ -57,6 +57,41 @@ struct ReferenceImportTests {
         }
     }
 
+    @Test func byteExactReimportsAcrossCollectionVersions() async throws {
+        let fs = FileManager.default
+        let folder = fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fs.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("demo.pgn")
+        let bytes = Data("\u{feff}[Event \"Cafe\u{301}\"]\r\n\r\n1. e4 {é} (1.d4) e5 1-0\r\n\r\n1. c4 0-1\n".utf8)
+        try bytes.write(to: input)
+        let expected = PGN.parse(bytes).games.map(\.raw)
+        try #require(expected.count == 2)
+        #expect(expected.reduce(Data(), +) == bytes)
+        let source = try await ReferenceSource.importPGN(input, directory: folder)
+        #expect(try await ReferenceSource.importPGN(input, directory: folder) == source)
+        for (i, game) in expected.enumerated() {
+            #expect(try source.originalPGN(id: i + 1) == game)
+        }
+        try Connection.transaction(path: source.file.path) { db in
+            try db.run("PRAGMA user_version=1")
+            for (i, game) in expected.enumerated() {
+                try db.run("UPDATE games SET raw=? WHERE id=\(i + 1)", data: game)
+            }
+        }
+        let original = try Data(contentsOf: source.file)
+        let legacy = try await ReferenceSource.importPGN(input, directory: folder)
+        #expect(legacy.file == source.file && legacy.id == source.id)
+        #expect(try legacy.originalPGN(id: 1) == expected[0])
+        #expect(try legacy.originalPGN(id: 2) == expected[1])
+        #expect(try await legacy.browse(.init()).count == 2)
+        #expect(try Data(contentsOf: source.file) == original)
+        try Connection.transaction(path: source.file.path) { db in
+            try db.run("UPDATE games SET raw=X'00' WHERE id=2")
+        }
+        await #expect(throws: StorageError.self) { try await ReferenceSource.importPGN(input, directory: folder) }
+    }
+
     @Test func sourceIntegrityAndRecovery() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -81,8 +116,10 @@ struct ReferenceImportTests {
         #expect(restored == source)
         let result = try #require(try await restored.browse(.init()).first)
         #expect(try await restored.replay(result).lichessID == "Ab12Cd34")
-        try Connection.transaction(path: source.file.path) { db in
-            try db.query("SELECT raw FROM games") { raw in #expect(raw == data) }
+        #expect(try source.originalPGN(id: result.id) == data)
+        try Connection.transaction(path: source.file.path) { db throws in
+            #expect(try db.number("PRAGMA user_version") == 2)
+            try db.query("SELECT raw FROM games") { raw in #expect(raw.starts(with: [0x28, 0xb5, 0x2f, 0xfd])) }
         }
         var archive = source
         archive.retained = true

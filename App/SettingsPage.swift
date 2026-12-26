@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsPane: Int, CaseIterable {
-    case accounts, board, analysis, training, resources
+    case accounts, board, analysis, training, resources, storage
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsPane: Int, CaseIterable {
         case .analysis: "Analysis"
         case .training: "Training"
         case .resources: "Resources"
+        case .storage: "Storage"
         }
     }
 
@@ -20,6 +21,7 @@ enum SettingsPane: Int, CaseIterable {
         case .analysis: "cpu"
         case .training: "target"
         case .resources: "arrow.down.circle"
+        case .storage: "internaldrive"
         }
     }
 
@@ -30,6 +32,7 @@ enum SettingsPane: Int, CaseIterable {
         case .analysis: "Manage Stockfish on this Mac and optional background analysis."
         case .training: "Customize puzzle preparation, difficulty and feedback."
         case .resources: "Set up optional tools and collections on this Mac."
+        case .storage: "Review local file sizes, compact history and manage automatic backups."
         }
     }
 }

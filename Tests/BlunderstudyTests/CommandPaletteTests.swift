@@ -101,12 +101,12 @@ struct CommandPaletteTests {
         try await search("")
         try await press("\u{f700}", 126)
         try await press("\r", 36)
-        #expect(actions == [.importGames, .settings(.resources)])
+        #expect(actions == [.importGames, .settings(.storage)])
         try await search("board")
         try await press("\r", 36)
         try await search("Synthetic player")
         try await press("\r", 36)
         try await press("\u{1b}", 53)
-        #expect(actions == [.importGames, .settings(.resources), .settings(.board), nil])
+        #expect(actions == [.importGames, .settings(.storage), .settings(.board), nil])
     }
 }

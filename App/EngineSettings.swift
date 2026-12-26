@@ -68,6 +68,8 @@ struct EngineSettings: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ConfidenceSettings()
                 }.settingsTarget(.confidence)
+            case .storage:
+                StorageSettings(library: library, canManage: canOpenResources)
             case .resources:
                 UpdateSettings().settingsTarget(.updates)
                 Divider()

@@ -28,18 +28,35 @@ public enum HistoryCleanup {
         public let backup: URL?
     }
 
+    // A maintenance reload must never create a missing library, migrate
+    // an older file or isolate a record that just failed verification.
+    struct CheckedLibrary: Sendable {
+        let report: Report
+        let games: [LibraryGame]
+        let practice: Practice
+        let analyses: [String: GameAnalysis]
+        let accounts: SyncAccounts
+    }
+
     public static func inspect(_ file: URL) throws -> Report {
+        try checked(file).report
+    }
+
+    static func checked(_ file: URL) throws -> CheckedLibrary {
         try Connection.open(path: file.path, flags: SQLITE_OPEN_READONLY) { db in
             try db.transaction(readOnly: true, audit)
         }
     }
 
-    public static func compact(_ file: URL) throws -> Result {
+    public static func compact(_ file: URL, expectedRevision: Int? = nil) throws -> Result {
         let folder = file.deletingLastPathComponent()
         let backup = folder.appendingPathComponent("Before-cleanup-\(UUID().uuidString).sqlite")
         let before = try Connection.open(path: file.path, flags: SQLITE_OPEN_READWRITE) { db -> Report in
             let report = try db.transaction { db in
-                let report = try audit(db)
+                let report = try audit(db).report
+                guard expectedRevision == nil || expectedRevision == report.revision else {
+                    throw StorageError("The library changed. Review the reloaded library before trying again.")
+                }
                 guard report.removable > 0 || report.freePages > 0 else { return report }
                 let disk = try FileManager.default.attributesOfFileSystem(forPath: folder.path)
                 guard let available = disk[.systemFreeSize] as? NSNumber,
@@ -93,13 +110,13 @@ public enum HistoryCleanup {
             }
         }
         try db.run("UPDATE changes SET revision = revision + 1")
-        let checked = try audit(db)
+        let checked = try audit(db).report
         guard checked.removable == 0, checked.journals.map(\.live) == report.journals.map(\.live) else {
             throw StorageError("Live history did not match. Cleanup stopped.")
         }
     }
 
-    private static func audit(_ db: Connection) throws -> Report {
+    private static func audit(_ db: Connection) throws -> CheckedLibrary {
         guard try db.number("PRAGMA user_version") == LocalStore.schemaVersion,
               try db.number("SELECT count(*) FROM changes") == 1,
               try db.number("SELECT count(*) FROM changes WHERE typeof(revision)='integer' AND revision BETWEEN 0 AND \(Int.max - 1)") == 1,
@@ -124,7 +141,7 @@ public enum HistoryCleanup {
             lengths = Array(values.prefix(tables.count))
         }
         var snapshot = try LocalStore.snapshot(db, recover: true)
-        let (games, practice, _, _) = try Library.validated(&snapshot)
+        let (games, practice, analyses, accounts) = try Library.validated(&snapshot)
         let index = games.indexed
         guard snapshot.failureCount == 0, snapshot.protected.isEmpty,
               practice.reviewList.allSatisfy({ Decision($0, library: index) != nil }),
@@ -147,7 +164,9 @@ public enum HistoryCleanup {
             return Journal(name: name, live: count, inactiveSlots: slots, inactiveRows: inactive,
                            superseded: total - inactive - count)
         }
-        return try Report(journals: journals, bytes: db.number("PRAGMA page_count") * db.number("PRAGMA page_size"),
-                          freePages: db.number("PRAGMA freelist_count"), revision: snapshot.revision)
+        let bytes = try db.number("PRAGMA page_count") * db.number("PRAGMA page_size")
+        let report = try Report(journals: journals, bytes: bytes,
+                                freePages: db.number("PRAGMA freelist_count"), revision: snapshot.revision)
+        return CheckedLibrary(report: report, games: games, practice: practice, analyses: analyses, accounts: accounts)
     }
 }

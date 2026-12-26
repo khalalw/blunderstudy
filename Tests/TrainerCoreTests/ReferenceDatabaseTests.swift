@@ -1,3 +1,6 @@
+#if os(macOS)
+import CryptoKit
+#endif
 import Foundation
 import Testing
 @testable import TrainerCore
@@ -94,7 +97,7 @@ struct ReferenceTests {
         try #require(result.count == 1)
         let board = try await source.replay(result[0]).positions[3]
         let index = ReferenceIndex(source: source, directory: root, batchSize: 2)
-        let emptyFile = root.appendingPathComponent("positions-v1-\(source.id).sqlite")
+        let emptyFile = root.appendingPathComponent("positions-v2-\(source.id).sqlite")
         try Data().write(to: emptyFile)
         #expect(try await index.status().cursor == -1)
         let batch = try await index.advance()
@@ -137,12 +140,12 @@ struct ReferenceTests {
         _ = try await index.advance()
         // d4's ending qualifies in batch two, e4's never does. A new root
         // move (c4) arrives in batch three and recurs once in batch four.
-        let dbFile = folder.appendingPathComponent("positions-v1-\(source.id).sqlite")
+        let dbFile = folder.appendingPathComponent("positions-v2-\(source.id).sqlite")
         try Connection.transaction(path: dbFile.path) { db throws in
             #expect(try db.number("SELECT count(*) FROM frequent_totals") == 5)
-            #expect(try db.number("SELECT white FROM frequent_totals WHERE first_batch=1 AND move='d2d4'") == 1)
-            #expect(try db.number("SELECT black FROM frequent_totals WHERE first_batch=3 AND move='c2c4'") == 4)
-            #expect(try db.number("SELECT black FROM frequent_totals WHERE first_batch=4 AND move=''") == 1)
+            #expect(try db.number("SELECT white FROM frequent_totals WHERE first_batch=1 AND move=\(ReferenceIndex.code(Move(11, 27)))") == 1)
+            #expect(try db.number("SELECT black FROM frequent_totals WHERE first_batch=3 AND move=\(ReferenceIndex.code(Move(10, 26)))") == 4)
+            #expect(try db.number("SELECT black FROM frequent_totals WHERE first_batch=4 AND move=0") == 1)
         }
         let start = Position()
         let matches = try await index.lookup(start)
@@ -162,7 +165,7 @@ struct ReferenceTests {
         #expect(try await index.lookup(e4, after: 4).ended == 4)
     }
 
-    @Test func summaryParityPaginationAndUpgrade() async throws {
+    @Test func summaryParityPaginationAndInterruptedBuild() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -174,7 +177,7 @@ struct ReferenceTests {
         try Data(games.joined(separator: "\n\n").utf8).write(to: file)
         let source = try await ReferenceSource.importPGN(file, directory: folder)
         let index = ReferenceIndex(source: source, directory: folder, batchSize: 40)
-        let dbFile = folder.appendingPathComponent("positions-v1-\(source.id).sqlite")
+        let dbFile = folder.appendingPathComponent("positions-v2-\(source.id).sqlite")
         let start = Position()
         let end = start.playing(try #require(start.parse("e4")))
         var all = ReferenceFilter()
@@ -191,9 +194,23 @@ struct ReferenceTests {
             #expect(final.ended == n && final.branches.isEmpty)
             #expect(try await index.lookup(end, filter: all).ended == n)
         }
+        let old = folder.appendingPathComponent("positions-v1-\(source.id).sqlite")
+        let sentinel = Data("previous index".utf8)
+        try sentinel.write(to: old)
         var status = try await index.advance()
         try await check(40)
-        while !status.complete { status = try await index.advance() }
+        while status.indexed < 120 { status = try await index.advance() }
+        try Connection.transaction(path: dbFile.path) { db in
+            try db.run("CREATE TRIGGER interrupt BEFORE INSERT ON batches BEGIN SELECT RAISE(ABORT,'interrupted'); END")
+        }
+        await #expect(throws: StorageError.self) { try await index.advance() }
+        #expect(try Data(contentsOf: old) == sentinel)
+        try await check(120)
+        let resumed = ReferenceIndex(source: source, directory: folder)
+        #expect(try await resumed.status() == status)
+        try Connection.transaction(path: dbFile.path) { try $0.run("DROP TRIGGER interrupt") }
+        #expect(try await resumed.advance().complete)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
         try await check(123)
         // The last three games still update both running totals.
         try Connection.transaction(path: dbFile.path) { db throws in
@@ -206,43 +223,41 @@ struct ReferenceTests {
         #expect(try await index.lookup(start, after: 100).games.map(\.id) == Array(101...123))
         #expect(try await index.lookup(start, filter: all, after: 100).games.map(\.id) == Array(101...123))
 
-        // Simulate the previous dense format. Its cursor cannot establish
-        // coverage for the new selective counts.
+        // Simulate a collision in both the summary and the short-page path.
         try Connection.transaction(path: dbFile.path) { db in
-            try db.run("DROP TABLE frequent_totals")
-            try db.run("DROP TABLE batch_summary_state")
+            try db.run("UPDATE frequent_totals SET move=1 WHERE move!=0")
+            try db.run("UPDATE hits SET packed=(packed & ~32767) | 1 WHERE move!=0")
         }
-        // The original hits-only format also remains searchable.
-        try await check(123)
-        try Connection.transaction(path: dbFile.path) { db in
-            try db.run("""
-                CREATE TABLE position_totals AS
-                SELECT pos,move,sum(result=1) white,sum(result=0) draws,sum(result=-1) black
-                FROM hits GROUP BY pos,move
-                """)
-            try db.run("CREATE TABLE summary_state AS SELECT 1 id,4 last_batch")
+        #expect(try await index.lookup(start).branches.isEmpty)
+        #expect(try await index.lookup(start, after: 100).games.isEmpty)
+        #expect(try await index.lookup(start, filter: all).branches.isEmpty)
+        await #expect(throws: StorageError.self) { try await source.replay(first.games[0], matching: end) }
+    }
+
+    @Test func matchesVersionOneAcrossFixture() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixture = try #require(Bundle.module.url(forResource: "reference", withExtension: "pgn", subdirectory: "Fixtures"))
+        let source = try await ReferenceSource.importPGN(fixture, directory: folder)
+        let index = ReferenceIndex(source: source, directory: folder, batchSize: 23)
+        while try await !index.advance().complete {}
+        var hash = SHA256()
+        for game in PGN.parse(try Data(contentsOf: fixture)).games {
+            for board in game.positions {
+                let m = try await index.lookup(board)
+                hash.update(data: Data("end \(m.ended)\n".utf8))
+                for b in m.branches {
+                    hash.update(data: Data("\(b.id) \(b.white) \(b.draws) \(b.black)\n".utf8))
+                }
+                for row in m.games {
+                    hash.update(data: Data("\(row.id) \(row.ply) \(row.result)\n".utf8))
+                }
+            }
         }
-        let legacy = try await index.status()
-        #expect(legacy.rebuilding && !legacy.complete && legacy.summarized == 0)
-        try await check(123)
-        let partial = try await index.advance()
-        #expect(partial.summarized == 1 && partial.cursor == legacy.cursor && partial.indexed == 123)
-        try await check(123)
-        try Connection.transaction(path: dbFile.path) { db in
-            #expect(try db.number("SELECT count(*) FROM sqlite_master WHERE name IN ('position_totals','summary_state')") == 0)
-            try db.run("CREATE TRIGGER interrupt BEFORE INSERT ON batch_summary_state BEGIN SELECT RAISE(ABORT,'interrupted'); END")
-        }
-        await #expect(throws: StorageError.self) { try await index.advance() }
-        try Connection.transaction(path: dbFile.path) { db in
-            #expect(try db.number("SELECT sum(white+draws+black) FROM frequent_totals") == 80)
-            try db.run("DROP TRIGGER interrupt")
-        }
-        let resumed = ReferenceIndex(source: source, directory: folder)
-        var progress = try await resumed.status()
-        #expect(progress.summarized == 1 && progress.rebuilding)
-        while !progress.complete { progress = try await resumed.advance() }
-        #expect(progress.summarized == 4 && progress.batches == 4)
-        try await check(123)
+        // Captured with the full-key v1 index at c5c048a, including first visits,
+        // move order, outcomes, game IDs and plies at every fixture position.
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        #expect(digest == "d9df1b196bcca1c5f1d0cc485fa198d1d59dea6bbd84e674eddcb0d568eb66ca")
     }
     #endif
 }

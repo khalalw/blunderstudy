@@ -198,7 +198,6 @@ final class ReferenceShelf {
 
     func start() {
         guard !running, !busy, !catalogUnavailable, let index else { return }
-        let countsOnly = progress?.rebuilding == true
         running = true
         notice = nil
         work = Task(priority: .utility) {
@@ -207,7 +206,7 @@ final class ReferenceShelf {
                 while !Task.isCancelled {
                     let batch = try await index.advance()
                     progress = batch
-                    if batch.complete || (countsOnly && !batch.rebuilding) { return }
+                    if batch.complete { return }
                 }
             } catch {
                 if !Task.isCancelled { notice = error.localizedDescription }
@@ -355,17 +354,13 @@ struct ReferenceBrowser: View {
                 if !Task.isCancelled { message = error.localizedDescription; self.selection = nil }
             }
         }
-        .alert(shelf.progress?.rebuilding == true ? "Rebuild move counts?" : "Build a position index?", isPresented: $confirmIndex) {
+        .alert("Build a position index?", isPresented: $confirmIndex) {
             Button("Continue") { shelf.start() }
             Button("Cancel", role: .cancel) {}
         } message: {
             let bytes = Int64(shelf.source?.count ?? 0) * 5_000
             let estimate = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            if shelf.progress?.rebuilding == true {
-                Text("Rebuild counts for existing positions only. Freed space can be reused inside the index. The file may stay the same size. Pause or close to keep completed batches. Search stays available.")
-            } else {
-                Text("Allow roughly \(estimate) in total. Large collections can take hours. Go back or press Pause to stop after the last saved batch. Browse works without an index.")
-            }
+            Text("Allow roughly \(estimate) in total. The previous index stays on disk until the new one is complete. Go back or press Pause to keep completed batches. Browse works without an index.")
         }
         .alert("Remove this collection?", isPresented: $confirmRemoval) {
             Button("Remove", role: .destructive) { shelf.unlink() }
@@ -500,9 +495,7 @@ struct ReferenceBrowser: View {
                     Text("\(progress.indexed.formatted()) of \(source.count.formatted()) games indexed · \(source.skipped.formatted()) skipped on import")
                         .monospacedDigit()
                     let size = ByteCountFormatter.string(fromByteCount: Int64(progress.bytes), countStyle: .file)
-                    Text(progress.rebuilding
-                         ? "Move counts · \(progress.summarized.formatted()) of \(progress.batches.formatted()) batches · \(size)"
-                         : progress.complete ? "Complete · \(size) · \(progress.skipped.formatted()) excluded" : "Partial · \(size) · Position search covers indexed games only")
+                    Text(progress.complete ? "Complete · \(size) · \(progress.skipped.formatted()) excluded" : "Partial · \(size) · Position search covers indexed games only")
                         .font(.caption).foregroundStyle(Desk.muted)
                 } else { Text("Checking collection…").foregroundStyle(Desk.muted) }
             }
@@ -511,7 +504,7 @@ struct ReferenceBrowser: View {
                 ProgressView().controlSize(.small)
                 Button("Pause") { shelf.stop() }.buttonStyle(DeskButton())
             } else if mode != 2, let progress = shelf.progress, !progress.complete {
-                Button(progress.rebuilding ? "Rebuild counts" : progress.indexed == 0 ? "Build index" : "Resume index") { confirmIndex = true }
+                Button(progress.indexed == 0 ? "Build index" : "Resume index") { confirmIndex = true }
                     .buttonStyle(DeskButton()).disabled(shelf.busy || shelf.catalogUnavailable)
                     .help("Build while the browser is open. Large collections can take hours and several GB. Close to pause.")
             }

@@ -104,3 +104,32 @@ fn abi_borrows_descriptors_and_polls_the_caller() {
     result.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes, b"abc!");
 }
+
+#[test]
+fn pgn_records_require_one_complete_bounded_frame() {
+    fn convert(bytes: &[u8], mode: u8) -> Option<Vec<u8>> {
+        let run =
+            |out, cap| unsafe { super::st_pgn_zstd(bytes.as_ptr(), bytes.len(), out, cap, mode) };
+        let capacity = run(std::ptr::null_mut(), 0);
+        if capacity == 0 {
+            return None;
+        }
+        let mut out = vec![0; capacity];
+        assert_eq!(run(out.as_mut_ptr(), capacity - 1), 0);
+        let n = run(out.as_mut_ptr(), capacity);
+        out.truncate(n);
+        (n > 0).then_some(out)
+    }
+    let bytes = b"\xef\xbb\xbf1. e4 {\xff}\r\ne5 1-0\n".repeat(100);
+    let mut frame = convert(&bytes, 0).unwrap();
+    assert_eq!(convert(&frame, 1).unwrap(), bytes);
+    assert!(convert(&frame.repeat(2), 1).is_none());
+    assert!(convert(&frame[1..], 1).is_none());
+    *frame.last_mut().unwrap() ^= 1;
+    assert!(convert(&frame, 1).is_none());
+    frame.pop();
+    assert!(convert(&frame, 1).is_none());
+    let large = vec![0; super::MAX_RECORD + 1];
+    assert!(convert(&large, 0).is_none());
+    assert!(convert(&zstd::bulk::compress(&large, 1).unwrap(), 1).is_none());
+}

@@ -112,7 +112,7 @@ public final class Library {
     #endif
     @ObservationIgnored private var store: LocalStore?
     private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
-    @ObservationIgnored private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
+    private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
     private var revision = 0
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
@@ -148,6 +148,50 @@ public final class Library {
         } catch {
             problem = "Couldn’t open the library. Your saved data has been left intact. \(error.localizedDescription)"
         }
+    }
+
+    public var canCompactHistory: Bool {
+        ready && !memoryOnly && busy == nil && pending == nil && pendingWrite == nil &&
+            syncProgress == nil && lichessProgress == nil && reportRequests.isEmpty
+    }
+
+    public func compactHistory() async throws -> HistoryCleanup.Result {
+        try Task.checkCancellation()
+        guard canCompactHistory, let storage = store else {
+            throw StorageError("Wait until the saved library is idle before cleaning up.")
+        }
+        // LocalStore opens connections only inside transactions. The only
+        // asynchronous writer is pendingWrite. Detach before yielding so even
+        // a delayed checkpoint or provider retry cannot open the database.
+        busy = "Compacting history…"
+        ready = false
+        store = nil
+        defer { busy = nil }
+
+        // Once pruning starts, finish verification and reload even if the
+        // Settings view closes. VACUUM can fail after the revision changed.
+        let file = storage.file
+        let (outcome, reopened) = await Task.detached(priority: .userInitiated) { [revision] in
+            let outcome = Result { try HistoryCleanup.compact(file, expectedRevision: revision) }
+            return (outcome, Result { try HistoryCleanup.checked(file) })
+        }.value
+        guard case .success(let state) = reopened else {
+            let reason: String
+            if case .failure(let error) = outcome { reason = error.localizedDescription }
+            else { reason = "Could not verify the reopened library." }
+            let message = "\(reason) Keep the library and its backups. Saving is disabled."
+            problem = message
+            throw StorageError(message)
+        }
+        games = state.games
+        practice = state.practice
+        accounts = state.accounts
+        analyses = state.analyses
+        analysisRevisions.removeAll()
+        revision = state.report.revision
+        store = storage
+        ready = true
+        return try outcome.get()
     }
 
     public func useTemporaryLibrary() {

@@ -6,6 +6,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
     case pieces, arrows, coordinates, appearance, replay, chessnut, evaluationBar, moveSounds
     case stockfish, worker, automatic, interactive
     case reserves, range, confidence
+    case storage
     case updates, installStockfish, maia, syzygy, referenceGames, puzzles
 
     var id: Self { self }
@@ -16,6 +17,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .pieces, .arrows, .coordinates, .appearance, .replay, .chessnut, .evaluationBar, .moveSounds: .board
         case .stockfish, .worker, .automatic, .interactive: .analysis
         case .reserves, .range, .confidence: .training
+        case .storage: .storage
         case .updates, .installStockfish, .maia, .syzygy, .referenceGames, .puzzles: .resources
         }
     }
@@ -39,6 +41,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .reserves: "Automatic puzzle preparation"
         case .range: "Lichess puzzle range"
         case .confidence: "Move confidence"
+        case .storage: "Storage"
         case .updates: "Updates"
         case .installStockfish: "Stockfish"
         case .maia: "Maia-3 5M"
@@ -78,6 +81,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .range: ["CSV puzzles ratings minimum maximum difficulty reset"]
         case .confidence:
             ["edit rates frequency ask predicted reply calculation"] + TrainingMode.allCases.map(\.rawValue)
+        case .storage: ["library disk space history cleanup compact delete backups files caches indexes references endgame tables tools other"]
         case .updates: ["check for new versions once a day daily automatic GitHub releases"]
         case .installStockfish: ["install setup engine Homebrew terminal copy"]
         case .maia: ["maia3 install test model sparring opponent human moves Core ML download repair"]

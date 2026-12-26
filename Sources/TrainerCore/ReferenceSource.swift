@@ -33,17 +33,13 @@ public struct ReferenceSource: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    private func read<T>(_ body: (Connection) throws -> T) throws -> T {
+    func read<T>(_ body: (Connection, Int) throws -> T) throws -> T {
         try Task.checkCancellation()
         try checkFile()
         return try Connection.open(path: file.path, flags: SQLITE_OPEN_READONLY) { db in
             sqlite3_progress_handler(db.handle, 10_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
             try db.run("PRAGMA trusted_schema=OFF")
-            guard try db.number("PRAGMA application_id") == 1398032199,
-                  try db.number("PRAGMA user_version") == 1 else {
-                throw StorageError("Unsupported reference collection.")
-            }
-            let result = try body(db)
+            let result = try body(db, Self.version(in: db))
             try Task.checkCancellation()
             try checkFile()
             return result
@@ -52,7 +48,7 @@ public struct ReferenceSource: Codable, Identifiable, Hashable, Sendable {
 
     private func rows(_ condition: String, limit: Int, filter: ReferenceFilter? = nil,
                       includeMoves: Bool = true) throws -> [ReferenceRecord] {
-        try read { db in
+        try read { db, _ in
             let detail = includeMoves ? "fen,plies,moves" : "NULL,0,NULL"
             let sql = """
                 SELECT id,white,black,event,year,result,lichess,\(detail)

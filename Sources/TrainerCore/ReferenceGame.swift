@@ -99,7 +99,7 @@ extension ReferenceRecord {
     struct Entry: Equatable {
         let key: Data
         let ply: Int
-        let next: String
+        let next: Move?
     }
 
     /// Build a whole game before publishing any hit. A malformed suffix
@@ -119,7 +119,7 @@ extension ReferenceRecord {
         return hits.enumerated().compactMap { ply, hit in
             let key = hit.positionKey
             guard seen.insert(key).inserted else { return nil }
-            return Entry(key: key, ply: ply, next: ply == plies ? "" : Move(hit.move).uci)
+            return Entry(key: key, ply: ply, next: ply == plies ? nil : Move(hit.move))
         }
     }
 }

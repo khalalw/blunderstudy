@@ -97,3 +97,6 @@ size_t st_table_catalog(uint8_t *out, size_t capacity);
 // limit bytes with a 128 MiB window. Poll cancelled synchronously on this thread.
 // 1 complete, 2 incomplete frame at EOF, 0 error or cancellation.
 int32_t st_zstd(int32_t input, int32_t output, uint64_t limit, uint8_t (*cancelled)(void));
+// One PGN record. Null out queries capacity, otherwise returns bytes written.
+// 0 on error. decompress = 0 to compress, 1 to restore.
+size_t st_pgn_zstd(const uint8_t *input, size_t length, uint8_t *out, size_t capacity, uint8_t decompress);
