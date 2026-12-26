@@ -142,9 +142,10 @@ extension EndgameTables {
                 continue
             }
             let moves = game.moves, boards = game.positions
+            var line = try LabLine(start: boards[0])
             for i in moves.indices where boards[i].smallEnding && boards[i].legalMoves.count > 1 {
                 try Task.checkCancellation()
-                guard let line = try? LabLine(start: boards[0], moves: Array(moves.prefix(i))) else { break }
+                guard line.advance(to: i, in: moves) else { break }
                 do {
                     let seed = try exercise(line, source: .reference(digest, row.id, i)).linked(to: game)
                     results.append(seed)

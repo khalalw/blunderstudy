@@ -43,7 +43,54 @@ struct LabCatalogTests {
         #expect(book.positions(linked: ["a", "b"]).first?.choices.count == 2)
     }
 
+    private func repeatedEnding() throws -> Game {
+        // White loses until the rook steps next to the king on c2.
+        let pgn = """
+        [SetUp "1"]
+        [FEN "7k/8/8/8/8/3r4/8/K7 w - - 0 1"]
+        [Result "1/2-1/2"]
+
+        1.Kb1 Rd4 2.Ka1 Rd2 3.Kb1 Rc2 4.Ka1 Rd2 5.Kb1 Rc2
+        6.Ka1 Rd2 7.Kb1 Rc2 8.Ka1 Rd2 9.Kb1 Rc2 10.Ka1 Rd2 11.Kb1 Rc2 1/2-1/2
+        """
+        return try #require(PGN.parse(Data(pgn.utf8)).games.first)
+    }
+
+    @Test func incrementalHistoryStopsAtAutomaticDraw() throws {
+        let game = try repeatedEnding()
+        var line = try LabLine(start: game.positions[0])
+        let legal = line.advance(to: 1, in: [Move(0, 63)])
+        #expect(!legal)
+        for ply in [0, 2, 4, 6] {
+            let advanced = line.advance(to: ply, in: game.moves)
+            #expect(advanced)
+            #expect(line.boards == Array(game.positions.prefix(ply + 1)))
+        }
+        let candidate = line
+        let finished = line.advance(to: game.moves.count, in: game.moves)
+        #expect(!finished)
+        #expect(line.ended == .draw && line.moves.count == 20)
+        #expect(candidate.ended == nil && candidate.moves.count == 6)
+    }
+
     #if os(macOS)
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
+    func laterGoalSurvivesAutomaticDrawInSuffix() async throws {
+        let game = try repeatedEnding()
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        let tables = EndgameTables.shared
+        let starters = try await tables.starters(games: [item], practice: Practice(), analyses: [:])
+        let seed = try #require(starters.first { $0.source == .personal(item.id, 6) })
+        #expect(seed.goal == .draw && seed.line.moves == Array(game.moves.prefix(6)))
+
+        let row = ReferenceRecord(id: 1, fen: game.positions[0].fen, result: "1/2-1/2",
+            plies: game.moves.count, data: try ReferenceReplay.data(game.moves),
+            white: nil, black: nil, event: nil, year: nil)
+        let (_, results) = try await tables.scanRows([row], digest: "test", from: LabScan(), capacity: 1)
+        #expect(results.first?.source == .reference("test", 1, 1))
+        #expect(results.first?.goal == .win)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
     func realScanCancellationRestartAndRelink() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
