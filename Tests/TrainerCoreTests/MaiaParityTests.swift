@@ -122,7 +122,8 @@ struct MaiaParityTests {
             #expect(policy.ranked.first == fixture.first)
             let first = try #require(encoded.indices.keys.first { $0.uci == fixture.first })
             let probability = try #require(policy.probabilities[first])
-            #expect(abs(probability - fixture.probability) <= 1e-4)
+            let difference = abs(probability - fixture.probability)
+            #expect(difference <= 1e-4, "Core ML \(probability), PyTorch \(fixture.probability), absolute difference \(difference)")
             #expect(encoded.indices[policy.sample()] != nil)
         }
     }
