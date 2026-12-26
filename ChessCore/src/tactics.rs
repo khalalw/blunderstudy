@@ -121,6 +121,89 @@ extern "C" fn st_exchange_at_least(board: Frame, mv: WireMove, minimum: u8) -> u
     })
 }
 
+// The defender can be pinned. The opponent must have a legal move, and
+// a king only counts against an undefended piece.
+fn hanging(pos: &Chess, side: Color, target: Square, attacks: &[Move]) -> bool {
+    attacks.iter().any(|&m| {
+        destination(m) == target
+            && (!attacked(pos, target, side)
+                || (m.role() != Role::King
+                    && value(m.role()) < pos.board().role_at(target).map_or(0, value)))
+    })
+}
+
+fn offers_material(pos: &Chess, mv: Move, previous: Option<Square>) -> bool {
+    let side = pos.turn();
+    let after = played(pos, mv);
+    let replies = after.capture_moves();
+    let moved = value(mv.role());
+    let taken = mv.capture().map_or(0, value);
+    let landing = destination(mv);
+    if moved >= 3 && moved > taken && hanging(&after, side, landing, &replies) {
+        return true;
+    }
+    if pos.is_check() {
+        return false;
+    }
+
+    // A pass can fail. As in legalThreats, that leaves no prior threats.
+    // Use all moves here: the rook's landing square was empty before castling.
+    let threats = pos
+        .clone()
+        .swap_turn()
+        .map(|pass| pass.legal_moves())
+        .unwrap_or_default();
+    let rescued = if hanging(pos, side, mv.from().unwrap(), &threats) {
+        moved
+    } else {
+        0
+    };
+    for (square, piece) in after.board() {
+        let cost = value(piece.role);
+        if piece.color != side
+            || square == landing
+            || cost < 3
+            || cost <= taken.max(rescued)
+            || !hanging(&after, side, square, &replies)
+        {
+            continue;
+        }
+        if !hanging(pos, side, square, &threats) {
+            return true;
+        }
+        let Some(attacker) = previous else { continue };
+        if !threats
+            .iter()
+            .any(|&m| m.from() == Some(attacker) && destination(m) == square)
+        {
+            continue;
+        }
+        if pos.legal_moves().into_iter().any(|escape| {
+            if escape.from() != Some(square) || escape.is_capture() {
+                return false;
+            }
+            let next = played(pos, escape);
+            !hanging(&next, side, destination(escape), &next.capture_moves())
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn st_offers_material(board: Frame, mv: WireMove, previous: u8) -> i32 {
+    guard(|| {
+        let pos = board.position()?;
+        let previous = match previous {
+            0..64 => Some(Square::new(previous.into())),
+            64 => None,
+            _ => return None,
+        };
+        Some(1 + offers_material(&pos, mv.resolve(&pos)?, previous) as i32)
+    }) - 1
+}
+
 fn new_targets(pos: &Chess, prev: &Chess) -> shakmaty::Bitboard {
     let mut targets = shakmaty::Bitboard::EMPTY;
     for (sq, piece) in pos.board() {

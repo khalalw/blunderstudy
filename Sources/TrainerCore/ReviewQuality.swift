@@ -1,3 +1,4 @@
+import CBlunderstudy
 import Foundation
 
 /// A display value. The fill is the same bounded score curve used by review.
@@ -236,51 +237,10 @@ extension Game {
     }
 
     private func offersMaterial(at ply: Int) -> Bool {
-        let board = positions[ply]
-        let after = positions[ply + 1]
-        let move = moves[ply]
-        let side = board.turn
-        let opponent = after.turn
-        let taken = san[ply].contains("x") ? max(1, value(board.pieces[move.to])) : 0
-
-        func hanging(_ target: Int, on position: Position) -> Bool {
-            let captures = position.turn == opponent
-                ? position.legalMoves.filter { $0.to == target }
-                : position.legalThreats(to: target)
-            guard !captures.isEmpty else { return false }
-            return !position.attacked(target, by: side) || captures.contains {
-                let attacker = position.pieces[$0.from]
-                return attacker.lowercased() != "k" && value(attacker) < value(position.pieces[target])
-            }
-        }
-
-        let moved = value(board.pieces[move.from])
-        if moved >= 3, moved > taken, hanging(move.to, on: after) { return true }
-        guard !board.inCheck else { return false }
-        let rescued = hanging(move.from, on: board) ? moved : 0
-        return after.pieces.indices.contains { square in
-            let piece = after.pieces[square]
-            guard square != move.to, piece.isUppercase == (side == .white),
-                  value(piece) >= 3, value(piece) > max(taken, rescued), hanging(square, on: after)
-            else { return false }
-            if !hanging(square, on: board) { return true }
-            guard ply > 0, board.legalThreats(to: square).contains(where: { $0.from == moves[ply - 1].to })
-            else { return false }
-            return board.legalMoves.contains { escape in
-                escape.from == square && board.pieces[escape.to] == " " &&
-                    !hanging(escape.to, on: board.playing(escape))
-            }
-        }
-    }
-
-    private func value(_ piece: Character) -> Int {
-        switch piece.lowercased() {
-        case "p": 1
-        case "b", "n": 3
-        case "r": 5
-        case "q": 9
-        default: 0
-        }
+        let previous = ply > 0 ? moves[ply - 1].to : 64
+        let result = st_offers_material(positions[ply].native.state, moves[ply].wire, UInt8(previous))
+        precondition(result >= 0, "Expected a legal game move")
+        return result == 1
     }
 
     private func isBookMove(_ ply: Int) -> Bool {

@@ -44,6 +44,8 @@ int32_t st_index(STBoard start, const uint8_t *data, size_t length, int8_t resul
 // Returns first matching ply + 1, -1 for no match, or 0 for an invalid query or game.
 int32_t st_pattern(STBoard start, const uint8_t *data, size_t length, int8_t result,
                    const uint16_t *allowed, size_t count, uint8_t turn, uint8_t isolated);
+// Previous destination is 64 when absent. -1 invalid, 0 no offer, 1 offer.
+int32_t st_offers_material(STBoard board, STMove move, uint8_t previous);
 uint64_t st_targets(STBoard current, STBoard previous);
 int32_t st_balance(STBoard current);
 uint8_t st_small_ending(STBoard current);
