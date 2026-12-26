@@ -63,6 +63,28 @@ struct GameReportTests {
         #expect(report.canPractice(1, item: item))
     }
 
+    @Test func learnFromMistakesSkipsLostPositionsButKeepsManualRetries() throws {
+        let item = try example(side: .white)
+        var job = GameAnalysis(item)
+        try job.record(move(played: "f2f3", best: "e2e4", before: 1100, after: 800), at: 0, in: item)
+
+        // The win chance drops by over ten points even though both expected scores round to zero.
+        let best = try #require(SearchLine("info depth 20 score cp -500 wdl 0 0 1000 pv e2e4"))
+        let played = try #require(SearchLine("info depth 20 score cp -1000 wdl 0 0 1000 pv g2g4"))
+        let pair = Comparison(best: best, played: played, practiceTolerance: false)
+        var result = pair.assessment(earlier: pair)
+        result.scores = .init(earlyBest: 0, earlyPlayed: 0, best: 0, played: 0, agreed: true)
+        result.reviewEvidence = .init(early: ReviewStanding(pair), late: ReviewStanding(pair), playedWasBest: false)
+        result.witness = .init(discovery: best.root, best: best.moves, played: played.moves)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .distantPast), at: 2, in: item)
+
+        let report = GameReport(item: item, analysis: job)
+        #expect(report.moves[2]?.assessment.scores?.loss == 0)
+        #expect(report.turningPoints == [0, 2])
+        #expect(report.canPractice(2, item: item))
+        #expect(report.mistakes(in: item) == [0])
+    }
+
     @MainActor @Test func reviewDoesNotDependOnSingleSolutionEvidence() async throws {
         let item = try example(side: .white)
         var job = GameAnalysis(item)

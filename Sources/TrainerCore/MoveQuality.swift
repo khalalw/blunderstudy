@@ -129,7 +129,7 @@ public extension Game {
     /// The move list and report describe the same ply, even when the report
     /// has no graph point or the game has never been checked.
     func reviewNote(at index: Int, analysis: GameAnalysis?, inReport: Bool,
-                    refuted: Set<Move> = []) -> (text: String, includeNotes: Bool)? {
+                    refuted: Set<Move> = []) -> ReviewNote? {
         guard !Task.isCancelled, moves.indices.contains(index),
               analysis == nil || analysis?.gameID == (legacyKey ?? id),
               analysis?.disputed(index) != true, analysis?.hasEnding(at: index) != true else { return nil }
@@ -137,25 +137,55 @@ public extension Game {
         guard result?.exactReview != true else { return nil }
         let mine = analysis?.results[index] != nil
         let mark = quality(at: index, analysis: analysis)
-        if let result, let mistake = mistakeExplanation(at: index, result: result, mine: mine, mark: mark) {
-            return (mistake.text, inReport && mistake.includeNotes)
+        let mistake = analysis?.grade(at: index) == .miss
+        if mistake, mark != .forced, let result,
+           let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
+            return note
         }
         let action = reviewAction(at: index, analysis: analysis, refuted: refuted)
         guard !Task.isCancelled else { return nil }
-        if san[index].hasSuffix("#") { return (action, false) }
+        if san[index].hasSuffix("#") { return ReviewNote(action) }
+        if !mistake, let result, analysis?.mixed?[index]?.qualified?.exact != true,
+           let comment = betterMoveComment(at: index, mark: mark, result: result, mine: mine) {
+            return ReviewNote("\(action) \(comment)")
+        }
         let quality: String?
         switch mark {
         case .book: quality = "A known opening move."
         case .forced: quality = "The only legal move."
         case .great, .only: quality = "Nothing else was as good."
         case .brilliant: quality = "A strong move."
-        case .inaccuracy: quality = "There was a slightly better move."
+        case .inaccuracy:
+            if let result, result.hasTrainingScores, let better = positions[index].parse(result.best), better != moves[index] {
+                quality = "\(positions[index].san(better)) was slightly better."
+            } else {
+                quality = "There was a slightly better move."
+            }
         case .best where action != Self.quietMove: quality = "The best move."
         case .excellent where action != Self.quietMove: quality = "Nearly as good as the best move."
         case .good where action != Self.quietMove: quality = "A good move."
         default: quality = result?.reviewBalance(mine: mine)
         }
-        return ([action, quality].compactMap { $0 }.joined(separator: " "), false)
+        return ReviewNote([action, quality].compactMap { $0 }.joined(separator: " "))
+    }
+
+    private func betterMoveComment(at index: Int, mark: MoveQuality?, result: Assessment, mine: Bool) -> String? {
+        let stillWinning: Bool
+        switch mark {
+        case .mistake, .blunder, .missed:
+            stillWinning = result.reviewEvidence?.clearlyWinning == true
+        case .good, nil:
+            // The displayed win-chance loss is the smaller drop across the two searches.
+            guard let pair = result.reviewEvidence, pair.valid, pair.loss >= 5 else { return nil }
+            stillWinning = false
+        default: return nil
+        }
+        guard let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index))),
+              !history.claimable, history.intendedClaims.isEmpty else { return nil }
+        let board = positions[index]
+        guard let better = board.parse(result.best), better != moves[index] else { return "There was a better move." }
+        let alternative = "\(board.san(better)) was better"
+        return stillWinning ? "\(alternative), but \(mine ? "you’re" : "they’re") still winning." : "\(alternative)."
     }
 
     func quality(at index: Int, analysis: GameAnalysis?) -> MoveQuality? {

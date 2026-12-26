@@ -93,14 +93,12 @@ public struct AttackLesson: Sendable {
 }
 
 extension Assessment {
-    /// An explanation belongs to a completed game. Require the *same* capture
-    /// at both budgets, even if both searches agree on the grade.
-    public func exchangeLesson(for decision: Decision) -> AttackLesson? {
-        guard stable, grade == .miss, mateOpportunity == nil, let witness,
+    /// For a counted mistake, both saved lines must support the same capture.
+    func exchangeLesson(at position: Position, previous: Position?) -> AttackLesson? {
+        guard mateOpportunity == nil, let witness, witness.discovery == best,
               reviewEvidence?.early.played.mate == nil, reviewEvidence?.late.played.mate == nil,
-              playedLine.count >= 2, playedLine.first == decision.example.uci,
-              witness.played.prefix(2).elementsEqual(playedLine.prefix(2)),
-              let lesson = AttackLesson(position: decision.position, previous: decision.previous, line: playedLine),
+              playedLine.count >= 2, witness.played.starts(with: playedLine.prefix(2)),
+              let lesson = AttackLesson(position: position, previous: previous, line: playedLine),
               lesson.kind != .unknown else { return nil }
         return lesson
     }

@@ -1,11 +1,29 @@
 import AppKit
 import SwiftUI
 import Testing
-import TrainerCore
+@testable import TrainerCore
 @testable import Blunderstudy
 
 @Suite(.serialized) @MainActor
 struct ProgressNavigationTests {
+    @Test(arguments: [BoardPerspective.white, .black])
+    func openingGamesShowGradesOnlyForOurMoves(side: BoardPerspective) throws {
+        let game = try #require(PGN.parse(Data("[Result \"0-1\"]\n\n1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: side, imported: .distantPast)
+        let moment = GameMoment(item: item, ply: 0)
+        let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["f2f3"],
+                                verdict: "", detail: "", stable: true, grade: .miss,
+                                scores: MatchedScores(earlyBest: 1100, earlyPlayed: 800, best: 1100, played: 800, agreed: true))
+        let review = ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+        var job = GameAnalysis(item)
+        if side == .white { try job.record(review, at: 0, in: item) }
+        else { try job.recordReply(review, at: 0, in: item) }
+        let analyses = [item.id: job]
+        try #require(moment.grade(in: analyses) == .miss)
+        #expect(moment.openingResult(in: analyses) == (side == .white ? "miss" : "0-1"))
+        #expect(moment.openingResult(in: [:]) == "0-1")
+    }
+
     @Test(arguments: [false, true])
     func progressLinks(withGames: Bool) async throws {
         _ = NSApplication.shared

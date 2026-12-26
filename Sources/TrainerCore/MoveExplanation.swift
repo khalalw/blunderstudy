@@ -91,11 +91,11 @@ struct MoveExplanation {
     var root: Position { history.board }
 
     init?(history: LabLine, assessment: Assessment, ply: Int = 0, usePlayed: Bool = false,
-          reviewing: Bool = false) {
-        // The current miss rule checks score stability itself, independently
-        // of agreement on the historical grade. Keep practice proofs unchanged.
+          reviewingMistake: Bool = false) {
+        // GameAnalysis has already graded a reviewed mistake. Practice and
+        // comparison still require their own verified verdict.
         let verified = assessment.stable && assessment.grade != nil && assessment.scores?.usable != false
-        guard !Task.isCancelled, verified || (reviewing && assessment.reviewableMiss),
+        guard !Task.isCancelled, verified || (reviewingMistake && assessment.hasTrainingScores),
               assessment.exactReview != true, let witness = assessment.witness,
               assessment.best == witness.discovery, witness.best.first == assessment.best,
               assessment.bestLine.first == assessment.best, witness.played.first == assessment.playedLine.first,
@@ -117,7 +117,7 @@ struct MoveExplanation {
                                             late: Array(late.dropFirst(ply))) else { return nil }
         self.history = turn
         self.best = best
-        if !usePlayed, assessment.grade == .miss || (reviewing && assessment.trainingGrade == .miss),
+        if !usePlayed, reviewingMistake || assessment.grade == .miss,
            assessment.playedLine.starts(with: late.prefix(ply)),
            witness.played.starts(with: late.prefix(ply)), assessment.playedLine.indices.contains(ply),
            assessment.playedLine[ply] != late[ply] {

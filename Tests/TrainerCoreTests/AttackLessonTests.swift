@@ -12,16 +12,39 @@ struct AttackLessonTests {
         """
         let item = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first),
                                side: .white, imported: .distantPast)
-        let decision = try #require(Decision(.game(item.id, 0), library: [item]))
+        func lesson(_ result: Assessment) throws -> AttackLesson? {
+            var job = GameAnalysis(item)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: .distantPast), at: 0, in: item)
+            return item.game.reviewNote(at: 0, analysis: job, inReport: true)?.exchangeLesson
+        }
         var result = Assessment(best: "c2c3", bestLine: ["c2c3"], playedLine: ["c2c4", "d8d2"],
                                 verdict: "Fixture", detail: "", stable: true, grade: .miss)
-        #expect(result.exchangeLesson(for: decision) == nil)
+        #expect(try lesson(result) == nil)
         result.witness = SearchWitness(discovery: result.best, best: result.bestLine, played: ["c2c4", "d8d7"])
-        #expect(result.exchangeLesson(for: decision) == nil)
+        #expect(try lesson(result) == nil)
         result.witness = SearchWitness(discovery: result.best, best: result.bestLine, played: result.playedLine)
-        #expect(result.exchangeLesson(for: decision)?.kind == .abandonedDefender)
+        #expect(try lesson(result)?.kind == .abandonedDefender)
         result.grade = .sound
-        #expect(result.exchangeLesson(for: decision) == nil)
+        #expect(try lesson(result) == nil)
+
+        // Both budgets confirm the capture and the new loss threshold, even though the old verdicts split.
+        let best = try #require(SearchLine("info depth 18 score cp 0 wdl 0 1000 0 pv c2c3"))
+        let played = try #require(SearchLine("info depth 18 score cp -180 wdl 0 790 210 pv c2c4 d8d2"))
+        let pair = ReviewStanding(Comparison(best: best, played: played, practiceTolerance: false))
+        let current = Assessment(best: best.root, bestLine: best.moves, playedLine: played.moves,
+                                 verdict: "", detail: "", stable: false, witness: result.witness,
+                                 scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 790, agreed: false),
+                                 reviewEvidence: .init(early: pair, late: pair, playedWasBest: false))
+        try #require(current.grade == nil && current.trainingGrade == .miss)
+        #expect(try lesson(current)?.kind == .abandonedDefender)
+
+        result.grade = .miss
+        result.scores = .init(earlyBest: 1000, earlyPlayed: 700, best: 1000, played: 700, agreed: true)
+        let mild = try #require(SearchLine("info depth 18 score cp -40 wdl 0 700 300 pv c2c4 d8d2"))
+        let accepted = ReviewStanding(Comparison(best: best, played: mild, practiceTolerance: false))
+        result.reviewEvidence = .init(early: accepted, late: accepted, playedWasBest: false)
+        try #require(result.trainingGrade == .sound)
+        #expect(try lesson(result) == nil)
     }
 
     // Public CC0 Lichess puzzles used in the detector research. Only the

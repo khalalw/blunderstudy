@@ -819,11 +819,13 @@ struct DecisionView: View {
         Text(decision.note)
         if attempt.puzzleSet != nil || attempt.puzzle != nil, case let .game(id, ply) = exercise,
            let job = library.analyses[id], !job.disputed(ply), let result = job.results[ply]?.assessment,
-           result.witness != nil, result.grade == .miss, let best = position.parse(result.best) {
+           result.witness != nil, let best = position.parse(result.best) {
             Text("Game analysis").font(.headline)
             ForEach(result.tacticalNotes(for: decision), id: \.self) { Text($0).font(.callout) }
             Button("Full engine line · \(position.san(best))") { show(result.bestLine) }
-            Button("Why the original move fell short") { show(result.playedLine) }
+            if job.grade(at: ply) == .miss {
+                Button("Why the original move fell short") { show(result.playedLine) }
+            }
         }
         if case let .game(id, ply) = exercise, let job = library.analyses[id],
            !job.disputed(ply), let review = job.results[ply]?.assessment.material, review.current,

@@ -28,22 +28,20 @@ struct GameCommentary: View {
             if let review = analysis?.reportMove(at: index) {
                 let result = review.assessment
                 ExplanationText(note.text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
-                                fallback: result.reviewScore(mine: mine) ?? game.reviewNote(
+                                fallback: note.score ?? game.reviewNote(
                                     at: self.index, analysis: nil, inReport: false, refuted: self.refuted)?.text)
                     .font(.callout)
                     .help(review.reviewDetails)
-                if note.includeNotes, let showCapture,
-                   let decision = Decision(.game(item.id, index), library: [item]),
-                   let lesson = result.exchangeLesson(for: decision) {
+                if let showCapture, let lesson = note.exchangeLesson {
                     DisclosureGroup(lesson.title) {
                         VStack(alignment: .leading, spacing: 6) {
-                            ExplanationText(lesson.detail, at: decision.position, lines: [result.playedLine]).font(.callout)
+                            ExplanationText(lesson.detail, at: game.positions[index], lines: [result.playedLine]).font(.callout)
                             Text("This counts exchanges on one square. The full line also considers counterplay.")
                                 .font(.caption).foregroundStyle(Desk.muted)
                             Button("See capture", systemImage: "play.fill") { showCapture(result.playedLine) }
                                 .buttonStyle(QuietButton())
                         }.padding(.top, 4)
-                    }.id(decision.exercise)
+                    }.id(Exercise.game(item.id, index))
                 }
             } else {
                 Text(note.text).font(.callout)
@@ -211,17 +209,14 @@ struct GameReportView: View {
                                 Spacer()
                                 let mine = game.positions[index].turn == item.side
                                 Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
-                                if let score = report.moves[index]?.assessment.scores {
-                                    Text("−\(score.loss, specifier: "%.1f")").monospacedDigit()
-                                } else {
-                                    Text("—").accessibilityLabel("No agreed score")
-                                }
+                                let mark = game.quality(at: index, analysis: library.analyses[item.id]) ?? .mistake
+                                Text(mark.rawValue)
                             }
                             .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
                             .contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                    Text("Scores are Stockfish estimates from your side. Gaps indicate missing, disputed or inconsistent analysis. Losses compare each mover with their best option.")
+                    Text("Scores are Stockfish estimates from your side. Gaps indicate missing, disputed or inconsistent analysis.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

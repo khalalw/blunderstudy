@@ -63,6 +63,13 @@ struct ReportsView: View {
     }
 }
 
+extension GameMoment {
+    func openingResult(in analyses: [String: GameAnalysis]) -> String {
+        guard ours, let grade = grade(in: analyses) else { return item.result }
+        return grade.rawValue
+    }
+}
+
 struct OpeningsView: View {
     let library: Library
     let scope: ReportScope
@@ -206,7 +213,7 @@ struct OpeningsView: View {
                         Button { selected = moment } label: {
                             VStack(alignment: .leading) {
                                 Text("vs. \(moment.item.opponent)").lineLimit(1)
-                                Text(moment.item.date + " · " + (moment.grade(in: library.analyses)?.rawValue ?? moment.item.result))
+                                Text(moment.item.date + " · " + moment.openingResult(in: library.analyses))
                                     .font(.caption).foregroundStyle(.secondary)
                                 if library.showsOpeningNames, let name = moment.item.game.openingName {
                                     Text(name).font(.callout).lineLimit(3)

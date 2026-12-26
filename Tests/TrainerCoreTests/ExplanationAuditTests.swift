@@ -32,10 +32,9 @@ struct ExplanationAuditTests {
             let item = LibraryGame(game: game, side: board.turn, imported: .distantPast)
             var job = GameAnalysis(item)
             try job.record(ReviewedMove(assessment: result, engine: puzzle.engine, checked: .distantPast), at: 0, in: item)
-            let decision = try #require(Decision(.game(item.id, 0), library: [item]))
             let review = game.reviewExplanation(at: 0, analysis: job)
             let report = game.reviewNote(at: 0, analysis: job, inReport: true)
-            let note = report?.includeNotes == true ? result.tacticalNotes(for: decision).first ?? result.exchangeLesson(for: decision)?.detail : nil
+            let note = report?.exchangeLesson?.detail
             let shift = result.reviewChange(mine: true)
             let facts = MoveExplanation(history: puzzle.line, assessment: result)
             let blank = [review, report?.text].contains { text in

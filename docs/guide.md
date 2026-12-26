@@ -112,9 +112,9 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. A dash means the move counts even though its score is missing from the graph.
+Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
-Select a move by either side to read what it did. When there’s a saved evaluation, the next sentence can tell you how good the move was or who has the advantage. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
+Select a move by either side to read what it did. A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn. Nothing else was as good.” [See the position](images/review-bb6-after.png).
 
@@ -126,7 +126,7 @@ Some older mistakes have scores but lack the earlier lines. With Stockfish conne
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
-Use **Learn from mistakes** to replay your mistakes with paired saved lines, or **Retry blind** for one move. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
+**Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
 
 ### Free analysis
 
@@ -164,7 +164,7 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
-For openings you actually face, use **Progress → Openings**. Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
+For openings you actually face, use **Progress → Openings**. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result. Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
 
 ### Beyond preparation
 

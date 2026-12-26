@@ -65,9 +65,13 @@ public struct GameReport: Sendable {
         return decision?.reportRetry(in: analysis) != nil
     }
 
-    /// Explicit, unscored retries are independent of the automatic practice pool and schedule.
+    /// Learn from mistakes applies the study filter. Retry blind can still open a single excluded move.
     public func mistakes(in item: LibraryGame) -> [Int] {
-        turningPoints.filter { canPractice($0, item: item) }
+        guard let analysis else { return [] }
+        let analyses = [item.id: analysis]
+        return turningPoints.filter { ply in
+            canPractice(ply, item: item) && Exercise.game(item.id, ply).eligibleForStudy(in: [item], analyses: analyses)
+        }
     }
 }
 
