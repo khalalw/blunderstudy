@@ -78,14 +78,28 @@ struct ManualUpdateResult: View {
 }
 
 struct TodayUpdates: View {
-    @Environment(AppUpdates.self) private var updates: AppUpdates?
+    let updates: AppUpdates
+    let hasGames: Bool
 
     var body: some View {
-        if let updates, let version = updates.notice {
-            VersionLine(version: version) { updates.skip(version) }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .background(Desk.surface)
-                .overlay(alignment: .top) { Divider() }
+        Group {
+            if updates.isPublic && updates.choice == nil && hasGames {
+                HStack(spacing: 12) {
+                    Text("Check for new versions once a day?")
+                    Text("Asks GitHub. Nothing from your library is sent.").foregroundStyle(Desk.muted)
+                    Spacer(minLength: 0)
+                    Button("Yes") { updates.choose(true) }
+                        .accessibilityLabel("Yes, check for new versions daily")
+                    Button("No thanks") { updates.choose(false) }
+                        .accessibilityLabel("No thanks, keep daily checks off")
+                }
+                .font(.callout)
+            } else if let version = updates.notice {
+                VersionLine(version: version) { updates.skip(version) }
+            }
         }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Desk.surface)
+        .overlay(alignment: .top) { Divider() }
     }
 }

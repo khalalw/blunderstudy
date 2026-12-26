@@ -48,6 +48,13 @@ struct EngineSettings: View {
         SettingsPage(pane: $pane, busy: pane == .resources && resources.busy, back: back) {
             switch pane {
             case .accounts:
+                if canOpenResources && !library.temporary {
+                    Button("Import a PGN file…", systemImage: "square.and.arrow.down") {
+                        back()
+                        library.chooseFile()
+                    }.buttonStyle(DeskButton())
+                    Divider()
+                }
                 SyncView(library: library, requests: $sync, canDeleteGames: canOpenResources)
             case .board:
                 BoardSettings()

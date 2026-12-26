@@ -17,6 +17,10 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 ## First session
 
+When you first open a public build with an empty library, choose **Add my games** (Return) for [PGN import](#import-a-game-or-paste-a-position) or [account setup](#sync-completed-games). Confirm that the username is yours before syncing. **Try a puzzle first** (P) starts a normal Today session. As Stockfish checks imported games, practice positions appear on Today when they’re ready.
+
+The daily update checkbox starts on. Change it with **⌘U** before choosing either button. Blunderstudy saves your choice when you continue. If you already have games, answer the update question on **Today** instead. No update request goes out before you choose. You can change [update settings](#app-updates) later.
+
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.

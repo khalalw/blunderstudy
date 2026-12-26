@@ -11,7 +11,7 @@ Blunderstudy is a native macOS chess app that turns decisions from your complete
 
 ## How it works
 
-1. Press **⌘O** to import a completed game, or add a username in **Settings → Accounts**. You can start offline with included puzzles and no account.
+1. On first launch, choose **Add my games** to import a completed game or confirm a Chess.com or Lichess username. **Try a puzzle first** starts Today offline without an account. Later, press **⌘O** to import or open **Settings → Accounts**.
 2. Open **Today** and press **Return**. Reviews come first. Most new positions come from your games when available. Mistakes get priority, with some moves you played well mixed in. Puzzles fill the gaps, especially on themes you often miss.
 3. Compare your line with the suggested move. Retry without changing your first result. The recap explains why positions appeared and when reviews are due. **Progress** separates recall from first tries and later game results.
 
@@ -41,7 +41,7 @@ In Terminal, change to the folder containing this README and run
 bash run-mac.sh
 ```
 
-The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Press **Return** on **Today** to try the included puzzles without an engine or account.
+The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Choose **Try a puzzle first** on the welcome screen or press **Return** on **Today** to practice without an engine or account.
 
 - **Analyze your games.** Run `brew install stockfish`, open **Settings → Resources**, expand **Stockfish** and choose **Use Homebrew copy…**. [Check the executable before trusting it](docs/guide.md#optional-stockfish).
 - **Spar against Maia** on Apple silicon. [Install Maia once](docs/guide.md#install-maia-once), then use **Play → Sparring**. Both engines run locally.
