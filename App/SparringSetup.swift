@@ -19,7 +19,7 @@ struct SparringSetup: View {
     @AppStorage("sparring.skill") private var skill = 6
     @State private var coaching = false
     @State private var timing = SparringTimeChoice()
-    @State private var installed = false
+    @State private var installed: Bool?
     @State private var installationCheck = 0
     @State private var editing = false
     @State private var problem: String?
@@ -38,7 +38,7 @@ struct SparringSetup: View {
 
     private var usesCoaching: Bool { coaching && !timing.timed }
     private var missingStockfish: Bool { (!maia || usesCoaching) && engine.url == nil }
-    private var ready: Bool { (!maia || installed) && !missingStockfish && timing.valid }
+    private var ready: Bool { (!maia || installed == true) && !missingStockfish && timing.valid }
     private var startTitle: String { chessnut ? "Connect Chessnut" : "Start game" }
 
     var body: some View {
@@ -145,7 +145,7 @@ struct SparringSetup: View {
                 option("Stockfish feedback", icon: "chart.xyaxis.line", isOn: $coaching)
                     .help("Pause for a local Stockfish estimate after each of your moves.")
             }
-            if maia && !installed {
+            if maia && installed == false {
                 ResourcesSettingsLink { Text("Set up Maia in Resources") }
                     .font(.callout)
             }

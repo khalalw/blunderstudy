@@ -11,7 +11,7 @@ final class ResourceSetup {
     }
 
     private(set) var stockfishPath: String?
-    private(set) var maia = false
+    private(set) var maia: Bool?
     private(set) var maiaMessage: String?
     private(set) var tables = Tables.missing
     private(set) var tableMessage: String?
@@ -51,7 +51,7 @@ final class ResourceSetup {
     func cancel() { task?.cancel() }
 
     func testMaia() {
-        guard !busy, maia else { return }
+        guard !busy, maia == true else { return }
         testingMaia = true
         maiaMessage = nil
         task = Task {
@@ -196,8 +196,9 @@ struct ResourceSettings<Controls: View>: View {
 
     private var maiaStatus: String {
         #if arch(arm64)
-        if MaiaOpponent.included { return setup.maia ? "Included with the app" : "Needs repair" }
-        return setup.maia ? "Installed" : "Not installed"
+        guard let available = setup.maia else { return "Checking…" }
+        if MaiaOpponent.included { return available ? "Included with the app" : "Needs repair" }
+        return available ? "Installed" : "Not installed"
         #else
         "Requires Apple silicon"
         #endif
@@ -206,7 +207,7 @@ struct ResourceSettings<Controls: View>: View {
     @ViewBuilder private var maia: some View {
         Text("Practice against a local opponent that models human moves.")
         #if arch(arm64)
-        if setup.maia {
+        if setup.maia == true {
             HStack {
                 if setup.testingMaia { cancel }
                 else { Button("Test Maia") { setup.testMaia() }.disabled(setup.busy) }
@@ -218,7 +219,7 @@ struct ResourceSettings<Controls: View>: View {
                 .foregroundStyle(Desk.muted)
             ResourceCommand(command: "brew install uv")
             ResourceCommand(command: "bash Scripts/install-maia.sh")
-        } else if !setup.maia {
+        } else if setup.maia == false {
             Text("Reinstall Blunderstudy to restore the included Maia player.").foregroundStyle(Desk.muted)
         }
         #else

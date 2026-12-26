@@ -67,6 +67,30 @@ struct MaiaParityTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1" &&
                       ProcessInfo.processInfo.environment["MAIA_COREML_PATH"] != nil))
+    func nativePlayerAndRankerUseLegalMovesForBothSides() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["MAIA_COREML_PATH"])
+        let playModel = MaiaModel(url: URL(fileURLWithPath: path))
+        let rankModel = MaiaModel(url: URL(fileURLWithPath: path))
+        let player = MaiaOpponent(predict: { try await playModel.predict($0) })
+        let ranker = MaiaRanker(predict: { try await rankModel.predict($0) })
+        var line = try LabLine(start: Position())
+        for level in [600, 2400] {
+            let legal = line.board.legalMoves
+            let move = try await player.reply(in: line, elo: level)
+            try #require(legal.contains(move))
+            let ranked = try await ranker.moves(at: line, level: level)
+            #expect(ranked.count == min(20, legal.count))
+            #expect(Set(ranked).count == ranked.count)
+            #expect(Set(ranked).isSubset(of: Set(legal.map(\.uci))))
+            #expect(try await ranker.moves(at: line, level: level) == ranked)
+            line.append(move)
+        }
+        await player.stop()
+        await ranker.stop()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1" &&
+                      ProcessInfo.processInfo.environment["MAIA_COREML_PATH"] != nil))
     func damagedModelCannotLoadEvenWithPythonInstalled() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["MAIA_COREML_PATH"])
         let files = FileManager.default
