@@ -2,6 +2,35 @@ import Testing
 import TrainerCore
 
 struct ThreatMapTests {
+    @Test(arguments: [
+        ("6k1/4b3/3q1n2/6B1/7Q/8/8/6K1 w - - 0 1", false),
+        ("k5r1/4b3/3q1n2/6B1/7Q/8/8/6K1 w - - 0 1", true),
+        ("6K1/4B3/3Q1N2/6b1/7q/8/8/6k1 b - - 0 1", false),
+        ("K5R1/4B3/3Q1N2/6b1/7q/8/8/6k1 b - - 0 1", true)
+    ])
+    func queenBehindBishopRequiresALegalFirstCapture(_ fen: String, pinned: Bool) throws {
+        let map = try ThreatMap(Position(fen: fen))
+        let info = try #require(map.inspect(45)) // f6
+        #expect(info.attackers == (pinned ? [] : [38]))
+        #expect(info.defenders == [43, 52])
+        #expect(info.pinned.contains(38) == pinned)
+        #expect(info.supportingAttackers.map(\.square) == (pinned ? [] : [31]))
+        #expect(info.supportingAttackers.map(\.front) == (pinned ? [] : [38]))
+        #expect(info.supportingDefenders.isEmpty)
+        #expect(!map.candidates.contains { $0.target == 45 && $0.move.from == 31 })
+    }
+
+    @Test func successiveRooksCanJoinBothSidesOfTheExchange() throws {
+        let map = try ThreatMap(Position(fen: "k7/8/r2r1n2/8/5R2/8/5R2/5Q1K b - - 0 1"))
+        let info = try #require(map.inspect(45))
+        #expect(info.attackers == [29]) // f4
+        #expect(info.defenders == [43]) // d6
+        #expect(info.supportingAttackers.map(\.square) == [5, 13]) // f1, f2
+        #expect(info.supportingAttackers.map(\.front) == [13, 29])
+        #expect(info.supportingDefenders.map(\.square) == [40]) // a6
+        #expect(info.supportingDefenders.map(\.front) == [43])
+    }
+
     @Test func noThreatsOnStartingBoardOrEvenTrades() throws {
         let start = ThreatMap(Position())
         #expect(start.threats.isEmpty)

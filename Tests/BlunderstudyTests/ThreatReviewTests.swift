@@ -193,6 +193,16 @@ struct ThreatReviewTests {
         try await snapshot("no-threats", of: host, scheme: scheme)
         #expect(whyNotControl("e2, White Pawn", in: host) != nil)
 
+        let support = try Position(fen: "6k1/8/r2r1n2/6B1/7Q/8/8/6K1 w - - 0 1")
+        try session.reset(to: support, side: .white)
+        try await refresh()
+        try await mouse(.leftMouseDown, at: "f6, Black Knight")
+        try await mouse(.leftMouseUp, at: "f6, Black Knight")
+        #expect(whyNotControl("h4, White Queen, attacker behind the bishop on g5", in: host) != nil)
+        #expect(whyNotControl("a6, Black Rook, defender behind the rook on d6", in: host) != nil)
+        try await snapshot("supporting-pieces", of: host, scheme: scheme)
+        try await press("Done inspecting")
+
         // After Bc4 it is Black's turn, but White threatens Qxf7#.
         session.tree = try AnalysisBoard(line: LabLine(start: Position()), continuation: [
             "e2e4", "e7e5", "d1h5", "b8c6", "f1c4"

@@ -11,9 +11,16 @@ public struct ThreatMap: Equatable, Sendable {
         public let mateSAN: String?
     }
 
+    public struct Support: Equatable, Sendable {
+        public let square: Int
+        public let front: Int
+    }
+
     public struct Inspection: Equatable, Sendable {
         public let attackers: [Int]
         public let defenders: [Int]
+        public let supportingAttackers: [Support]
+        public let supportingDefenders: [Support]
         /// Independent of the lists above. A pinned piece can move on the pin line.
         public let pinned: [Int]
     }
@@ -92,8 +99,20 @@ public struct ThreatMap: Equatable, Sendable {
     public func inspect(_ square: Int) -> Inspection? {
         guard position.pieces.indices.contains(square), position.pieces[square] != " " else { return nil }
         let row = st_inspect(position.native.state, UInt8(square))
+        var attacking = [Support](), defending = [Support]()
+        withUnsafeBytes(of: row.front) { fronts in
+            for (rear, front) in fronts.enumerated() where front < 64 {
+                let support = Support(square: rear, front: Int(front))
+                if position.pieces[rear].isUppercase == position.pieces[square].isUppercase {
+                    defending.append(support)
+                } else {
+                    attacking.append(support)
+                }
+            }
+        }
         return Inspection(attackers: RustBoard.squares(in: row.attackers),
                           defenders: RustBoard.squares(in: row.defenders),
+                          supportingAttackers: attacking, supportingDefenders: defending,
                           pinned: RustBoard.squares(in: row.pinned))
     }
 }

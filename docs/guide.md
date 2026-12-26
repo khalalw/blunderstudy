@@ -148,7 +148,7 @@ The list shows up to three threats. **Checkmate** comes first, even when the mov
 
 Mate in one appears immediately, even offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
 
-Click a piece to inspect attackers, defenders and pins. If a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
+Click a piece to inspect attackers, defenders and pins. Orange and mint badges also mark pieces that can join the exchange from behind a friendly attacker or defender. The sidebar names the piece in front. If a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 
