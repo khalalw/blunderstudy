@@ -1,4 +1,4 @@
-"""Capture Maia-3's pre-draw policy with the packaged interpreter and versions."""
+"""Capture the pinned upstream policy before sampling in the isolated reference environment."""
 import base64
 from collections import Counter
 import hashlib
@@ -144,6 +144,6 @@ if __name__ == "__main__":
                           "--local-files-only", "--device", "cpu", "--no-use-amp", "--use-uci-history", "--multipv", "1"])
     engine = uci.Maia3UCIEngine(cfg)
     engine.ensure_model_loaded()
-    with (work / f"reference-{count}.jsonl").open("w") as out:
+    with (work / f"reference-{count}.jsonl").open("x") as out:
         for i, board in enumerate(corpus(count)):
             print(json.dumps(reference(engine, board, i), allow_nan=False), file=out)

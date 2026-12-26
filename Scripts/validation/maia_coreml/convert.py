@@ -3,9 +3,9 @@
 CSSLab maia3 1e13597c42d4858b7cfd7cfdae01e297263364b2, package 0.1.0
 UofTCSSLab/Maia3-5M b6559de2398d7140b985f28fd2c19fb5e47ddabe
 
-Current inference contract (uci.py, dataset.py, utils.py, models.py)
+Pinned upstream inference contract (uci.py, dataset.py, utils.py, models.py)
 
-* MaiaOpponent sends the FEN before the last min(7, ply) moves and their
+* The reference sends the FEN before the last min(7, ply) moves and their
   UCI strings. With --use-uci-history, replay legally, including the root.
   Orient EACH frame to its own mover. On Black frames flip ranks (square
   XOR 56) and swap colors. Files stay fixed. a1=0, h8=63. Left-pad to eight
@@ -30,7 +30,7 @@ Current inference contract (uci.py, dataset.py, utils.py, models.py)
   Undo the flip and check legality on decode. T<=0 takes argmax, else
   softmax(masked/T). For TopP<1 retain descending cumulative mass <=p
   plus the first entry, then renormalize. Draw once with torch.multinomial.
-  Launcher T=TopP=1, seed (RANDOM << 15) | RANDOM per process. MultiPV
+  The former launcher set T=TopP=1 and randomized the seed. MultiPV
   separately ranks untempered softmax and runs a second forward pass on
   candidate histories with swapped Elos for inverted WDL, even for one PV.
   Neither candidate value nor ponder determines the sampled move.
@@ -46,8 +46,8 @@ Mac run, 2026-12-26. M2 Pro 16 GB, macOS 27.2.1 (26B131), Core ML
 Bash 3.2.57, shasum 6.02, bsdtar 3.5.3, uv 0.13.10, CPython 3.12.16.
 The original attempt with NumPy 2.5.5 failed in coremltools 9.0 at
 aten::Int (model/transformer/0/self_attn/mha/178), ops.py:3048. The
-export environment alone uses NumPy 2.3.5. Leave the packaged reference
-runtime and Scripts/maia/requirements.txt unchanged.
+export environment uses NumPy 2.3.5. The reference environment keeps
+NumPy 2.5.5. Neither environment is shipped in the app.
 """
 import argparse
 import hashlib
@@ -128,5 +128,8 @@ if __name__ == "__main__":
     # so the whole Xcode 27.3 output can be pinned before MLModel loads it.
     spec = program.get_spec()
     spec.description.metadata.ClearField("userDefined")
+    # Keep converter and framework provenance in the developer pins and
+    # run log. The app only needs the graph and the attribution above.
+    del spec.mlProgram.attributes["buildInfo"]
     path = Path(args.output, "Data/com.apple.CoreML/model.mlmodel")
     path.write_bytes(spec.SerializeToString(deterministic=True))
