@@ -16,7 +16,7 @@ extension EnvironmentValues {
 extension CommandAccess {
     // A seek or local game starts from Play or a "Play this out" workspace.
     // Block from setup onward, including root games that set training.
-    func allowsRanking(on page: Page?) -> Bool { !locked && atRoot && page != .play }
+    func allowsIdleAnalysis(on page: Page?) -> Bool { !locked && atRoot && page != .play }
 }
 
 /// Coalesce changes while a single low-priority pass drains its snapshot.
@@ -53,7 +53,7 @@ final class MaiaRankQueue {
 struct BackgroundAnalysis: ViewModifier {
     let library: Library
     let ranks: MaiaRankQueue
-    let canRank: Bool
+    let canRunIdleAnalysis: Bool
     @State private var maiaAvailable = false
     @Environment(LocalEngine.self) private var engine
     @State private var hold: AnalysisHold? = .unknown
@@ -88,10 +88,10 @@ struct BackgroundAnalysis: ViewModifier {
     func body(content: Content) -> some View {
         let rankable = maiaAvailable && library.ready && !library.temporary && !library.analyses.isEmpty
         let monitoring = engine.url != nil || needsEndings || rankable
-        let rankRevision = rankable && canRank && hold == nil ? library.changeNumber : nil
+        let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.changeNumber : nil
         let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
             completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
-            paused: [puzzlesPaused, mixedPaused, episodesPaused],
+            paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
         let workspace = NSWorkspace.shared.notificationCenter
@@ -109,6 +109,9 @@ struct BackgroundAnalysis: ViewModifier {
                 if !Task.isCancelled { summary = result }
             }
             .onAppear { maiaAvailable = MaiaOpponent.installed }
+            .onChange(of: canRunIdleAnalysis) {
+                if !canRunIdleAnalysis { pool.stopWitnessChecks() }
+            }
             .onChange(of: rankRevision, initial: true) { _, revision in
                 ranks.update(revision) { await library.refreshMaiaRanks() }
             }
@@ -138,7 +141,7 @@ struct BackgroundAnalysis: ViewModifier {
             .task(id: schedule, priority: .utility) {
                 if monitoring { refresh() }
                 await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
-                            mixed: !mixedPaused, episodes: !episodesPaused)
+                            mixed: !mixedPaused, episodes: !episodesPaused, recheckWitnesses: canRunIdleAnalysis)
             }
             .onDisappear {
                 ranks.stop()

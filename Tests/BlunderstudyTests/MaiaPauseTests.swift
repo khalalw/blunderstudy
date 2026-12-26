@@ -7,7 +7,7 @@ struct MaiaPauseTests {
     @Test func setupAndGamesExcludeBackgroundInference() {
         func allowed(_ page: Page, locked: Bool = false, atRoot: Bool = true) -> Bool {
             CommandAccess(locked: locked, fetching: false, inSettings: false,
-                          atRoot: atRoot, canImport: false).allowsRanking(on: page)
+                          atRoot: atRoot, canImport: false).allowsIdleAnalysis(on: page)
         }
         #expect(allowed(.today))
         #expect(!allowed(.today, locked: true))

@@ -591,10 +591,10 @@ public final class LocalEngine {
         }
     }
 
-    func reportMove(_ item: LibraryGame, ply: Int) async throws -> Assessment {
+    func reportMove(_ item: LibraryGame, ply: Int, priority: AnalysisWorkers.Priority = .requested) async throws -> Assessment {
         let game = item.game
         guard game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
-        return try await pooled(.requested) { [self] _, worker in
+        return try await pooled(priority) { [self] _, worker in
             if game.positions[ply].turn == item.side {
                 guard let decision = Decision(.game(item.id, ply), library: [item]) else {
                     throw EngineProbe.Failure.invalidRequest
