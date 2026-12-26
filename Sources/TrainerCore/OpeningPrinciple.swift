@@ -14,7 +14,7 @@ extension MoveComment {
                     board.native.playing($0)?.notation.hasSuffix("#") == true
             }
         }
-        if !before.captures(move), "BbNn".contains(piece),
+        if !positiveOnly, !before.captures(move), "BbNn".contains(piece),
            let reply = after.legalMoves.first(where: { $0.to == move.to && after.winsExchange($0, minimum: 1) }) {
             guard !hasCounterplay(after.playing(reply)) else { return nil }
             return "\(san) lets \(other) take the \(role) with \(after.san(reply))."
@@ -34,7 +34,7 @@ extension MoveComment {
                   board.afterPass?.legalMoves.contains(Move(attacker, queen)) == true else { return false }
             return !hasCounterplay(board)
         }
-        if "Qq".contains(piece) {
+        if !positiveOnly, "Qq".contains(piece) {
             guard !after.legalMoves.contains(where: { $0.to == move.to }) else { return nil }
             let replies = after.legalMoves.filter { after.pieces[$0.to] == " " }
             for minor in [true, false] {
@@ -52,6 +52,7 @@ extension MoveComment {
            attacksQueen(move.to, queen, on: after) {
             return "\(san) develops the \(role) and attacks the queen on \(squareName(queen))."
         }
+        guard !positiveOnly else { return nil }
         func waiting(_ rank: Int) -> [Int] {
             [1, 2, 5, 6].map { rank + $0 }.filter { $0 != move.from && untouched($0) }
         }

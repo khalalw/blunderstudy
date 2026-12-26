@@ -20,6 +20,13 @@ public enum MoveQuality: String, Codable, Sendable {
     case mistake = "Mistake"
     case missed = "Missed opportunity"
     case blunder = "Blunder"
+
+    var positiveComment: Bool {
+        switch self {
+        case .best, .excellent, .brilliant, .only, .great: true
+        default: false
+        }
+    }
 }
 
 /// Expected-score differences use the engine's 0...2000 half-point scale.
@@ -134,20 +141,21 @@ public extension Game {
               analysis == nil || analysis?.gameID == (legacyKey ?? id),
               analysis?.disputed(index) != true else { return nil }
         let result = analysis?.reportMove(at: index)?.assessment
-        let step = MoveComment(before: positions[index], move: moves[index], after: positions[index + 1])
+        let mark = quality(at: index, analysis: analysis)
+        let step = MoveComment(before: positions[index], move: moves[index], after: positions[index + 1],
+                               positiveOnly: mark?.positiveComment == true)
         if analysis?.hasEnding(at: index) == true || result?.exactReview == true ||
             analysis?.mixed?[index]?.qualified?.exact == true {
             return step.exactObservation.map { ReviewNote(step.captureLead($0)) }
         }
         let mine = analysis?.results[index] != nil
-        let mark = quality(at: index, analysis: analysis)
         let mistake = analysis?.grade(at: index) == .miss
         if mistake, mark != .forced, let result,
            let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
             return ReviewNote(step.captureLead(note.text), score: note.score, exchangeLesson: note.exchangeLesson)
         }
         let evidence = ReviewAction(game: self, index: index, result: result)
-        let action = evidence.text(refuted: refuted)
+        let action = evidence.text(refuted: refuted, mark: mark)
         if mark == .only, !san[index].hasSuffix("#"), refuted.isEmpty, !action.contains(". "),
            let comparison = evidence.challenger { return ReviewNote(step.captureLead(comparison)) }
         guard !Task.isCancelled else { return nil }

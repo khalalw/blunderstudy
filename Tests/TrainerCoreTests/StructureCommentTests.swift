@@ -23,10 +23,11 @@ struct StructureCommentTests {
         }
     }
 
-    @Test func recaptureDoesNotLeaveDoubledPawnsAndARaceIsNotAShield() throws {
+    @Test func solutionsSkipPawnWeaknessesAndARaceIsNotAShield() throws {
         let board = try Position(fen: "8/8/1p2Kp2/p4Pk1/1P6/P7/8/8 w - - 0 45")
-        #expect(PracticeLesson.line(from: board, moves: ["b4a5"])?.contains("doubled") == true)
-        #expect(PracticeLesson.line(from: board, moves: ["b4a5", "b6a5", "a3a4"])?.contains("doubled") == false)
+        #expect(PracticeLesson.line(from: board, moves: ["b4a5"]) ==
+                "bxa5 takes the pawn and leaves Black with an isolated pawn on b6.")
+        #expect(PracticeLesson.line(from: board, moves: ["b4a5", "b6a5", "a3a4"]) == "bxa5 takes the pawn.")
         let race = try Position(fen: "7k/7p/8/8/8/8/P7/K7 w - - 0 40")
         for ply in [0, 2] {
             #expect(PracticeLesson.line(from: race, moves: ["a2a4", "h7h5", "a4a5"], at: ply)?.contains("passed pawn") == true)
@@ -45,7 +46,8 @@ struct StructureCommentTests {
             #expect(structure.contains("doubled"))
             let explanation = note.captureLead(structure)
             #expect(explanation.hasPrefix("\(note.san) takes the pawn and "))
-            #expect(PracticeLesson.line(from: board, moves: [uci]) == explanation)
+            let lesson = try #require(PracticeLesson.line(from: board, moves: [uci]))
+            #expect(lesson.hasPrefix("\(note.san) takes the pawn and ") && lesson.contains("passed pawn"))
             let pgn = "[SetUp \"1\"]\n[FEN \"\(fen)\"]\n\n\(note.san) 1/2-1/2"
             let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
             let better = try #require(board.legalMoves.first(where: { $0 != capture }))

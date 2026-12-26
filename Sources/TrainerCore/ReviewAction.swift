@@ -3,7 +3,7 @@ extension Game {
 
     func reviewAction(at index: Int, analysis: GameAnalysis?, refuted: Set<Move> = []) -> String {
         ReviewAction(game: self, index: index, result: analysis?.reportMove(at: index)?.assessment)
-            .text(refuted: refuted)
+            .text(refuted: refuted, mark: quality(at: index, analysis: analysis))
     }
 }
 
@@ -25,8 +25,8 @@ struct ReviewAction {
         return action.prefix(1).uppercased() + action.dropFirst()
     }
 
-    func text(refuted: Set<Move> = []) -> String {
-        let note = MoveComment(before: before, move: move, after: after)
+    func text(refuted: Set<Move> = [], mark: MoveQuality? = nil) -> String {
+        let note = MoveComment(before: before, move: move, after: after, positiveOnly: mark?.positiveComment == true)
         let action = observation(note, refuted: refuted)
         return alternative == nil ? note.captureLead(action) : action
     }
@@ -43,6 +43,8 @@ struct ReviewAction {
             if let facts, let reason = note.winningIdea(facts) { return reason }
             if let played = gameSequence { return played }
             if let attack = note.doubleAttack { return attack }
+            if before.captures(move), let pin = note.pin { return pin }
+            if facts == nil, let trap = note.trappedPiece() { return trap }
             if let idea = note.openingIdea { return idea }
         }
         let opening = alternative == nil && refuted.isEmpty && index < 20 && game.positions.first == Position()

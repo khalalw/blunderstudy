@@ -33,12 +33,12 @@ extension MoveComment {
             func isolated(_ square: Int, in pawns: [Int]) -> Bool {
                 !pawns.contains { abs($0 % 8 - square % 8) == 1 }
             }
-            if board[move.to] == pawn, move.from % 8 != move.to % 8,
+            if !positiveOnly, board[move.to] == pawn, move.from % 8 != move.to % 8,
                let other = current.first(where: { $0 != move.to && $0 % 8 == move.to % 8 }) {
                 let kind = isolated(move.to, in: current) ? "isolated doubled" : "doubled"
                 return "\(san) leaves \(side) with \(kind) pawns on \(squareName(other)) and \(destination)."
             }
-            let passers = current.filter { after.passedPawn(at: $0) }
+            let passers = positiveOnly && pawn != moving ? [] : current.filter { after.passedPawn(at: $0) }
             for square in passers {
                 let old = origin(square)
                 let fresh = !before.passedPawn(at: old)
@@ -56,11 +56,12 @@ extension MoveComment {
                 }
                 if fresh { return "\(san) leaves \(side) with a passed pawn on \(location)." }
             }
-            if let lone = current.first(where: { isolated($0, in: current) && !isolated(origin($0), in: prior) }) {
+            if !positiveOnly || pawn != moving,
+               let lone = current.first(where: { isolated($0, in: current) && !isolated(origin($0), in: prior) }) {
                 return "\(san) leaves \(side) with an isolated pawn on \(squareName(lone))."
             }
         }
-        return lostPawnSupport
+        return positiveOnly ? nil : lostPawnSupport
     }
 
     /// Even a pawn that changes file on every advance must be able to

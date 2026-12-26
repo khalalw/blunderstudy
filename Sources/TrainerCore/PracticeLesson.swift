@@ -87,7 +87,8 @@ public enum PracticeLesson {
             let branch = showingSolution ? result.bestLine : result.playedLine
             guard branch.indices.contains(ply), let steps = board.replay(branch) else { return nil }
             let step = MoveComment(before: ply == 0 ? board : steps[ply - 1].position,
-                                   move: steps[ply].move, after: steps[ply].position)
+                                   move: steps[ply].move, after: steps[ply].position,
+                                   positiveOnly: showingSolution || grade == .sound)
             guard let observation = step.exactObservation.map(step.captureLead) else { return result.detail }
             if result.exactReview == true, !result.detail.isEmpty {
                 return "\(result.detail) \(observation)"
@@ -131,7 +132,7 @@ public enum PracticeLesson {
             }
             if let idea { return idea }
         }
-        if ply != submitted { return lesson(solution) }
+        if ply != submitted || showingSolution { return lesson(solution) }
         if grade == .miss, let idea = miss(on: board, result: result, at: ply, published: attempt.puzzle?.run.line) {
             return idea
         }
@@ -197,6 +198,9 @@ public enum PracticeLesson {
             let reason = idea ?? "\(best.san) avoids immediate checkmate."
             return "\(reason) \(start)."
         }
+        if facts.allowsMate, facts.forcedMate, let idea {
+            return "\(idea) \(source) \(tried.first.san), allowing forced mate starting with \(reply.san)."
+        }
         if let exposure = facts.exposedKing {
             let reason = idea ?? "\(best.san) keeps the pawn on \(squareName(tried.first.move.from))."
             let context = inGame ? "In your game, " : ""
@@ -236,9 +240,8 @@ public enum PracticeLesson {
                     return note.captureLead(finish)
                 }
             }
-            if let idea = note.openingIdea { return idea }
-            guard facts.history.boards.first == Position() else { return nil }
-            return note.openingPrinciple(history: facts.history.moves).map(note.captureLead)
+            let shown = facts.best.late.steps.prefix(visible).map { $0.move.uci }
+            return line(from: facts.root, moves: shown, history: facts.history)
         }
         let idea = note.captureLead(detail)
         guard afterMiss, !idea.contains(". "), !facts.best.mates(forMover: true),
@@ -285,7 +288,7 @@ public enum PracticeLesson {
         }
         if puzzle.proof.exact {
             guard let move = puzzle.board.parse(proof.best) else { return nil }
-            let step = MoveComment(before: puzzle.board, move: move, after: puzzle.board.playing(move))
+            let step = MoveComment(before: puzzle.board, move: move, after: puzzle.board.playing(move), positiveOnly: true)
             return [proof.detail, step.exactObservation.map(step.captureLead)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         }
         if let facts = MoveExplanation(history: puzzle.line, assessment: proof),
@@ -430,7 +433,7 @@ public enum PracticeLesson {
         guard frames.count == moves.count else { return nil }
         let first = frames[ply]
         let before = ply == 0 ? root : frames[ply - 1].position
-        let note = MoveComment(before: before, move: first.move, after: first.position)
+        let note = MoveComment(before: before, move: first.move, after: first.position, positiveOnly: true)
         return observation(note, root: root, moves: moves, frames: frames, ply: ply, history: history)
             .map(note.captureLead)
     }
@@ -457,21 +460,34 @@ public enum PracticeLesson {
         let capture = before.captures(first.move)
         let follow = frames.indices.contains(ply + 2) && frames[ply + 1].position.captures(frames[ply + 2].move)
             ? frames[ply + 2] : nil
-        if !capture || first.position.inCheck, let attack = note.doubleAttack(followedBy: follow?.move) {
-            if let follow {
-                let reply = frames[ply + 1]
-                let target = TacticalOpportunity.role(reply.position.pieces[follow.move.to])
-                if frames.indices.contains(ply + 3), frames[ply + 3].move.to == follow.move.to {
-                    return "\(attack) After \(reply.san) \(follow.san), \(frames[ply + 3].san) takes back."
-                }
-                return "\(attack) After \(reply.san), \(follow.san) takes the \(target)."
+        func withPayoff(_ idea: String, nameVictim: Bool = false) -> String {
+            guard let follow else { return idea }
+            let reply = frames[ply + 1]
+            let target = TacticalOpportunity.role(reply.position.pieces[follow.move.to])
+            let payoff = "\(idea) After \(reply.san), \(follow.san) takes the \(target)."
+            if frames.indices.contains(ply + 3), frames[ply + 3].move.to == follow.move.to {
+                if nameVictim { return "\(payoff) \(frames[ply + 3].san) takes back." }
+                return "\(idea) After \(reply.san) \(follow.san), \(frames[ply + 3].san) takes back."
             }
-            return attack
+            return payoff
+        }
+        if !capture || first.position.inCheck, let tactic = note.doubleAttack(followedBy: follow?.move) {
+            return withPayoff(tactic)
+        }
+        if let pin = note.pin { return withPayoff(pin, nameVictim: true) }
+        if let trap = note.trappedPiece(in: Array(frames.dropFirst(ply + 1))) { return trap }
+        if !capture, let stop = note.preventsMate { return stop }
+        if let attack = note.freshAttack {
+            if follow != nil { return withPayoff(attack) }
+            // Keep passed-pawn placement ahead of an incidental attack.
+            // A king's ordinary approach to a pawn still yields to a direct attack.
+            if !capture, !"Kk".contains(note.piece), let tip = note.endgameActivity { return tip }
+            // The authored opening notes also explain the development behind a pawn attack.
+            return note.openingIdea ?? attack
         }
         if first.position.inCheck, first.position.legalMoves.count == 1, frames.indices.contains(ply + 1) {
             return "\(first.san) leaves only one legal reply, \(frames[ply + 1].san)."
         }
-        if let idea = note.openingIdea { return idea }
         let opening: [Move]?
         if ply < 20, root == Position() {
             opening = frames.prefix(ply).map(\.move)
@@ -480,10 +496,7 @@ public enum PracticeLesson {
         } else {
             opening = nil
         }
-        if !capture, let stop = note.preventsMate { return stop }
-        if !capture, let pin = note.pin { return pin }
         if capture {
-            if let opening, let chase = note.openingPrinciple(history: opening) { return chase }
             if frames.dropFirst(ply + 1).first?.move.to != first.move.to, let change = note.captureStructure {
                 return change
             }
@@ -504,7 +517,8 @@ public enum PracticeLesson {
                 return "\(first.san) offers the \(note.role). After \(reply.san), \(purpose)"
             }
         }
-        if let plan = note.quietPurpose(opening: opening) { return plan }
+        if let idea = note.openingIdea { return idea }
+        if let plan = note.quietPurpose(allowAttack: false, opening: opening) { return plan }
         if let activity = note.activity, !first.position.inCheck { return activity }
         if first.position.inCheck { return "\(first.san) gives check." }
         if before.inCheck { return "\(first.san) gets the king out of check." }

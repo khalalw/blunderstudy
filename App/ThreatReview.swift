@@ -136,9 +136,17 @@ struct ThreatDisplay {
         select(square == selected || position.pieces[square] == " " ? nil : square)
     }
 
+    private func coordinate(_ square: Int) -> String {
+        BoardPerspective.white.label(at: BoardPerspective.white.cell(for: square))
+    }
+
     func piece(_ square: Int) -> String {
-        let name = BoardPerspective.white.label(at: BoardPerspective.white.cell(for: square))
-        return "\(pieceName(position.pieces[square])) \(name)"
+        "\(pieceName(position.pieces[square])) \(coordinate(square))"
+    }
+
+    func behind(_ support: ThreatMap.Support) -> String {
+        let name = pieceName(position.pieces[support.front]).lowercased()
+        return "behind the \(name) on \(coordinate(support.front))"
     }
 
     func label(at square: Int) -> String {
@@ -146,6 +154,12 @@ struct ThreatDisplay {
         if selected == square { details.append("inspecting") }
         if inspection?.attackers.contains(square) == true { details.append("attacker") }
         if inspection?.defenders.contains(square) == true { details.append("defender") }
+        if let support = inspection?.supportingAttackers.first(where: { $0.square == square }) {
+            details.append("attacker \(behind(support))")
+        }
+        if let support = inspection?.supportingDefenders.first(where: { $0.square == square }) {
+            details.append("defender \(behind(support))")
+        }
         if inspection?.pinned.contains(square) == true { details.append("pinned") }
         if let threat = map.threats.first(where: { $0.target == square }) {
             let hypothetical = position.pieces[threat.move.from].isUppercase != (position.turn == .white)
@@ -197,10 +211,12 @@ struct ThreatControls: View {
                 target.lowercased() != "k" {
                 Text("Attackers unavailable for this turn.").font(.callout)
             } else {
-                sources("Attackers", icon: "scope", squares: inspection.attackers, display: display)
+                sources("Attackers", icon: "scope", squares: inspection.attackers,
+                        support: inspection.supportingAttackers, display: display)
             }
             if target.lowercased() != "k" {
-                sources("Defenders", icon: "shield.fill", squares: inspection.defenders, display: display)
+                sources("Defenders", icon: "shield.fill", squares: inspection.defenders,
+                        support: inspection.supportingDefenders, display: display)
             }
             if !inspection.pinned.isEmpty {
                 sources("Pinned", icon: "pin.fill", squares: inspection.pinned, display: display)
@@ -280,10 +296,14 @@ struct ThreatControls: View {
         .help("Click a piece on the board or choose it here. Drag to move.")
     }
 
-    private func sources(_ title: String, icon: String, squares: [Int], display: ThreatDisplay) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+    private func sources(_ title: String, icon: String, squares: [Int],
+                         support: [ThreatMap.Support] = [], display: ThreatDisplay) -> some View {
+        let names = squares.map(display.piece) + support.map {
+            "\(display.piece($0.square).lowercased()) (\(display.behind($0)))"
+        }
+        return HStack(alignment: .firstTextBaseline) {
             Label(title, systemImage: icon).foregroundStyle(Desk.muted)
-            Text(squares.isEmpty ? "None" : squares.map(display.piece).joined(separator: ", "))
+            Text(names.isEmpty ? "None" : names.joined(separator: ", ")).fixedSize(horizontal: false, vertical: true)
         }.font(.callout).accessibilityElement(children: .combine)
     }
 }
@@ -307,8 +327,8 @@ struct ThreatOverlay: View {
                     .strokeBorder(.white, lineWidth: size * 0.045)
                     .shadow(color: .black, radius: 1)
                     .frame(width: size * 0.95, height: size * 0.95).position(center(selected))
-                badges(inspection.attackers, "scope", .orange)
-                badges(inspection.defenders, "shield.fill", .mint)
+                badges(inspection.attackers + inspection.supportingAttackers.map(\.square), "scope", .orange)
+                badges(inspection.defenders + inspection.supportingDefenders.map(\.square), "shield.fill", .mint)
                 badges(inspection.pinned, "pin.fill", .yellow, left: true)
             } else {
                 Canvas { context, _ in

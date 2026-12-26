@@ -16,7 +16,7 @@ extension MoveComment {
         // Prefer a concrete target over an empty square. Legal moves rule
         // out blocked lines and sliders pinned away from the target.
         var escape: String?
-        for attacks in [pass, after] {
+        for attacks in [pass, after] where !positiveOnly || attacks.turn == before.turn {
             let white = attacks.turn == .white
             guard let king = after.pieces.firstIndex(of: white ? "k" : "K") else { continue }
             let owner = white ? "Black" : "White"
@@ -40,6 +40,7 @@ extension MoveComment {
                         guard attacks.winsExchange(line, minimum: 1), placement == nil,
                               pawnPurpose == nil, before.activity(move) == nil else { continue }
                     }
+                    if positiveOnly { return "After \(san), \(slider) attacks \(name(target)) beside \(owner)’s king." }
                     return "\(san) lets \(slider) attack \(name(target)) beside \(owner)’s king."
                 }
                 guard escape == nil else { continue }
@@ -48,7 +49,9 @@ extension MoveComment {
                 guard let original = prior?.legalMoves, original.contains(step), !replies.contains(step),
                       original.filter({ $0.from == king }).count > replies.filter({ $0.from == king }).count
                 else { continue }
-                escape = "\(san) lets \(slider) deny \(squareName(target)) to \(owner)’s king."
+                escape = positiveOnly
+                    ? "After \(san), \(slider) denies \(squareName(target)) to \(owner)’s king."
+                    : "\(san) lets \(slider) deny \(squareName(target)) to \(owner)’s king."
             }
         }
         return escape

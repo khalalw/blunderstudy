@@ -1,3 +1,5 @@
+import CBlunderstudy
+
 extension Position {
     /// An equal exchange can break a pin. For an ordinary attack, rule
     /// out a profitable capture of the attacker. Unknown exchanges stay out.
@@ -27,10 +29,63 @@ extension MoveExplanation {
 }
 
 extension MoveComment {
+    /// A piece can take something on the way out. The reply must win
+    /// more than that capture, including any further trades on the square.
+    func trappedPiece(in continuation: [(position: Position, move: Move, san: String)] = []) -> String? {
+        guard !Task.isCancelled else { return nil }
+        let targets = after.newTargets(after: before)
+        guard !targets.isEmpty, let pass = after.afterPass else { return nil }
+        let moves = pass.legalMoves
+        let replies = after.legalMoves
+        guard !replies.isEmpty else { return nil }
+        let balance = after.balance(for: before.turn)
+        for target in targets {
+            // A pinned slider can still move along the pin. Check the target
+            // itself, independently of the legality of those moves.
+            guard st_inspect(after.native.state, UInt8(target)).pinned & (1 << target) == 0,
+                  moves.contains(where: { $0.to == target && pass.winsExchange($0, minimum: 1) }) else { continue }
+            let exits = replies.filter { $0.from == target }
+            guard exits.allSatisfy({ exit in
+                let next = after.playing(exit)
+                let cost = balance - next.balance(for: before.turn)
+                return next.legalMoves.contains { take in
+                    take.to == exit.to && next.winsExchange(take, minimum: UInt8(cost + 1))
+                }
+            }), !Task.isCancelled else { continue }
+
+            // Keep immediate mating threats ahead of a material observation.
+            guard !moves.contains(where: { pass.san($0).hasSuffix("#") }) else { return nil }
+            let start = preventsMate.map { "\($0.dropLast()) and" } ?? san
+            let idea = "\(start) attacks \(name(target)), which has no safe square."
+            // The shown defense can give up a different piece. Name the
+            // actual victim, without claiming a net gain or a forced reply.
+            var square = target
+            var otherCapture: String?
+            for (index, step) in continuation.enumerated() {
+                if step.san.hasPrefix("O-O"), square == step.move.from + (step.move.to > step.move.from ? 3 : -4) {
+                    square = (step.move.from + step.move.to) / 2
+                } else if step.move.from == square {
+                    square = step.move.to
+                } else if !index.isMultiple(of: 2) {
+                    let reply = continuation[index - 1]
+                    guard reply.position.captures(step.move) else { continue }
+                    let victim = TacticalOpportunity.role(reply.position.pieces[step.move.to])
+                    let lead = index == 1 ? "After \(reply.san)" : "Later in this line"
+                    let payoff = "\(idea) \(lead), \(step.san) takes the \(victim)."
+                    if step.move.to == square { return payoff }
+                    if otherCapture == nil { otherCapture = payoff }
+                }
+            }
+            return otherCapture ?? idea
+        }
+        return nil
+    }
+
     /// A check evasion can make an old attack legal again without creating
     /// it. A stationary attacker needs a genuinely new line to the target.
     func createsAttack(_ attack: ThreatMap.Threat) -> Bool {
         guard !Task.isCancelled, attack.isNew else { return false }
+        if before.captures(move), !"NnBbRrQq".contains(after.pieces[attack.target]) { return false }
         if before.inCheck || attack.move.from != move.to {
             guard !before.attacked(attack.target, by: before.turn) else { return false }
         } else if before.legalMoves.contains(Move(move.from, attack.target)) {

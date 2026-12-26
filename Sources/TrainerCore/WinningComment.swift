@@ -18,8 +18,15 @@ extension MoveComment {
             }
         }
         if let (_, tactic) = facts.reviewShape {
-            let idea = tactic.attacker == move.to ? tactic.practiceIdea :
-                "After \(san), \(name(tactic.attacker)) \(tactic.action)"
+            let idea: String
+            if let pinned = tactic.pinnedSquare, before.captures(move), "Pp".contains(after.pieces[pinned]) {
+                // A verified pin can win the piece behind a pawn. Keep that
+                // tactic without listing the pawn as another target.
+                idea = tactic.attacker == move.to ? "\(san) sets up a pin." : "\(san) uncovers a pin by \(name(tactic.attacker))."
+            } else {
+                idea = tactic.attacker == move.to ? tactic.practiceIdea :
+                    "After \(san), \(name(tactic.attacker)) \(tactic.action)"
+            }
             // Both searches prove the tactic, but can choose different defenses.
             // A revealed puzzle shows one of them. Review needs a shared reply.
             if (revealed ?? line.shared.count) >= 3, let finish = facts.immediatePayoff(tactic, includingFirst: false) {
@@ -27,12 +34,25 @@ extension MoveComment {
             }
             return idea
         }
-        if let fact = facts.motifs.first(where: { $0.plies <= visible && $0.motif != .offer }) {
+        if let fact = facts.motifs.first(where: { $0.plies <= visible && $0.motif != .offer && $0.motif != .trap }) {
             if fact.motif == .discovery, line.shared.count >= 3 {
                 let follow = line.shared[2]
                 return "\(san) clears \(squareName(move.from)). After \(line.shared[1].san), \(name(follow.move.from)) can play \(follow.san)."
             }
             return facts.reviewMotif(fact)
+        }
+        // Practice shows the selected line. Game review may only cite the
+        // replies the searches share. The attack itself needs no saved reply.
+        let shown = (revealed == nil ? line.shared : line.late.steps).prefix(visible)
+        if !line.mates(forMover: true) {
+            if before.captures(move), let pin {
+                guard shown.count >= 3, let target = shown[2].target else { return pin }
+                let victim = TacticalOpportunity.role(shown[1].position.pieces[target])
+                return "\(pin) After \(shown[1].san), \(shown[2].san) takes the \(victim)."
+            }
+            if let trap = trappedPiece(in: shown.dropFirst().map { ($0.position, $0.move, $0.san) }) {
+                return doubleAttack ?? pin ?? trap
+            }
         }
         guard visible >= 3, line.shared.count >= 3, let reply = line.reply else { return nil }
         let follow = line.shared[2]

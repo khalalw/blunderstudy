@@ -3,7 +3,109 @@ import Testing
 @testable import TrainerCore
 
 struct PracticeLessonTests {
-    @Test func namesTargetsOnlyWithConfirmedPayoff() throws {
+    @Test func ruyLopezTrapNamesTheBishopBeforeAnyCapture() throws {
+        let pgn = """
+        1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 d6 5.d4 b5 6.Bb3 Nxd4 7.Nxd4 exd4
+        8.Qxd4 c5 9.Qd5 Be6 10.Qc6+ Bd7 11.Qd5 c4 0-1
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let trap = "c4 stops the threat of Qxf7# and attacks the bishop on b3, which has no safe square."
+        #expect(PracticeLesson.line(from: game.positions[21], moves: ["c5c4"]) == trap)
+        #expect(game.reviewExplanation(at: 21, analysis: nil)?.hasPrefix(trap) == true)
+    }
+
+    @Test func trappedBishopPayoffFollowsTheRevealedLineDespiteDifferentReplies() throws {
+        let pgn = "1.e4 b5 2.Bc4 c5 3.Bb3 d6 4.Nf3 a6 5.Nc3 Nf6 0-1"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let decision = try #require(Decision(.game(item.id, 9), library: [item]))
+        let history = try decision.replayLine()
+        let early = ["c5c4", "b3a4", "b5a4"]
+        let shown = ["c5c4", "b3c4", "b5c4"]
+        let saved = Assessment(best: "c5c4", bestLine: shown, playedLine: ["g8f6"], verdict: "", detail: "",
+                               stable: true, grade: .miss,
+                               witness: SearchWitness(discovery: "c5c4", best: early, played: ["g8f6"]))
+        let facts = try #require(MoveExplanation(history: history, assessment: saved))
+        let trap = "c4 attacks the bishop on b3, which has no safe square."
+        let payoff = "\(trap) After Bxc4, bxc4 takes the bishop."
+        let one = Assessment(best: "c5c4", bestLine: ["c5c4"], playedLine: ["g8f6"], verdict: "", detail: "",
+                             stable: true, grade: .miss, witness: saved.witness)
+        let short = try #require(MoveExplanation(history: history, assessment: one))
+        #expect(PracticeLesson.reason(short, through: 1) == trap)
+        var unwitnessed = one
+        unwitnessed.witness = nil
+        let attempt = Attempt(id: UUID(), exercise: decision.exercise, submitted: .distantPast,
+                              uci: "g8f6", san: "Nf6", assessment: unwitnessed)
+        #expect(PracticeLesson.idea(for: attempt, decision: decision, analyses: [:], showingSolution: true) == trap)
+        for count in 1...3 {
+            let expected = count < 3 ? trap : payoff
+            #expect(PracticeLesson.reason(facts, through: count) == expected)
+            #expect(PracticeLesson.line(from: history.board, moves: Array(shown.prefix(count)), history: history) == expected)
+        }
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: saved, engine: "Fixture", checked: .distantPast), at: 9, in: item)
+        #expect(PracticeLesson.reportRetry(decision: decision, solution: saved, analyses: [item.id: job]) ==
+                "\(payoff) In your game, you played Nf6.")
+    }
+
+    @Test func aSafeRetreatOrAnEqualTradeRulesOutATrap() throws {
+        for (fen, reply) in [
+            ("4k3/8/8/1pp5/8/1BP5/PP6/4K3 b - - 0 1", "b3c2"),
+            ("4k3/8/8/1pp5/n7/1B6/PPP5/4K3 b - - 0 1", "b3a4")
+        ] {
+            let board = try Position(fen: fen)
+            try #require(board.replay(["c5c4", reply]) != nil)
+            #expect(PracticeLesson.line(from: board, moves: ["c5c4"])?.contains("no safe square") != true)
+        }
+    }
+
+    @Test func aCapturePinsTheQueenEvenWhenItCanMoveAlongTheDiagonal() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "6k1/8/4q3/3b4/2B1P3/8/8/K7 w - - 0 1"]
+
+        1.Bxd5 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let note = MoveComment(before: game.positions[0], move: game.moves[0], after: game.positions[1])
+        let pin = "Bxd5 takes the bishop and pins the queen on e6 to the king on g8."
+        #expect(note.trappedPiece() == nil)
+        #expect(PracticeLesson.line(from: note.before, moves: ["c4d5"]) == pin)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == pin)
+
+        // Both queen moves stay on the pin line, but the recaptures differ.
+        let early = ["c4d5", "e6d5", "e4d5"]
+        let shown = ["c4d5", "e6f7", "d5f7", "g8f7"]
+        #expect(PracticeLesson.line(from: note.before, moves: shown) ==
+                "\(pin) After Qf7, Bxf7+ takes the queen. Kxf7 takes back.")
+        let result = Assessment(best: "c4d5", bestLine: shown, playedLine: shown, verdict: "", detail: "",
+                                stable: true, grade: .sound,
+                                witness: SearchWitness(discovery: "c4d5", best: early, played: early))
+        let facts = try #require(MoveExplanation(history: LabLine(start: note.before), assessment: result))
+        #expect(PracticeLesson.reason(facts, through: shown.count)?.hasPrefix(pin) == true)
+    }
+
+    @Test func aCaptureOmitsTheIncidentalPawnPin() throws {
+        let board = try Position(fen: "6k1/5p2/8/3b4/2B1P3/8/8/K7 w - - 0 1")
+        #expect(PracticeLesson.line(from: board, moves: ["c4d5"]) == "Bxd5 takes the bishop.")
+    }
+
+    @Test func anUnpinnedKnightWithOnlyALosingExitIsTrapped() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "4kr2/7n/5p2/6P1/7P/8/8/K7 w - - 0 1"]
+
+        1.g6 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let note = MoveComment(before: game.positions[0], move: game.moves[0], after: game.positions[1])
+        let trap = "g6 attacks the knight on h7, which has no safe square."
+        #expect(note.trappedPiece() == trap)
+        #expect(PracticeLesson.line(from: note.before, moves: ["g5g6"]) == trap)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == trap)
+    }
+
+    @Test func namesTheAttackButOnlyClaimsASkewerWithConfirmedPayoff() throws {
         let text = """
         [SetUp "1"]
         [FEN "rk6/5ppp/1p2p3/3q4/8/P3P1P1/4QP1P/5BK1 w - - 0 1"]
@@ -24,7 +126,7 @@ struct PracticeLessonTests {
                 "Bg2 skewers the queen on d5 with the rook on a8 behind it. After Qc5, Bxa8 takes the rook.")
         answer.assessment?.witness = SearchWitness(discovery: line[0], best: [line[0]], played: early)
         #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
-                "After Bg2 Qc5, Bxa8 takes the rook.")
+                "Bg2 attacks the queen on d5. After Qc5 Bxa8, Kxa8 takes back.")
         answer.assessment?.grade = nil
         #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) == nil)
     }
@@ -61,6 +163,7 @@ struct PracticeLessonTests {
         for (id, start, finish) in [
             ("0BIN8", "Nd2+ forks the king on b1 and the rook on e4.", "After Kc2, Nxe4 takes the rook."),
             ("0GtjA", "Rc1 pins the knight on c2 to the king on c7.", "After Kb8, Rxc2 takes the knight."),
+            ("0Jbgg", "Rb1 pins the rook on c1 to the king on g1.", "After Nc6, Rxc1+ takes the rook."),
             ("0R8az", "After f4+, the rook on g3 skewers the king on e3 with the rook on a3 behind it.",
              "After Kxf4, Rxa3 takes the rook."),
             // These attackers can be taken. Quote the capture in the example without claiming a pin or skewer.

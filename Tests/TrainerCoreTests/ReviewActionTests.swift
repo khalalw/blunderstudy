@@ -57,6 +57,8 @@ struct ReviewActionTests {
     }
 
     @Test func aQuietMateThreatComesBeforeTheHangingBishop() throws {
+        let trapped = try game("1...Qc3 0-1", fen: "k7/8/8/8/8/q7/1P1PPP2/2B1K3 b - - 0 1")
+        #expect(trapped.reviewAction(at: 0, analysis: nil) == "Threatens mate with Qxc1#.")
         let entry = try game("1.Rd4 h6 1/2-1/2", fen: "7k/6pp/8/8/2p3R1/8/3b4/K7 w - - 0 1")
         let map = ThreatMap(entry.positions[1], previous: entry.positions[0])
         try #require(map.candidates.contains { $0.isNew && $0.move.uci == "d4d2" })

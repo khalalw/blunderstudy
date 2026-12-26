@@ -1,5 +1,5 @@
 use super::*;
-use shakmaty::Bitboard;
+use shakmaty::{Bitboard, Board};
 
 pub(super) fn victim(m: Move) -> Square {
     match m {
@@ -100,11 +100,64 @@ unsafe extern "C" fn st_threats(
 }
 
 #[repr(C)]
-#[derive(Default)]
 struct Inspection {
     attackers: u64,
     defenders: u64,
     pinned: u64,
+    front: [u8; 64],
+}
+
+impl Default for Inspection {
+    fn default() -> Self {
+        Self {
+            attackers: 0,
+            defenders: 0,
+            pinned: 0,
+            front: [64; 64],
+        }
+    }
+}
+
+// Follow one line of friendly pieces on the original board. Each step
+// needs a legal capture, an opposing recapture and a legal reply from
+// the next piece. Stop trying alternatives once the whole line works.
+fn support(original: &Board, pos: &Chess, take: Move, front: &mut [u8; 64]) -> bool {
+    let Some(from) = take.from() else {
+        return false;
+    };
+    let target = take.to();
+    let sliders = original.attacks_to(from, pos.turn(), original.occupied()) & original.sliders();
+    let Some(rear) = sliders
+        .into_iter()
+        .find(|&sq| between(target, sq).contains(from))
+    else {
+        return true;
+    };
+    // A direct defender can become visible when an enemy leaves the line.
+    if between(target, from).intersects(original.by_color(!pos.turn())) {
+        return true;
+    }
+    let mut after = pos.clone();
+    after.play_unchecked(take);
+    for reply in after
+        .capture_moves()
+        .into_iter()
+        .filter(|m| m.to() == target)
+    {
+        let mut next = after.clone();
+        next.play_unchecked(reply);
+        if let Some(follow) = next
+            .capture_moves()
+            .into_iter()
+            .find(|m| m.from() == Some(rear) && m.to() == target)
+        {
+            front[usize::from(rear)] = from.into();
+            if support(original, &next, follow, front) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[unsafe(no_mangle)]
@@ -120,6 +173,7 @@ extern "C" fn st_inspect(board: Frame, square: u8) -> Inspection {
         let occupied = pieces.occupied();
         let mut attackers = Bitboard::EMPTY;
         let mut defenders = Bitboard::EMPTY;
+        let mut front = [64; 64];
         let mut candidates = pieces.attacks_to(target, piece.color, occupied);
         let turn = if piece.color == pos.turn() {
             hypothetical_turn(&pos)
@@ -147,12 +201,14 @@ extern "C" fn st_inspect(board: Frame, square: u8) -> Inspection {
                 .filter(|&m| victim(m) == target)
             {
                 attackers.add(take.from()?);
+                support(pieces, &turn, take, &mut front);
                 let mut after = turn.clone();
                 after.play_unchecked(take);
                 candidates |= pieces.attacks_to(take.to(), piece.color, occupied);
                 for reply in after.capture_moves() {
                     if reply.to() == take.to() {
                         defenders.add(reply.from()?);
+                        support(pieces, &after, reply, &mut front);
                     }
                 }
             }
@@ -191,6 +247,7 @@ extern "C" fn st_inspect(board: Frame, square: u8) -> Inspection {
             attackers: attackers.0,
             defenders: defenders.0,
             pinned: pinned.0,
+            front,
         })
     })
 }

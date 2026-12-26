@@ -58,7 +58,11 @@ uint8_t st_exchange_at_least(STBoard current, STMove capture, uint8_t minimum);
 typedef struct { STMove move; uint8_t target, gain, isNew; } STThreat;
 typedef struct { uint16_t count; uint8_t hypothetical, complete; } STThreatScan;
 STThreatScan st_threats(STBoard current, STBoard previous, STThreat *out, size_t capacity);
-typedef struct { uint64_t attackers, defenders, pinned; } STInspection;
+typedef struct {
+    uint64_t attackers, defenders, pinned;
+    // For each supporting piece, the friendly square in front of it. 64 if absent.
+    uint8_t front[64];
+} STInspection;
 STInspection st_inspect(STBoard current, uint8_t square);
 uint32_t st_motifs(STBoard current, const STMove *line, size_t count, uint8_t lastCapture);
 // One row per legal reply. Outcome belongs to the next side to move.

@@ -15,6 +15,7 @@ extension MoveComment {
         let target = squareName(goal)
         let hunter = "the king on \(squareName(defender))"
         if defenderMoves, after.legalMoves.contains(Move(defender, pawn)) {
+            guard !positiveOnly else { return nil }
             return "\(san) lets \(hunter) take the pawn on \(squareName(pawn)) immediately."
         }
         guard stride(from: pawn + step, through: goal, by: step).allSatisfy({ board[$0] == " " }) else { return nil }
@@ -30,11 +31,15 @@ extension MoveComment {
         }
         if distance(defender) > pushes + (defenderMoves ? 1 : 0) {
             let count = pushes == 1 ? "one push" : "\(pushes) pushes"
+            if positiveOnly {
+                return defenderMoves ? "After \(san), \(hunter) is too far away to catch the pawn if it advances straight to \(target) in \(count)." : nil
+            }
             return "\(san) leaves \(hunter) too far away to catch the pawn if it advances straight to \(target) in \(count)."
         }
 
         // Inside the square, distance alone is insufficient. Replay one
         // legal route against the fastest pushes, with the other king fixed.
+        guard !positiveOnly || !defenderMoves else { return nil }
         var position = after
         var square = pawn
         for _ in 0..<(2 * pushes + 1) {
