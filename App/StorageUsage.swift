@@ -38,6 +38,8 @@ struct StorageUsage: Sendable {
     private(set) var library: Int64 = 0
     private(set) var references: Int64 = 0
     private(set) var indexes: Int64 = 0
+    private(set) var tools: Int64 = 0
+    private(set) var other: Int64 = 0
     private(set) var caches: Int64 = 0
     private(set) var backups = [Backup]()
     var backupBytes: Int64 { backups.reduce(0) { $0 + $1.bytes } }
@@ -45,37 +47,58 @@ struct StorageUsage: Sendable {
     static func scan(support: URL = AppPaths.support, caches: URL = AppPaths.caches) async throws -> Self {
         let fs = FileManager.default
         var usage = Self()
-        func files(in directory: URL, recursive: Bool, visit: (String, [FileAttributeKey: Any]) -> Void) throws {
-            guard fs.fileExists(atPath: directory.path),
-                  try fs.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else { return }
-            for name in try fs.contentsOfDirectory(atPath: directory.path) {
+        var linkedFiles = [UInt64: Set<UInt64>]()
+        // The first directory under Support determines the category. Only
+        // direct children can be the live library or a removable backup.
+        func files(in directory: URL, top: String? = nil,
+                   visit: (String?, String, [FileAttributeKey: Any], Int64) -> Void) throws {
+            for name in try fs.contentsOfDirectory(atPath: directory.path).sorted() {
                 try Task.checkCancellation()
-                let file = directory.appendingPathComponent(name)
+                let file = directory.appendingPathComponent(name, isDirectory: false)
                 let attrs = try fs.attributesOfItem(atPath: file.path)
                 switch attrs[.type] as? FileAttributeType {
-                case .typeDirectory where recursive: try files(in: file, recursive: true, visit: visit)
-                case .typeRegular: visit(name, attrs)
-                default: break
+                case .typeDirectory:
+                    try files(in: file, top: top ?? name, visit: visit)
+                case .typeRegular:
+                    // A hard link is another name for the same file.
+                    if let links = attrs[.referenceCount] as? NSNumber, links.intValue > 1,
+                       let device = attrs[.systemNumber] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber,
+                       !linkedFiles[device.uint64Value, default: []].insert(inode.uint64Value).inserted { continue }
+                    visit(top, name, attrs, (attrs[.size] as? NSNumber)?.int64Value ?? 0)
+                default: break // Never follow symbolic links.
                 }
             }
         }
-        try files(in: support, recursive: false) { name, attributes in
-            if ["Library.sqlite", "Library.sqlite-wal", "Library.sqlite-shm", "Library.sqlite-journal"].contains(name) {
-                usage.library += (attributes[.size] as? NSNumber)?.int64Value ?? 0
-            } else if let backup = Backup(name: name, attributes: attributes) {
-                usage.backups.append(backup)
+        func isDirectory(_ root: URL) throws -> Bool {
+            do { return try fs.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType == .typeDirectory }
+            catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return false }
+        }
+        if try isDirectory(support) {
+            try files(in: support) { top, name, attributes, bytes in
+                switch top {
+                case "References":
+                    if name.hasPrefix("positions-v1-") || name.hasPrefix("positions-v2-") {
+                        usage.indexes += bytes
+                    } else {
+                        usage.references += bytes
+                    }
+                case "Syzygy", "Maia.mlmodelc":
+                    usage.tools += bytes
+                case nil:
+                    if ["Library.sqlite", "Library.sqlite-wal", "Library.sqlite-shm", "Library.sqlite-journal"].contains(name) {
+                        usage.library += bytes
+                    } else if let backup = Backup(name: name, attributes: attributes) {
+                        usage.backups.append(backup)
+                    } else {
+                        usage.other += bytes
+                    }
+                default:
+                    usage.other += bytes
+                }
             }
         }
-        try files(in: support.appendingPathComponent("References"), recursive: true) { name, attributes in
-            let bytes = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-            if name.hasPrefix("positions-v1-") || name.hasPrefix("positions-v2-") {
-                usage.indexes += bytes
-            } else {
-                usage.references += bytes
-            }
-        }
-        try files(in: caches, recursive: true) { _, attributes in
-            usage.caches += (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        if try isDirectory(caches) {
+            try files(in: caches) { _, _, _, bytes in usage.caches += bytes }
         }
         usage.backups.sort { $0.date > $1.date }
         return usage

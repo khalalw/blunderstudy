@@ -276,7 +276,7 @@ Ratings are hidden by default. Your library and backups can still contain names,
 
 ### Storage
 
-Open **Settings → Storage** (⌘,) to see file sizes for your library, reference files, position indexes, caches and automatic backups. **Refresh** updates the totals.
+Open **Settings → Storage** (⌘,) to see what uses space in the Blunderstudy support folder. **Endgame tables and tools** includes installed Syzygy tables and the Maia model installed for a source build. **Other** includes manual backups and remaining files. Both rows are read-only. Caches are stored separately. **Refresh** updates the totals.
 
 - Choose **Compact history…** from the main screen when imports, sync and writes have finished. Allow three times the library size in free space. Cleanup saves a verified backup before removing obsolete history, then reloads the library. The backup can temporarily increase total disk use.
 - To permanently remove old automatic backups, select them by reason and date, choose **Delete selected…** and confirm. Keep a verified copy on another drive first. Blunderstudy never deletes backups automatically.

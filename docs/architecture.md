@@ -154,7 +154,7 @@ To restore, quit and preserve the original database together with matching `-wal
 
 ### History cleanup
 
-Old versions and inactive slots can survive deletion. **Settings → Storage** counts the library and its sidecars, reference files separately from position indexes, caches and automatic backups. Only regular files with generated migration, recovery or cleanup names are eligible for confirmed deletion. Recheck identity and reject changed files or backups with sidecars.
+Old versions and inactive slots can survive deletion. **Settings → Storage** counts regular files once without following symbolic links. It separates the library and its sidecars, reference files, position indexes, installed tools (`Syzygy` and `Maia.mlmodelc`), automatic backups and other support files. Caches live outside the support folder and have a separate row. Only regular files with generated migration, recovery or cleanup names are eligible for confirmed deletion. Recheck identity and reject changed files or backups with sidecars.
 
 In-app cleanup requires an idle persistent library with no pending write, import, sync or report. Detach the store before yielding and check the expected revision inside the cleanup transaction. After success or failure, reload through the read-only audit. Leave saving disabled if validation fails.
 

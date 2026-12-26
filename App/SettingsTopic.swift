@@ -81,7 +81,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .range: ["CSV puzzles ratings minimum maximum difficulty reset"]
         case .confidence:
             ["edit rates frequency ask predicted reply calculation"] + TrainingMode.allCases.map(\.rawValue)
-        case .storage: ["library disk space history cleanup compact delete backups files caches indexes references"]
+        case .storage: ["library disk space history cleanup compact delete backups files caches indexes references endgame tables tools other"]
         case .updates: ["check for new versions once a day daily automatic GitHub releases"]
         case .installStockfish: ["install setup engine Homebrew terminal copy"]
         case .maia: ["maia3 install test model sparring opponent human moves Core ML download repair"]

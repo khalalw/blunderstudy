@@ -29,8 +29,11 @@ struct StorageSettings: View {
                     row("Library", "books.vertical", usage.library)
                     row("Reference files", "doc.on.doc", usage.references)
                     row("Position indexes", "text.magnifyingglass", usage.indexes)
-                    row("Caches", "internaldrive", usage.caches)
+                    row("Endgame tables and tools", "wrench.and.screwdriver", usage.tools)
                     row("Automatic backups", "clock.arrow.circlepath", usage.backupBytes)
+                    row("Other", "folder", usage.other)
+                    Divider()
+                    row("Caches", "internaldrive", usage.caches)
                 }
                 .padding(16).background(Desk.surface, in: RoundedRectangle(cornerRadius: 10))
             }
