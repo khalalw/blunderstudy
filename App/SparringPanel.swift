@@ -152,6 +152,10 @@ struct SparringPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             game.discard()
         }
+        .task(id: game.sessionID, priority: .utility) {
+            guard case .maia = opponent, !game.finished else { return }
+            await maia.prepare()
+        }
         .task(id: request) { await respond(to: request) }
         .onDisappear { Task { [maia] in await maia.stop() } }
     }

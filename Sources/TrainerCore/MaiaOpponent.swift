@@ -31,11 +31,26 @@ public actor MaiaOpponent {
         return await Task.detached(priority: .utility) { MaiaModel.verified(MaiaModel.location) }.value
     }
 
+    private let model: MaiaModel?
     private let predict: MaiaModel.Prediction
     private var active: Task<Move, Error>?
 
-    public init() { predict = MaiaModel.makePrediction() }
-    init(predict: @escaping MaiaModel.Prediction) { self.predict = predict }
+    public init() {
+        let model = MaiaModel(url: MaiaModel.location)
+        self.model = model
+        predict = { try await model.predict($0) }
+    }
+
+    init(predict: @escaping MaiaModel.Prediction) {
+        model = nil
+        self.predict = predict
+    }
+
+    /// Load only this game's model. A first reply arriving during setup
+    /// queues on the same actor and retries any failed load normally.
+    public func prepare() async {
+        try? await model?.load()
+    }
 
     public func stop() {
         active?.cancel()

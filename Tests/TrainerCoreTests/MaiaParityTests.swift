@@ -80,6 +80,7 @@ struct MaiaParityTests {
         try #require(MaiaOpponent.installed)
         try await MaiaOpponent.checkInstallation()
         let player = MaiaOpponent()
+        await player.prepare()
         let ranker = MaiaRanker()
         var line = try LabLine(start: Position())
         for level in [600, 2400] {
