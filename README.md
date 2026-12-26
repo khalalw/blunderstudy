@@ -86,6 +86,8 @@ The first build downloads dependencies, signs locally and opens `.build/Blunders
 
 Copyright © 2026 Blunderstudy contributors. The original code is [GPL version 3 or later](LICENSE), distributed without warranty. Dependencies, data and artwork retain their [own terms](THIRD_PARTY_NOTICES.md).
 
+The included Maia-3 model is licensed under [AGPLv3](THIRD_PARTY_NOTICES.md#maia-in-the-packaged-mac-app).
+
 ## Thanks
 
 Thanks to [Lichess](https://lichess.org) for its free [puzzles and game database](https://database.lichess.org/), [opening names](https://github.com/lichess-org/chess-openings), opening explorer, public API and official board play. Consider [supporting them](https://lichess.org/patron).
