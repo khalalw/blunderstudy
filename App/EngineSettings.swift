@@ -62,6 +62,8 @@ struct EngineSettings: View {
                     ConfidenceSettings()
                 }.settingsTarget(.confidence)
             case .resources:
+                UpdateSettings().settingsTarget(.updates)
+                Divider()
                 ResourceSettings(setup: resources, connection: connection,
                                  canOpen: canOpenResources, open: openResource) {
                     connectionControls

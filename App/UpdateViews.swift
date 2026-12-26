@@ -1,0 +1,91 @@
+import SwiftUI
+
+struct UpdateSettings: View {
+    @Environment(AppUpdates.self) private var updates
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("Check for new versions once a day", isOn: Binding(
+                    get: { updates.automatic }, set: updates.choose
+                )).toggleStyle(.switch).disabled(!updates.isPublic)
+                Spacer()
+                if let current = updates.current { Text("Version \(current.label)").foregroundStyle(Desk.muted) }
+            }
+            Text(updates.isPublic ? "Asks GitHub for the latest version number. Nothing from your library is sent." :
+                 "Private builds can only check for updates manually.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        }
+    }
+}
+
+struct VersionLine: View {
+    let version: AppVersion
+    var skip: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("Version \(version.label) is available").fontWeight(.medium)
+            Link(destination: version.page) {
+                Text("See what's new").underline().foregroundStyle(Desk.cyan)
+            }
+            if let skip {
+                Button("Skip this version", action: skip).buttonStyle(.plain).foregroundStyle(Desk.muted)
+            }
+            Spacer(minLength: 0)
+            Text("Quit and back up your library before replacing the app.")
+                .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+    }
+}
+
+struct ManualUpdateResult: View {
+    let updates: AppUpdates
+    let online: OnlinePlay
+    @State private var finished = false
+
+    var body: some View {
+        HStack(spacing: 16) {
+            if updates.choice == nil {
+                if updates.isPublic {
+                    Text("Couldn’t check for updates. Choose whether to check daily first.")
+                } else {
+                    Text("Ask GitHub for the latest version number? Nothing from your library is sent.")
+                    Button("Check once") { updates.choose(false) }
+                }
+            } else if updates.checking || !finished {
+                Text("Checking for updates…")
+            } else if let available = updates.available {
+                VersionLine(version: available)
+            } else if updates.latest != nil {
+                Text("Blunderstudy is up to date.")
+            } else {
+                Text("Couldn’t check for updates. Try again tomorrow.")
+            }
+            Spacer(minLength: 0)
+            Button("Dismiss", systemImage: "xmark") { updates.manualRequest = nil }
+                .labelStyle(.iconOnly).buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(Desk.surface)
+        .task(id: updates.choice != nil) {
+            guard updates.choice != nil else { return }
+            await updates.check(manual: true, locked: online.locked)
+            finished = true
+        }
+    }
+}
+
+struct TodayUpdates: View {
+    @Environment(AppUpdates.self) private var updates: AppUpdates?
+
+    var body: some View {
+        if let updates, let version = updates.notice {
+            VersionLine(version: version) { updates.skip(version) }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(Desk.surface)
+                .overlay(alignment: .top) { Divider() }
+        }
+    }
+}

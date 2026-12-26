@@ -257,6 +257,14 @@ Choose **Settings → Resources → Refresh**, expand **Maia-3 5M** and click **
 
 Choose **Resources → Syzygy endgames → Download**. Allow 1.2 GB free for the 984 MB download. Alternatively choose **Use local folder** with all 290 original files together. Keep Settings open. Cancellation preserves the prior selection. **Verify** checks the [local tables](architecture.md#syzygy).
 
+## App updates
+
+In **Settings → Resources**, search for **Updates** to see your version and change **Check for new versions once a day**. Public builds can ask GitHub while the app is open. Checks wait during online play. Nothing from your library is sent. Private builds only check manually.
+
+Choose **Blunderstudy → Check for Updates…** for a result even if daily checks are off. Checks share a 24-hour limit across restarts. The menu shows the last result during that time. If the connection fails, GitHub limits requests or there’s no release yet, automatic checks stay quiet until the next day.
+
+On **Today**, **Skip this version** hides only that notice. **See what's new** opens the release page in your browser. Quit and [back up your library](#backup-and-restore) before replacing Blunderstudy in Applications. The app never downloads or installs an update.
+
 ## Privacy and recovery
 
 Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Blunderstudy doesn’t encrypt them. Keep them private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.

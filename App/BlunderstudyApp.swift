@@ -16,6 +16,7 @@ struct BlunderstudyApp: App {
     @AppStorage(ChessnutPreference.key) private var chessnutEnabled = ChessnutPreference.enabled()
     @State private var trainingBoard = TrainingBoard()
     @State private var online = OnlinePlay()
+    @State private var updates = AppUpdates()
     @State private var ranks = MaiaRankQueue()
     @State private var explorer = ExplorerSession()
     @State private var workspace = WorkspaceNavigation()
@@ -91,6 +92,14 @@ struct BlunderstudyApp: App {
                         .task { await connection.restore() }
                 }
             }
+                .environment(updates)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let request = updates.manualRequest, !online.locked, !training {
+                        ManualUpdateResult(updates: updates, online: online).id(request)
+                    }
+                }
+                .task(id: updates.automatic && !online.locked) { await updates.monitor(online: online) }
+                .onChange(of: training || online.locked) { updates.manualRequest = nil }
                 .dropDestination(for: URL.self) { urls, _ in imports.enqueue(urls) }
                 .environment(\.chessnutEnabled, chessnutEnabled)
                 .onChange(of: chessnutEnabled, initial: true) {
@@ -126,6 +135,13 @@ struct BlunderstudyApp: App {
         .defaultSize(width: 1140, height: 760)
         .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    openWindow(id: "main")
+                    if !updates.checking || updates.manualRequest == nil { updates.manualRequest = UUID() }
+                }
+                .disabled(online.locked || training || showingPalette)
+            }
             CommandGroup(replacing: .appSettings) {
                 menuItem(.settings(nil))
             }
@@ -352,6 +368,9 @@ struct RootView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if page == .today, !library.temporary, !library.hasPausedPractice {
+                            TodayUpdates()
+                        }
                         if !showingExamples && !boardFocused { WorkspaceStatus(library: library) }
                     }
                 }

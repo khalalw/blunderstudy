@@ -21,7 +21,7 @@ Use **Library** for studies and repertoire, **Analyze** to explore a position, o
 
 [Download Blunderstudy for Mac](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) for **Apple silicon and macOS 15 or later**. Unzip the file and move **Blunderstudy** to **Applications**. Stockfish and Maia are included and run offline.
 
-This is an early version. Updates are manual for now. Before updating, quit Blunderstudy and [back up your library](docs/guide.md#backup-and-restore) by copying the entire `~/Library/Application Support/Blunderstudy/` folder to a private location on another drive. Then download the new version and replace the app in Applications.
+Use **Blunderstudy → Check for Updates…** or enable daily checks in **Settings → Resources**. [Update notices](docs/guide.md#app-updates) appear on Today. You download and install updates yourself. Before updating, quit Blunderstudy and [back up your library](docs/guide.md#backup-and-restore) by copying the entire `~/Library/Application Support/Blunderstudy/` folder to a private location on another drive. Then download the new version and replace the app in Applications.
 
 ## Install
 
@@ -60,6 +60,6 @@ Thanks also to [Stockfish](https://stockfishchess.org), [Maia](https://github.co
 
 ## Privacy and fair play
 
-Games and training records stay local by default. Keep [unencrypted libraries and backups](docs/architecture.md#storage-and-recovery) private. Optional sync sends your username to the provider after you confirm the account is yours and enable automatic sync. Lichess link imports send a game ID after confirmation. Explorer lookups share the position, filters and any queried player. The optional [private worker](docs/worker-setup.md) receives positions and moves that could identify games.
+Games and training records stay local by default. Keep [unencrypted libraries and backups](docs/architecture.md#storage-and-recovery) private. Optional version checks ask GitHub for the latest release without sending anything from your library. Optional sync sends your username to the provider after you confirm the account is yours and enable automatic sync. Lichess link imports send a game ID after confirmation. Explorer lookups share the position, filters and any queried player. The optional [private worker](docs/worker-setup.md) receives positions and moves that could identify games.
 
 Live Lichess play uses the [Board API](https://lichess.org/page/eboards). Moves are yours alone. Analysis and training are locked until the game ends. Sign-in tokens use macOS Keychain. Blunderstudy is unaffiliated with Chess.com and Lichess.
