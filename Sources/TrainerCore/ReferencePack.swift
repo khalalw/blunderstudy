@@ -37,9 +37,9 @@ public struct ReferencePack: Identifiable, Sendable, Hashable {
         )
     ]
 
-    /// PGN.parse already verifies the standard variant, legal replay and finish.
-    func includes(_ game: Game) -> Bool {
-        guard !game.moves.isEmpty else { return false }
+    /// The PGN reader already verifies the standard variant, legal replay and finish.
+    func includes(_ game: ReferenceReplay) -> Bool {
+        guard game.plies > 0 else { return false }
         guard fullMonthBytes != nil else { return true }
         let tags = game.tags
         let prefix = "lichess-"

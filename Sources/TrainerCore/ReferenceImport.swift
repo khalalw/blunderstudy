@@ -47,7 +47,7 @@ extension ReferenceSource {
                     number += 1
                     guard number <= Int(Int32.max) else { throw StorageError("Too many games in one collection.") }
                     defer { if number % 256 == 0 { progress(accepted, number - accepted) } }
-                    guard let game, !game.moves.isEmpty, pack?.includes(game) != false else { return }
+                    guard let game, game.plies > 0, pack?.includes(game) != false else { return }
                     try insertGame(game, id: number, using: insert, in: db)
                     accepted += 1
                     maximumID = number
@@ -86,7 +86,7 @@ extension ReferenceSource {
                     excluded: number - accepted, packID: pack?.id)
     }
 
-    private static func insertGame(_ game: Game, id: Int, using stmt: OpaquePointer, in db: Connection) throws {
+    private static func insertGame(_ game: ReferenceReplay, id: Int, using stmt: OpaquePointer, in db: Connection) throws {
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -113,8 +113,8 @@ extension ReferenceSource {
             if ReferenceOrigin.lichessKey(code) != nil { try text(7, code) }
         }
         try text(8, tags["FEN"])
-        sqlite3_bind_int(stmt, 9, Int32(game.moves.count))
-        try blob(10, ReferenceReplay.data(game.moves))
+        sqlite3_bind_int(stmt, 9, Int32(game.plies))
+        try blob(10, game.packed)
         try blob(11, game.raw)
         guard sqlite3_step(stmt) == SQLITE_DONE else { throw db.failure }
     }

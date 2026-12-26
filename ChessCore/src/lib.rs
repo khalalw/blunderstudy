@@ -266,7 +266,8 @@ unsafe extern "C" fn st_replay(
         }
         let line = unsafe { slice::from_raw_parts(text, len) };
         let steps = unsafe { slice::from_raw_parts_mut(out, cap) };
-        Some(replay::read(board.position()?, line, uci != 0, steps))
+        let mut pos = board.position()?;
+        Some(replay::read(&mut pos, line, uci != 0, steps, Some))
     })
 }
 

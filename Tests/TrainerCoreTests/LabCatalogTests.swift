@@ -84,7 +84,7 @@ struct LabCatalogTests {
         #expect(seed.goal == .draw && seed.line.moves == Array(game.moves.prefix(6)))
 
         let row = ReferenceRecord(id: 1, fen: game.positions[0].fen, result: "1/2-1/2",
-            plies: game.moves.count, data: try ReferenceReplay.data(game.moves),
+            plies: game.moves.count, data: try ReferenceReplay.pack(game.san, from: game.positions[0]).moves,
             white: nil, black: nil, event: nil, year: nil)
         let (_, results) = try await tables.scanRows([row], digest: "test", from: LabScan(), capacity: 1)
         #expect(results.first?.source == .reference("test", 1, 1))

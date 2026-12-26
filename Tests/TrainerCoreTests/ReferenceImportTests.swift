@@ -9,7 +9,7 @@ struct ReferenceImportTests {
         [Event "École"]
         [Site "https://lichess.org/aBCdef12"]
 
-        1. e4 {Note} (1. d4) e5 1-0
+        1. e4 {Note [%clk 0:02:01]} (1. d4 {[%clk 0:03:02]}) e5 1-0
 
         [Event "Unfinished"]
         1. d4 *
@@ -17,16 +17,42 @@ struct ReferenceImportTests {
         [Event "Malformed"]
         1. e4 1-0 junk
 
+        [Event "Promotion"]
+        [SetUp "1"]
+        [FEN "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"]
+
+        1.a8=R+ 1-0
+
+        [Event "False check"]
+        1. e4+ 1-0
+
+        [Event "False mate"]
+        1. e2e4# 1-0
+
+        [Event "Wrong result"]
+        1. f3 e5 2. g4 Qh4# 1-0
+
+        [Event "Tag mismatch"]
+        [Result "0-1"]
+        1. Nf3 Nc6 1-0
+
         [Event "Followup"]
-        1. Nf3 Nc6 1/2-1/2
+        1. f3 e7e5 2. g4 Qh4+ 0-1
         """ + "\n").utf8)
         let expected = PGN.parse(data)
-        try #require(expected.games.count == 2)
+        try #require(expected.games.count == 3)
+        #expect(expected.games[0].clocks == ["0:02:01", nil])
+        #expect(expected.errors.count == 6)
+        let events = ["École", nil, nil, "Promotion", nil, nil, nil, nil, "Followup"]
+        let packed = [Data([12, 28, 52, 36]), Data([176, 120]), Data([13, 21, 52, 36, 14, 30, 59, 31])]
         for cut in 1..<data.count {
             var chunks = [Data(data.prefix(cut)),Data(data.dropFirst(cut))].makeIterator()
-            var games = [Game?]()
+            var games = [ReferenceReplay?]()
             try PGN.stream(read: { chunks.next() }) { games.append($0) }
-            #expect(games.map { $0?.tags["Event"] } == ["École",nil,nil,"Followup"])
+            #expect(games.map { $0?.tags["Event"] } == events)
+            #expect(games.compactMap { $0?.id } == expected.games.map(\.id))
+            #expect(games.compactMap { $0?.tags } == expected.games.map(\.tags))
+            #expect(games.compactMap { $0?.packed } == packed)
             #expect(games.compactMap { $0?.raw } == expected.games.map(\.raw))
         }
     }
