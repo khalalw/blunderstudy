@@ -38,46 +38,29 @@ public struct ThreatMap: Equatable, Sendable {
 
     public init(_ position: Position, previous: Position? = nil) {
         self.position = position
-        // Two standard-chess move lists, one per side.
-        var rows = [STThreat](repeating: STThreat(), count: 2 * 270)
+        // Each side can report both a capture and a mate for the same move.
+        var rows = [STThreat](repeating: STThreat(), count: 4 * 270)
         let status = rows.withUnsafeMutableBufferPointer {
             st_threats(position.native.state, previous?.native.state ?? STBoard(), $0.baseAddress, $0.count)
         }
         hypothetical = status.hypothetical == 0 ? nil : (position.turn == .white ? .black : .white)
         incomplete = status.complete == 0
-        candidates = rows.prefix(Int(status.count)).map { row in
-            Threat(move: Move(row.move), target: Int(row.target), gain: Int(row.gain),
-                   isNew: row.isNew != 0, mateSAN: nil)
-        }.sorted {
+        let facts = rows.prefix(Int(status.count)).map { row in
+            let san = row.gain == 0 ? withUnsafeBytes(of: row.san) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            } : nil
+            return Threat(move: Move(row.move), target: Int(row.target), gain: Int(row.gain),
+                          isNew: row.isNew != 0, mateSAN: san)
+        }
+        let mates = facts.filter { $0.mateSAN != nil }
+        candidates = facts.filter { $0.mateSAN == nil }.sorted {
             if $0.isNew != $1.isNew { return $0.isNew }
             if $0.gain != $1.gain { return $0.gain > $1.gain }
             return $0.target < $1.target
         }
-        // Match the exchange scan's turn-swap rules, including check and stalemate.
-        let other = hypothetical == nil ? nil : position.afterPass
-        let mates = [position, other].compactMap { $0 }.flatMap { board in
-            Self.mates(on: board, previous: previous)
-        }
         let matingSides = Set(mates.map { position.pieces[$0.move.from].isUppercase })
         capturesToCheck = candidates.filter { !matingSides.contains(position.pieces[$0.move.from].isUppercase) }
         threats = mates + Self.bestPerTarget(capturesToCheck)
-    }
-
-    private static func mates(on board: Position, previous: Position?) -> [Threat] {
-        board.legalMoves.compactMap { move in
-            guard let mate = mateInOne(move, on: board) else { return nil }
-            let prior = previous?.turn == board.turn ? previous : previous?.afterPass
-            let isNew = prior.map { mateInOne(move, on: $0) == nil } ?? false
-            return Threat(move: move, target: mate.king, gain: 0, isNew: isNew, mateSAN: mate.san)
-        }
-    }
-
-    private static func mateInOne(_ move: Move, on board: Position) -> (king: Int, san: String)? {
-        // The current move may have been illegal in the previous position.
-        guard let step = board.native.playing(move) else { return nil }
-        let after = Position(step.board)
-        guard after.inCheck, after.legalMoves.isEmpty, let king = after.checkedKing else { return nil }
-        return (king, step.notation)
     }
 
     private static func bestPerTarget(_ sorted: [Threat]) -> [Threat] {

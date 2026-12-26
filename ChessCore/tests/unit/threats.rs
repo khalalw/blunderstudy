@@ -196,3 +196,18 @@ fn budget_and_invalid_buffers_do_not_establish_absence() {
     assert_eq!(st_inspect(board, 64).attackers, 0);
     assert_eq!(st_inspect(board, A1.into()).pinned, 0);
 }
+
+#[test]
+fn mate_novelty_uses_the_previous_turn_even_on_stalemate() {
+    let both = position("7k/6pp/8/2r5/3R4/8/PP6/K7 w - - 0 1");
+    let checked = position("7k/8/8/r7/8/8/4nPPP/6K1 w - - 0 1");
+    let stalemate = position("4R3/P1k5/2B5/2K5/8/8/8/8 b - - 0 1");
+    assert!(map(stalemate, Frame::default()).1.is_empty());
+    for (previous, expected) in [(checked, [1, 0]), (stalemate, [1, 1]), (both, [0, 0])] {
+        let (_, rows) = map(both, previous);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(&rows[0].san[..4], b"Rd8#");
+        assert_eq!(&rows[1].san[..4], b"Rc1#");
+        assert_eq!([rows[0].is_new, rows[1].is_new], expected);
+    }
+}

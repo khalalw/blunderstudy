@@ -23,6 +23,7 @@ struct Threat {
     target: u8,
     gain: u8,
     is_new: u8,
+    san: [u8; 16],
 }
 
 #[repr(C)]
@@ -35,7 +36,7 @@ struct Scan {
 
 // A tactical reply can refute the largest gain while leaving another
 // capture of the very same victim intact. Keep every positive exchange.
-fn scan(pos: &Chess) -> (Vec<Threat>, bool, Bitboard) {
+fn scan(pos: &Chess) -> (Vec<Threat>, Option<Chess>, Bitboard) {
     let pass = hypothetical_turn(pos);
     let mut wins = Vec::new();
     let mut unknown = Bitboard::EMPTY;
@@ -47,14 +48,44 @@ fn scan(pos: &Chess) -> (Vec<Threat>, bool, Bitboard) {
                     mv: WireMove::new(take),
                     target: target.into(),
                     gain: gain as u8,
-                    is_new: 0,
+                    ..Threat::default()
                 }),
                 None => unknown.add(target),
                 _ => (),
             }
         }
     }
-    (wins, pass.is_some(), unknown)
+    (wins, pass, unknown)
+}
+
+fn mates(board: &Chess, previous: Option<&Chess>, rows: &mut Vec<Threat>) {
+    // Previous positions use the ordinary pass, even on stalemate. Failure
+    // to swap out of check leaves no basis for claiming a new mate.
+    let prior = previous.and_then(|p| {
+        if p.turn() == board.turn() {
+            Some(p.clone())
+        } else {
+            p.clone().swap_turn().ok()
+        }
+    });
+    for m in board.legal_moves() {
+        let after = played(board, m);
+        if !after.is_checkmate() {
+            continue;
+        }
+        let mv = WireMove::new(m);
+        let is_new = prior.as_ref().is_some_and(|p| {
+            mv.resolve(p)
+                .is_none_or(|old| !played(p, old).is_checkmate())
+        });
+        rows.push(Threat {
+            mv,
+            target: after.board().king_of(after.turn()).unwrap().into(),
+            gain: 0,
+            is_new: is_new.into(),
+            san: Step::play(&mut board.clone(), m).san,
+        });
+    }
 }
 
 // SAFETY: the caller supplies capacity writable rows. Never truncate a scan.
@@ -67,21 +98,18 @@ unsafe extern "C" fn st_threats(
 ) -> Scan {
     guard(|| {
         let pos = board.position()?;
-        let (mut wins, hypothetical, unknown) = scan(&pos);
-        if out.is_null() || wins.len() > capacity {
-            return None;
-        }
+        let (mut wins, pass, unknown) = scan(&pos);
+        let previous = previous.position();
         if !wins.is_empty()
-            && previous.fullmove != 0
-            && let Some(before) = previous.position()
+            && let Some(before) = &previous
         {
-            let (prior, could_pass, unresolved) = scan(&before);
+            let (prior, could_pass, unresolved) = scan(before);
             for row in &mut wins {
                 let sq = Square::new(row.target.into());
                 let piece = pos.board().piece_at(sq)?;
                 // An unresolved exchange cannot establish that the piece
                 // was previously out of reach.
-                if (could_pass || before.turn() != piece.color)
+                if (could_pass.is_some() || before.turn() != piece.color)
                     && !unresolved.contains(sq)
                     && (before.board().piece_at(sq) != Some(piece)
                         || !prior.iter().any(|old| old.target == row.target))
@@ -90,10 +118,16 @@ unsafe extern "C" fn st_threats(
                 }
             }
         }
+        for board in std::iter::once(&pos).chain(pass.as_ref()) {
+            mates(board, previous.as_ref(), &mut wins);
+        }
+        if out.is_null() || wins.len() > capacity {
+            return None;
+        }
         unsafe { slice::from_raw_parts_mut(out, wins.len()) }.copy_from_slice(&wins);
         Some(Scan {
             count: wins.len() as u16,
-            hypothetical: hypothetical as u8,
+            hypothetical: pass.is_some().into(),
             complete: unknown.is_empty() as u8,
         })
     })

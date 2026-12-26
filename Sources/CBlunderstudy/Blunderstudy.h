@@ -61,9 +61,10 @@ STRecovery st_recovery(STBoard board, STMove quiet, STMove capture, uint8_t tole
 typedef struct { STMove move; uint8_t risk; } STQuiet;
 uint8_t st_quiet_risks(STBoard board, STQuiet *rows, size_t count, const STMove *attacks,
                        size_t length, uint8_t minimum, uint8_t (*cancelled)(void));
-// One row per positive capture, including alternatives on a shared victim.
+// Positive captures, then mates in legal order (gain 0, target king, SAN).
+// A mating capture can have both rows.
 // Leave previous.fullmove zero when there is no preceding board.
-typedef struct { STMove move; uint8_t target, gain, isNew; } STThreat;
+typedef struct { STMove move; uint8_t target, gain, isNew, san[16]; } STThreat;
 typedef struct { uint16_t count; uint8_t hypothetical, complete; } STThreatScan;
 STThreatScan st_threats(STBoard current, STBoard previous, STThreat *out, size_t capacity);
 typedef struct {
