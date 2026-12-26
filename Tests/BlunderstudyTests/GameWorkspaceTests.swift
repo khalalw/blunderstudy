@@ -327,10 +327,16 @@ struct GameWorkspaceTests {
             let view = SessionView(library: library, session: session, close: {})
             try await mounted(view, library: library, storage: defaults) { window in
                 let host = try #require(window.contentView)
+                // Keep the full inspector in view. On macOS 15, hit testing a
+                // clipped inspector can return the scroll area instead of its controls.
+                window.setContentSize(NSSize(width: 1380, height: 1060))
                 await refresh(window)
                 let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
                 try #require(whyNotControl(piece, in: host) != nil)
-                @MainActor func checkThreats(_ visible: Bool) {
+                @MainActor func checkThreats(_ visible: Bool) async throws {
+                    if visible {
+                        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
+                    }
                     #expect(defaults.bool(forKey: "showThreats"))
                     #expect((whyNotControl("Show threats", in: host) != nil) == visible)
                     #expect((whyNotControl("Inspect a piece", in: host) != nil) == visible)
@@ -340,16 +346,18 @@ struct GameWorkspaceTests {
                         })
                     }
                 }
-                checkThreats(settled)
+                try await checkThreats(settled)
                 if reveal {
                     for title in ["Analyze from here", "Back to practice"] {
                         let link = try #require(whyNotControl(title, in: host), "Missing \(title)")
                         try #require(link.accessibilityPerformPress?() == true)
-                        await refresh(window)
-                        checkThreats(title == "Analyze from here")
+                        await Task.yield()
+                        let destination = title == "Analyze from here" ? "Back to practice" : "Analyze from here"
+                        try await host.waitForUI { whyNotControl(destination, in: host) != nil }
+                        try await checkThreats(title == "Analyze from here")
                     }
                     try #require(try await key(window, "v", code: 9))
-                    checkThreats(true)
+                    try await checkThreats(true)
                     try #require(try await key(window, "r", code: 15))
                 } else if settled && session.current == next {
                     let sample = try #require(Decision(next, library: library.gamesByID))
@@ -694,17 +702,30 @@ struct GameWorkspaceTests {
         try #require(library.edit { $0.start(items: [.game(games[0].id, 0)], minutes: 0) })
         try await mounted(ReportsView(library: library, section: section), library: library) { window in
             let host = try #require(window.contentView)
-            // The list rows sit inside a separate accessibility scroll area.
-            @MainActor func names(_ view: NSView) -> [String] {
-                var result: [String] = []
+            // A scroll area can expose the same button through both its children
+            // and hit testing on multiple subviews. Count distinct on-screen frames.
+            @MainActor func names(_ view: NSView, seen: inout [String: Set<NSRect>]) -> [String] {
+                var elements = view.accessibilityChildren() ?? []
                 if view.enclosingScrollView != nil {
                     let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
                     let point = window.convertPoint(toScreen: view.convert(center, to: nil))
-                    if let hit = host.accessibilityHitTest(point), let label = (hit as AnyObject).accessibilityLabel?() {
-                        result.append(label)
+                    if let hit = host.accessibilityHitTest(point) { elements.append(hit) }
+                }
+                var result = [String]()
+                for child in elements {
+                    let element = child as AnyObject
+                    if let label = element.accessibilityLabel?() {
+                        if let frame = element.accessibilityFrame?() {
+                            if seen[label, default: []].insert(frame).inserted { result.append(label) }
+                        } else {
+                            result.append(label)
+                        }
+                    }
+                    if element.accessibilityRole?() == .staticText, let value: String = element.accessibilityValue?() {
+                        result.append(value)
                     }
                 }
-                for subview in view.subviews { result += names(subview) }
+                for subview in view.subviews { result += names(subview, seen: &seen) }
                 return result
             }
             @MainActor func rows(showingNames: Bool) async throws -> [String] {
@@ -714,7 +735,8 @@ struct GameWorkspaceTests {
                 var labels: [String] = []
                 for _ in 0..<100 {
                     await refresh(window)
-                    labels = self.labels(host) + names(host)
+                    var seen: [String: Set<NSRect>] = [:]
+                    labels = names(host, seen: &seen)
                     if values.allSatisfy({ target in labels.contains { $0.contains(target) } }) { return labels }
                     try await Task.sleep(for: .milliseconds(15))
                 }

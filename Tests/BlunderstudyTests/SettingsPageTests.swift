@@ -85,7 +85,7 @@ struct SettingsPageTests {
             accounts.layoutSubtreeIfNeeded()
             let name = try #require(input(NSTextField.self, in: accounts))
             set("Example_1", in: name)
-            accounts.layoutSubtreeIfNeeded()
+            accounts.refreshHost()
             let label = "This is my \(site) account. Sync my public games automatically while Blunderstudy is open."
             let optIn = try #require(button(label, in: accounts))
             func canConnect() -> Bool? {
@@ -93,11 +93,9 @@ struct SettingsPageTests {
             }
             #expect(canConnect() == false)
             try #require(optIn.accessibilityPerformPress?() == true)
-            await Task.yield()
-            accounts.layoutSubtreeIfNeeded()
-            #expect(canConnect() == true)
+            try await accounts.waitForUI { canConnect() == true }
             set("Example_2", in: name)
-            accounts.layoutSubtreeIfNeeded()
+            accounts.refreshHost()
             #expect(canConnect() == false)
             let save = try #require(button("Save offline", in: accounts))
             try #require(save.accessibilityPerformPress?() == true)

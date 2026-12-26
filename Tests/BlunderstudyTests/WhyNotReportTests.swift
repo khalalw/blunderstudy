@@ -107,7 +107,7 @@ struct WhyNotReportTests {
         try await drag("e2", to: "e4")
         try #require(control("e4, White Pawn") != nil)
         #expect(control("Show threats") != nil)
-        #expect(control("Inspect a piece") != nil)
+        try await host.waitForUI { control("Inspect a piece") != nil }
         #expect(defaults.bool(forKey: "showThreats"))
         #expect(library.practice.attempts.isEmpty)
         #expect(library.practice.dueDate(exercise) == due)

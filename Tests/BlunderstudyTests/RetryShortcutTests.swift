@@ -71,19 +71,21 @@ struct RetryShortcutTests {
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { window.contentView = nil }
-        func inspect(_ view: some View) async -> String {
+        func inspect(_ view: some View, waitingFor label: String) async throws -> String {
             let host = NSHostingView(rootView: view.environment(library).environment(LocalEngine())
                 .environment(\.accessibilityEnabled, true))
             window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            await Task.yield()
-            return accessiblePracticeText(host)
+            var text = ""
+            try await host.waitForUI {
+                text = accessiblePracticeText(host)
+                return text.contains(label)
+            }
+            return text
         }
         for ply in [0, 2] {
             let prompt = PuzzlePlayer(library: library, exercise: exercise, decision: decision,
                                       run: PuzzleRun(line: moves, ply: ply), next: {})
-            let text = await inspect(prompt.environment(\.blindMix, true))
-            #expect(text.contains("Hint"))
+            let text = try await inspect(prompt.environment(\.blindMix, true), waitingFor: "Hint")
             #expect(!text.contains("Nxc8") && !text.contains("Nb4") && !text.contains("fork"))
             if ply == 0 { #expect(!text.contains("Ne7+") && !text.contains("Kh8")) }
         }
@@ -91,13 +93,15 @@ struct RetryShortcutTests {
         run.pending = "e7d5"
         let puzzle = PuzzleResult(run: run, plan: plan, root: decision.position, retry: false)
         var answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: moves[0], san: "Nd5", puzzle: puzzle)
-        let unchecked = await inspect(DecisionView(library: library, decision: decision, exercise: exercise, answer: answer))
-        #expect(unchecked.contains("Replay solution"))
+        let unchecked = try await inspect(
+            DecisionView(library: library, decision: decision, exercise: exercise, answer: answer),
+            waitingFor: "Replay solution")
         #expect(!unchecked.contains("Nxc8") && !unchecked.contains(decision.note))
         answer.assessment = Assessment(best: moves[0], bestLine: moves, playedLine: puzzle.moves,
                                        verdict: "Miss", detail: plan.explanation, stable: true, grade: .miss)
-        let miss = await inspect(DecisionView(library: library, decision: decision, exercise: exercise, answer: answer))
-        #expect(miss.contains("Try again"))
+        let miss = try await inspect(
+            DecisionView(library: library, decision: decision, exercise: exercise, answer: answer),
+            waitingFor: "Try again")
         #expect(!miss.contains("Nxc8") && !miss.contains(decision.note))
     }
 

@@ -81,7 +81,7 @@ struct StudyBoardTests {
 
     @Test func changingTheStudyAndAnswerOnlyChangesFeedback() async throws {
         func render(_ host: NSView) throws -> Data {
-            host.layoutSubtreeIfNeeded()
+            host.refreshHost()
             let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: image)
             return try #require(image.representation(using: .png, properties: [:]))
@@ -170,9 +170,8 @@ struct StudyBoardTests {
             return nil
         }
         let host = try #require(window.contentView)
-        host.layoutSubtreeIfNeeded()
+        try await host.waitForUI { surface(host)?.acceptsEvents == true }
         let layer = try #require(surface(host))
-        try #require(layer.acceptsEvents)
         let unit = layer.bounds.width / 8
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
             let cell = side.cell(for: type == .leftMouseDown ? move.from : move.to)
