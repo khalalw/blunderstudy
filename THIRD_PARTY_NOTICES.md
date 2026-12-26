@@ -96,11 +96,11 @@ The [runtime notices](Licenses/Rust-runtime.txt) cover the Rust standard library
 
 ## Source and documentation only
 
-- The replay fixture in `Tests/TrainerCoreTests/Fixtures/reference.pgn` consists of generated games. Some tests use positions from [Lichess puzzles](https://database.lichess.org/#puzzles), CC0 1.0. `ChessTests.swift` cites [Chessprogramming Wiki’s perft results](https://www.chessprogramming.org/Perft_Results) for reference counts. Optional Python validation uses [python-chess 1.11.2](https://pypi.org/project/chess/1.11.2/), GPL-3.0-or-later.
+- The replay fixture in `Tests/TrainerCoreTests/Fixtures/reference.pgn` consists of generated games. Some tests use positions from [Lichess puzzles](https://database.lichess.org/#puzzles), CC0 1.0. `ChessTests.swift` cites [Chessprogramming Wiki’s perft results](https://www.chessprogramming.org/Perft_Results) for reference counts.
 
 ## Stockfish in the packaged Mac app
 
-The [Mac packaging script](Scripts/package-mac.sh) builds [Stockfish 19](https://github.com/official-stockfish/Stockfish/tree/sf_19) by the Stockfish developers as a separate UCI executable in `Contents/Helpers/stockfish`. The unmodified [source archive](https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz), `AUTHORS`, `README.md` and [GPLv3 license](https://github.com/official-stockfish/Stockfish/blob/sf_19/Copying.txt) accompany it in `Contents/Resources/Stockfish/`. See the [build and source delivery instructions](docs/release.md#package-the-mac-app).
+The [Mac packaging script](Scripts/package-mac.sh) builds [Stockfish 19](https://github.com/official-stockfish/Stockfish/tree/sf_19) by the Stockfish developers as a separate UCI executable in `Contents/Helpers/stockfish`. The app release includes the unmodified [source archive](https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz) alongside the ZIP. `AUTHORS`, `README.md` and [GPLv3 license](https://github.com/official-stockfish/Stockfish/blob/sf_19/Copying.txt) accompany it in `Contents/Resources/Stockfish/`. See the [build and source delivery instructions](docs/release.md#package-the-mac-app).
 
 The executable embeds [nn-1a298aa575a0.nnue](https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue) from [Stockfish’s evaluation networks](https://github.com/official-stockfish/networks), [CC0 1.0](Licenses/CC0-1.0.txt). Stockfish credits [Leela Chess Zero training data](https://storage.lczero.org/files/training_data) under the [Open Database License](https://opendatacommons.org/licenses/odbl/odbl-10.txt).
 
@@ -108,13 +108,11 @@ Ordinary builds from source use a separately installed local engine. The optiona
 
 ## Maia in the packaged Mac app
 
-[Maia-3 5M](https://github.com/CSSLab/maia3/tree/1e13597c42d4858b7cfd7cfdae01e297263364b2) by the University of Toronto CSSLab runs as a local UCI opponent. CSSLab [identifies both code and weights](https://github.com/CSSLab/maia2#license) as [AGPLv3](https://github.com/CSSLab/maia3/blob/1e13597c42d4858b7cfd7cfdae01e297263364b2/LICENSE). In `Contents/Resources/Maia/`, find the original `source.tar.gz`, `LICENSE`, [checkpoint and model card](https://huggingface.co/UofTCSSLab/Maia3-5M/tree/b6559de2398d7140b985f28fd2c19fb5e47ddabe), launcher and dependency manifests.
+[Maia-3 5M](https://github.com/CSSLab/maia3/tree/1e13597c42d4858b7cfd7cfdae01e297263364b2) by the University of Toronto CSSLab. CSSLab [identifies the code and weights](https://github.com/CSSLab/maia2#license) as [AGPLv3](https://github.com/CSSLab/maia3/blob/1e13597c42d4858b7cfd7cfdae01e297263364b2/LICENSE). The license text accompanies this distribution in `AGPL-3.0.txt`.
 
-The app includes [CPython 3.12.16](https://docs.python.org/3.12/license.html) from [python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261124). [Packaging](Scripts/package-maia.sh) relocates the interpreter, omits unused tools such as pip and IDLE, installs Maia’s dependencies and signs the native code. See `Maia/licenses/` for Python and linked library notices.
+**Modified by Blunderstudy on 2026-12-26.** We exported the move policy of the [original checkpoint](https://huggingface.co/UofTCSSLab/Maia3-5M/tree/b6559de2398d7140b985f28fd2c19fb5e47ddabe) to a fixed-shape FP32 Core ML model, preserving its trained policy weights. Swift handles board encoding, legal moves, ranking and sampling. The converted model is distributed under AGPLv3.
 
-Under `Maia/venv/lib/python3.12/site-packages/`, the installed packages retain their own terms in their `.dist-info` directories, including the component notices for PyTorch and NumPy. The [python-chess 1.11.2](https://pypi.org/project/chess/1.11.2/) library by Niklas Fiekas and contributors ships as Python source under GPL-3.0-or-later.
-
-Ordinary source builds use the separate [Maia installer](Scripts/install-maia.sh). Both paths use the [same download pins](Scripts/maia/downloads.txt) and [package hashes](Scripts/maia/requirements.txt). See [packaging and source delivery](docs/release.md#package-the-mac-app).
+The [release downloads](https://github.com/khalalw/blunderstudy/releases) include Maia3-source.tar.gz, maia3-5m.pt, MODEL.md, the conversion scripts in Blunderstudy-source.tar.gz (Scripts/validation/maia_coreml), and Maia3-conversion-sources-v1.tar.gz with dependency sources. See docs/release.md in the source archive for instructions.
 
 ## Optional software, data and services
 

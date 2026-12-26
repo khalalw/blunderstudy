@@ -1,0 +1,1 @@
+d24cf2543d0f8e08ef099e66da648397db96d7164fef6d377a4cd79b27e5e5f3  Maia3-5M-CoreML-v1.tar.gz  https://github.com/khalalw/blunderstudy/releases/download/maia3-5m-coreml-v1/Maia3-5M-CoreML-v1.tar.gz
