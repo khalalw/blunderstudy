@@ -133,7 +133,8 @@ public enum PracticeLesson {
             if let idea { return idea }
         }
         if ply != submitted || showingSolution { return lesson(solution) }
-        if grade == .miss, let idea = miss(on: board, result: result, at: ply, published: attempt.puzzle?.run.line) {
+        if grade == .miss, let history = try? decision.replayLine(),
+           let idea = miss(in: history, result: result, at: ply, published: attempt.puzzle?.run.line) {
             return idea
         }
         if ply == 0, case .sample = attempt.exercise, result.best == decision.example.uci {
@@ -157,7 +158,7 @@ public enum PracticeLesson {
                   decision.validate(answer, for: move) else { return nil }
             if grade == .miss {
                 if answer.exactReview == true || job.hasEnding(at: ply) { return answer.detail }
-                return miss(on: decision.position, result: answer, at: 0) ?? answer.detail
+                return miss(in: history, result: answer, at: 0) ?? answer.detail
             }
             if let branch = MoveExplanation(history: history, assessment: answer, usePlayed: true),
                let reason = reason(branch, through: answer.playedLine.count) { return reason }
@@ -201,6 +202,10 @@ public enum PracticeLesson {
         if facts.allowsMate, facts.forcedMate, let idea {
             return "\(idea) \(source) \(tried.first.san), allowing forced mate starting with \(reply.san)."
         }
+        if let fork = facts.allowedFork {
+            let context = inGame ? "In your game, " : ""
+            return [context + fork.reason, fork.escape ?? idea].compactMap { $0 }.joined(separator: " ")
+        }
         if let exposure = facts.exposedKing {
             let reason = idea ?? "\(best.san) keeps the pawn on \(squareName(tried.first.move.from))."
             let context = inGame ? "In your game, " : ""
@@ -241,7 +246,7 @@ public enum PracticeLesson {
                 }
             }
             let shown = facts.best.late.steps.prefix(visible).map { $0.move.uci }
-            return line(from: facts.root, moves: shown, history: facts.history)
+            return line(from: facts.root, moves: shown, at: 0, history: facts.history, proof: facts.best)
         }
         let idea = note.captureLead(detail)
         guard afterMiss, !idea.contains(". "), !facts.best.mates(forMover: true),
@@ -280,10 +285,10 @@ public enum PracticeLesson {
                     ?? line(from: puzzle.board, moves: checked.playedLine, history: puzzle.line)
             }
             if grade == .miss, checked.best == proof.best, checked.bestLine == proof.bestLine,
-               let facts = MoveExplanation(history: puzzle.line, assessment: checked),
-               let text = reason(facts, through: checked.bestLine.count, afterMiss: grade == .miss) {
+               let facts = MoveExplanation(history: puzzle.line, assessment: checked) {
+                let text = reason(facts, through: checked.bestLine.count, afterMiss: true)
                 if let lesson = consequence(facts, idea: text, inGame: false) { return lesson }
-                return text
+                if let text { return text }
             }
         }
         if puzzle.proof.exact {
@@ -294,7 +299,7 @@ public enum PracticeLesson {
         if let facts = MoveExplanation(history: puzzle.line, assessment: proof),
            let text = reason(facts, through: proof.bestLine.count, afterMiss: afterMiss) { return text }
         if let checked, checked.grade == .miss, checked.best == proof.best,
-           let text = miss(on: puzzle.board, result: checked, at: ply) { return text }
+           let text = miss(in: puzzle.line, result: checked, at: ply) { return text }
         return line(from: puzzle.board, moves: proof.bestLine, history: puzzle.line) ?? puzzle.explanation
     }
 
@@ -311,7 +316,7 @@ public enum PracticeLesson {
         if ply == 0, let result = checked ?? puzzle.cached(move), result.stable, result.grade == .miss,
            result.best == line[0], Decision.validate(result, on: board, for: move) {
             if puzzle.proof.exact || result.exactReview == true { return result.detail }
-            if let text = miss(on: board, result: result, at: 0, published: published) { return text }
+            if let text = miss(in: puzzle.line, result: result, at: 0, published: published) { return text }
             if published == nil { return result.detail }
         }
         guard published != nil else { return nil }
@@ -334,7 +339,8 @@ public enum PracticeLesson {
 
     /// Only after a stable comparison and legal replay. Start at the
     /// submitted turn, never at an earlier success in a combination.
-    private static func miss(on root: Position, result: Assessment, at ply: Int, published: [String]? = nil) -> String? {
+    private static func miss(in history: LabLine, result: Assessment, at ply: Int, published: [String]? = nil) -> String? {
+        let root = history.board
         let played = root.replayForDisplay(result.playedLine)
         let best = root.replayForDisplay(result.bestLine)
         guard ply.isMultiple(of: 2), played.indices.contains(ply), best.indices.contains(ply),
@@ -353,6 +359,12 @@ public enum PracticeLesson {
             }
         }
         if best[ply].san.hasSuffix("#") { return note.captureLead("You missed checkmate with \(best[ply].san).") }
+
+        if confirmedReply, played.indices.contains(ply + 3),
+           let facts = MoveExplanation(history: history, assessment: result, ply: ply),
+           let fork = facts.allowedFork {
+            return note.captureLead([fork.reason, fork.escape].compactMap { $0 }.joined(separator: " "))
+        }
 
         // Only cite the first three plies from this decision. Keep the
         // entire continuation available to rule out later recaptures.
@@ -428,19 +440,24 @@ public enum PracticeLesson {
     /// an independent evaluation. Never describe an example as forced mate.
     public static func line(from root: Position, moves: [String], at ply: Int = 0,
                             history: LabLine? = nil) -> String? {
+        line(from: root, moves: moves, at: ply, history: history, proof: nil)
+    }
+
+    private static func line(from root: Position, moves: [String], at ply: Int,
+                             history: LabLine?, proof: VerifiedVariation?) -> String? {
         guard ply.isMultiple(of: 2), moves.indices.contains(ply), !Task.isCancelled else { return nil }
         let frames = root.replayForDisplay(moves)
         guard frames.count == moves.count else { return nil }
         let first = frames[ply]
         let before = ply == 0 ? root : frames[ply - 1].position
         let note = MoveComment(before: before, move: first.move, after: first.position, positiveOnly: true)
-        return observation(note, root: root, moves: moves, frames: frames, ply: ply, history: history)
+        return observation(note, root: root, moves: moves, frames: frames, ply: ply, history: history, proof: proof)
             .map(note.captureLead)
     }
 
     private static func observation(_ note: MoveComment, root: Position, moves: [String],
                                     frames: [(position: Position, move: Move, san: String)],
-                                    ply: Int, history: LabLine?) -> String? {
+                                    ply: Int, history: LabLine?, proof: VerifiedVariation?) -> String? {
         guard let last = frames.last else { return nil }
         let first = frames[ply]
         let before = note.before
@@ -471,7 +488,9 @@ public enum PracticeLesson {
             }
             return payoff
         }
-        if !capture || first.position.inCheck, let tactic = note.doubleAttack(followedBy: follow?.move) {
+        let captures = if let proof { proof.forkCaptures(at: 2) } else { follow.map { [$0.move] } }
+        if !capture || first.position.inCheck,
+           let tactic = note.doubleAttack(followedBy: follow?.move, forkCaptures: captures) {
             return withPayoff(tactic)
         }
         if let pin = note.pin(includingMateDefense: !capture && follow == nil) {

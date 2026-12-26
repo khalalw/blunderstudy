@@ -286,7 +286,9 @@ extension MoveExplanation {
             return "\(move) allows \(reply.san). \(better) was better because \(best.shared[2].san) can answer \(same.san)."
         }
         let cost: String?
-        if materialEdge {
+        if let fork = allowedFork {
+            cost = fork.reason
+        } else if materialEdge {
             cost = tried.price
         } else if let reply = tried.reply, let target = reply.target, best.reply?.target != target,
                   !best.first.position.legalMoves.contains(reply.move) {

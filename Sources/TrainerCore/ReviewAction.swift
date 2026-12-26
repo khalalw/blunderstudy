@@ -42,7 +42,8 @@ struct ReviewAction {
         if alternative == nil, refuted.isEmpty {
             if let facts, let reason = note.winningIdea(facts) { return reason }
             if let played = gameSequence { return played }
-            if let attack = note.doubleAttack { return attack }
+            let captures = if let facts { facts.best.forkCaptures(at: 2) } else { [Move]() }
+            if let attack = note.doubleAttack(followedBy: nil, forkCaptures: captures) { return attack }
             if before.captures(move), let pin = note.pin { return pin }
             if facts == nil, let trap = note.trappedPiece() { return trap }
             if let idea = note.openingIdea { return idea }
