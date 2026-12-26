@@ -45,7 +45,7 @@ A pause mark beside **Today** means practice is still open. Choose **Resume prac
 
 Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
-Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target frequent misses or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
+Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
 The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. A review may wait if you’re clearly losing even with best play or another review uses the same board.
 
@@ -56,7 +56,7 @@ Verified personal misses normally return the next day. If you solve a game mista
 In **Puzzles**, press Return for **Start mix** across your games, Lichess and scanned collections. To narrow the selection, open **Focused practice**.
 
 - In **By skill → Match options**, pick a source or enable **Multi-move only**. Choose **Hanging pieces** to take an opponent’s loose piece or **Attacked pieces** to save your own. **Next puzzle** keeps the filters.
-- **Match my misses** checks up to 20 recent eligible games. A skill needs at least three misses and ten graded chances across three or more games. Until then, available skills are equally likely.
+- **Match my misses** checks your last 60 eligible games against people. It compares each skill with your other moves in similar games. A skill needs at least 10 chances, 4 misses across at least 3 games and a miss in your last 20 eligible games. A skill only gets priority if you miss it more often than usual and the difference is unlikely to be due to chance. Skills that cost you more win chance get priority. If none qualify, you get a varied mix.
 - **Personal puzzles** offers sets of up to 3, 5 or 10 verified mistakes, one per game. Play through the opponent’s replies. One combination gets one result. Use **⌘←** to revisit the start and **⌘→** to return to your turn.
 - **Mixed decisions → Practical** includes positions with several sound moves. **Precision** and personal puzzles start with one verified solution per turn. Use **Flag this position** to set questionable feedback aside.
 

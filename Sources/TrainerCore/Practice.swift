@@ -44,6 +44,8 @@ public struct PracticeSet: Codable, Sendable {
         let skill: ExampleSkill?
     }
     var skillSession: SkillSession?
+    // Only the current personal pick. Older saved sessions have no reason.
+    var weaknessReason: String?
     public var ongoingPuzzles: Bool { skillSession != nil }
     public var needsMore: Bool { current == nil && (continuous?.finished == false || ongoingPuzzles) }
     public fileprivate(set) var items: [Exercise]
@@ -195,6 +197,7 @@ public struct Practice: Codable, Sendable {
         if let i = currentObservation { measurements?.mark(i, .recognized, at: now) }
         if set.ongoingPuzzles {
             // Keep the seen board in the exclusion list without recording an attempt.
+            active?.weaknessReason = nil
             active?.cursor += 1
             return true
         }
@@ -385,6 +388,7 @@ public struct Practice: Codable, Sendable {
             active = set
         }
         active?.retry = nil
+        active?.weaknessReason = nil
         active?.cursor += 1
         active?.submitted = nil
         active?.continuous?.answer = nil

@@ -5,6 +5,38 @@ import Testing
 
 @MainActor
 struct SolvedPuzzleTests {
+    @Test func personalPickReasonRequiresTheMatchingAnswerAndStaysOffBlindRetries() throws {
+        let game = try #require(PGN.parse(Data("1.e4 c5 2.Nf3 d6 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 0)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        let move = try #require(game.positions[0].parse("d4"))
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: [move.uci],
+                              verdict: "", detail: "", stable: true, grade: .miss)
+        for first in [true, false] {
+            library.edit {
+                $0.start(items: [exercise], minutes: 5, games: [item])
+                if first { $0.active?.weaknessReason = "Why this position" }
+            }
+            let saved = try JSONEncoder().encode(library.practice)
+            let resumed = try JSONDecoder().decode(Practice.self, from: saved)
+            library.edit { $0 = resumed }
+            #expect(library.personalPickReason() == nil)
+            library.edit { $0.submit(move, library: [item]) }
+            let answer = try #require(library.practice.answer)
+            #expect(library.personalPickReason() == nil)
+            library.edit { $0.record(miss, for: answer.id, library: [item]) }
+            let expected = first ? "Why this position" : nil
+            #expect(library.personalPickReason() == expected)
+            library.edit { $0.retryNow(answer.id, library: [item]) }
+            #expect(library.personalPickReason() == nil)
+            #expect(library.personalPickReason(showingSolution: true) == expected)
+            library.edit { $0.finish() }
+        }
+    }
+
     @Test func replyKeepsSolverSideAndOnlyUsesVisibleHistory() throws {
         let game = try #require(PGN.parse(Data("1.e4 c5 2.Nf3 d6 1-0".utf8)).games.first)
         let item = LibraryGame(game: game, side: .black, imported: .distantPast)

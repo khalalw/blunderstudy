@@ -31,6 +31,7 @@ struct DailyChoice: Sendable {
     // Planning only. Never put the game's verdict or theme on the presented slot.
     var original: Assessment.Grade?
     var weakness = Int.max
+    var weaknessReason: String?
     var mistakePriority = 1 // Unscored decisions stay with ranks 4–8.
 }
 
@@ -136,7 +137,10 @@ struct DailyPlanner: Sendable {
                 }
                 if choice.original == .miss, !weaknesses.ranked.isEmpty {
                     let missed = ExampleFocus.opportunities(at: moment, analyses: analyses, practice: practice)
-                    choice.weakness = weaknesses.ranked.firstIndex { missed[$0] == true } ?? Int.max
+                    if let rank = weaknesses.ranked.firstIndex(where: { missed[$0] == true }) {
+                        choice.weakness = rank
+                        if !item.isPunishment { choice.weaknessReason = weaknesses.reason(for: weaknesses.ranked[rank]) }
+                    }
                 }
             }
             candidates.append(choice)
@@ -295,9 +299,7 @@ struct DailyPlanner: Sendable {
 
 extension DailyPlanner {
     func examples(_ ready: [ExampleSkill: Int], focus: ExampleFocus) -> [DailyChoice] {
-        // An isolated high miss rate should not share its draws with an incidental miss.
-        let first = focus.ranked.first.flatMap { focus.rates[$0] } ?? 0
-        let top = focus.ranked.prefix(2).filter { (focus.rates[$0] ?? 0) * 2 > first }
+        let top = focus.targets
         return ExampleSkill.allCases.compactMap { skill in
             guard let count = ready[skill], count > 0 else { return nil }
             let targeted = top.contains(skill)

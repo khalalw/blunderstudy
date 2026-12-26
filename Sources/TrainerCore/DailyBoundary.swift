@@ -59,6 +59,7 @@ extension Library {
                 }
             }
             guard let id = draft.active?.observationID else { return false }
+            draft.active?.weaknessReason = choice.weaknessReason
             daily.current = .personal(id)
         }
         draft.daily = daily

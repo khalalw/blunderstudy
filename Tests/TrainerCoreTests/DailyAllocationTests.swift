@@ -9,7 +9,7 @@ struct DailyAllocationTests {
         // Analyzed games yielded eight missed pins in ten chances. Each session
         // has two reviews, three personal activities and ample fresh puzzles.
         let skills: [ExampleSkill] = [.defense, .fork, .pin, .skewer, .mate]
-        let focus = ExampleFocus(games: 10, misses: [.pin: 8], chances: [.pin: 10], distinctGames: [.pin: 6])
+        let focus = ExampleFocus.fixture([.pin: 8])
         var targeted = 0, own = 0, fresh = 0, mistakes = 0
         let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
         for seed in 0..<200 {
@@ -131,7 +131,7 @@ struct DailyAllocationTests {
         practice.dailyCosts = [.reference: [60, 60, 60]]
         let planner = DailyPlanner(practice: practice, games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
-        let focus = ExampleFocus(games: 10, misses: [.pin: 8], chances: [.pin: 10], distinctGames: [.pin: 6])
+        let focus = ExampleFocus.fixture([.pin: 8])
         let slot = DailySlot(kind: .decision, due: false, reason: "")
         let own = Array(repeating: DailyChoice(slot: slot, due: nil, seconds: 60), count: available)
         var random = DailyRandom(state: session.seed)
@@ -146,7 +146,7 @@ struct DailyAllocationTests {
         let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
         let due = DailySlot(kind: .decision, due: true, reason: "")
         let reviews = (0..<12).map { DailyChoice(slot: due, due: Date(timeIntervalSince1970: Double($0)), seconds: 60) }
-        let focus = ExampleFocus(games: 0, misses: [:], chances: [:], distinctGames: [:])
+        let focus = ExampleFocus(games: 0, pools: [])
         for minutes in 2...12 {
             var session = DailySession(minutes: minutes, count: minutes, samples: false, seed: 97)
             var practice = Practice()
@@ -177,8 +177,7 @@ struct DailyAllocationTests {
         let session = DailySession(minutes: 10, count: 10, samples: false, seed: 5)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
-        let focus = ExampleFocus(games: 10, misses: [.pin: 8, .mate: 4], chances: [.pin: 10, .mate: 10],
-                                 distinctGames: [.pin: 4, .mate: 4])
+        let focus = ExampleFocus.fixture([.pin: 8, .mate: 4])
         var random = DailyRandom(state: session.seed)
         let themes = planner.examples([.pin: 40, .mate: 40], focus: focus)
         #expect(themes.filter(\.targeted).compactMap(\.slot.skill) == [.pin])
@@ -196,9 +195,7 @@ struct DailyAllocationTests {
         let session = DailySession(minutes: 20, count: 10, samples: false, seed: 89)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
-        let focus = ExampleFocus(games: 12, misses: [.pin: 9, .hanging: 8, .endgame: 4],
-                                 chances: [.pin: 12, .hanging: 12, .endgame: 12],
-                                 distinctGames: [.pin: 4, .hanging: 4, .endgame: 4])
+        let focus = ExampleFocus.fixture([.pin: 9, .hanging: 8, .endgame: 4], chances: 12)
         var random = DailyRandom(state: session.seed)
         let limited = planner.examples([.pin: 1, .hanging: 1, .endgame: 20], focus: focus)
         let mix = planner.select(limited, using: &random)
