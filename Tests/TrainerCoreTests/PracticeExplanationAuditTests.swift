@@ -75,6 +75,30 @@ struct PracticeExplanationAuditTests {
         }
     }
 
+    @Test func publishedTurnsKeepTheTacticAndTheDisplayedCapture() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let rows = try await ReferencePuzzleStore(file: file, includeStarters: true).starterPuzzles().values
+        for (id, ply, expected) in [
+            ("2XTDa", 0, "Bxd5 takes the bishop and pins the queen on e6 to the king on g8. After Kf8, Bxe6 takes the queen."),
+            ("0OywO", 0, "Nd6 attacks the bishop on c8, which has no safe square. After Rxd6, exd6 takes the rook."),
+            ("0ig23", 0, "Bc4 pins the queen on d5 to the king on g8. After Qxc4, bxc4 takes the queen."),
+            ("4azUk", 0, "Bxb4 takes the pawn and uncovers a pin by the rook on a8. After axb4, Rxa1+ takes the rook."),
+            ("00rcR", 2, "Nxc3 takes the bishop."),
+            ("0AoeA", 2, "Rc8 covers b8, the promotion square for White’s passed pawn on b7."),
+            ("0Jbgg", 4, "Rd1 covers c1, the promotion square for Black’s passed pawn on c2."),
+            ("0xmjy", 4, "Ra1 covers b1, the promotion square for Black’s passed pawn on b2."),
+            ("2g4et", 2, "Rd8 puts the rook behind Black’s passed pawn on d2."),
+            ("7XCyp", 2, "Rc4 puts the rook behind Black’s passed pawn on c2."),
+            ("8TjV5", 4, "Rc8 puts the rook behind Black’s passed pawn on c2."),
+            ("ASGL9", 2, "Re7 puts the rook behind Black’s passed pawn on e2."),
+            ("HF3Lp", 4, "Ra3 puts the rook behind White’s passed pawn on a7.")
+        ] {
+            let row = try #require(rows.first { $0.puzzle.origins[0].label.hasSuffix(id) })
+            let moves = try #require(row.solution)
+            #expect(PracticeLesson.idea(for: row.puzzle, published: moves, at: ply, checked: nil) == expected)
+        }
+    }
+
     /// Only bundled puzzles. Today and Puzzles share this published-line
     /// renderer. Check every solver turn, including alternate legal mates.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CHECK_EXPLANATIONS"] == "1" ||
@@ -108,6 +132,12 @@ struct PracticeExplanationAuditTests {
                     let category = text.isEmpty ? "missing" : (specific ? "specific" : "generic")
                     counts[branch, default: [:]][category, default: 0] += 1
                     let observation = PracticeLesson.line(from: puzzle.board, moves: moves, at: turn)
+                    if board.captures(replay[0].move) {
+                        for comment in [text, observation ?? ""] {
+                            #expect(!comment.contains("and attacks the pawn"))
+                            #expect(!comment.contains("pins the pawn"))
+                        }
+                    }
                     tsv += [puzzle.origins[0].label, branch, String(ply), board.fen, remaining.joined(separator: " "),
                             category, text, observation ?? ""].joined(separator: "\t") + "\n"
                 }

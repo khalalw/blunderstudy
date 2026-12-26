@@ -9,7 +9,7 @@ struct PracticeLessonTests {
         8.Qxd4 c5 9.Qd5 Be6 10.Qc6+ Bd7 11.Qd5 c4 0-1
         """
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
-        let trap = "c4 attacks the bishop on b3, which has no safe square."
+        let trap = "c4 stops the threat of Qxf7# and attacks the bishop on b3, which has no safe square."
         #expect(PracticeLesson.line(from: game.positions[21], moves: ["c5c4"]) == trap)
         #expect(game.reviewExplanation(at: 21, analysis: nil)?.hasPrefix(trap) == true)
     }
@@ -57,6 +57,52 @@ struct PracticeLessonTests {
             try #require(board.replay(["c5c4", reply]) != nil)
             #expect(PracticeLesson.line(from: board, moves: ["c5c4"])?.contains("no safe square") != true)
         }
+    }
+
+    @Test func aCapturePinsTheQueenEvenWhenItCanMoveAlongTheDiagonal() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "6k1/8/4q3/3b4/2B1P3/8/8/K7 w - - 0 1"]
+
+        1.Bxd5 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let note = MoveComment(before: game.positions[0], move: game.moves[0], after: game.positions[1])
+        let pin = "Bxd5 takes the bishop and pins the queen on e6 to the king on g8."
+        #expect(note.trappedPiece() == nil)
+        #expect(PracticeLesson.line(from: note.before, moves: ["c4d5"]) == pin)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == pin)
+
+        // Both queen moves stay on the pin line, but the recaptures differ.
+        let early = ["c4d5", "e6d5", "e4d5"]
+        let shown = ["c4d5", "e6f7", "d5f7", "g8f7"]
+        #expect(PracticeLesson.line(from: note.before, moves: shown) ==
+                "\(pin) After Qf7, Bxf7+ takes the queen. Kxf7 takes back.")
+        let result = Assessment(best: "c4d5", bestLine: shown, playedLine: shown, verdict: "", detail: "",
+                                stable: true, grade: .sound,
+                                witness: SearchWitness(discovery: "c4d5", best: early, played: early))
+        let facts = try #require(MoveExplanation(history: LabLine(start: note.before), assessment: result))
+        #expect(PracticeLesson.reason(facts, through: shown.count)?.hasPrefix(pin) == true)
+    }
+
+    @Test func aCaptureOmitsTheIncidentalPawnPin() throws {
+        let board = try Position(fen: "6k1/5p2/8/3b4/2B1P3/8/8/K7 w - - 0 1")
+        #expect(PracticeLesson.line(from: board, moves: ["c4d5"]) == "Bxd5 takes the bishop.")
+    }
+
+    @Test func anUnpinnedKnightWithOnlyALosingExitIsTrapped() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "4kr2/7n/5p2/6P1/7P/8/8/K7 w - - 0 1"]
+
+        1.g6 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let note = MoveComment(before: game.positions[0], move: game.moves[0], after: game.positions[1])
+        let trap = "g6 attacks the knight on h7, which has no safe square."
+        #expect(note.trappedPiece() == trap)
+        #expect(PracticeLesson.line(from: note.before, moves: ["g5g6"]) == trap)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == trap)
     }
 
     @Test func namesTheAttackButOnlyClaimsASkewerWithConfirmedPayoff() throws {

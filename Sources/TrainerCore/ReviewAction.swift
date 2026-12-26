@@ -42,8 +42,9 @@ struct ReviewAction {
         if alternative == nil, refuted.isEmpty {
             if let facts, let reason = note.winningIdea(facts) { return reason }
             if let played = gameSequence { return played }
-            if facts == nil, let trap = note.trappedPiece() { return trap }
             if let attack = note.doubleAttack { return attack }
+            if before.captures(move), let pin = note.pin { return pin }
+            if facts == nil, let trap = note.trappedPiece() { return trap }
             if let idea = note.openingIdea { return idea }
         }
         let opening = alternative == nil && refuted.isEmpty && index < 20 && game.positions.first == Position()

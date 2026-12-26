@@ -16,14 +16,17 @@ struct MoveComment {
     }
 
     var pin: String? {
-        guard !after.inCheck,
-              let shape = TacticalShape.candidates(on: before, move: move, after: after).first(where: {
-                  $0.skill == .pin && "KkQqRr".contains(after.pieces[$0.second]) &&
-                      !after.canTakeAttacker($0.attacker, pinnedSquare: $0.first) &&
-                      (!"Pp".contains(after.pieces[$0.first]) || $0.first % 8 != $0.second % 8)
-              }),
-              after.afterPass?.legalMoves.contains(Move(shape.attacker, shape.first)) == true else { return nil }
-        return "\(san) pins \(name(shape.first)) to \(name(shape.second))."
+        guard !after.inCheck else { return nil }
+        for shape in TacticalShape.candidates(on: before, move: move, after: after)
+            where shape.skill == .pin && "KkQqRr".contains(after.pieces[shape.second]) {
+            if "Pp".contains(after.pieces[shape.first]),
+               before.captures(move) || shape.first % 8 == shape.second % 8 { continue }
+            guard !after.canTakeAttacker(shape.attacker, pinnedSquare: shape.first),
+                  after.afterPass?.legalMoves.contains(Move(shape.attacker, shape.first)) == true else { continue }
+            let subject = shape.attacker == move.to ? san : "After \(san), \(name(shape.attacker))"
+            return "\(subject) pins \(name(shape.first)) to \(name(shape.second))."
+        }
+        return nil
     }
 
     var activity: String? {

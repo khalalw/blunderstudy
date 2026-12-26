@@ -454,24 +454,34 @@ public enum PracticeLesson {
         }
         if first.position.labEnding, first.position.deadMaterial || first.position.legalMoves.isEmpty ||
             first.move.promotion != nil, let ending = note.endingIdea { return ending }
-        let capture = before.captures(first.move)
-        if let trap = note.trappedPiece(in: frames.dropFirst(ply + 1).map { ($0.move, $0.san) }) { return trap }
-        if !capture, let stop = note.preventsMate { return stop }
         if let promotion = first.move.promotion {
             return "\(first.san) promotes the pawn to a \(TacticalOpportunity.role(promotion))."
         }
+        let capture = before.captures(first.move)
         let follow = frames.indices.contains(ply + 2) && frames[ply + 1].position.captures(frames[ply + 2].move)
             ? frames[ply + 2] : nil
-        let double = !capture || first.position.inCheck ? note.doubleAttack(followedBy: follow?.move) : nil
-        if let attack = double ?? (capture ? nil : note.pin) ?? note.freshAttack {
-            if let follow {
-                let reply = frames[ply + 1]
-                let target = TacticalOpportunity.role(reply.position.pieces[follow.move.to])
-                if frames.indices.contains(ply + 3), frames[ply + 3].move.to == follow.move.to {
-                    return "\(attack) After \(reply.san) \(follow.san), \(frames[ply + 3].san) takes back."
-                }
-                return "\(attack) After \(reply.san), \(follow.san) takes the \(target)."
+        func withPayoff(_ idea: String, nameVictim: Bool = false) -> String {
+            guard let follow else { return idea }
+            let reply = frames[ply + 1]
+            let target = TacticalOpportunity.role(reply.position.pieces[follow.move.to])
+            let payoff = "\(idea) After \(reply.san), \(follow.san) takes the \(target)."
+            if frames.indices.contains(ply + 3), frames[ply + 3].move.to == follow.move.to {
+                if nameVictim { return "\(payoff) \(frames[ply + 3].san) takes back." }
+                return "\(idea) After \(reply.san) \(follow.san), \(frames[ply + 3].san) takes back."
             }
+            return payoff
+        }
+        if !capture || first.position.inCheck, let tactic = note.doubleAttack(followedBy: follow?.move) {
+            return withPayoff(tactic)
+        }
+        if let pin = note.pin { return withPayoff(pin, nameVictim: true) }
+        if let trap = note.trappedPiece(in: Array(frames.dropFirst(ply + 1))) { return trap }
+        if !capture, let stop = note.preventsMate { return stop }
+        if let attack = note.freshAttack {
+            if follow != nil { return withPayoff(attack) }
+            // Keep passed-pawn placement ahead of an incidental attack.
+            // A king's ordinary approach to a pawn still yields to a direct attack.
+            if !capture, !"Kk".contains(note.piece), let tip = note.endgameActivity { return tip }
             // The authored opening notes also explain the development behind a pawn attack.
             return note.openingIdea ?? attack
         }
