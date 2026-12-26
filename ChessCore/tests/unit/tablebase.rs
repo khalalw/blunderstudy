@@ -131,7 +131,7 @@ fn probes_withhold_exact_results_outside_supported_history() {
         ("k6R/8/1K6/8/8/8/8/8 b - - 150 89", 1, Some(LOSS)),
     ] {
         let board = position(fen);
-        assert_eq!(st_small_ending(board), eligible);
+        assert_eq!(covered(&board), eligible == 1);
         assert_eq!(outcome(&tb, &[board]), result, "{fen}");
     }
 }

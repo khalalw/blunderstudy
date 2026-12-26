@@ -141,11 +141,6 @@ fn covered(frame: &Frame) -> bool {
     frame.rights == 0 && frame.pieces.iter().filter(|&&piece| piece != b' ').count() <= 5
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn st_small_ending(board: Frame) -> u8 {
-    covered(&board) as u8
-}
-
 // SAFETY: Swift supplies the bounded reversible suffix of a legal line.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn st_status(history: *const Frame, count: usize) -> i32 {

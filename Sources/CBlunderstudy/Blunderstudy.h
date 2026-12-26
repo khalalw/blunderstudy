@@ -47,8 +47,6 @@ int32_t st_pattern(STBoard start, const uint8_t *data, size_t length, int8_t res
 // Previous destination is 64 when absent. -1 invalid, 0 no offer, 1 offer.
 int32_t st_offers_material(STBoard board, STMove move, uint8_t previous);
 uint64_t st_targets(STBoard current, STBoard previous);
-int32_t st_balance(STBoard current);
-uint8_t st_small_ending(STBoard current);
 // Supply a legal history. Only the current board and possible repetitions are validated.
 // -1 invalid, 0 ongoing, 2 draw, 3 mate, 5 automatic draw, 6 possible claim.
 int32_t st_status(const STBoard *history, size_t count);

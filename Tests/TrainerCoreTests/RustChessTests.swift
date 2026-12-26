@@ -72,6 +72,21 @@ struct RustChessTests {
         #expect(MemoryLayout<STStep>.stride == 96)
     }
 
+    @Test func materialAndEndingEligibilityReadTheSnapshot() throws {
+        for (fen, balance, small) in [
+            ("4k3/8/8/8/8/8/8/4K2R w K - 0 1", 5, false),
+            ("4k3/8/8/8/8/8/8/4K2R w - - 0 1", 5, true),
+            ("4k3/8/2q5/8/8/8/1P6/1N2K3 b - - 0 1", -5, true),
+            ("4k3/8/2q5/8/8/8/1P6/1NB1K3 b - - 0 1", -2, false),
+            ("4k3/1p6/8/8/8/8/8/rnb1K2Q b - - 0 1", -3, false),
+        ] {
+            let board = try Position(fen: fen)
+            #expect(board.balance(for: .white) == balance)
+            #expect(board.balance(for: .black) == -balance)
+            #expect(board.smallEnding == small)
+        }
+    }
+
     @Test func referenceKeysAndRejectedRecords() throws {
         for (offset, (fen, bytes, count, result)) in [
             (Position().fen, [UInt8](arrayLiteral:6,21,62,45,21,6,45,62),4,"1-0"),

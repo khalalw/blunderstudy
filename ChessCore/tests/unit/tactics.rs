@@ -180,7 +180,7 @@ fn newly_attacked_targets_exclude_prior_attacks_and_pawns() {
     let before = Frame::from_pos(&start);
     let after = st_play(before, line[0]).board;
     assert_eq!(st_targets(after, before), 1 << Square::B4 as u8);
-    assert_eq!(st_balance(after), 4);
+    assert_eq!(balance(&after.position().unwrap(), Color::White), 4);
     assert_eq!(st_dead_material(after), 0);
     assert_eq!(
         st_dead_material(position("4k3/8/8/8/8/8/8/4K3 w - - 0 1")),

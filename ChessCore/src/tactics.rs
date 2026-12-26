@@ -248,11 +248,6 @@ fn capture_on(p: &Chess, target: Square) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn st_balance(board: Frame) -> i32 {
-    guard(|| Some(balance(&board.position()?, Color::White)))
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn st_dead_material(board: Frame) -> u8 {
     guard(|| Some(board.position()?.is_insufficient_material() as u8))
 }
