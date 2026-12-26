@@ -11,7 +11,8 @@ final class ResourceSetup {
     }
 
     private(set) var stockfishPath: String?
-    private(set) var maia: Bool?
+    enum MaiaStatus { case ready, unavailable, loadFailed }
+    private(set) var maia: MaiaStatus?
     private(set) var maiaMessage: String?
     private(set) var tables = Tables.missing
     private(set) var tableMessage: String?
@@ -25,9 +26,14 @@ final class ResourceSetup {
     func refresh() async {
         stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
-        let available = await MaiaOpponent.verifiedInstallation(checkLoad: true)
-        guard !Task.isCancelled else { return }
-        maia = available
+        do {
+            try await MaiaOpponent.checkInstallation()
+            try Task.checkCancellation()
+            maia = .ready
+        } catch {
+            guard !Task.isCancelled else { return }
+            maia = error as? MaiaOpponent.Failure == .loadFailed ? .loadFailed : .unavailable
+        }
         if !busy { maiaMessage = nil }
         let hasTables = await EndgameTables.shared.hasSelection
         guard !Task.isCancelled else { return }
@@ -49,7 +55,7 @@ final class ResourceSetup {
     func cancel() { task?.cancel() }
 
     func testMaia() {
-        guard !busy, maia == true else { return }
+        guard !busy, maia == .ready else { return }
         testingMaia = true
         maiaMessage = nil
         task = Task {
@@ -61,7 +67,13 @@ final class ResourceSetup {
                 try Task.checkCancellation()
                 maiaMessage = "Maia played a legal test move offline."
             } catch {
-                if error as? MaiaOpponent.Failure == .unavailable { maia = false }
+                if !Task.isCancelled, let failure = error as? MaiaOpponent.Failure {
+                    switch failure {
+                    case .unavailable: maia = .unavailable
+                    case .loadFailed: maia = .loadFailed
+                    case .invalidRequest, .invalidResponse: break
+                    }
+                }
                 maiaMessage = Task.isCancelled ? "Test canceled." : error.localizedDescription
             }
             await opponent.stop()
@@ -194,9 +206,12 @@ struct ResourceSettings<Controls: View>: View {
 
     private var maiaStatus: String {
         #if arch(arm64)
-        guard let available = setup.maia else { return "Checking…" }
-        if MaiaOpponent.included { return available ? "Included with the app" : "Needs repair" }
-        return available ? "Installed" : "Not installed"
+        switch setup.maia {
+        case nil: "Checking…"
+        case .ready: MaiaOpponent.included ? "Included with the app" : "Installed"
+        case .loadFailed: "Couldn’t load"
+        case .unavailable: MaiaOpponent.included ? "Needs repair" : "Not installed"
+        }
         #else
         "Requires Apple silicon"
         #endif
@@ -205,18 +220,20 @@ struct ResourceSettings<Controls: View>: View {
     @ViewBuilder private var maia: some View {
         Text("Practice against a local opponent that models human moves.")
         #if arch(arm64)
-        if setup.maia == true {
+        if setup.maia == .ready {
             HStack {
                 if setup.testingMaia { cancel }
                 else { Button("Test Maia") { setup.testMaia() }.disabled(setup.busy) }
                 if let message = setup.maiaMessage { Text(message).foregroundStyle(Desk.muted) }
             }
         }
-        if !MaiaOpponent.included {
+        if setup.maia == .loadFailed {
+            Text(MaiaOpponent.Failure.loadFailed.localizedDescription).foregroundStyle(Desk.warning)
+        } else if !MaiaOpponent.included {
             Text("Run this command in Terminal from the project folder to install the verified Core ML model. Run it again to check your installation offline.")
                 .foregroundStyle(Desk.muted)
             ResourceCommand(command: "bash Scripts/install-maia.sh")
-        } else if setup.maia == false {
+        } else if setup.maia == .unavailable {
             Text("Reinstall Blunderstudy to restore the included Maia player.").foregroundStyle(Desk.muted)
         }
         #else

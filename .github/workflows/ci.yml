@@ -47,6 +47,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &maia-pin
+        name: Read Maia archive pin
+        id: maia
+        run: |
+          read -r hash name url < Scripts/maia/model.txt
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      - &maia-cache
+        name: Cache pinned Maia archive
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/Library/Caches/Blunderstudy-ci/Maia.tar.gz
+          key: maia-${{ steps.maia.outputs.hash }}
+      - &maia-install
+        name: Install and verify Maia
+        run: |
+          read -r hash name url < Scripts/maia/model.txt
+          archive="$HOME/Library/Caches/Blunderstudy-ci/Maia.tar.gz"
+          if [[ ! -f "$archive" ]]; then
+            curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 --create-dirs -o "$archive" "$url"
+          fi
+          bash Scripts/install-maia.sh "$archive"
       - name: Build ChessCore and run Swift tests on the minimum supported macOS
         run: |
           sw_vers
@@ -54,7 +75,7 @@ jobs:
           swift --version
           rustc --version
           bash Scripts/build-core.sh
-          swift test --disable-automatic-resolution --no-parallel
+          VERIFY_MAIA=1 swift test --disable-automatic-resolution --no-parallel
 
   macos:
     name: macOS build, tests and coverage
@@ -64,6 +85,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *maia-pin
+      - *maia-cache
+      - *maia-install
       - name: Show toolchain versions
         run: |
           sw_vers
@@ -91,7 +115,7 @@ jobs:
       - name: Build the static library and test Swift with coverage
         run: |
           bash Scripts/build-core.sh
-          swift test --disable-automatic-resolution --no-parallel --enable-code-coverage
+          VERIFY_MAIA=1 swift test --disable-automatic-resolution --no-parallel --enable-code-coverage
       - name: Check line coverage
         id: coverage
         shell: bash

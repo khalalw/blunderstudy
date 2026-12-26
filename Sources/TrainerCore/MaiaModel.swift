@@ -2,6 +2,8 @@
 import CoreML
 import CryptoKit
 import Foundation
+import OSLog
+import Synchronization
 
 /// Eight square histories in CSSLab Maia-3's order. Keep the app's fixed
 /// board perspective independent of each frame's side-to-move transform.
@@ -113,10 +115,15 @@ package actor MaiaModel {
 
     package init(url: URL) { self.url = url }
 
-    // Hash the canonical shasum listing, including the graph and metadata.
-    static func verified(_ root: URL) -> Bool {
+    private static let paths = ["analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"]
+    private struct FileStamp: Equatable {
+        let size: UInt64
+        let modified: Date
+        let inode: UInt64
+    }
+
+    private static func stamps(_ root: URL) -> [FileStamp]? {
         let files = FileManager.default
-        let paths = ["analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"]
         // Inspect entries themselves. macOS can spell the same parent
         // /tmp or /private/tmp, even when every model entry is regular.
         let directories = ["analytics", "weights"]
@@ -124,37 +131,76 @@ package actor MaiaModel {
             (try? files.attributesOfItem(atPath: $0.path)[.type] as? FileAttributeType) == .typeDirectory
         }),
               let names = files.subpaths(atPath: root.path),
-              Set(names) == Set(paths + directories) else { return false }
-        var listing = ""
+              Set(names) == Set(paths + directories) else { return nil }
+        var result = [FileStamp]()
         for path in paths {
             let url = root.appendingPathComponent(path)
             guard let info = try? files.attributesOfItem(atPath: url.path),
                   info[.type] as? FileAttributeType == .typeRegular,
-                  let size = info[.size] as? Int, size <= 21_000_000,
-                  let data = try? Data(contentsOf: url) else { return false }
-            listing += digest(data) + "  ./" + path + "\n"
+                  let size = info[.size] as? UInt64, size <= 21_000_000,
+                  let modified = info[.modificationDate] as? Date,
+                  let inode = info[.systemFileNumber] as? UInt64 else { return nil }
+            result.append(FileStamp(size: size, modified: modified, inode: inode))
         }
-        return digest(Data(listing.utf8)) == sha256
+        return result
+    }
+
+    // Sparring, Settings and ranking can all request the first check concurrently.
+    private static let verification = Mutex<[URL: (stamps: [FileStamp], valid: Bool)]>([:])
+
+    static func verified(_ root: URL) -> Bool {
+        verification.withLock { cache in
+            guard let current = stamps(root) else {
+                cache[root] = nil
+                return false
+            }
+            if let saved = cache[root], saved.stamps == current { return saved.valid }
+            var listing = ""
+            for path in paths {
+                guard let data = try? Data(contentsOf: root.appendingPathComponent(path)) else { return false }
+                listing += digest(data) + "  ./" + path + "\n"
+            }
+            guard stamps(root) == current else { return false }
+            let valid = digest(Data(listing.utf8)) == sha256
+            cache[root] = (current, valid)
+            return valid
+        }
     }
 
     private static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func load() throws {
+    private static let log = Logger(subsystem: "io.github.khalalw.blunderstudy", category: "Maia")
+
+    private static func logFailure(_ error: NSError) {
+        // Descriptions and userInfo can contain local paths.
+        let domain = error.domain.allSatisfy { $0.isLetter || $0.isNumber || ".-_".contains($0) }
+            ? error.domain : "unknown"
+        log.error("Core ML load error (\(domain, privacy: .public), code \(error.code))")
+    }
+
+    func load(using open: @Sendable (URL, MLModelConfiguration) throws -> MLModel = {
+        try MLModel(contentsOf: $0, configuration: $1)
+    }) throws {
         try Task.checkCancellation()
-        if model == nil {
-            guard Self.verified(url) else { throw MaiaOpponent.Failure.unavailable }
-            let config = MLModelConfiguration()
-            config.computeUnits = .cpuOnly
-            model = try? MLModel(contentsOf: url, configuration: config)
+        guard model == nil else { return }
+        guard Self.verified(url) else { throw MaiaOpponent.Failure.unavailable }
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuOnly
+        do {
+            model = try open(url, config)
+        } catch {
+            let failure = error as NSError
+            Self.logFailure(failure)
+            if let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError { Self.logFailure(cause) }
+            throw MaiaOpponent.Failure.loadFailed
         }
-        guard model != nil else { throw MaiaOpponent.Failure.unavailable }
     }
 
     package func predict(_ input: MaiaInput) throws -> MaiaPolicy {
         try load()
-        guard let model else { throw MaiaOpponent.Failure.unavailable }
+        guard let model else { throw MaiaOpponent.Failure.loadFailed }
         try Task.checkCancellation()
         let features: [String: MLMultiArray] = [
             "tokens": MLMultiArray(MLShapedArray(scalars: input.tokens, shape: [1, 64, 97])),

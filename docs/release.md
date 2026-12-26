@@ -18,7 +18,7 @@ python3 Scripts/check-public-source.py --staged
 
 [CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. Both workflows also run independently for each merge group and each push to main.
 
-On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging.
+On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging. Both jobs cache the pinned Maia archive, verify it with `bash Scripts/install-maia.sh` and set `VERIFY_MAIA=1` for the Swift suite.
 
 Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 

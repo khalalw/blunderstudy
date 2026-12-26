@@ -244,7 +244,7 @@ Keep the app open for queued work. Sleep, Low Power Mode and high temperatures c
 
 ### Install Maia once
 
-The packaged Apple silicon app includes Maia-3 5M. If **Settings → Resources** shows **Needs repair**, reinstall the app.
+The packaged Apple silicon app includes Maia-3 5M. If **Settings → Resources** shows **Needs repair**, reinstall the app. **Couldn’t load** means the files passed verification but Core ML could not open the model. Try **Refresh** or restart the app.
 
 For a source build, run this command in Terminal from the project folder. It downloads the compiled Core ML model and checks its SHA-256 before installing it.
 

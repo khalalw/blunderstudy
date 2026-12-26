@@ -66,10 +66,21 @@ struct MaiaParityTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
+    func verifiedModelLoadFailureIsDistinctAndRetryable() async throws {
+        let model = MaiaModel(url: MaiaModel.location)
+        await #expect(throws: MaiaOpponent.Failure.loadFailed) {
+            try await model.load { _, _ in throw CocoaError(.fileReadUnknown) }
+        }
+        #expect(MaiaOpponent.Failure.loadFailed.localizedDescription != MaiaOpponent.Failure.unavailable.localizedDescription)
+        try await model.load()
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func nativePlayerAndRankerUseLegalMovesForBothSides() async throws {
         try #require(MaiaOpponent.installed)
-        try #require(await MaiaOpponent.verifiedInstallation(checkLoad: true))
+        try await MaiaOpponent.checkInstallation()
         let player = MaiaOpponent()
+        await player.prepare()
         let ranker = MaiaRanker()
         var line = try LabLine(start: Position())
         for level in [600, 2400] {
@@ -96,12 +107,18 @@ struct MaiaParityTests {
         try files.copyItem(at: MaiaModel.location, to: copy)
         try #require(MaiaModel.verified(copy))
         let graph = copy.appendingPathComponent("model.mil")
+        let date = try #require(files.attributesOfItem(atPath: graph.path)[.modificationDate] as? Date)
         var bytes = try Data(contentsOf: graph)
         bytes[0] ^= 1
         try bytes.write(to: graph, options: .atomic)
+        // A same-size atomic replacement can preserve the original date.
+        try files.setAttributes([.modificationDate: date], ofItemAtPath: graph.path)
         #expect(!MaiaModel.verified(copy))
         let model = MaiaModel(url: copy)
         await #expect(throws: MaiaOpponent.Failure.unavailable) { try await model.load() }
+        bytes[0] ^= 1
+        try bytes.write(to: graph, options: .atomic)
+        #expect(MaiaModel.verified(copy))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
@@ -116,7 +133,8 @@ struct MaiaParityTests {
             #expect(policy.ranked.first == fixture.first)
             let first = try #require(encoded.indices.keys.first { $0.uci == fixture.first })
             let probability = try #require(policy.probabilities[first])
-            #expect(abs(probability - fixture.probability) <= 1e-4)
+            let difference = abs(probability - fixture.probability)
+            #expect(difference <= 1e-4, "Core ML \(probability), PyTorch \(fixture.probability), absolute difference \(difference)")
             #expect(encoded.indices[policy.sample()] != nil)
         }
     }

@@ -106,6 +106,8 @@ public final class Library {
     public var problem: String?
     public var pending: ImportBatch?
     #if os(macOS)
+    public private(set) var maiaRevision = 0
+    @ObservationIgnored var maiaCache: MaiaScoreCache?
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
     #endif
     @ObservationIgnored private var store: LocalStore?
@@ -126,6 +128,9 @@ public final class Library {
             try Task.checkCancellation()
             self.accounts = sync
             self.analyses = analyses
+            #if os(macOS)
+            if !analyses.isEmpty { maiaRevision += 1 }
+            #endif
             self.revision = revision
             self.games = games
             self.practice = practice
@@ -355,6 +360,9 @@ public final class Library {
     func clearAnalysis(for deleted: Set<String>) {
         for id in deleted {
             reportRequests[id] = nil
+            #if os(macOS)
+            updateMaia(id, replacing: analyses[id], with: nil)
+            #endif
             analyses[id] = nil
             analysisRevisions[id] = nil
         }
@@ -401,6 +409,14 @@ public final class Library {
             } else if !memoryOnly { return false }
             revision += 1
             publishAnalyses(jobs)
+            #if os(macOS)
+            // A matching file import can supply a different PGN rating.
+            for item in updating {
+                if let old = gamesByID[item.id], MaiaMistake.level(for: old) != MaiaMistake.level(for: item) {
+                    updateMaia(item.id, replacing: analyses[item.id], with: nil)
+                }
+            }
+            #endif
             if let state { accounts = state }
             if !providerDelayOnly { practice = next }
             return true
@@ -725,10 +741,27 @@ extension Library {
 
     private func publishAnalyses(_ changes: [GameAnalysis]) {
         for job in changes {
+            #if os(macOS)
+            updateMaia(job.gameID, replacing: analyses[job.gameID], with: job)
+            #endif
             analyses[job.gameID] = job
             analysisRevisions[job.gameID] = revision
         }
     }
+
+    #if os(macOS)
+    // Check only the changed game. A new exact review or dispute can
+    // change the grade even when the original assessment is untouched.
+    private func updateMaia(_ id: String, replacing old: GameAnalysis?, with new: GameAnalysis?) {
+        let before = old?.maiaSolutions ?? [:]
+        let after = new?.maiaSolutions ?? [:]
+        guard before != after else { return }
+        for (ply, best) in before where after[ply] != best {
+            maiaScores[.game(id, ply)] = nil
+        }
+        maiaRevision += 1
+    }
+    #endif
 
     public func nextAnalysis(engine: LocalEngine, hold: AnalysisHold?) -> AnalysisTicket? {
         guard hold == nil, let session = engine.backgroundSession else { return nil }
