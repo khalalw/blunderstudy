@@ -65,6 +65,57 @@ unsafe extern "C" fn st_zstd(
     })
 }
 
+// One checksummed frame per reference record. The streaming PGN reader
+// can complete a 16 MiB carry with one more 1 MiB read.
+const MAX_RECORD: usize = 17 << 20;
+
+// SAFETY: input and non-null output are independent spans live for the call.
+// A null output queries the required capacity without allocating it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn st_pgn_zstd(
+    input: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    decompress: u8,
+) -> usize {
+    use zstd::zstd_safe::{compress_bound, find_frame_compressed_size, get_frame_content_size};
+    super::guard(|| {
+        if input.is_null() || len == 0 || len > compress_bound(MAX_RECORD) {
+            return None;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(input, len) };
+        let required = match decompress {
+            0 if len <= MAX_RECORD => compress_bound(len),
+            1 => {
+                let size = get_frame_content_size(bytes).ok()??;
+                if !(1..=MAX_RECORD as u64).contains(&size) {
+                    return None;
+                }
+                size as usize
+            }
+            _ => return None,
+        };
+        if out.is_null() {
+            return Some(required);
+        }
+        if capacity < required {
+            return None;
+        }
+        let buffer = unsafe { std::slice::from_raw_parts_mut(out, required) };
+        if decompress == 1 {
+            if find_frame_compressed_size(bytes).ok()? != len {
+                return None;
+            }
+            let written = zstd::bulk::decompress_to_buffer(bytes, buffer).ok()?;
+            return (written == required).then_some(written);
+        }
+        let mut encoder = zstd::bulk::Compressor::new(3).ok()?;
+        encoder.include_checksum(true).ok()?;
+        encoder.compress_to_buffer(bytes, buffer).ok()
+    })
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/archive.rs"]
 mod tests;

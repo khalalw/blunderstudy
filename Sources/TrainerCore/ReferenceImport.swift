@@ -33,7 +33,7 @@ extension ReferenceSource {
         var number = 0, accepted = 0, maximumID = 0
         try Connection.transaction(path: stage.path) { db in
             try db.run("PRAGMA application_id=1398032199")
-            try db.run("PRAGMA user_version=1")
+            try db.run("PRAGMA user_version=\(collectionVersion)")
             try db.run("""
                 CREATE TABLE games(id INTEGER PRIMARY KEY,white TEXT,black TEXT,event TEXT,year INTEGER,
                                    result TEXT,lichess TEXT,fen TEXT,plies INTEGER,moves BLOB,raw BLOB)
@@ -72,7 +72,7 @@ extension ReferenceSource {
         catch {
             guard (try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])).map({
                 $0.isRegularFile == true && $0.isSymbolicLink != true
-            }) == true, fs.contentsEqual(atPath: target.path, andPath: stage.path) else {
+            }) == true, try fs.contentsEqual(atPath: target.path, andPath: stage.path) || equivalent(target, to: stage) else {
                 throw StorageError("Could not publish this collection. Check storage or move the conflicting file aside.")
             }
         }
@@ -115,7 +115,7 @@ extension ReferenceSource {
         try text(8, tags["FEN"])
         sqlite3_bind_int(stmt, 9, Int32(game.plies))
         try blob(10, game.packed)
-        try blob(11, game.raw)
+        try blob(11, convertPGN(game.raw, decompress: false))
         guard sqlite3_step(stmt) == SQLITE_DONE else { throw db.failure }
     }
 }

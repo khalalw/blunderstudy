@@ -213,6 +213,8 @@ For optional `.csv.zst` imports, ChessCore expands complete frames into a tempor
 
 No game archive ships in the app. [ReferencePack](../Sources/TrainerCore/ReferencePack.swift) pins source URLs, byte limits and SHA-256 for both compressed data and complete PGN bytes. ChessCore streams the verified archive through bundled Zstandard with a 128 MiB window limit. Only the pinned January range can end mid-frame. Preserve original accepted bytes, record numbers, source digest, attribution and edits.
 
+New `.stgames` collections use SQLite user version 2. Each `games.raw` holds one checksummed Zstandard frame with a declared size of at most 17 MiB (the streaming carry plus one read). Version 1 stores the same PGN bytes directly. Reimport verifies and reuses a matching collection at its source digest without rewriting it.
+
 - November 2026 Lichess broadcasts use CC BY-SA 4.0. Check the [published hashes](https://database.lichess.org/broadcast/sha256sums.txt). Broadcasts can include online events.
 - The CC0 January 2025 rated sample uses the first 16 MiB through the last complete record. Require the exact HTTP 206 range. Never substitute the entire month. Select eligible rapid games with public IDs, normal or time-forfeit endings and named players without BOT titles, both rated 1200–1799. Timing and rating filters bias the sample.
 - For local PGNs require permission, completed standard games and legal replay. Preserve the distinction between personal perspective and reference results counted for White.
