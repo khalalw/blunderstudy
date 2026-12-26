@@ -82,6 +82,7 @@ struct PracticeExplanationAuditTests {
             ("2XTDa", 0, "Bxd5 takes the bishop and pins the queen on e6 to the king on g8. After Kf8, Bxe6 takes the queen."),
             ("0OywO", 0, "Nd6 attacks the bishop on c8, which has no safe square. After Rxd6, exd6 takes the rook."),
             ("0ig23", 0, "Bc4 pins the queen on d5 to the king on g8. After Qxc4, bxc4 takes the queen."),
+            ("6HkKO", 2, "Re1 stops the threat of Qxe8# and pins the rook on f1 to the king on h1."),
             ("4azUk", 0, "Bxb4 takes the pawn and uncovers a pin by the rook on a8. After axb4, Rxa1+ takes the rook."),
             ("00rcR", 2, "Nxc3 takes the bishop."),
             ("0AoeA", 2, "Rc8 covers b8, the promotion square for White’s passed pawn on b7."),
