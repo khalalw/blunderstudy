@@ -1,3 +1,5 @@
+import CBlunderstudy
+
 /// A pass nominates a threat. Check it against legal replies and any saved
 /// evidence before describing it in the finished game.
 public extension Game {
@@ -13,7 +15,7 @@ public extension Game {
 extension ReviewAction {
     func threat(refuted: Set<Move>) -> String? {
         let root = before, after = self.after
-        guard !after.inCheck, let pass = after.afterPass else { return nil }
+        guard !after.inCheck else { return nil }
         let defense: ExplanationLine.Step?
         let mating: Bool
         let continuations: [[String]]
@@ -86,8 +88,7 @@ extension ReviewAction {
         let tried = continuations.compactMap {
             $0.dropFirst(2).first.flatMap(defense.position.parse)
         }
-        if let fork = pass.knightFork(from: move.to, after: after, reply: reply,
-                                      defended: defense.position, refuted: refuted.union(tried)) {
+        if let fork = after.knightFork(from: move.to, defense: defense, refuted: refuted.union(tried)) {
             return "\(san) threatens \(fork)"
         }
         guard !fresh.isEmpty, let proof else { return nil }
@@ -117,71 +118,26 @@ extension ReviewAction {
 }
 
 private extension Position {
-    // Require new targets and a profitable legal capture on each attacked
-    // major piece. For checks the same target must survive every evasion.
-    func forkTargets(for jump: Move) -> [Int] {
-        guard "Nn".contains(pieces[jump.from]), let step = native.playing(jump) else { return [] }
-        let fork = Position(step.board)
-        let replies = fork.legalMoves
-        guard !replies.isEmpty, !replies.contains(where: { $0.to == jump.to }) else { return [] }
-        let targets = fork.newTargets(after: self).filter { "RrQq".contains(fork.pieces[$0]) }
-        func profitable(_ target: Int, on board: Position) -> Bool {
-            let take = Move(jump.to, target)
-            return board.legalMoves.contains(take) && board.winsExchange(take, minimum: 2)
+    func knightFork(from square: Int, defense: ExplanationLine.Step, refuted: Set<Move>) -> String? {
+        var excluded: UInt64 = 0
+        for move in refuted where move.from == square && move.promotion == nil {
+            excluded |= 1 << move.to
         }
-        if let king = fork.checkedKing {
-            guard knightAttacks(king, from: jump.to), replies.allSatisfy({ $0.from == king }) else { return [] }
-            for target in targets where replies.allSatisfy({ profitable(target, on: fork.playing($0)) }) {
-                return [king, target]
-            }
-        } else if targets.count >= 2, let pass = fork.afterPass {
-            let attacked = targets.filter { profitable($0, on: pass) }
-            if attacked.count == 2 { return attacked }
+        let fork = st_knight_fork(native.state, UInt8(square), defense.move.wire, excluded, 2) {
+            Task.isCancelled ? 1 : 0
         }
-        return []
-    }
-
-    func knightAttacks(_ square: Int, from origin: Int) -> Bool {
-        abs(square % 8 - origin % 8) * abs(square / 8 - origin / 8) == 2
-    }
-
-    func knightFork(from square: Int, after: Position, reply: Move, defended: Position, refuted: Set<Move>) -> String? {
-        guard "Nn".contains(pieces[square]) else { return nil }
-        let defense = after.san(reply)
-        for jump in legalMoves where jump.from == square && !refuted.contains(jump) {
-            let targets = forkTargets(for: jump)
-            guard !targets.isEmpty else { continue }
-            // Require a concrete escape or refutation, never just a failed
-            // exchange search. A legal fork can still lose the knight.
-            let answer: String
-            if reply.to == square || !defended.legalMoves.contains(jump) {
-                answer = "\(defense) prevents it."
-            } else if targets.contains(reply.from), !knightAttacks(reply.to, from: jump.to) {
-                answer = "\(defense) moves the \(targetName(reply.from)) out of reach."
-            } else {
-                let attempt = defended.playing(jump)
-                guard let capture = attempt.legalMoves.first(where: { $0.to == jump.to }) else { continue }
-                let role = TacticalOpportunity.role(attempt.pieces[capture.from])
-                answer = "\(defense) lets the \(role) take the knight with \(attempt.san(capture))."
-            }
-            let fork = san(jump)
-            guard after.legalMoves.contains(where: { move in
-                guard move != reply else { return false }
-                let board = after.playing(move)
-                return targets.allSatisfy { board.pieces[$0] == pieces[$0] }
-                    && board.native.playing(jump)?.notation == fork && board.forkTargets(for: jump) == targets
-            }) else { continue }
-            let victims = targets.map { "the \(targetName($0))" }.joined(separator: " and ")
-            return "\(fork), forking \(victims), but \(answer)"
+        guard fork.jump.board.fullmove != 0 else { return nil }
+        let answer: String
+        if fork.escaped != 0 {
+            let role = TacticalOpportunity.role(pieces[defense.move.from])
+            answer = "\(defense.san) moves the \(role) out of reach."
+        } else if fork.capture.board.fullmove != 0 {
+            let role = TacticalOpportunity.role(defense.position.pieces[Int(fork.capture.move.from)])
+            answer = "\(defense.san) lets the \(role) take the knight with \(fork.capture.notation)."
+        } else {
+            answer = "\(defense.san) prevents it."
         }
-        return nil
-    }
-
-    func targetName(_ square: Int) -> String {
-        switch pieces[square].lowercased() {
-        case "k": "king"
-        case "q": "queen"
-        default: "rook"
-        }
+        let victims = [fork.first, fork.second].map { "the \(TacticalOpportunity.role(pieces[Int($0)]))" }
+        return "\(fork.jump.notation), forking \(victims.joined(separator: " and ")), but \(answer)"
     }
 }

@@ -85,6 +85,8 @@ fn exchange_at_least(pos: &Chess, m: Move, minimum: u8, cancelled: Cancelled) ->
 
 #[path = "explanation.rs"]
 mod explanation;
+#[path = "fork.rs"]
+mod fork;
 #[path = "threats.rs"]
 mod threats;
 #[path = "witness.rs"]
@@ -105,24 +107,24 @@ extern "C" fn st_exchange_at_least(board: Frame, mv: WireMove, minimum: u8) -> u
     })
 }
 
+fn new_targets(pos: &Chess, prev: &Chess) -> shakmaty::Bitboard {
+    let mut targets = shakmaty::Bitboard::EMPTY;
+    for (sq, piece) in pos.board() {
+        if piece.color == pos.turn()
+            && major(pos, sq)
+            && prev.board().piece_at(sq) == Some(piece)
+            && attacked(pos, sq, !pos.turn())
+            && !attacked(prev, sq, !pos.turn())
+        {
+            targets.add(sq);
+        }
+    }
+    targets
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn st_targets(board: Frame, previous: Frame) -> u64 {
-    guard(|| {
-        let pos = board.position()?;
-        let prev = previous.position()?;
-        let mut mask = 0;
-        for (sq, piece) in pos.board() {
-            if piece.color == pos.turn()
-                && major(&pos, sq)
-                && prev.board().piece_at(sq) == Some(piece)
-                && attacked(&pos, sq, !pos.turn())
-                && !attacked(&prev, sq, !pos.turn())
-            {
-                mask |= 1u64 << u32::from(sq);
-            }
-        }
-        Some(mask)
-    })
+    guard(|| Some(new_targets(&board.position()?, &previous.position()?).0))
 }
 
 fn safe_exit(after: &Chess, target: Square, side: Color) -> bool {

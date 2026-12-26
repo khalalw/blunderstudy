@@ -61,6 +61,12 @@ STRecovery st_recovery(STBoard board, STMove quiet, STMove capture, uint8_t tole
 typedef struct { STMove move; uint8_t risk; } STQuiet;
 uint8_t st_quiet_risks(STBoard board, STQuiet *rows, size_t count, const STMove *attacks,
                        size_t length, uint8_t minimum, uint8_t (*cancelled)(void));
+// First supported jump in legal order, or jump.board.fullmove == 0.
+// Exclusions are destinations from this knight. A defense prevents the
+// jump, moves one target out of reach, or allows the given capture.
+typedef struct { STStep jump, capture; uint8_t first, second, escaped; } STFork;
+STFork st_knight_fork(STBoard after, uint8_t from, STMove reply, uint64_t excluded,
+                      uint8_t minimum, uint8_t (*cancelled)(void));
 // Positive captures, then mates in legal order (gain 0, target king, SAN).
 // A mating capture can have both rows.
 // Leave previous.fullmove zero when there is no preceding board.

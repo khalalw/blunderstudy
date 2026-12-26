@@ -167,6 +167,21 @@ struct ReviewThreatTests {
         #expect(unprotected.game.reviewThreat(at: 6, analysis: other) == nil)
     }
 
+    @Test func knightCaptureAndExcludedJumpHaveDifferentExplanations() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "r3k3/pp3ppp/2p2n2/8/8/2N5/PP3PPP/2R3K1 w - - 0 1"]
+
+        1.Nb5 cxb5 1/2-1/2
+        """)
+        let job = try review(assessment("c3b5 c6b5"), at: 0, in: entry)
+        let game = entry.game
+        #expect(game.reviewThreat(at: 0, analysis: job) ==
+                "Nb5 threatens Nc7+, forking the king and the rook, but cxb5 prevents it.")
+        let jump = try #require(game.positions[1].afterPass?.parse("Nc7+"))
+        #expect(game.reviewThreat(at: 0, analysis: job, refuted: [jump]) == nil)
+    }
+
     @Test func knightThreatNamesTheCheckingForkAndRookEscape() throws {
         let entry = try item("""
         [SetUp "1"]
