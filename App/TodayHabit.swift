@@ -19,6 +19,7 @@ struct TodayHabit: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("\(habit.context.title) · \(habit.pool.label)")
                             Text("Based on \(habit.misses) misses in \(habit.decisions) decisions across \(habit.games) games at \(habit.clock).")
+                            Text("You missed more often here than on your other graded moves in this group. A gap this large is unlikely to occur by chance.")
                             if let reflection = habit.reflection {
                                 Text("You chose “\(reflection.reason.rawValue)” on \(reflection.count) of \(reflection.total) practice reflections in the last 30 days. That shaped the advice.")
                             }

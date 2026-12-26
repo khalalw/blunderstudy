@@ -97,6 +97,13 @@ struct ExampleFocusTests {
         #expect(ExampleFocus(games: 60, pools: [borderline, sample(.pin, missed: 0)]).ranked.isEmpty)
     }
 
+    @Test func emptyMessageDistinguishesLimitedAnalysisFromOrdinaryRates() {
+        let few = ExampleFocus(games: 30, pools: [sample(missed: 0, of: 9)])
+        #expect(few.emptyMessage == "Not enough analyzed games yet.")
+        let enough = ExampleFocus(games: 30, pools: [sample(missed: 0, of: 10)])
+        #expect(enough.emptyMessage == "Nothing stands out from your usual mistakes.")
+    }
+
     @Test func withoutAWeaknessAllAvailableSkillsRemainInTheMix() {
         let focus = ExampleFocus(games: 60, pools: [sample(.endgame, missed: 12, of: 300)])
         let available: [ExampleSkill] = [.fork, .endgame, .mate]

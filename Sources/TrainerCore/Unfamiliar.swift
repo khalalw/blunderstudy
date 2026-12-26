@@ -179,6 +179,9 @@ public struct ExampleFocus: Sendable {
     public let chances: [ExampleSkill: Int]
     public let losses: [ExampleSkill: Double]
     public let ranked: [ExampleSkill]
+    public var emptyMessage: String {
+        SkillReport.emptyMessage(hasEnough: chances.values.contains { $0 >= WeaknessComparison.minimumChances })
+    }
 
     var targets: [ExampleSkill] {
         guard let first = ranked.first else { return [] }
@@ -242,7 +245,8 @@ public struct ExampleFocus: Sendable {
     init(games: Int, pools: [FocusPool]) {
         self.games = games
         var chances = [ExampleSkill: Int](), misses = [ExampleSkill: Int]()
-        var tests = [(skill: ExampleSkill, probability: Double, loss: Double)]()
+        var tests = [ExampleSkill: Double]()
+        var losses = [ExampleSkill: Double]()
         for skill in ExampleSkill.allCases {
             // Without any comparison, still show the observed counts in Puzzles.
             // Otherwise use the same comparable sample for the test and feedback.
@@ -253,23 +257,17 @@ public struct ExampleFocus: Sendable {
             let observed = rows.reduce(0) { $0 + $1.misses }
             chances[skill] = total
             if observed > 0 { misses[skill] = observed }
-            guard total >= 10, !comparisons.isEmpty else { continue }
-            let expected = comparisons.reduce(0.0) { $0 + $1.expected }
+            guard total >= WeaknessComparison.minimumChances, !comparisons.isEmpty else { continue }
             let missGames = Set(rows.flatMap(\.missGames))
             let qualifies = observed >= 4 && missGames.count >= 3 && missGames.contains { $0 < 20 }
-                && Double(observed) > expected
-            let probability = qualifies ? WeaknessComparison.probability(comparisons, atLeast: observed) : 1
-            tests.append((skill, probability, rows.reduce(0) { $0 + $1.loss }))
+                && WeaknessComparison.aboveAverage(comparisons)
+            tests[skill] = qualifies ? WeaknessComparison.probability(comparisons, atLeast: observed) : 1
+            losses[skill] = rows.reduce(0) { $0 + $1.loss }
         }
         self.chances = chances
         self.misses = misses
-        // Holm's step-down test limits false alarms across the whole screen.
-        // Include all testable themes, even those with no observed misses.
-        var losses = [ExampleSkill: Double]()
-        for (index, test) in tests.sorted(by: { $0.probability < $1.probability }).enumerated() {
-            guard test.probability < 0.05 / Double(tests.count - index) else { break }
-            losses[test.skill] = test.loss
-        }
+        let passed = WeaknessComparison.passingHolm(tests)
+        losses = losses.filter { passed.contains($0.key) }
         self.losses = losses
         ranked = ExampleSkill.allCases.filter { losses[$0] != nil }
             .sorted { losses[$0, default: 0] > losses[$1, default: 0] }

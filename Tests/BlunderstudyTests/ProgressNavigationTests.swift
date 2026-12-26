@@ -72,6 +72,8 @@ struct ProgressNavigationTests {
             for _ in 0..<100 {
                 host.layoutSubtreeIfNeeded()
                 if let element = find(label, in: host.accessibilityChildren() ?? []) { return element }
+                // SwiftUI can expose buttons inside a scroll view only through hit testing.
+                if let element = whyNotControl(label, in: host) { return element }
                 try await Task.sleep(for: .milliseconds(10))
             }
             throw MissingElement(label: label)
@@ -207,6 +209,16 @@ struct ProgressNavigationTests {
             await Task.yield()
             host.layoutSubtreeIfNeeded()
             #expect(find("Opening hidden", in: host.accessibilityChildren() ?? []) == nil)
+
+            var job = GameAnalysis(game)
+            let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["f2f3"],
+                                    verdict: "", detail: "", stable: true, grade: .miss)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 0, in: game)
+            library.checkpoint([job])
+            try await press("Skills")
+            try await press("Explore decisions")
+            _ = try await require("Decision patterns")
+            _ = try await require("Not enough analyzed games yet.")
         }
     }
 

@@ -36,18 +36,40 @@ struct FocusPool {
 /// the number of misses, the null count follows a hypergeometric distribution.
 /// This accounts for uncertainty even when the other moves have no misses.
 struct WeaknessComparison {
+    static let minimumChances = 10
     let theme: FocusPool.Theme
     let other: Int
     let otherMisses: Int
 
     init?(_ skill: ExampleSkill, in pool: FocusPool) {
-        guard let theme = pool.themes[skill], pool.decisions > theme.chances else { return nil }
+        guard let theme = pool.themes[skill] else { return nil }
+        self.init(theme: theme, other: pool.decisions - theme.chances, otherMisses: pool.mistakes - theme.mistakes)
+    }
+
+    init?(theme: FocusPool.Theme, other: Int, otherMisses: Int) {
+        guard other > 0 else { return nil }
         self.theme = theme
-        other = pool.decisions - theme.chances
-        otherMisses = pool.mistakes - theme.mistakes
+        self.other = other
+        self.otherMisses = otherMisses
     }
 
     var expected: Double { Double(theme.chances) * Double(otherMisses) / Double(other) }
+
+    static func aboveAverage(_ pools: [Self]) -> Bool {
+        let observed = pools.reduce(0) { $0 + $1.theme.misses }
+        return Double(observed) > pools.reduce(0.0) { $0 + $1.expected }
+    }
+
+    /// Holm's step-down test limits false alarms across all testable themes.
+    /// Keep themes with no misses in the family, even though they cannot pass.
+    static func passingHolm<Theme: Hashable>(_ probabilities: [Theme: Double]) -> Set<Theme> {
+        var passed = Set<Theme>()
+        for (theme, probability) in probabilities.sorted(by: { $0.value < $1.value }) {
+            guard probability < 0.05 / Double(probabilities.count - passed.count) else { break }
+            passed.insert(theme)
+        }
+        return passed
+    }
 
     private func distribution() -> [Double] {
         func logChoose(_ n: Int, _ k: Int) -> Double {

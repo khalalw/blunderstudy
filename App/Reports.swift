@@ -58,6 +58,7 @@ private struct SkillsView: View {
 
     var body: some View {
         let selection = review.selection(in: data)
+        let recurring = data.patterns.contains(where: \.recurring)
         ScrollViewReader { proxy in
           ReportScroll {
             VStack(alignment: .leading, spacing: 14) {
@@ -65,7 +66,7 @@ private struct SkillsView: View {
                     Text("Skills in your games").font(.displayTitle)
                     Spacer()
                     if !data.patterns.isEmpty {
-                        Button("Recurring decisions", systemImage: "square.stack.3d.up") { patterns = true }
+                        Button(recurring ? "Recurring decisions" : "Explore decisions", systemImage: "square.stack.3d.up") { patterns = true }
                             .buttonStyle(DeskButton())
                     }
                 }
@@ -73,7 +74,7 @@ private struct SkillsView: View {
                     .foregroundStyle(.secondary)
                 if data.checked == 0 {
                     ExampleResults()
-                    EmptyPane(data.total == 0 ? "No games in this period" : "Waiting for analysis",
+                    EmptyPane(data.total == 0 ? "No games in this period" : data.emptyMessage,
                         systemImage: "chart.xyaxis.line",
                         description: Text("Choose a wider period or check the Stockfish queue in Games."))
                 } else {
@@ -86,12 +87,14 @@ private struct SkillsView: View {
                                 Image(systemName: "scope").font(.title2)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Suggested review · \(priority.id.rawValue)").font(.headline)
-                                    Text("\(priority.misses) misses in \(priority.resolved) distinct graded positions across \(priority.distinctGames) games. Review the moves together.")
+                                    Text("You missed \(priority.misses) of \(priority.resolved) distinct graded positions in \(priority.distinctGames) games. That’s more often than on your other graded moves in this group. A gap this large is unlikely to occur by chance.")
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
                             }.padding(12).background(Desk.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                         }.buttonStyle(.plain)
+                    } else if !recurring {
+                        Text(data.emptyMessage)
                     }
                     DisclosureGroup("Show chart") {
                         Radar(groups: data.groups, focus: selection?.summary.id) { review = SkillReview(group: $0) }
