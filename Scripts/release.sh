@@ -59,7 +59,6 @@ fi
 [[ "$(uname -sm)" = "Darwin arm64" ]] || fail "Use an Apple silicon Mac."
 xcodebuild -version
 xcodebuild -checkFirstLaunchStatus
-uv --version
 work="$(mktemp -d /private/tmp/blunderstudy-release.XXXXXXXX)"
 trap 'rm -rf "$work"' EXIT
 cache="$HOME/Library/Caches/Blunderstudy-release"
@@ -85,7 +84,8 @@ get_files() {
 }
 get_files Scripts/release-inputs.txt "$work/inputs"
 get_files Scripts/maia/downloads.txt "$work/inputs"
-get_files Scripts/dependency-sources.txt "$work/dependencies"
+get_files Scripts/maia/model.txt "$work/inputs"
+get_files Scripts/maia/conversion-sources.txt "$work/assets"
 
 url="$(plutil -extract pins.0.location raw Package.resolved)"
 revision="$(plutil -extract pins.0.state.revision raw Package.resolved)"
@@ -93,12 +93,6 @@ mirror="$cache/swift-fsrs-$revision.git"
 if [[ "$mode" != --dry-run ]]; then
     if [[ ! -d "$mirror" ]]; then git clone --bare "$url" "$mirror"; fi
     (cd ChessCore && cargo fetch --locked)
-    # Prewarm the same offline uv cache and Python ABI used by package-maia.sh.
-    tar -xf "$work/inputs/cpython-3.12.16.tar.zst" -C "$work" python/install
-    uv --no-config venv --python "$work/python/install/bin/python3.12" "$work/warm"
-    grep '^setuptools==' Scripts/maia/requirements.txt |
-        uv --no-config pip install --python "$work/warm" --require-hashes --only-binary :all: -r -
-    uv --no-config pip install --python "$work/warm" --require-hashes --no-build-isolation -r Scripts/maia/requirements.txt
 fi
 git -C "$mirror" archive --prefix=swift-fsrs/ --format=tar.gz "$revision" > "$work/dependencies/swift-fsrs.tar.gz" ||
     fail "Missing pinned Swift source. Run bash Scripts/release.sh --prepare first."
@@ -106,11 +100,12 @@ if [[ "$mode" = --prepare ]]; then echo "Prepared the offline release cache."; e
 
 # Constrain SwiftPM's git transport even when its own repository cache is cold.
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$mirror.insteadOf" GIT_CONFIG_VALUE_0="$url"
-export CARGO_NET_OFFLINE=true UV_OFFLINE=1
+export CARGO_NET_OFFLINE=true
 (cd ChessCore && cargo vendor --quiet --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
 COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -czf "$work/assets/Blunderstudy-dependencies.tar.gz" -C "$work" dependencies
-cp "$work/inputs/"{Stockfish-sf_19.tar.gz,nn-1a298aa575a0.nnue,maia3-5m.pt,MODEL.md} LICENSE THIRD_PARTY_NOTICES.md "$work/assets/"
+cp "$work/inputs/"{Stockfish-sf_19.tar.gz,nn-1a298aa575a0.nnue,maia3-5m.pt,MODEL.md} \
+    LICENSE Licenses/AGPL-3.0.txt THIRD_PARTY_NOTICES.md "$work/assets/"
 cp "$work/inputs/source.tar.gz" "$work/assets/Maia3-source.tar.gz"
 
 BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only
@@ -130,7 +125,8 @@ cd "$root"
 mkdir -p .build
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
 assets=("$zip" Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz Stockfish-sf_19.tar.gz
-        nn-1a298aa575a0.nnue Maia3-source.tar.gz maia3-5m.pt MODEL.md LICENSE THIRD_PARTY_NOTICES.md)
+        nn-1a298aa575a0.nnue Maia3-source.tar.gz maia3-5m.pt MODEL.md Maia3-conversion-sources-v1.tar.gz
+        LICENSE AGPL-3.0.txt THIRD_PARTY_NOTICES.md)
 (cd "$work/assets" && mv "${assets[@]}" "$output/")
 (cd "$output" && shasum -a 256 "${assets[@]}" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 echo "Verified $output/$zip"

@@ -36,6 +36,11 @@ fi
 bash Scripts/build-core.sh
 "${build[@]}" --product "$executable"
 bin="$("${build[@]}" --show-bin-path)"
+if [[ "$public" = 1 ]]; then
+    # Reuse the release build of TrainerCore. The verifier stays outside the app.
+    "${build[@]}" --product PackageSmoke
+    install -m 755 "$bin/PackageSmoke" "$output/PackageSmoke"
+fi
 app="$output/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Pieces" "$contents/Resources/MoveSounds"

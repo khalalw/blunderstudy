@@ -15,6 +15,7 @@ var targets: [Target] = [
 ]
 
 #if os(macOS)
+targets.append(.executableTarget(name: "PackageSmoke", dependencies: ["TrainerCore"], path: "Scripts/PackageSmoke"))
 targets.append(.executableTarget(name: "HistoryCleanup", dependencies: ["TrainerCore"]))
 targets.append(.executableTarget(
     name: "Blunderstudy",
