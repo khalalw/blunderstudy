@@ -68,7 +68,7 @@ struct WhyNotReportTests {
         #expect(control("g4, White Pawn") != nil)
         #expect(control("Show threats") != nil)
         let explanation = try #require(game.reviewExplanation(at: 2, analysis: analysis))
-        try checkExplanationOrder(explanation, in: host)
+        try await checkExplanationOrder(explanation, in: host)
         try await press("Compare a move")
         #expect(control("g2, White Pawn") != nil)
         #expect(control("f3, White Pawn") != nil)
@@ -147,21 +147,26 @@ func whyNotControl(_ label: String, in host: NSView) -> AnyObject? {
 // The scroll area's accessibility children omit SwiftUI text. Ask AppKit
 // for the accessible text above the checkbox, in the inspector's reading order.
 @MainActor
-func checkExplanationOrder(_ text: String, in host: NSView) throws {
-    let toggle = try #require(whyNotControl("Show threats", in: host))
-    let frame = try #require(toggle.accessibilityFrame?())
-    let window = try #require(host.window)
-    let top = window.convertToScreen(host.convert(host.bounds, to: nil)).maxY
-    for y in stride(from: top - 1, through: frame.maxY, by: -6) {
-        let point = CGPoint(x: frame.minX + 20, y: y)
-        guard let hit = host.accessibilityHitTest(point) as AnyObject?,
-              hit.accessibilityRole?() == .staticText else { continue }
-        let value: String? = hit.accessibilityValue?()
-        if value == text || hit.accessibilityLabel?() == text {
-            let explanation = try #require(hit.accessibilityFrame?())
-            #expect(explanation.minY >= frame.maxY)
-            return
+func checkExplanationOrder(_ text: String, in host: NSView) async throws {
+    let deadline = ContinuousClock.now + .seconds(2)
+    repeat {
+        host.layoutSubtreeIfNeeded()
+        let toggle = try #require(whyNotControl("Show threats", in: host))
+        let frame = try #require(toggle.accessibilityFrame?())
+        let window = try #require(host.window)
+        let top = window.convertToScreen(host.convert(host.bounds, to: nil)).maxY
+        for y in stride(from: top - 1, through: frame.maxY, by: -6) {
+            let point = CGPoint(x: frame.minX + 20, y: y)
+            guard let hit = host.accessibilityHitTest(point) as AnyObject?,
+                  hit.accessibilityRole?() == .staticText else { continue }
+            let value: String? = hit.accessibilityValue?()
+            if value == text || hit.accessibilityLabel?() == text {
+                let explanation = try #require(hit.accessibilityFrame?())
+                #expect(explanation.minY >= frame.maxY)
+                return
+            }
         }
-    }
+        try await Task.sleep(for: .milliseconds(20))
+    } while ContinuousClock.now < deadline
     Issue.record("Missing accessible explanation above Show threats: \(text)")
 }

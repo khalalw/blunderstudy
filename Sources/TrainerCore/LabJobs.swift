@@ -44,10 +44,15 @@ private struct LabJobs {
               !library.hasQueuedAnalysis, !Task.isCancelled else { return nil }
         let start = library.changeNumber
         guard let changes = try? await tables.updates(games: library.games, analyses: library.analyses) else { return nil }
-        guard !Task.isCancelled, library.changeNumber == start, library.busy == nil,
-              library.reportingGames.isEmpty, !library.hasQueuedAnalysis else { return nil }
-        library.checkpoint(changes)
-        return library.analysisProblem == nil ? library.changeNumber : nil
+        let committed = await library.checkpoint {
+            guard library.changeNumber == start, library.busy == nil,
+                  library.reportingGames.isEmpty, !library.hasQueuedAnalysis else { return [] }
+            return changes
+        }
+        let expected = start + (changes.isEmpty ? 0 : 1)
+        guard !Task.isCancelled, changes.isEmpty || committed, library.changeNumber == expected,
+              library.analysisProblem == nil else { return nil }
+        return expected
     }
 
     private func earlier(_ root: LabExercise, engine: LocalEngine) async throws -> LabExercise? {

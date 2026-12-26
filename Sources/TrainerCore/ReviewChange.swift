@@ -96,7 +96,7 @@ extension Assessment {
 
 /// Keep the fallback for a refuted threat and the optional exchange lesson
 /// tied to the same decision as the main commentary.
-public struct ReviewNote {
+public struct ReviewNote: Sendable {
     public let text: String
     public let score: String?
     public let exchangeLesson: AttackLesson?

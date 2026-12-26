@@ -6,6 +6,12 @@ import TrainerCore
 /// owns the window. Keep them in memory, unread, until review is available.
 @MainActor @Observable
 final class GameImports: NSObject, NSApplicationDelegate {
+    @ObservationIgnored weak var library: Library?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        library?.finishPendingWrite()
+    }
+
     private(set) var files = [URL]()
     var position: Position?
     var offer: String?

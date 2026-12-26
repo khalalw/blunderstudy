@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 
 public struct ImportBatch: Sendable, Identifiable {
     public let id = UUID()
@@ -86,6 +87,13 @@ public final class Library {
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
     public internal(set) var analyses: [String: GameAnalysis] = [:]
+    // A job generation can span several screening results and opponent replies.
+    // Track publication separately so unrelated checkpoints leave review alone.
+    private var analysisRevisions = [String: Int]()
+    public func analysisVersion(for id: String) -> Int? {
+        analyses[id] == nil ? nil : analysisRevisions[id, default: 0]
+    }
+
     public private(set) var analysisProblem: String?
     public private(set) var mixedProblem: String?
     public private(set) var puzzleProblem: String?
@@ -101,6 +109,8 @@ public final class Library {
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
     #endif
     @ObservationIgnored private var store: LocalStore?
+    private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
+    @ObservationIgnored private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
     private var revision = 0
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
@@ -113,6 +123,7 @@ public final class Library {
         defer { busy = nil }
         do {
             let (storage, games, practice, revision, analyses, sync, notice) = try await Self.restore(file)
+            try Task.checkCancellation()
             self.accounts = sync
             self.analyses = analyses
             self.revision = revision
@@ -125,8 +136,10 @@ public final class Library {
                 guard var job = analyses[item.id], job.queueUpgrade(in: item) else { return nil }
                 return job
             }
-            checkpoint(upgrades)
+            await checkpoint { upgrades }
             if let notice { problem = [notice, problem].compactMap { $0 }.joined(separator: "\n") }
+        } catch is CancellationError {
+            return
         } catch {
             problem = "Couldn’t open the library. Your saved data has been left intact. \(error.localizedDescription)"
         }
@@ -142,9 +155,10 @@ public final class Library {
 
     private nonisolated static func restore(_ file: URL) async throws
         -> (LocalStore?, [LibraryGame], Practice, Int, [String: GameAnalysis], SyncAccounts, String?) {
+        try Task.checkCancellation()
         let store = try LocalStore(file: file)
         var data = try store.snapshot(recover: true)
-        let (games, practice, analyses, sync) = validated(&data)
+        let (games, practice, analyses, sync) = try validated(&data)
         if !data.protected.isEmpty {
             let reason = "Couldn’t read " + data.protected.joined(separator: " and ") + "."
             guard !games.isEmpty else { throw StorageError(reason) }
@@ -160,6 +174,7 @@ public final class Library {
         }
         var notice: String?
         if data.failureCount > 0 {
+            try Task.checkCancellation()
             let backup = try store.isolate(data, keeping: practice)
             data.revision += 1
             var counts = data.skipped
@@ -172,15 +187,50 @@ public final class Library {
         return (store, games, practice, data.revision, analyses, sync, notice)
     }
 
+    // Cleanup validates inside a synchronous SQLite transaction. Keep each
+    // batch bounded and join it before checking cancellation on the caller.
+    private nonisolated static func validationMap<Input: Sendable, Output: Sendable>(
+        _ records: [Input], workers: Int, transform: @Sendable (Input) -> Output
+    ) throws -> [Output] {
+        let width = max(1, min(workers, records.count))
+        if width == 1 {
+            return try records.map { record in
+                try Task.checkCancellation()
+                return transform(record)
+            }
+        }
+        var results = [Output]()
+        results.reserveCapacity(records.count)
+        for start in stride(from: 0, to: records.count, by: width * 8) {
+            try Task.checkCancellation()
+            let end = min(start + width * 8, records.count)
+            let count = min(width, end - start)
+            let chunks = Mutex(Array(repeating: [Output](), count: count))
+            DispatchQueue.concurrentPerform(iterations: count) { i in
+                let lower = start + (end - start) * i / count
+                let upper = start + (end - start) * (i + 1) / count
+                let values = records[lower..<upper].map(transform)
+                chunks.withLock { $0[i] = values }
+            }
+            try Task.checkCancellation()
+            chunks.withLock { for chunk in $0 { results.append(contentsOf: chunk) } }
+        }
+        return results
+    }
+
     /// Validation only. The caller decides whether to isolate failures or refuse maintenance.
-    nonisolated static func validated(_ data: inout LocalStore.Snapshot)
+    nonisolated static func validated(_ snapshot: inout LocalStore.Snapshot,
+                                      workers: Int = min(6, ProcessInfo.processInfo.activeProcessorCount)) throws
         -> ([LibraryGame], Practice, [String: GameAnalysis], SyncAccounts) {
+        try Task.checkCancellation()
+        var data = snapshot
         var sync = SyncAccounts()
         if let bytes = data.sync {
             do { sync = try SyncAccounts.read(bytes) }
             catch { data.protected.append("sync settings") }
         }
-        func replay(_ entry: StoredGame) throws -> LibraryGame {
+        let defaultUsername = sync.lichess.first?.username
+        @Sendable func replay(_ entry: StoredGame) throws -> LibraryGame {
             let result = PGN.parse(entry.raw)
             guard result.games.count == 1, result.errors.isEmpty,
                   var game = result.games.first else {
@@ -197,7 +247,7 @@ public final class Library {
             if let link = entry.sync {
                 try link.validate(game)
                 if let export = link.lichess {
-                    guard let name = link.username ?? sync.lichess.first?.username,
+                    guard let name = link.username ?? defaultUsername,
                           try export.side(for: name) == entry.side else {
                         throw SyncFailure.conflict
                     }
@@ -208,8 +258,9 @@ public final class Library {
         }
         var games = [LibraryGame]()
         var index = [String: LibraryGame]()
-        for entry in data.games {
-            guard let item = try? replay(entry), item.id == entry.id, index[item.id] == nil else {
+        let replayed = try validationMap(data.games, workers: workers) { try? replay($0) }
+        for (entry, item) in zip(data.games, replayed) {
+            guard let item, item.id == entry.id, index[item.id] == nil else {
                 data.damagedGames.insert(entry.id)
                 continue
             }
@@ -217,12 +268,16 @@ public final class Library {
             games.append(item)
         }
         var analyses = [String: GameAnalysis]()
-        for analysis in data.analyses {
-            guard let item = index[analysis.gameID], analysis.validate(in: item) else {
+        let valid = try validationMap(data.analyses, workers: workers) { [index] analysis in
+            guard let item = index[analysis.gameID] else { return false }
+            return analysis.validate(in: item)
+        }
+        for (analysis, accepted) in zip(data.analyses, valid) {
+            guard accepted else {
                 data.damagedAnalyses.insert(analysis.gameID)
                 continue
             }
-            analyses[item.id] = analysis
+            analyses[analysis.gameID] = analysis
         }
         var practice = data.practice ?? Practice()
         for id in data.damagedGames { practice.removeGame(id) }
@@ -237,6 +292,8 @@ public final class Library {
             practice.daily = nil
             data.skipped["daily sessions", default: 0] += 1
         }
+        try Task.checkCancellation()
+        snapshot = data
         return (games, practice, analyses, sync)
     }
 
@@ -299,6 +356,7 @@ public final class Library {
         for id in deleted {
             reportRequests[id] = nil
             analyses[id] = nil
+            analysisRevisions[id] = nil
         }
         waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }
         if !hasQueuedAnalysis { analysisProblem = nil }
@@ -306,6 +364,7 @@ public final class Library {
 
     @discardableResult
     public func edit(context: TrainingContext? = nil, _ change: (inout Practice) -> Void) -> Bool {
+        finishPendingWrite()
         var next = practice
         change(&next)
         guard next.validDaily else { return false }
@@ -318,6 +377,7 @@ public final class Library {
         // A 429 can arrive during file parsing or practice selection. Record
         // that deadline without changing the inputs of the ongoing work.
         guard ready, busy == nil || providerDelayOnly else { return false }
+        finishPendingWrite()
         var next = providerDelayOnly ? practice : next
         if case .study = next.daily?.current {
             // An edit may not invalidate the answers already on screen. A
@@ -332,13 +392,15 @@ public final class Library {
         }
         do {
             if let store {
-                try store.save(adding: adding.map(\.record), removing: removing,
-                               revision: revision, analyses: jobs, updating: updating.map(\.record),
-                               sync: try state?.encoded()) { db in
-                    try PracticeHistory(old: practice, new: next).write(db)
-                }
+                let history = PracticeHistory(old: practice, new: next)
+                try LibraryWrite(on: writer) { [revision] in
+                    try store.save(adding: adding.map(\.record), removing: removing,
+                                   revision: revision, analyses: jobs, updating: updating.map(\.record),
+                                   sync: try state?.encoded(), history: history.write)
+                }.finish()
             } else if !memoryOnly { return false }
             revision += 1
+            publishAnalyses(jobs)
             if let state { accounts = state }
             if !providerDelayOnly { practice = next }
             return true
@@ -478,6 +540,7 @@ extension Library {
     /// invalidates outstanding work, including after deletion and re-import of the same PGN.
     public func setAnalysis(_ state: GameAnalysis.State, for items: [LibraryGame]) {
         guard ready, busy == nil else { return }
+        finishPendingWrite()
         let ids = Set(items.map(\.id))
         let changes = games.compactMap { item -> GameAnalysis? in
             guard ids.contains(item.id) else { return nil }
@@ -495,6 +558,7 @@ extension Library {
     }
 
     public func toggleDispute(gameID: String, ply: Int) {
+        finishPendingWrite()
         guard var job = analyses[gameID] else { return }
         let wasDisputed = job.disputed(ply)
         job.toggleDispute(ply)
@@ -595,18 +659,74 @@ extension Library {
         }
     }
 
+    /// Prepare from committed state, without a suspension between checking
+    /// the ticket, reading sibling results and submitting the new snapshot.
+    @discardableResult
+    func checkpoint(_ prepare: () throws -> [GameAnalysis]) async rethrows -> Bool {
+        while let pendingWrite {
+            await pendingWrite.write.wait()
+            finish(pendingWrite.write)
+        }
+        guard !Task.isCancelled else { return false }
+        let changes = try prepare()
+        guard !changes.isEmpty else { return false }
+        guard let write = submit(changes) else { return memoryOnly }
+        await write.wait()
+        return finish(write)
+    }
+
+    /// Explicit queue edits and disputes have synchronous callers.
     func checkpoint(_ changes: [GameAnalysis]) {
         guard !changes.isEmpty else { return }
+        finishPendingWrite()
+        if let write = submit(changes) { finish(write) }
+    }
+
+    private func submit(_ changes: [GameAnalysis]) -> LibraryWrite? {
+        guard let store else {
+            if memoryOnly { publish(changes) }
+            return nil
+        }
+        let write = LibraryWrite(on: writer) { [revision] in
+            try store.checkpoint(changes, revision: revision)
+        }
+        pendingWrite = (write, changes)
+        return write
+    }
+
+    public func finishPendingWrite() {
+        if let pendingWrite { finish(pendingWrite.write) }
+    }
+
+    @discardableResult
+    private func finish(_ write: LibraryWrite) -> Bool {
         do {
-            if let store {
-                try store.checkpoint(changes, revision: revision)
-            } else if !memoryOnly { return }
-            revision += 1
-            for job in changes { analyses[job.gameID] = job }
-            if !hasQueuedAnalysis { analysisProblem = nil }
+            try write.finish()
+            if let pendingWrite, pendingWrite.write === write {
+                self.pendingWrite = nil
+                publish(pendingWrite.jobs)
+            }
+            return true
         } catch {
-            analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
-            problem = analysisProblem
+            if pendingWrite?.write === write {
+                pendingWrite = nil
+                analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
+                problem = analysisProblem
+            }
+            return false
+        }
+    }
+
+    private func publish(_ changes: [GameAnalysis]) {
+        revision += 1
+        publishAnalyses(changes)
+        if !hasQueuedAnalysis { analysisProblem = nil }
+    }
+
+    private func publishAnalyses(_ changes: [GameAnalysis]) {
+        for job in changes {
+            analyses[job.gameID] = job
+            analysisRevisions[job.gameID] = revision
         }
     }
 
