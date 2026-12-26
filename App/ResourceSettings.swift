@@ -26,7 +26,7 @@ final class ResourceSetup {
     func refresh() async {
         stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
             .first(where: FileManager.default.isExecutableFile(atPath:))
-        zstd = ReferencePack.zstdPath != nil
+        zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"].contains(where: FileManager.default.isExecutableFile(atPath:))
         maia = MaiaOpponent.installed
         if !busy { maiaMessage = nil }
         let hasTables = await EndgameTables.shared.hasSelection
@@ -268,10 +268,6 @@ struct ResourceSettings<Controls: View>: View {
                 Spacer()
                 Link(pack.license, destination: pack.licenseURL)
             }.font(.callout)
-        }
-        if !setup.zstd {
-            Text("Install zstd in Terminal for Lichess downloads. Local PGNs work without it.").foregroundStyle(Desk.muted)
-            ResourceCommand(command: "brew install zstd")
         }
         route("Open Reference games", .referenceGames)
     }

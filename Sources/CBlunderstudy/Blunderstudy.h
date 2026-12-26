@@ -74,3 +74,7 @@ int32_t st_choices(const char *path, size_t length, const STBoard *history, size
 int32_t st_probe(const char *path, size_t length, const STBoard *history, size_t count);
 // Byte length of the embedded manifest. Copies it only if the buffer fits.
 size_t st_table_catalog(uint8_t *out, size_t capacity);
+// Borrow two distinct open files at their current offsets, writing at most
+// limit bytes with a 128 MiB window. Poll cancelled synchronously on this thread.
+// 1 complete, 2 incomplete frame at EOF, 0 error or cancellation.
+int32_t st_zstd(int32_t input, int32_t output, uint64_t limit, uint8_t (*cancelled)(void));
