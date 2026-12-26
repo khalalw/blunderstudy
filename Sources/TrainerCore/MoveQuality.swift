@@ -137,13 +137,18 @@ public extension Game {
         guard result?.exactReview != true else { return nil }
         let mine = analysis?.results[index] != nil
         let mark = quality(at: index, analysis: analysis)
-        if mark != .forced, let result, let analysis, analysis.grade(at: index) == .miss,
-           let mistake = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
-            return mistake
+        let mistake = analysis?.grade(at: index) == .miss
+        if mistake, mark != .forced, let result,
+           let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
+            return note
         }
         let action = reviewAction(at: index, analysis: analysis, refuted: refuted)
         guard !Task.isCancelled else { return nil }
         if san[index].hasSuffix("#") { return ReviewNote(action) }
+        if !mistake, let result, analysis?.mixed?[index]?.qualified?.exact != true,
+           let comment = betterMoveComment(at: index, mark: mark, result: result, mine: mine) {
+            return ReviewNote("\(action) \(comment)")
+        }
         let quality: String?
         switch mark {
         case .book: quality = "A known opening move."
@@ -162,6 +167,25 @@ public extension Game {
         default: quality = result?.reviewBalance(mine: mine)
         }
         return ReviewNote([action, quality].compactMap { $0 }.joined(separator: " "))
+    }
+
+    private func betterMoveComment(at index: Int, mark: MoveQuality?, result: Assessment, mine: Bool) -> String? {
+        let stillWinning: Bool
+        switch mark {
+        case .mistake, .blunder, .missed:
+            stillWinning = result.reviewEvidence?.clearlyWinning == true
+        case .good, nil:
+            // The displayed win-chance loss is the smaller drop across the two searches.
+            guard let pair = result.reviewEvidence, pair.valid, pair.loss >= 5 else { return nil }
+            stillWinning = false
+        default: return nil
+        }
+        guard let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index))),
+              !history.claimable, history.intendedClaims.isEmpty else { return nil }
+        let board = positions[index]
+        guard let better = board.parse(result.best), better != moves[index] else { return "There was a better move." }
+        let alternative = "\(board.san(better)) was better"
+        return stillWinning ? "\(alternative), but \(mine ? "you’re" : "they’re") still winning." : "\(alternative)."
     }
 
     func quality(at index: Int, analysis: GameAnalysis?) -> MoveQuality? {

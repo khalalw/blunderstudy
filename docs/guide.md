@@ -114,7 +114,7 @@ In **Games**, search by player, date, result, time control or [opening name or E
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
-Select a move by either side to read what it did. Only moves counted in **Key moments** get a mistake explanation. For an inaccuracy, the comment can name a slightly better move. Other comments can tell you how good the move was or who has the advantage. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
+Select a move by either side to read what it did. A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Unchecked moves get a description from the board alone. Reading the commentary never starts a search.
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn. Nothing else was as good.” [See the position](images/review-bb6-after.png).
 
