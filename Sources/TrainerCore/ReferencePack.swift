@@ -1,4 +1,5 @@
 #if os(macOS)
+import CBlunderstudy
 import CryptoKit
 import Foundation
 
@@ -80,7 +81,7 @@ public struct ReferencePack: Identifiable, Sendable, Hashable {
         }
     }
 
-    private func fetch() async throws -> Data {
+    private func fetch(into archive: FileHandle) async throws {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -88,24 +89,29 @@ public struct ReferencePack: Identifiable, Sendable, Hashable {
         config.timeoutIntervalForResource = 300
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        return try await withTaskCancellationHandler {
+        try await withTaskCancellationHandler {
             try Task.checkCancellation()
             let (stream, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse, accepts(http) else {
                 throw StorageError("Lichess did not return the requested archive or range.")
             }
-            var data = Data()
-            data.reserveCapacity(Int(bytes))
+            var count: Int64 = 0
+            var hash = SHA256(), chunk = Data()
             for try await byte in stream {
-                guard data.count < bytes else { throw StorageError("Oversized Lichess archive.") }
-                if data.count % 65536 == 0 { try Task.checkCancellation() }
-                data.append(byte)
+                guard count < bytes else { throw StorageError("Oversized Lichess archive.") }
+                chunk.append(byte)
+                count += 1
+                if chunk.count == 65536 || count == bytes {
+                    try Task.checkCancellation()
+                    hash.update(data: chunk)
+                    try archive.write(contentsOf: chunk)
+                    chunk.removeAll(keepingCapacity: true)
+                }
             }
             try Task.checkCancellation()
-            guard data.count == bytes, Self.hex(SHA256.hash(data: data)) == archiveSHA256 else {
+            guard count == bytes, Self.hex(hash.finalize()) == archiveSHA256 else {
                 throw StorageError("The Lichess archive failed verification.")
             }
-            return data
         } onCancel: { session.invalidateAndCancel() }
     }
 
@@ -113,60 +119,33 @@ public struct ReferencePack: Identifiable, Sendable, Hashable {
         digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    public static var zstdPath: String? {
-        ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"].first(where: FileManager.default.isExecutableFile(atPath:))
-    }
-
     /// Work in a fresh private directory owned by the caller. Verify compressed
     /// bytes before decoding and the exact complete-record prefix before import.
     func downloadPGN(in scratch: URL) async throws -> URL {
         try Task.checkCancellation()
-        guard let binary = Self.zstdPath else {
-            throw StorageError("Install zstd with brew install zstd to download Lichess collections.")
-        }
-        let archive = scratch.appendingPathComponent("games.pgn.zst")
+        let archiveURL = scratch.appendingPathComponent("games.pgn.zst")
+        try Data().write(to: archiveURL)
+        let archive = try FileHandle(forUpdating: archiveURL)
+        defer { try? archive.close() }
+        try await fetch(into: archive)
+        try archive.seek(toOffset: 0)
+
         let pgn = scratch.appendingPathComponent("games.pgn")
-        let data = try await fetch()
-        try data.write(to: archive)
         try Data().write(to: pgn)
-        let file = try FileHandle(forWritingTo: pgn)
+        let file = try FileHandle(forUpdating: pgn)
         defer { try? file.close() }
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = ["-dc", "-M128MB", "--", archive.path]
-        process.standardOutput = pipe
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        // Only the verified 16 MiB range can end mid-frame. Allow one
+        // trailing block, then discard everything after the last intact PGN.
+        let partial = fullMonthBytes != nil
+        let limit = pgnBytes + (partial ? 128 * 1024 : 0)
+        let status = st_zstd(archive.fileDescriptor, file.fileDescriptor, UInt64(limit)) { Task.isCancelled ? 1 : 0 }
         try Task.checkCancellation()
-        try process.run()
-        defer {
-            if process.isRunning { process.terminate() }
-            try? pipe.fileHandleForReading.close()
-        }
-        return try await withTaskCancellationHandler {
-            var count = 0, hash = SHA256()
-            let invalid = StorageError("Could not verify the expanded Lichess games.")
-            // A range ends mid-frame. Keep only bytes through the final intact
-            // PGN, allowing at most one trailing partial zstd block.
-            let limit = pgnBytes + (fullMonthBytes == nil ? 0 : 128 * 1024)
-            while let chunk = try pipe.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-                try Task.checkCancellation()
-                guard count + chunk.count <= limit else { throw invalid }
-                let complete = chunk.prefix(max(0, pgnBytes - count))
-                hash.update(data: complete)
-                try file.write(contentsOf: complete)
-                count += chunk.count
-            }
-            process.waitUntilExit()
-            try Task.checkCancellation()
-            // zstd reports premature EOF for the pinned 16 MiB range only.
-            guard process.terminationReason == .exit,
-                  process.terminationStatus == 0 || (fullMonthBytes != nil && process.terminationStatus == 1),
-                  count >= pgnBytes, Self.hex(hash.finalize()) == pgnSHA256 else { throw invalid }
-            return pgn
-        } onCancel: {
-            if process.isRunning { process.terminate() }
-        }
+        let invalid = StorageError("Could not verify the expanded Lichess games.")
+        guard status == 1 || (partial && status == 2),
+              try file.seekToEnd() >= pgnBytes else { throw invalid }
+        try file.truncate(atOffset: UInt64(pgnBytes))
+        guard try file.importSHA256() == pgnSHA256 else { throw invalid }
+        return pgn
     }
 }
 

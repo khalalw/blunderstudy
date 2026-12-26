@@ -6,6 +6,7 @@ Blunderstudy’s own code is offered under [GNU GPL version 3 or later](LICENSE)
 
 - **Scheduling.** [swift-fsrs 6.0.0](https://github.com/open-spaced-repetition/swift-fsrs/tree/74cb02977ba94dd505aa2a13149238b5f5d48a1b), copyright (c) 2023 Ben Smiley, [MIT](Licenses/swift-fsrs.txt). `Package.resolved` pins this Swift package.
 - **Rules, replay and exact endgames.** The Rust static library links [Shakmaty and pgn-reader](https://github.com/niklasf/shakmaty/tree/e6ea3cb24801bb7f42deceb28493bdb2d98122b0) and [shakmaty-syzygy](https://github.com/niklasf/shakmaty/tree/4588149aaa94396330eb196151c97551b0a7599b) by Niklas Fiekas and contributors, each under GPL-3.0-or-later. The probe credits Ronald de Man’s implementation for Stockfish. The full Rust inventory follows below.
+- **Archive decompression.** The Rust core links Zstandard 1.6.0 from the pinned [`zstd-sys` crate](https://crates.io/crates/zstd-sys/2.2.1+zstd.1.6.0). The bundled C library uses the [BSD-3-Clause option](Licenses/Rust-crates.txt). Legacy decoders and the dictionary builder are disabled.
 - **Move review.** `Sources/TrainerCore/ReviewQuality.swift` adapts the [LichessNeo v0.2.537 review judge](https://github.com/theophile-wallez/LichessNeo/tree/d9f1ca20037cb295eb2db6da43faf04a9792ec67/src/page/review/judge) to Swift. Copyright (c) 2026 Théophile Wallez. The [MIT notice](https://github.com/theophile-wallez/LichessNeo/blob/d9f1ca20037cb295eb2db6da43faf04a9792ec67/LICENSE) in `Pieces/LichessNeo-LICENSE.txt` covers this adaptation’s source and the WebP artwork below. These credits refer only to that revision.
 - **System libraries.** The app uses macOS frameworks and the system SQLite library through `CSQLite`. SQLite’s authors [dedicated the deliverable code to the public domain](https://www.sqlite.org/copyright.html). The app ships no separate SQLite binary.
 
@@ -41,7 +42,7 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 
 ## Rust packages
 
-`ChessCore/Cargo.lock` records the exact crate archives and checksums. The table distinguishes normal dependencies of the Apple silicon release from build tools, the test dependency and packages locked but inactive in this configuration. The [package notices](Licenses/Rust-crates.txt) reproduce the MIT option where available, the Unicode terms, the Unlicense texts and the nested notices for spin and UltraChess. Other applicable texts are [Apache 2.0](Licenses/Apache-2.0.txt) and [GPLv3](LICENSE).
+`ChessCore/Cargo.lock` records the exact crate archives and checksums. The table distinguishes normal dependencies of the Apple silicon release from build tools, the test dependency and packages locked but inactive in this configuration. The [package notices](Licenses/Rust-crates.txt) include the MIT and BSD texts, the Unicode terms, the Unlicense texts and the nested notices for spin and UltraChess. Other applicable texts are [Apache 2.0](Licenses/Apache-2.0.txt) and [GPLv3](LICENSE).
 
 | Crate and version | Role | Declared license |
 | --- | --- | --- |
@@ -49,6 +50,7 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [sha2 0.11.3](https://crates.io/crates/sha2/0.11.3) | Direct | MIT OR Apache-2.0 |
 | [shakmaty 0.30.3](https://crates.io/crates/shakmaty/0.30.3) | Direct | GPL-3.0-or-later |
 | [shakmaty-syzygy 0.28.1](https://crates.io/crates/shakmaty-syzygy/0.28.1) | Direct | GPL-3.0-or-later |
+| [zstd 0.13.6](https://crates.io/crates/zstd/0.13.6) | Direct | BSD-3-Clause |
 | [arrayvec 0.7.9](https://crates.io/crates/arrayvec/0.7.9) | Transitive | MIT OR Apache-2.0 |
 | [bitflags 2.13.2](https://crates.io/crates/bitflags/2.13.2) | Transitive | MIT OR Apache-2.0 |
 | [block-buffer 0.12.3](https://crates.io/crates/block-buffer/0.12.3) | Transitive | MIT OR Apache-2.0 |
@@ -69,14 +71,23 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [tracing 0.1.45](https://crates.io/crates/tracing/0.1.45) | Transitive | MIT |
 | [tracing-core 0.1.37](https://crates.io/crates/tracing-core/0.1.37) | Transitive | MIT |
 | [typenum 1.20.1](https://crates.io/crates/typenum/1.20.1) | Transitive | MIT OR Apache-2.0 |
+| [zstd-safe 7.4.2](https://crates.io/crates/zstd-safe/7.4.2) | Transitive | BSD-3-Clause |
+| [zstd-sys 2.2.1+zstd.1.6.0](https://crates.io/crates/zstd-sys/2.2.1+zstd.1.6.0) | Transitive | BSD-3-Clause AND BSD-2-Clause |
 | [autocfg 1.5.2](https://crates.io/crates/autocfg/1.5.2) | Build | Apache-2.0 OR MIT |
+| [cc 1.16.0](https://crates.io/crates/cc/1.16.0) | Build | MIT OR Apache-2.0 |
+| [find-msvc-tools 0.1.18](https://crates.io/crates/find-msvc-tools/0.1.18) | Build | MIT OR Apache-2.0 |
+| [jobserver 0.1.36](https://crates.io/crates/jobserver/0.1.36) | Build | MIT OR Apache-2.0 |
+| [pkg-config 0.3.34](https://crates.io/crates/pkg-config/0.3.34) | Build | MIT OR Apache-2.0 |
+| [shlex 2.0.1](https://crates.io/crates/shlex/2.0.1) | Build | MIT OR Apache-2.0 |
 | [proc-macro2 1.0.107](https://crates.io/crates/proc-macro2/1.0.107) | Proc macro or its dependency | MIT OR Apache-2.0 |
 | [quote 1.0.47](https://crates.io/crates/quote/1.0.47) | Proc macro or its dependency | MIT OR Apache-2.0 |
 | [syn 3.0.10](https://crates.io/crates/syn/3.0.10) | Proc macro or its dependency | MIT OR Apache-2.0 |
 | [tracing-attributes 0.1.32](https://crates.io/crates/tracing-attributes/0.1.32) | Proc macro or its dependency | MIT |
 | [unicode-ident 1.0.27](https://crates.io/crates/unicode-ident/1.0.27) | Proc macro or its dependency | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [gigachess 0.6.0](https://crates.io/crates/gigachess/0.6.0) | Tests | MIT |
+| [getrandom 0.4.4](https://crates.io/crates/getrandom/0.4.4) | Inactive | MIT OR Apache-2.0 |
 | [nohash-hasher 0.2.0](https://crates.io/crates/nohash-hasher/0.2.0) | Inactive | Apache-2.0 OR MIT |
+| [r-efi 7.2.0](https://crates.io/crates/r-efi/7.2.0) | Inactive | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | [serde 1.0.230](https://crates.io/crates/serde/1.0.230) | Inactive | MIT OR Apache-2.0 |
 | [serde_core 1.0.230](https://crates.io/crates/serde_core/1.0.230) | Inactive | MIT OR Apache-2.0 |
 | [serde_derive 1.0.230](https://crates.io/crates/serde_derive/1.0.230) | Inactive | MIT OR Apache-2.0 |
@@ -110,7 +121,7 @@ Ordinary source builds use the separate [Maia installer](Scripts/install-maia.sh
 The following integrations rely on separate downloads or external services. The source checkout includes setup scripts, manifests and integration code.
 
 - **Syzygy.** Settings or `Scripts/install-tablebases.sh` can obtain the files from the [Lichess mirror](https://tablebase.lichess.ovh/tables/standard/). Ronald de Man [permits redistribution of the generated tablebase files](https://github.com/syzygy1/tb#terms-of-use). The generator and the linked Rust probe have separate licenses.
-- **Lichess archives.** [Standard rated games](https://database.lichess.org/#standard_games) and [puzzles](https://database.lichess.org/#puzzles) use CC0 1.0. [Lichess broadcasts](https://database.lichess.org/#broadcasts) use [CC BY-SA 4.0](Licenses/CC-BY-SA-4.0.txt). Preserve attribution, source, license and changes when sharing adaptations and follow the share-alike terms. The optional zstd decompressor is installed separately.
+- **Lichess archives.** [Standard rated games](https://database.lichess.org/#standard_games) and [puzzles](https://database.lichess.org/#puzzles) use CC0 1.0. [Lichess broadcasts](https://database.lichess.org/#broadcasts) use [CC BY-SA 4.0](Licenses/CC-BY-SA-4.0.txt). Preserve attribution, source, license and changes when sharing adaptations and follow the share-alike terms.
 - **Opening explorer.** Optional [Masters, Lichess and Player queries](https://github.com/lichess-org/api/tree/b53c42c0f8411ff3583b2b2c8a0600256ae2af6c/doc/specs/tags/openingexplorer) use Lichess’s hosted service under its [terms](https://lichess.org/terms-of-service) and [fair play rules](https://lichess.org/page/fair-play). No explorer database, server software or responses are bundled. The offline opening names above come from a separate dataset.
 - **Online services.** [Lichess](https://lichess.org/terms-of-service) [single-game export](https://github.com/lichess-org/api/blob/master/doc/specs/tags/games/game-export-gameId.yaml), history sync and [Board API](https://lichess.org/page/eboards) play, and the [Chess.com Published Data API](https://www.chess.com/news/view/published-data-api), are subject to provider terms. See [Chess.com’s user agreement](https://www.chess.com/legal/user-agreement) for restrictions on automated access. This project is unaffiliated with either provider. No rights to user imports or private game history are granted here.
 - **Chessnut.** Bluetooth support uses the [Chessnut eBoard protocol](https://github.com/chessnutech/Chessnut_eBoards). The [Bluetooth evidence](docs/architecture.md#chessnut-sound) cites Chessnut’s EasyLinkSDK and ChessnutNext for command details. No vendor SDK ships in the app.

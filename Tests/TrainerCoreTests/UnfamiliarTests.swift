@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import Foundation
 import Testing
 @testable import TrainerCore
@@ -15,6 +16,16 @@ struct UnfamiliarTests {
         let path = folder.appendingPathComponent(name + ".csv")
         try ([header] + rows).joined(separator: "\r\n").write(to: path, atomically: true, encoding: .utf8)
         return path
+    }
+
+    // One final raw block in a Zstandard frame with a 128 KiB window.
+    private func zstdFrame(_ bytes: Data) -> Data {
+        precondition(bytes.count <= 128 * 1024)
+        var frame = Data([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38])
+        let block = (bytes.count << 3) | 1
+        for shift in [0, 8, 16] { frame.append(UInt8(truncatingIfNeeded: block >> shift)) }
+        frame.append(bytes)
+        return frame
     }
 
     private func row(_ id: String, _ fen: String, _ moves: String, _ tags: String) -> PuzzleRow {
@@ -260,26 +271,34 @@ struct UnfamiliarTests {
             "mate,1200,g2g4 d8h5,\(setup),Illegal,,",
             "defensiveMove,1500,h8h4 d4h4,\(defense.replacingOccurrences(of: "0 1", with: "3 12")),History,,",
             "fork,1300,a1a1,\(setup),Short,,", "mate,1200,g2g4"])
-        for cutoff in [2, 4] {
+        let bytes = try Data(contentsOf: path)
+        let compressed = path.appendingPathExtension("zst")
+        try zstdFrame(bytes).write(to: compressed)
+        for (file, cutoff) in [(compressed, 2), (path, 4)] {
             let task = Task {
-                try await importer.read(path, batch: 2) { stats in
-                    if stats.rows == cutoff { withUnsafeCurrentTask { $0?.cancel() } }
+                try await importer.read(file, batch: 2) { stats in
+                    #expect(stats.rows == cutoff)
+                    withUnsafeCurrentTask { $0?.cancel() }
                 }
             }
             await #expect(throws: CancellationError.self) { try await task.value }
             let unfinished = try await importer.pending(.mate, range: 1000...1600, limit: 10)
             #expect(unfinished.isEmpty)
         }
-        let result = try await importer.read(path, batch: 2)
+        let result = try await importer.read(compressed, batch: 2)
         #expect(result.complete && result.rows == 11 && result.accepted == 2)
         #expect(result.duplicates == 3 && result.filtered == 2 && result.rejected == 3)
         #expect(result.missingHistory == 1 && result.missingDefenseHistory == 1)
         let resumed = try await importer.read(path)
         #expect(result == resumed)
+        #expect(try await !importer.inventory().partial)
         let other = try await importer.read(csv([mate, alt], name: "b"))
         #expect(other.accepted == 0 && other.duplicates == 2)
         let black = try await importer.pending(.mate, range: 1000...1600, limit: 10)
         let white = try await importer.pending(.defense, range: 1000...1600, limit: 10)
+        let expected = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #expect(black.first?.digest == expected && black.first?.row == 1)
+        #expect(white.first?.digest == expected && white.first?.row == 2)
         #expect(try await importer.pending(.mate, range: 1000...1600, limit: 0).isEmpty)
         #expect(try await importer.pending(.mate, range: 1000...1600, limit: 10, combinationsOnly: true).isEmpty)
         let root = try #require(black.first).root()
@@ -290,6 +309,20 @@ struct UnfamiliarTests {
         try await importer.remove()
         let gone = try await importer.pending(.mate, range: 1000...1600, limit: 10)
         #expect(gone.isEmpty)
+    }
+
+    @Test func invalidZstdTrailerCannotStageEvenACompleteCSV() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let importer = PuzzleImport(file: folder.appendingPathComponent("rows"))
+        let path = try csv(["mateIn1,1000,g2g4 d8h4,\(setup),Black,,"])
+        let compressed = path.appendingPathExtension("zst")
+        var frame = zstdFrame(try Data(contentsOf: path))
+        frame[4] |= 4 // Require a checksum, then omit it or supply a corrupt one.
+        for archive in [frame, frame + Data(repeating: 0, count: 4)] {
+            try archive.write(to: compressed)
+            await #expect(throws: StorageError.self) { try await importer.read(compressed, batch: 1) }
+            #expect(try await !importer.inventory().hasFiles)
+        }
     }
 
     @Test func completedImportWinsOverInterruptedCopy() async throws {

@@ -10,6 +10,7 @@ use std::{
     slice,
 };
 
+mod archive;
 mod reference;
 mod replay;
 mod tablebase;
