@@ -169,7 +169,6 @@ extension Library {
         else { throw SyncFailure.storage }
         if !updated.isEmpty { games = games.map { updated[$0.id] ?? $0 } }
         games.insert(contentsOf: added, at: 0)
-        for job in jobs { analyses[job.gameID] = job }
     }
 
     public func removeSyncedData(lichess: Bool = false) {

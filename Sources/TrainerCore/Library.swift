@@ -86,6 +86,13 @@ public final class Library {
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
     public internal(set) var analyses: [String: GameAnalysis] = [:]
+    // A job generation can span several screening results and opponent replies.
+    // Track publication separately so unrelated checkpoints leave review alone.
+    private var analysisRevisions = [String: Int]()
+    public func analysisVersion(for id: String) -> Int? {
+        analyses[id] == nil ? nil : analysisRevisions[id, default: 0]
+    }
+
     public private(set) var analysisProblem: String?
     public private(set) var mixedProblem: String?
     public private(set) var puzzleProblem: String?
@@ -301,6 +308,7 @@ public final class Library {
         for id in deleted {
             reportRequests[id] = nil
             analyses[id] = nil
+            analysisRevisions[id] = nil
         }
         waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }
         if !hasQueuedAnalysis { analysisProblem = nil }
@@ -344,6 +352,7 @@ public final class Library {
                 }.finish()
             } else if !memoryOnly { return false }
             revision += 1
+            publishAnalyses(jobs)
             if let state { accounts = state }
             if !providerDelayOnly { practice = next }
             return true
@@ -662,8 +671,15 @@ extension Library {
 
     private func publish(_ changes: [GameAnalysis]) {
         revision += 1
-        for job in changes { analyses[job.gameID] = job }
+        publishAnalyses(changes)
         if !hasQueuedAnalysis { analysisProblem = nil }
+    }
+
+    private func publishAnalyses(_ changes: [GameAnalysis]) {
+        for job in changes {
+            analyses[job.gameID] = job
+            analysisRevisions[job.gameID] = revision
+        }
     }
 
     public func nextAnalysis(engine: LocalEngine, hold: AnalysisHold?) -> AnalysisTicket? {

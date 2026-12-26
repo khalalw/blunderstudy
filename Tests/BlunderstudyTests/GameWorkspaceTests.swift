@@ -199,12 +199,12 @@ struct GameWorkspaceTests {
         }
         try await mounted(GameReview(item: item, library: library, startPly: 1, back: {}), library: library) { window in
             let host = try #require(window.contentView)
-            try checkExplanationOrder(explanation, in: host)
+            try await checkExplanationOrder(explanation, in: host)
             try #require(try await key(window, "\u{f703}", code: 124))
-            try checkExplanationOrder("e5 controls d4 and opens a diagonal for the bishop on f8.", in: host)
+            try await checkExplanationOrder("e5 controls d4 and opens a diagonal for the bishop on f8.", in: host)
             try #require(try await key(window, "\u{f702}", code: 123))
             try await press(window, "Game report")
-            try checkExplanationOrder(explanation, in: host)
+            try await checkExplanationOrder(explanation, in: host)
             #expect(whyNotControl("What happened?", in: host) != nil)
             #expect(whyNotControl("1. f3, You, Mistake", in: host) != nil)
             #expect(controls(window)["Learn from mistakes (1)"] != nil)
@@ -224,6 +224,52 @@ struct GameWorkspaceTests {
             }
             #expect(library.practice.attempts.isEmpty)
         }
+    }
+
+    @Test func commentaryFollowsOnlyItsMoveAndPublishedInputs() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = Data("1.e4 e5 2.Bc4 a6 3.Nc3 Bb4 4.Qh5 Nf6 5.Qxf7# 1-0".utf8)
+        let item = LibraryGame(game: try #require(PGN.parse(raw).games.first), side: .white, imported: .distantPast)
+        let other = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first), side: .white, imported: .distantPast)
+        library.confirmImport([item, other], analyze: true)
+        let view = GameCommentary(item: item, library: library, index: 6)
+        let initial = view.request(refuted: [])
+        library.setAnalysis(.paused, for: [other])
+        #expect(view.request(refuted: []) == initial)
+        #expect(GameCommentary(item: other, library: library, index: 6).request(refuted: []) != initial)
+        #expect(GameCommentary(item: item, library: library, index: 5).request(refuted: []) != initial)
+        #expect(GameCommentary(item: item, library: library, index: 6, showCapture: { _ in }).request(refuted: []) != initial)
+        #expect(view.request(refuted: [item.game.moves[7]]) != initial)
+
+        var job = try #require(library.analyses[item.id])
+        let generation = job.generation
+        let result = Assessment(best: "g1f3", bestLine: ["g1f3"], playedLine: ["d1h5"], verdict: "",
+                                detail: "", stable: true, material: .init([18], .uncertain, "Fixture"))
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 6, in: item, screening: true)
+        library.checkpoint([job])
+        let screened = view.request(refuted: [])
+        #expect(job.generation == generation && screened != initial)
+        let reply = Assessment(best: "e7e5", bestLine: ["e7e5"], playedLine: ["e7e5"], verdict: "", detail: "",
+                               stable: true, scores: .init(earlyBest: 1000, earlyPlayed: 1000,
+                                                           best: 1000, played: 1000, agreed: true))
+        try job.recordReply(.init(assessment: reply, engine: "Fixture", checked: .now), at: 1, in: item)
+        library.checkpoint([job])
+        let reviewed = view.request(refuted: [])
+        #expect(job.generation == generation && reviewed != screened)
+        let note = try #require(await reviewed.load(game: item.game, analysis: job))
+        #expect(note.fallback == item.game.reviewNote(at: 6, analysis: nil, inReport: false)?.text)
+        library.toggleDispute(gameID: item.id, ply: 6)
+        let disputed = view.request(refuted: [])
+        #expect(disputed != note.request)
+        #expect(await disputed.load(game: item.game, analysis: library.analyses[item.id]) == nil)
+        library.toggleDispute(gameID: item.id, ply: 6)
+        let restored = view.request(refuted: [])
+        #expect(restored != disputed)
+        try #require(library.edit { $0.start(items: [.game(item.id, 6)], minutes: 5) })
+        let hidden = view.request(refuted: [])
+        #expect(hidden != restored)
+        #expect(await hidden.load(game: item.game, analysis: job) == nil)
     }
 
     @Test func keyMomentsShowMoveLabelsEvenWhenExpectedScoreLossIsZero() async throws {
@@ -307,7 +353,7 @@ struct GameWorkspaceTests {
                     try #require(try await key(window, "r", code: 15))
                 } else if settled && session.current == next {
                     let sample = try #require(Decision(next, library: library.gamesByID))
-                    try checkExplanationOrder(sample.note, in: host)
+                    try await checkExplanationOrder(sample.note, in: host)
                     #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
                 }
             }

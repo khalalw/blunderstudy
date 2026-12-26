@@ -10,42 +10,88 @@ struct GameCommentary: View {
     var showCapture: (([String]) -> Void)?
     @Environment(\.threatDisplay) private var display
 
+    @State private var commentary: Commentary?
+
+    struct Request: Equatable, Sendable {
+        let gameID: String
+        let imported: Date
+        let index: Int
+        let version: Int?
+        let refuted: Set<Move>
+        let inReport: Bool
+        let showsOpeningNames: Bool
+
+        @concurrent func load(game: Game, analysis: GameAnalysis?) async -> Commentary? {
+            guard showsOpeningNames, !Task.isCancelled,
+                  let note = game.reviewNote(at: index, analysis: analysis, inReport: inReport, refuted: refuted)
+            else { return nil }
+            var fallback = note.score
+            if fallback == nil, analysis?.reportMove(at: index) != nil {
+                fallback = game.reviewNote(at: index, analysis: nil, inReport: false, refuted: refuted)?.text
+            }
+            guard !Task.isCancelled else { return nil }
+            return Commentary(request: self, note: note, fallback: fallback)
+        }
+    }
+
+    struct Commentary: Sendable {
+        let request: Request
+        let note: ReviewNote
+        let fallback: String?
+    }
+
     private var refuted: Set<Move> {
-        guard let display, display.position == item.game.positions[index + 1],
+        guard item.game.moves.indices.contains(index), let display, display.position == item.game.positions[index + 1],
               case .verified(let traps, _) = display.status else { return [] }
         return Set(traps.map(\.0))
     }
 
+    func request(refuted: Set<Move>) -> Request {
+        Request(gameID: item.id, imported: item.imported, index: index, version: library.analysisVersion(for: item.id),
+                refuted: refuted, inReport: showCapture != nil, showsOpeningNames: library.showsOpeningNames)
+    }
+
     var body: some View {
-        let game = item.game
+        let request = request(refuted: refuted)
         let analysis = library.analyses[item.id]
-        if library.showsOpeningNames, game.moves.indices.contains(index),
-           let note = game.reviewNote(at: index, analysis: analysis, inReport: showCapture != nil, refuted: refuted) {
-            let mine = game.positions[index].turn == item.side
-            if showCapture == nil, !mine {
-                Text("Opponent · \(game.san[index])").font(.headline)
+        VStack(alignment: .leading, spacing: 8) {
+            if let commentary, commentary.request == request {
+                content(commentary, analysis: analysis)
             }
-            if let review = analysis?.reportMove(at: index) {
-                let result = review.assessment
-                ExplanationText(note.text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
-                                fallback: note.score ?? game.reviewNote(
-                                    at: self.index, analysis: nil, inReport: false, refuted: self.refuted)?.text)
-                    .font(.callout)
-                    .help(review.reviewDetails)
-                if let showCapture, let lesson = note.exchangeLesson {
-                    DisclosureGroup(lesson.title) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ExplanationText(lesson.detail, at: game.positions[index], lines: [result.playedLine]).font(.callout)
-                            Text("This counts exchanges on one square. The full line also considers counterplay.")
-                                .font(.caption).foregroundStyle(Desk.muted)
-                            Button("See capture", systemImage: "play.fill") { showCapture(result.playedLine) }
-                                .buttonStyle(QuietButton())
-                        }.padding(.top, 4)
-                    }.id(Exercise.game(item.id, index))
-                }
-            } else {
-                Text(note.text).font(.callout)
+        }
+        .task(id: request) { [game = item.game] in
+            let result = await request.load(game: game, analysis: analysis)
+            guard !Task.isCancelled else { return }
+            commentary = result
+        }
+    }
+
+    @ViewBuilder private func content(_ commentary: Commentary, analysis: GameAnalysis?) -> some View {
+        let game = item.game
+        let note = commentary.note
+        let mine = game.positions[index].turn == item.side
+        if showCapture == nil, !mine {
+            Text("Opponent · \(game.san[index])").font(.headline)
+        }
+        if let review = analysis?.reportMove(at: index) {
+            let result = review.assessment
+            ExplanationText(note.text, at: game.positions[index], lines: [result.bestLine, result.playedLine],
+                            fallback: commentary.fallback)
+                .font(.callout)
+                .help(review.reviewDetails)
+            if let showCapture, let lesson = note.exchangeLesson {
+                DisclosureGroup(lesson.title) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ExplanationText(lesson.detail, at: game.positions[index], lines: [result.playedLine]).font(.callout)
+                        Text("This counts exchanges on one square. The full line also considers counterplay.")
+                            .font(.caption).foregroundStyle(Desk.muted)
+                        Button("See capture", systemImage: "play.fill") { showCapture(result.playedLine) }
+                            .buttonStyle(QuietButton())
+                    }.padding(.top, 4)
+                }.id(Exercise.game(item.id, index))
             }
+        } else {
+            Text(note.text).font(.callout)
         }
     }
 }
