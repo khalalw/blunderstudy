@@ -61,6 +61,16 @@ struct MixedDecisionTests {
         #expect(lever.board.forcing(try #require(lever.board.parse("d4"))))
     }
 
+    @Test func pawnContactStopsAtTheBoardEdge() throws {
+        let white = try Position(fen: "4k3/8/8/8/7p/8/P7/4K3 w - - 0 1")
+        let black = try Position(fen: "4k3/7p/8/P7/8/8/8/4K3 b - - 0 1")
+        #expect(!white.forcing(try #require(white.parse("a4"))))
+        #expect(!black.forcing(try #require(black.parse("h5"))))
+
+        let blocked = try Position(fen: "4k3/8/8/p7/8/8/P7/4K3 w - - 0 1")
+        #expect(blocked.forcing(try #require(blocked.parse("a4"))))
+    }
+
     @Test func tacticalAndPreventiveDecisionsNeedConcreteReplies() throws {
         let mating = try line("f3 e5 g4")
         let win = try [trial(mating, "Qh4#", 1000, mate: 1), trial(mating, "Nc6", 550)]
