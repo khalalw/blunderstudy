@@ -42,7 +42,11 @@ class ReleaseCheckTests(unittest.TestCase):
         self.verify()
         with patch.dict(self.statuses[0], state="failure"), self.assertRaisesRegex(SystemExit, "commit status"):
             self.verify()
-        for change in (dict(app=None), dict(app={"id": 1}), dict(name="Other")):
+        for run in self.runs:
+            with self.subTest(name=run["name"]), patch.dict(run, name="Other"):
+                with self.assertRaisesRegex(SystemExit, "Missing required"):
+                    self.verify()
+        for change in (dict(app=None), dict(app={"id": 1})):
             with patch.dict(self.runs[0], change), self.assertRaisesRegex(SystemExit, "Missing required"):
                 self.verify()
         self.checks = [dict(total_count=0, check_runs=[])]
@@ -51,7 +55,7 @@ class ReleaseCheckTests(unittest.TestCase):
 
     def test_every_check_must_pass_for_this_commit(self):
         extra = dict(self.runs[0], id=100, name="Additional check")
-        self.checks = [dict(total_count=4, check_runs=items) for items in (self.runs, [extra])]
+        self.checks = [dict(total_count=len(self.runs) + 1, check_runs=items) for items in (self.runs, [extra])]
         self.verify()
         for change in (dict(conclusion="failure"), dict(conclusion="skipped"), dict(conclusion=None),
                        dict(status="in_progress"), dict(head_sha="b" * 40), dict(id=0)):

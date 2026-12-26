@@ -1,53 +1,86 @@
-"""Check Maia release guards without Python downloads or Apple signing."""
+"""Exercise the real hash and installation paths using tiny local archives."""
 import hashlib
+import os
 from pathlib import Path
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
 
 class MaiaPackageTests(unittest.TestCase):
-    script = Path(__file__).resolve().parents[1] / "package-maia.sh"
-
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.inputs = Path(temp.name)
-        self.target = self.inputs / "Maia"
+        self.root = Path(temp.name)
+        scripts = Path(__file__).resolve().parents[1]
+        for script in ("install-maia.sh", "package-maia.sh", "support-path.sh"):
+            shutil.copy(scripts / script, self.root)
+        self.package = self.root / "package-maia.sh"
+        (self.root / "maia").mkdir()
+        self.support = self.root / "Library/Application Support/Blunderstudy"
+        self.target = self.support / "Maia.mlmodelc"
+        self.support.mkdir(parents=True)
+        self.legacy = self.support / "Maia"
+        self.legacy.mkdir()
+        (self.legacy / "marker").write_text("keep")
+        self.archive = self.root / "model.tar.gz"
+        model = self.root / "Maia.mlmodelc"
+        listing = ""
+        for name in ("analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"):
+            file = model / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(name)
+            listing += hashlib.sha256(file.read_bytes()).hexdigest() + "  ./" + name + "\n"
+        with tarfile.open(self.archive, "w:gz") as tar:
+            tar.add(model, model.name)
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        (self.root / "maia/model.txt").write_text(f"{digest}  model.tar.gz  https://example.invalid/test\n")
+        swift = (scripts.parent / "Sources/TrainerCore/MaiaModel.swift").read_text()
+        real_pin = swift.split('static let sha256 = "')[1].split('"')[0]
+        self.assertIn(real_pin, self.package.read_text())
+        self.pin = hashlib.sha256(listing.encode()).hexdigest()
+        self.package.write_text(self.package.read_text().replace(real_pin, self.pin))
+        for name, output in [("uname", "echo Darwin arm64"), ("curl", "echo unexpected network >&2; exit 1")]:
+            stub = self.root / name
+            stub.write_text("#!/bin/sh\n" + output + "\n")
+            stub.chmod(0o755)
 
-    def rejected(self, identity="-", timestamp="--timestamp=none"):
-        result = subprocess.run(["bash", self.script, self.inputs, self.target, identity, timestamp],
-                                text=True, capture_output=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(list(self.inputs.glob(".maia.*")), [])
+    def install(self, *args, succeeds=False):
+        result = subprocess.run(["bash", self.root / "install-maia.sh", *args], text=True, capture_output=True,
+                                env=dict(os.environ, HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}"))
+        self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+        self.assertFalse((self.support / "Maia.mlmodelc.installing").exists())
+        self.assertEqual((self.legacy / "marker").read_text(), "keep")
+        self.assertNotIn("unexpected network", result.stderr)
         return result.stdout + result.stderr
 
-    def test_refuses_existing_installation_or_link(self):
-        self.target.mkdir()
-        self.assertIn("new directory", self.rejected())
-        self.target.rmdir()
-        self.target.symlink_to(self.inputs / "missing")
-        self.assertIn("new directory", self.rejected())
-        self.assertTrue(self.target.is_symlink())
+    def test_local_install_then_offline_verification_and_damage(self):
+        self.assertIn("can delete", self.install(self.archive, succeeds=True))
+        self.install(succeeds=True)
+        (self.target / "weights/weight.bin").write_text("bad")
+        self.assertIn("damaged", self.install())
+        self.assertEqual((self.target / "weights/weight.bin").read_text(), "bad")
 
-    def test_invalid_source_is_rejected_before_extracting(self):
-        archive = self.inputs / "source.tar.gz"
-        archive.write_bytes(b"not a Maia release")
-        self.assertIn("source.tar.gz: FAILED", self.rejected())
-        self.assertEqual(archive.read_bytes(), b"not a Maia release")
+    def test_rejects_invalid_archive_before_extracting(self):
+        self.archive.write_bytes(b"wrong archive")
+        self.assertIn("FAILED", self.install(self.archive))
         self.assertFalse(self.target.exists())
 
-    def test_rejects_mixed_local_and_release_signing(self):
-        self.assertIn("local signing", self.rejected("-", "--timestamp"))
-        self.assertIn("Developer ID", self.rejected("Developer ID Application: Example"))
-        self.assertIn("Developer ID", self.rejected("other", "--timestamp"))
+    def test_rejects_link_or_unexpected_entry(self):
+        self.target.symlink_to(self.root / "Maia.mlmodelc")
+        self.install()
+        self.target.unlink()
+        self.install(self.archive, succeeds=True)
+        extra = self.target / "extra"
+        extra.mkdir()
+        self.install()
+        extra.rmdir()
+        extra.symlink_to(self.legacy)
+        self.install()
 
-    def test_bundled_launcher_only_disables_bytecode_writes(self):
-        original = (self.script.parent / "maia/maia3-uci").read_bytes()
-        bundled = original.replace(b" -I -u ", b" -I -B -u ")
-        self.assertNotEqual(original, bundled)
-        digest = hashlib.sha256(bundled).hexdigest()
-        self.assertIn(digest, self.script.read_text())
-        discovery = self.script.parents[1] / "Sources/TrainerCore/MaiaOpponent.swift"
-        self.assertIn(digest, discovery.read_text())
-        self.assertIn(hashlib.sha256(original).hexdigest(), discovery.read_text())
+    def test_rejects_wrong_model_digest_even_in_pinned_archive(self):
+        self.package.write_text(self.package.read_text().replace(self.pin, "0" * 64))
+        self.install(self.archive)
+        self.assertFalse(self.target.exists())

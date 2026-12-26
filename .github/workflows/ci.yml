@@ -37,6 +37,25 @@ jobs:
           "$RUNNER_TEMP/validation/bin/python" -m pip install --require-hashes -r "$RUNNER_TEMP/validation.txt"
           "$RUNNER_TEMP/validation/bin/python" -B -m unittest discover -s Scripts/validation
 
+  macos-15:
+    name: macOS 15 Swift tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build ChessCore and run Swift tests on the minimum supported macOS
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          rustc --version
+          bash Scripts/build-core.sh
+          swift test --disable-automatic-resolution --no-parallel
+
   macos:
     name: macOS build, tests and coverage
     runs-on: macos-26

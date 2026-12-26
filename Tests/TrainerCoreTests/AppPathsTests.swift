@@ -17,7 +17,7 @@ struct AppPathsTests {
         #expect(AppPaths.storage(in: root) == current)
         #expect(!files.fileExists(atPath: current.path))
         #expect(AppPaths.references == AppPaths.support.appendingPathComponent("References", isDirectory: true))
-        for name in ["Maia", "Syzygy"] {
+        for name in ["Maia.mlmodelc", "Syzygy"] {
             #expect(AppPaths.tool(name) == AppPaths.support.appendingPathComponent(name, isDirectory: true))
         }
     }

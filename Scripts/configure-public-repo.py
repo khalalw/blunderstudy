@@ -8,7 +8,7 @@ import sys
 
 
 ACTIONS = 15368  # GitHub Actions app on github.com
-CHECKS = ("Conventional Commits", "Source and Python tests", "macOS build, tests and coverage")
+CHECKS = ("Conventional Commits", "Source and Python tests", "macOS 15 Swift tests", "macOS build, tests and coverage")
 STARTER_ISSUES = {
     "Find Import games by typing PGN in the command palette": (
         "Open ⌘K and type `pgn`. The import command currently matches only its menu title. "

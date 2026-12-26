@@ -1,27 +1,20 @@
 #if os(macOS)
 import Foundation
 
-/// A background-only process. MultiPV orders moves by Maia's policy, whereas
-/// the final bestmove is a sample for Sparring and may be outside the top 20.
+/// Serial background ranking owns its model independently of sparring.
 public actor MaiaRanker {
-    private let launcher: MaiaOpponent.Launcher
-    private var session: UCISession?
+    private let predict: MaiaModel.Prediction
     private var active: Task<[String], Error>?
-    private static let limit = 20
 
-    public init() { launcher = MaiaOpponent.local }
-    init(launcher: MaiaOpponent.Launcher) { self.launcher = launcher }
+    public init() { predict = MaiaModel.makePrediction() }
+    init(predict: @escaping MaiaModel.Prediction) { self.predict = predict }
 
     public func stop() async {
-        // Inference cannot be interrupted via UCI. Let the reader relinquish
-        // its pipes before closing them and discarding the whole process.
-        let task = active
-        task?.cancel()
-        _ = await task?.result
-        guard active == task else { return }
-        active = nil
-        session?.close()
-        session = nil
+        // Let an uninterruptible prediction drain before the next ranking pass.
+        guard let task = active else { return }
+        task.cancel()
+        _ = await task.result
+        if active == task { active = nil }
     }
 
     public func moves(at line: LabLine, level: Int) async throws -> [String] {
@@ -29,51 +22,19 @@ public actor MaiaRanker {
         guard active == nil, (600...2400).contains(level), line.ended == nil else {
             throw MaiaOpponent.Failure.invalidRequest
         }
-        let fresh = session == nil
-        let pipe = try session ?? launcher.open(timeout: .seconds(30), quality: .background)
-        session = pipe
-        let task = Task(priority: .background) {
-            pipe.begin(timeout: .seconds(30))
-            if fresh { try await MaiaOpponent.identify(pipe, lines: Self.limit) }
-            try await MaiaOpponent.ask(pipe, line: line, elo: level)
-            return try await Self.read(pipe, board: line.board)
+        let task = Task.detached(priority: .background) { [predict] in
+            try Task.checkCancellation()
+            return try await predict(MaiaInput(line: line, mover: level, opponent: level)).ranked
         }
         active = task
+        defer { if active == task { active = nil } }
         let result = await withTaskCancellationHandler {
             await task.result
         } onCancel: {
             task.cancel()
         }
-        guard active == task else { throw CancellationError() }
-        active = nil
-        do {
-            try Task.checkCancellation()
-            guard !task.isCancelled else { throw CancellationError() }
-            return try result.get()
-        } catch {
-            pipe.close()
-            session = nil
-            throw error
-        }
-    }
-
-    private static func read(_ pipe: UCISession, board: Position) async throws -> [String] {
-        let legal = Set(board.legalMoves.map(\.uci))
-        var moves = [String]()
-        for rank in 0..<min(limit, legal.count) {
-            let info = try await pipe.line()
-            guard info.hasPrefix("info depth 1 multipv \(rank + 1) score cp "),
-                  let pv = SearchLine(info), pv.moves.count == 1,
-                  legal.contains(pv.root), !moves.contains(pv.root) else {
-                throw MaiaOpponent.Failure.invalidResponse
-            }
-            moves.append(pv.root)
-        }
-        let sample = try await pipe.line()
-        guard legal.contains(where: { sample == "bestmove " + $0 }) else {
-            throw MaiaOpponent.Failure.invalidResponse
-        }
-        return moves
+        guard active == task, !task.isCancelled, !Task.isCancelled else { throw CancellationError() }
+        return try result.get()
     }
 }
 #endif

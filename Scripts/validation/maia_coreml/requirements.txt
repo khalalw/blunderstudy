@@ -1,4 +1,4 @@
-# CPython 3.12 on Apple Silicon (macOS 15+), including transitive dependencies.
+# Reference pins for CPython 3.12.16 on macOS arm64. Conversion replaces NumPy.
 chess==1.11.2 --hash=sha256:a8b43e5678fdb3000695bdaa573117ad683761e5ca38e591c4826eba6d25bb39
 filelock==4.3.2 --hash=sha256:02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b
 fsspec==2026.9.0 --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f

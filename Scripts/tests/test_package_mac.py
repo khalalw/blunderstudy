@@ -58,15 +58,26 @@ class MacPackageTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertIn("requires an explicit", self.rejected(*args))
 
-    def simulate(self, outcome):
+    def simulate(self, outcome, failure=""):
         # Preserve the packager's control flow. Replace system tools and engine builds.
         def stub(name, body=":"):
             tool = self.root / name
             tool.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
             tool.chmod(0o755)
 
-        for name in ("codesign", "spctl", "lipo", "shasum", "env", "Scripts/package-maia.sh"):
+        for name in ("codesign", "spctl", "lipo", "shasum"):
             stub(name)
+        stub("env", """
+if [[ " $* " != *" make "* ]]; then exec /usr/bin/env "$@"; fi""")
+        stub("Scripts/package-maia.sh", """
+[[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents/Resources/Maia.mlmodelc ]]
+mkdir "$2"
+if [[ "$FAILURE" = legacy ]]; then touch "$2/../libpython.dylib"; fi""")
+        stub(self.app.parent / "PackageSmoke", """
+[[ $# = 1 && "$1" = "$HOME/Blunderstudy.app" && "$CFFIXED_USER_HOME" = "$HOME" ]]
+[[ -f "$1/extracted" && -x "$1/Contents/Helpers/stockfish" && -d "$1/Contents/Resources/Maia.mlmodelc" ]]
+echo "Checked extracted players"
+[[ ! -f "$1/bad-reply" ]]""")
         for name in ("THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue"):
             (self.root / name).touch()
         stub("uname", '[[ "$1" = -s ]] && echo Darwin || echo arm64')
@@ -74,7 +85,10 @@ class MacPackageTests(unittest.TestCase):
 case "$1" in
     --noextattr) mkdir -p "$5/Contents/"{Resources,MacOS}; touch "$5/Contents/MacOS/Blunderstudy" ;;
     -c) touch "$5" ;;
-    -x) mkdir "$4" ;;
+    -x) mkdir "$4"
+        cp -R "$(dirname "$3")/Blunderstudy.app" "$4/"
+        touch "$4/Blunderstudy.app/extracted"
+        if [[ "$FAILURE" = reply ]]; then touch "$4/Blunderstudy.app/bad-reply"; fi ;;
 esac""")
         stub("tar", r"""
 cd "$4"
@@ -92,12 +106,24 @@ case "$2" in
 esac""")
         events = self.root / "events"
         events.write_text("")
+        env = dict(PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root), OUTCOME=outcome, FAILURE=failure)
         args = [] if outcome == "local" else ["--notarize", "Developer ID Application: Example", "profile"]
-        result = subprocess.run(["bash", self.script, self.root, self.app, *args],
-                                env=dict(PATH=f"{self.root}:{os.environ['PATH']}", HOME=str(self.root), OUTCOME=outcome),
+        result = subprocess.run(["bash", self.script, self.root, self.app, *args], env=env,
                                 capture_output=True, text=True)
         self.assertNotIn("profile", result.stdout + result.stderr)
         return result, events.read_text().splitlines()
+
+    def test_rejects_legacy_runtime_before_submission(self):
+        result, events = self.simulate("Accepted", failure="legacy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected legacy Maia runtime", result.stderr)
+        self.assertEqual(events, [])
+
+    def test_failed_extracted_player_check_blocks_distribution(self):
+        result, _ = self.simulate("local", failure="reply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Checked extracted players", result.stdout)
+        self.assertFalse(list((self.root / ".build").glob("distribution.*")))
 
     def test_notary_failure_shows_apple_log_if_available_and_never_staples(self):
         for outcome in ("Invalid", "submit-error", "wait-error", "no-id"):
@@ -118,5 +144,6 @@ esac""")
             with self.subTest(outcome=outcome):
                 result, events = self.simulate(outcome)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Checked extracted players", result.stdout)
                 self.assertEqual(events, expected)
                 self.assertTrue(result.stdout.strip().endswith(f"/Blunderstudy-arm64{suffix}.zip"))

@@ -1,0 +1,1 @@
+0050434f2e350a965f3eca457ee2bfc467fa8458ac701940845f8f785f208852  Maia3-conversion-sources-v1.tar.gz  https://github.com/khalalw/blunderstudy/releases/download/maia3-5m-coreml-v1/Maia3-conversion-sources-v1.tar.gz

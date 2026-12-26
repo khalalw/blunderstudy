@@ -19,7 +19,8 @@ struct SparringSetup: View {
     @AppStorage("sparring.skill") private var skill = 6
     @State private var coaching = false
     @State private var timing = SparringTimeChoice()
-    @State private var installed = false
+    @State private var installed: Bool?
+    @State private var installationCheck = 0
     @State private var editing = false
     @State private var problem: String?
     @Environment(LocalEngine.self) private var engine
@@ -37,7 +38,7 @@ struct SparringSetup: View {
 
     private var usesCoaching: Bool { coaching && !timing.timed }
     private var missingStockfish: Bool { (!maia || usesCoaching) && engine.url == nil }
-    private var ready: Bool { (!maia || installed) && !missingStockfish && timing.valid }
+    private var ready: Bool { (!maia || installed == true) && !missingStockfish && timing.valid }
     private var startTitle: String { chessnut ? "Connect Chessnut" : "Start game" }
 
     var body: some View {
@@ -144,7 +145,7 @@ struct SparringSetup: View {
                 option("Stockfish feedback", icon: "chart.xyaxis.line", isOn: $coaching)
                     .help("Pause for a local Stockfish estimate after each of your moves.")
             }
-            if maia && !installed {
+            if maia && installed == false {
                 ResourcesSettingsLink { Text("Set up Maia in Resources") }
                     .font(.callout)
             }
@@ -153,10 +154,13 @@ struct SparringSetup: View {
             }
             if let problem { Text(problem).font(.callout).foregroundStyle(Desk.warning) }
         }
-        .onAppear { installed = MaiaOpponent.installed }
+        .task(id: installationCheck) {
+            let available = await MaiaOpponent.verifiedInstallation()
+            if !Task.isCancelled { installed = available }
+        }
         .onChange(of: chessnutEnabled) { if !chessnutEnabled { useChessnut = false } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            installed = MaiaOpponent.installed
+            installationCheck += 1
         }
     }
 
@@ -204,7 +208,7 @@ struct SparringSetup: View {
     }
 
     private func start(position: Position = Position(), side: BoardPerspective) {
-        installed = MaiaOpponent.installed
+        if maia && !MaiaOpponent.installed { installed = false }
         guard ready else { return }
         do {
             let line = try board?.history ?? LabLine(start: position)

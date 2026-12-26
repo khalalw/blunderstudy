@@ -10,9 +10,11 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 IDENTITY = "Developer ID Application: Example (TEST)"
+MODEL = "Maia3-5M-CoreML-v1.tar.gz"
+CONVERSION = "Maia3-conversion-sources-v1.tar.gz"
 ASSETS = {"Blunderstudy-source.tar.gz", "Blunderstudy-dependencies.tar.gz", "LICENSE",
           "THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue",
-          "Maia3-source.tar.gz", "maia3-5m.pt", "MODEL.md", "SHA256SUMS"}
+          "Maia3-source.tar.gz", "maia3-5m.pt", "MODEL.md", CONVERSION, "AGPL-3.0.txt", "SHA256SUMS"}
 
 
 class ReleaseTests(unittest.TestCase):
@@ -24,6 +26,8 @@ class ReleaseTests(unittest.TestCase):
         scripts = self.repo / "Scripts"
         (scripts / "maia").mkdir(parents=True)
         (self.repo / "ChessCore").mkdir()
+        (self.repo / "Licenses").mkdir()
+        (self.repo / "Licenses/AGPL-3.0.txt").write_text("license fixture")
         self.cache = home / "Library/Caches/Blunderstudy-release"
         self.cache.mkdir(parents=True)
         self.tools = home / ".cargo/bin"
@@ -44,11 +48,11 @@ class ReleaseTests(unittest.TestCase):
         (scripts / "check-public-source.py").write_text(
             'import subprocess, sys\nsubprocess.check_call(["git", "archive", "--prefix=Blunderstudy/", '
             '"--format=tar.gz", "-o", sys.argv[2], "HEAD"])\n')
-        (scripts / "maia/requirements.txt").write_text("setuptools==1\n")
-        (scripts / "dependency-sources.txt").touch()
         for manifest, names in [
-            ("release-inputs.txt", ["Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue", "cpython-3.12.16.tar.zst"]),
+            ("release-inputs.txt", ["Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue"]),
             ("maia/downloads.txt", ["source.tar.gz", "maia3-5m.pt", "MODEL.md"]),
+            ("maia/model.txt", [MODEL]),
+            ("maia/conversion-sources.txt", [CONVERSION]),
         ]:
             with (scripts / manifest).open("w") as file:
                 for name in names:
@@ -56,11 +60,12 @@ class ReleaseTests(unittest.TestCase):
                     file.write(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}  https://example.invalid\n")
         (self.repo / "run-mac.sh").write_text("""
 [[ "$BLUNDERSTUDY_PUBLIC_BUILD" = 1 && "$1" = --build-only && "$GIT_ALLOW_PROTOCOL" = file &&
-   "$CARGO_NET_OFFLINE" = true && "$UV_OFFLINE" = 1 ]] || exit 1
+   "$CARGO_NET_OFFLINE" = true ]] || exit 1
 mkdir -p .build/public.12345678/Blunderstudy.app
 if [[ -n "${CHANGE:-}" ]]; then touch "$HOME/repo/changed"; fi
 """)
-        (scripts / "package-mac.sh").write_text("""
+        (scripts / "package-mac.sh").write_text(f"""
+[[ "$(cat "$1/{MODEL}")" = "{MODEL}" && ! -e "$1/{CONVERSION}" ]] || exit 1
 echo package >> "$HOME/events"
 dir=.build/distribution.12345678
 mkdir -p "$dir"
@@ -86,11 +91,11 @@ else
     printf '%s\\n' "$@" >> "$HOME/events"
 fi''')
         self.stub("curl", 'echo curl >> "$HOME/events"; exit 1')
-        for name in ("xcodebuild", "uv", "cargo"):
+        self.stub("uv", "exit 1")
+        for name in ("xcodebuild", "cargo"):
             self.stub(name, ":")
         self.stub("mktemp", f'if [[ "$1" = -d && "$2" = /private/tmp/* ]]; then set -- -d "$HOME/work.XXXXXXXX"; fi\nexec "{shutil.which("mktemp")}" "$@"')
         self.stub("tar", f'''case "$1" in
-    -xf) exit 0 ;;
     --no-mac-metadata) shift 9 ;;
 esac
 exec "{shutil.which("tar")}" "$@"''')
@@ -143,11 +148,22 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertEqual(self.events.read_text().splitlines(), ["package"])
         output, = (self.repo / ".build").glob("distribution.*")
         self.assertEqual({f.name for f in output.iterdir()}, ASSETS | {"Blunderstudy-arm64-local.zip"})
-        cached = self.cache / "maia3-5m.pt"
-        cached.write_bytes(b"bad")
-        self.assertIn("Invalid cached", self.release("--dry-run").stderr)
-        cached.unlink()
-        self.assertIn("--prepare", self.release("--dry-run").stderr)
+        self.assertEqual((output / CONVERSION).read_text(), CONVERSION)
+        self.assertEqual((output / "AGPL-3.0.txt").read_text(), "license fixture")
+        for name in ("maia3-5m.pt", MODEL, CONVERSION):
+            with self.subTest(name=name):
+                cached = self.cache / name
+                cached.write_bytes(b"bad")
+                self.assertIn("Invalid cached " + name, self.release("--dry-run").stderr)
+                cached.unlink()
+                self.assertIn("Missing " + name, self.release("--dry-run").stderr)
+                self.assertEqual(self.events.read_text(), "")
+                cached.write_text(name)
+
+    def test_prepare_stops_before_packaging(self):
+        result = self.release("--prepare")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Prepared the offline release cache", result.stdout)
         self.assertEqual(self.events.read_text(), "")
 
     def test_draft_is_pinned_to_checked_commit_with_all_assets(self):

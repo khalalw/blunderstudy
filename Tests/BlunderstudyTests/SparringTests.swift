@@ -6,6 +6,40 @@ import TrainerCore
 struct SparringTests {
     private let maia = SparringOpponent.maia(elo: 1500)
 
+    enum Interruption: CaseIterable { case restart, takeback, resign, flag, quit }
+
+    @Test(arguments: Interruption.allCases)
+    func lateMaiaPredictionCannotChangeTheGame(_ interruption: Interruption) throws {
+        let timed = interruption == .flag || interruption == .quit
+        let control = timed ? SparringTimeControl(base: 10, increment: 0) : nil
+        var game = try LocalGame(line: LabLine(start: Position()), side: .white, opponent: maia,
+                                 control: control, now: .zero)
+        if timed { game.startGame(at: .zero) }
+        let opening = try #require(Position().parse("e4"))
+        game.play(opening, at: .seconds(1))
+        let request = game.revision
+        let reply = try #require(game.tree.position.parse("e5"))
+        switch interruption {
+        case .restart, .takeback:
+            if interruption == .restart { game.newGame() }
+            else { game.restart(at: try #require(game.previousDecision)) }
+            // Repeat the same opening. Legality alone cannot detect the stale result.
+            game.play(opening)
+            #expect(game.needsReply && game.tree.position.legalMoves.contains(reply))
+        case .resign: game.resign()
+        case .flag: game.expire(at: .seconds(11))
+        case .quit:
+            game.discard()
+            let flagged = game.expire(at: .seconds(11))
+            #expect(!flagged && !game.needsReply)
+        }
+        let current = game.revision
+        let accepted = game.play(reply, replyTo: request, at: .seconds(12))
+        #expect(!accepted && current != request && game.revision == current)
+        #expect(game.tree.history.moves == [opening])
+        #expect(game.hasRecord == (interruption == .resign || interruption == .flag))
+    }
+
     @Test func playableOnlyWithValidSettings() throws {
         let line = try LabLine(start: Position())
         for invalid in [SparringOpponent.maia(elo: 599), .maia(elo: 2401), .stockfish(skill: -1), .stockfish(skill: 21)] {

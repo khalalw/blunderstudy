@@ -8,7 +8,7 @@ import sys
 
 ROOT = "repos/khalalw/blunderstudy"
 ACTIONS = 15368
-REQUIRED = {"Conventional Commits", "Source and Python tests", "macOS build, tests and coverage"}
+REQUIRED = {"Conventional Commits", "Source and Python tests", "macOS 15 Swift tests", "macOS build, tests and coverage"}
 PAGINATE = ("--paginate", "--slurp")
 
 

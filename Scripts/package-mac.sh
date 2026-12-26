@@ -56,7 +56,7 @@ env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$work" MACOSX_DEPLOYMENT_TARGET=
     make -C "$source_dir/src" -j4 all ARCH=apple-silicon COMP=clang \
         mac_target_flags="-mmacosx-version-min=15.0 -arch arm64"
 install -m 755 "$source_dir/src/stockfish" "$engine"
-install -m 644 "$source_dir/AUTHORS" "$source_dir/Copying.txt" "$source_dir/README.md" "$work/$archive" "$resources/Stockfish/"
+install -m 644 "$source_dir/AUTHORS" "$source_dir/Copying.txt" "$source_dir/README.md" "$resources/Stockfish/"
 for executable in "$contents/MacOS/Blunderstudy" "$engine"; do
     lipo "$executable" -verify_arch arm64
     if LC_ALL=C grep -aFq -e "$HOME/" -e "$root/" "$executable"; then
@@ -64,7 +64,9 @@ for executable in "$contents/MacOS/Blunderstudy" "$engine"; do
     fi
 done
 
-bash Scripts/package-maia.sh "$inputs" "$resources/Maia" "$identity" "$timestamp"
+bash Scripts/package-maia.sh "$inputs" "$resources/Maia.mlmodelc"
+[[ -z "$(find "$contents" \( -iname '*python*' -o -iname '*torch*' -o -name '*.py' -o -name '*.pyc' \
+    -o -name 'maia3-uci' -o -name 'venv' \) -print -quit)" ]] || fail "Unexpected legacy Maia runtime in app."
 
 for target in "$engine" "$app"; do
     codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
@@ -104,24 +106,11 @@ if [[ "$identity" != - ]]; then
     xcrun stapler validate "$verified"
     spctl --assess --type execute "$verified"
 fi
-# Test the shipped ZIP with its own Python and a fresh home, away from build inputs.
+# Use the release build's verifier outside the bundle and a fresh home.
 (
 cd "$work/verify"
-env -i PATH=/usr/bin:/bin HOME="$work/verify" LANG=en_US.UTF-8 \
-    "$verified/Contents/Resources/Maia/venv/bin/python" -I -B - <<'PY'
-import chess.engine
-
-board = chess.Board()
-board.push_uci("e2e4")
-for name, path, limit in [
-    ("Stockfish 19", "Helpers/stockfish", chess.engine.Limit(depth=1)),
-    ("Maia3", "Resources/Maia/maia3-uci", chess.engine.Limit(nodes=1)),
-]:
-    with chess.engine.SimpleEngine.popen_uci("Blunderstudy.app/Contents/" + path, timeout=90) as engine:
-        if engine.id.get("name") != name or engine.play(board, limit).move not in board.legal_moves:
-            raise SystemExit(f"Invalid reply from packaged {name}.")
-        print(f"Verified legal reply from packaged {name}.")
-PY
+env -i PATH=/usr/bin:/bin HOME="$work/verify" CFFIXED_USER_HOME="$work/verify" LANG=en_US.UTF-8 \
+    "$(dirname "$base")/PackageSmoke" "$verified"
 )
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
 mv "$work/$zip" "$output/"

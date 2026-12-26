@@ -18,6 +18,8 @@ python3 Scripts/check-public-source.py --staged
 
 [CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. Both workflows also run independently for each merge group and each push to main.
 
+On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging.
+
 Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 
 Use full Xcode 26 or 27 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
@@ -36,7 +38,7 @@ python3 -B -m unittest discover -s Scripts/tests
 python3 -B -m unittest discover -s Scripts/worker
 qa="$(mktemp -d)"
 python3 -m venv "$qa/validation"
-grep '^chess==1\.11\.2 ' Scripts/maia/requirements.txt > "$qa/validation.txt"
+grep '^chess==1\.11\.2 ' Scripts/validation/maia_coreml/requirements.txt > "$qa/validation.txt"
 "$qa/validation/bin/python" -m pip install --require-hashes -r "$qa/validation.txt"
 "$qa/validation/bin/python" -B -m unittest discover -s Scripts/validation
 ```
@@ -135,20 +137,20 @@ cd "$release/Blunderstudy"
 
 ## Package the Mac app
 
-Run [the release script](../Scripts/release.sh) from the **Git checkout root** on Apple silicon with the toolchain above and [uv](https://docs.astral.sh/uv/). The script checks and exports the committed tree, extracts it into a fresh directory and builds that exact source. Keep local changes out of the checkout.
+Run [the release script](../Scripts/release.sh) from the **Git checkout root** on Apple silicon with the toolchain above. The script checks and exports the committed tree, extracts it into a fresh directory and builds that exact source. Keep local changes out of the checkout.
 
 Ordinary `bash run-mac.sh` builds still honor the ignored `.local-bundle-id` and private service aliases. Keep your existing override and signing identity when rebuilding a private installation. If the old build used the previous default and you have no override, put `local.blunderstudy.mac` on one line in that file **before** rebuilding. Public builds always use `io.github.khalalw.blunderstudy` and omit private aliases. Both builds use the same [library folder](architecture.md#storage-and-recovery). Quit one before opening the other.
 
 ### Rehearse offline
 
-Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step downloads [engine and runtime inputs](../Scripts/release-inputs.txt), [Maia](../Scripts/maia/downloads.txt), the Swift revision and [dependency sources](../Scripts/dependency-sources.txt) into `~/Library/Caches/Blunderstudy-release/`. It also warms Cargo and uv with the lockfile and [hashed requirements](../Scripts/maia/requirements.txt).
+Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step caches [Stockfish](../Scripts/release-inputs.txt), the [original Maia inputs](../Scripts/maia/downloads.txt), [compiled model](../Scripts/maia/model.txt), [conversion dependency sources](../Scripts/maia/conversion-sources.txt) and the pinned Swift revision in `~/Library/Caches/Blunderstudy-release/`. It fetches the locked Rust crates. Only the standalone developer conversion workflow needs uv.
 
 ```sh
 bash Scripts/release.sh --prepare
 bash Scripts/release.sh --dry-run
 ```
 
-The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds Stockfish 19 for arm64 with its pinned network. [Maia packaging](../Scripts/package-maia.sh) verifies CPython, source, weights and dependencies, then signs nested code first. Only ad hoc Python omits the hardened runtime to load PyTorch. Both players must give legal replies to 1.e4 from the extracted ZIP.
+The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds Stockfish 19 for arm64 with its pinned network. [Maia packaging](../Scripts/package-maia.sh) verifies the archive before extraction and the compiled model before installation. After signing and ZIP extraction, a [Swift verifier](../Scripts/PackageSmoke/main.swift) outside the app must get a legal reply to 1.e4 from both bundled players in a fresh home.
 
 Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep Blunderstudy-arm64-local.zip for testing only.** Unzip and launch offline in a disposable account. Repeat the clean Mac checks below on the notarized download.
 
@@ -162,7 +164,7 @@ git pull --ff-only origin main
 bash Scripts/release.sh --auto-identity blunderstudy
 ```
 
-The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the three required Actions jobs. An existing release tag blocks the run.
+The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the four required Actions jobs. An existing release tag blocks the run.
 
 On rejection the script prints Apple’s log when a submission ID is available. After acceptance it staples the ticket and rechecks the extracted signature, ticket, Gatekeeper assessment and players. It requests [generated notes](https://cli.github.com/manual/gh_release_create) for the checked commit and leaves the release as a **draft**. It never pushes a tag or publishes. If upload fails, inspect any incomplete draft before retrying.
 
@@ -170,8 +172,40 @@ Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), 
 
 - `Blunderstudy-arm64.zip` keeps the README download link stable. `SHA256SUMS` covers every other attached file.
 - `Blunderstudy-source.tar.gz` contains the exact source, build scripts, lockfiles and notices. `LICENSE` and `THIRD_PARTY_NOTICES.md` are also attached separately.
-- `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package, vendored Rust crates, CPython and its build tooling, and Maia’s Python dependency sources.
+- `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package and vendored Rust crates.
 - `Stockfish-sf_19.tar.gz`, `nn-1a298aa575a0.nnue`, `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the engine sources, network, weights and model card.
+- `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside the ZIP.
+
+### Reproduce the Maia model
+
+The compiled archive lets every source build use the tested graph without requiring a conversion toolchain. For a new model release use an Apple silicon Mac, Xcode 27.3 and [uv](https://docs.astral.sh/uv/). The [developer script](../Scripts/validation/maia_coreml/run.sh) checks all upstream hashes before conversion. It isolates CPython 3.12.16 and PyTorch 2.11.0 with NumPy 2.5.5 for the original reference and NumPy 2.3.5 for coremltools 9.0. Validation uses [python-chess 1.11.2](https://pypi.org/project/chess/1.11.2/) by Niklas Fiekas and contributors, GPL-3.0-or-later.
+
+```sh
+lab=Scripts/validation/maia_coreml
+bash "$lab/run.sh" /path/to/reference-1100.jsonl
+# Set work to the experiment directory printed by run.sh.
+py="$work/conversion/bin/python"
+"$py" "$lab/compare.py" "$work" native --requests > "$work/requests.jsonl"
+```
+
+Reuse the frozen reference for release testing. On a fresh checkout without it, omitting the argument reconstructs the reference under the same SHA-256 check. Never replace the reference or relax the [thresholds](../Scripts/validation/maia_coreml/convert.py) to accommodate a result. The script checks 20 positions first, then exact exported logits and 1,100 Swift predictions.
+
+Repeat with the actual ZIP on the current macOS and macOS 15 arm64. Copy the host-built `policy`, requests and ZIP. Verify transfer hashes, extract the ZIP with `ditto -x -k` and run the following in the extracted directory. Return the output file to the host for comparison.
+
+```sh
+./policy Blunderstudy.app/Contents/Resources/Maia.mlmodelc < requests.jsonl > saved.jsonl
+# On the original host
+"$py" "$lab/compare.py" "$work" native --saved-output saved.jsonl
+```
+
+Check Test Maia, both colors, restart during a reply, offline relaunch and the repair state with a damaged duplicate. Keep all models, requests and results outside Git.
+
+```sh
+bash Scripts/maia/archive.sh "$work/Maia.mlmodelc" .build/maia-release
+bash Scripts/install-maia.sh .build/maia-release/Maia3-5M-CoreML-v1.tar.gz
+```
+
+For the local rehearsal, copy the two generated tarballs into the release cache before running the dry run. Verify both archives against the pins above. For a new version update the archive names, URLs, checksums and compiled directory pins together. Keep the model release separate from the latest app download. On the `maia3-5m-coreml-v1` prerelease provide `Maia3-5M-CoreML-v1.tar.gz`, `Maia3-conversion-sources-v1.tar.gz`, both checksum files, the app and dependency source archives, Maia source, checkpoint, card, licenses and notices. Check that the source and modification notices cover the distributed model with the maintainer before publishing.
 
 ## Open Mac and Chessnut checks
 
@@ -195,7 +229,7 @@ python3 Scripts/configure-public-repo.py OWNER/REPO
 python3 Scripts/configure-public-repo.py OWNER/REPO --apply
 ```
 
-Verify private [vulnerability reporting](../SECURITY.md) and all three required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
+Verify private [vulnerability reporting](../SECURITY.md) and all four required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
 
 For the first public launch, check that Issues and the `good first issue` label are available. Preview the three starter tasks with `python3 Scripts/configure-public-repo.py OWNER/REPO --community`. Review the titles and examples before adding `--apply`. This enables Discussions and posts missing tasks publicly. It skips matching titles or bodies, including closed issues. Check that both issue forms and the pull request template appear on GitHub.
 
