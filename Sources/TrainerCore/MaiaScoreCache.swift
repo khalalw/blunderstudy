@@ -22,9 +22,7 @@ struct MaiaScoreCache: Sendable {
         let start = max(0, moment.ply - 7)
         let game = moment.item.game
         let history = game.moves[start..<moment.ply].map(\.uci).joined(separator: " ")
-        let model = MaiaOpponent.nativeURL == nil
-            ? "ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f" : MaiaModel.sha256
-        let inputs = ["v2", model, MaiaInput.encoderVersion, game.positions[start].fen, history,
+        let inputs = ["v2", MaiaModel.sha256, MaiaInput.encoderVersion, game.positions[start].fen, history,
                       String(query.level), query.best]
         return Data(SHA256.hash(data: Data(inputs.joined(separator: "\n").utf8))).base64EncodedString()
     }
@@ -87,8 +85,8 @@ struct MaiaScoreCache: Sendable {
             } catch is CancellationError {
                 break
             } catch {
-                // The ranker discards broken pipes. Skip this position for
-                // this pass only, and bound restarts if Maia is unavailable.
+                // Skip this position for this pass only and bound retries
+                // if the model becomes unavailable.
                 skipped.insert(key(query))
                 failures += 1
                 if failures == 3 { break }

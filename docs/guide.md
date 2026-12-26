@@ -244,14 +244,17 @@ Keep the app open for queued work. Sleep, Low Power Mode and high temperatures c
 
 ### Install Maia once
 
-For a source build on Apple silicon, run these commands from the project folder. Skip the first if you have `uv`. The installer downloads the model and its dependencies and tests a legal reply. A build with bundled Maia-3 5M needs no separate installation.
+The packaged Apple silicon app includes Maia-3 5M. If **Settings → Resources** shows **Needs repair**, reinstall the app.
+
+For a source build, run this command in Terminal from the project folder. It downloads the compiled Core ML model and checks its SHA-256 before installing it.
 
 ```sh
-brew install uv
 bash Scripts/install-maia.sh
 ```
 
-Choose **Settings → Resources → Refresh**, expand **Maia-3 5M** and click **Test Maia**. Open **Play → Sparring** and choose Maia. Rerun the installer to check a separate installation offline.
+Choose **Settings → Resources → Refresh**, expand **Maia-3 5M** and click **Test Maia**. Open **Play → Sparring** and choose Maia. The model works offline.
+
+Rerunning the installer checks the files offline. To repair an installation, move `~/Library/Application Support/Blunderstudy/Maia.mlmodelc` aside and run the installer again. If you used the older Python installer, its separate `~/Library/Application Support/Blunderstudy/Maia` folder stays untouched. You can delete that old folder once you no longer use older builds.
 
 ### Syzygy endgames
 

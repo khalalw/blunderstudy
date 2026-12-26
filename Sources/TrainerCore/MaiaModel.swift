@@ -84,14 +84,36 @@ package struct MaiaPolicy: Sendable {
 /// Separate actor and MLModel per opponent and per serial background pass.
 /// Neither a running rank prediction nor its teardown can queue ahead of play.
 package actor MaiaModel {
-    static let sha256 = "17c4b6db6c3a706954e8107efdae0bd93ad4180892b9adee5e353c216fda0d82"
+    static let sha256 = "5e66e4794a377b65dab6b4f6c4dbd693f856504623af48957e95cdb903eda10f"
+    static let bundledURL = bundledModel(in: Bundle.main.bundleURL)
+    static let location = bundledURL ?? AppPaths.tool("Maia.mlmodelc")
+
+    // The packaged Stockfish executable also identifies a distribution with
+    // a missing model. Never substitute a separate source-build installation.
+    static func bundledModel(in bundle: URL) -> URL? {
+        guard bundle.pathExtension == "app" else { return nil }
+        let contents = bundle.appendingPathComponent("Contents")
+        let model = contents.appendingPathComponent("Resources/Maia.mlmodelc", isDirectory: true)
+        let files = FileManager.default
+        guard files.fileExists(atPath: contents.appendingPathComponent("Helpers/stockfish").path)
+                || files.fileExists(atPath: contents.appendingPathComponent("Resources/Stockfish").path)
+                || files.fileExists(atPath: model.path) else { return nil }
+        return model
+    }
+
+    typealias Prediction = @Sendable (MaiaInput) async throws -> MaiaPolicy
+
+    static func makePrediction() -> Prediction {
+        let model = MaiaModel(url: location)
+        return { try await model.predict($0) }
+    }
+
     private let url: URL
     private var model: MLModel?
 
     package init(url: URL) { self.url = url }
 
     // Hash the canonical shasum listing, including the graph and metadata.
-    // The signed app selects the backend even when its model is missing.
     static func verified(_ root: URL) -> Bool {
         let files = FileManager.default
         let paths = ["analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"]

@@ -65,14 +65,12 @@ struct MaiaParityTests {
         }
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1" &&
-                      ProcessInfo.processInfo.environment["MAIA_COREML_PATH"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func nativePlayerAndRankerUseLegalMovesForBothSides() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["MAIA_COREML_PATH"])
-        let playModel = MaiaModel(url: URL(fileURLWithPath: path))
-        let rankModel = MaiaModel(url: URL(fileURLWithPath: path))
-        let player = MaiaOpponent(predict: { try await playModel.predict($0) })
-        let ranker = MaiaRanker(predict: { try await rankModel.predict($0) })
+        try #require(MaiaOpponent.installed)
+        try #require(await MaiaOpponent.verifiedInstallation(checkLoad: true))
+        let player = MaiaOpponent()
+        let ranker = MaiaRanker()
         var line = try LabLine(start: Position())
         for level in [600, 2400] {
             let legal = line.board.legalMoves
@@ -89,15 +87,13 @@ struct MaiaParityTests {
         await ranker.stop()
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1" &&
-                      ProcessInfo.processInfo.environment["MAIA_COREML_PATH"] != nil))
-    func damagedModelCannotLoadEvenWithPythonInstalled() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["MAIA_COREML_PATH"])
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
+    func damagedModelCannotLoad() async throws {
         let files = FileManager.default
         let copy = files.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString + ".mlmodelc")
         defer { try? files.removeItem(at: copy) }
-        try files.copyItem(at: URL(fileURLWithPath: path), to: copy)
+        try files.copyItem(at: MaiaModel.location, to: copy)
         try #require(MaiaModel.verified(copy))
         let graph = copy.appendingPathComponent("model.mil")
         var bytes = try Data(contentsOf: graph)
@@ -108,11 +104,9 @@ struct MaiaParityTests {
         await #expect(throws: MaiaOpponent.Failure.unavailable) { try await model.load() }
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1" &&
-                      ProcessInfo.processInfo.environment["MAIA_COREML_PATH"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func compiledPolicyMatchesPyTorchBeforeSampling() async throws {
-        let path = try #require(ProcessInfo.processInfo.environment["MAIA_COREML_PATH"])
-        let model = MaiaModel(url: URL(fileURLWithPath: path))
+        let model = MaiaModel(url: MaiaModel.location)
         for fixture in fixtures {
             let encoded = try input(fixture)
             let policy = try await model.predict(encoded)

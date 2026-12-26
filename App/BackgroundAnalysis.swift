@@ -21,7 +21,7 @@ extension CommandAccess {
 
 /// Coalesce changes while a single low-priority pass drains its snapshot.
 /// The owner outlives the training hierarchy so a rapid exit from online
-/// play cannot restart inference before cancellation has closed the process.
+/// play cannot restart inference until the canceled prediction returns.
 @MainActor
 final class MaiaRankQueue {
     private var latest: Int?

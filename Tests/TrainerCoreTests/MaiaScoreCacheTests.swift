@@ -19,22 +19,23 @@ struct MaiaScoreCacheTests {
         return MaiaMistake(moment: .init(item: item, ply: 0), best: "a8b8")
     }
 
-    private let reply = """
-    echo 'info depth 1 multipv 1 score cp 0 wdl 0 1000 0 pv a8b8'
-    echo 'info depth 1 multipv 2 score cp 0 wdl 0 1000 0 pv a8a7'
-    echo 'bestmove a8a7'
-    """
+    private actor Predictions {
+        private(set) var attempts = [Int]()
+
+        func predict(_ input: MaiaInput, failures: Set<Int> = [], pause: Int? = nil) async throws -> MaiaPolicy {
+            attempts.append(input.mover)
+            if failures.contains(input.mover) { throw MaiaOpponent.Failure.invalidResponse }
+            if input.mover == pause { try await Task.sleep(for: .seconds(10)) }
+            let best = try #require(input.indices.first { $0.key.uci == "a8b8" })
+            var logits = [Float](repeating: 0, count: 4352)
+            logits[best.value] = 1
+            return try MaiaPolicy(input: input, logits: logits)
+        }
+    }
 
     @MainActor @Test func skipsBadPositionsAndKeepsWarmAndNewScoresAfterThreeConsecutiveFailures() async throws {
-        let fixture = try MaiaRankingTests.Fixture(go: """
-            echo "$elo:$turns" >> "$0.started"
-            case "$elo" in
-              1202|1205|1206|1207) echo malformed ;;
-              1203) exit 1 ;;
-              *) \(reply) ;;
-            esac
-            """)
-        defer { fixture.remove() }
+        let predictions = Predictions()
+        let ranker = MaiaRanker { try await predictions.predict($0, failures: [1202, 1203, 1205, 1206, 1207]) }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         var cache = MaiaScoreCache(file: file)
@@ -46,9 +47,9 @@ struct MaiaScoreCacheTests {
         var published = [[Exercise: MaiaScore]]()
         var input = rows
         input.insert(rows[2], at: 3) // A duplicate must not exhaust the retry limit.
-        await cache.collect(input, ranker: MaiaRanker(launcher: fixture.launcher)) { published.append($0) }
-        let attempts = try String(contentsOf: fixture.marker, encoding: .utf8).split(separator: "\n")
-        #expect(attempts == ["1201:1", "1202:2", "1203:1", "1204:1", "1205:2", "1206:1", "1207:1"])
+        await cache.collect(input, ranker: ranker) { published.append($0) }
+        let attempts = await predictions.attempts
+        #expect(attempts == [1201, 1202, 1203, 1204, 1205, 1206, 1207])
         func results(_ indices: [Int]) -> [Exercise: MaiaScore] {
             Dictionary(uniqueKeysWithValues: indices.map { (rows[$0].moment.id, score) })
         }
@@ -56,36 +57,30 @@ struct MaiaScoreCacheTests {
         var loaded = MaiaScoreCache(file: file)
         #expect(rows.indices.filter { loaded.lookup(rows[$0]) != nil } == [0, 1, 4, 9])
 
-        let repaired = try MaiaRankingTests.Fixture(go: reply)
-        defer { repaired.remove() }
-        await loaded.collect(rows, ranker: MaiaRanker(launcher: repaired.launcher)) { published.append($0) }
+        let repaired = MaiaRanker { try await predictions.predict($0) }
+        await loaded.collect(rows, ranker: repaired) { published.append($0) }
         #expect(published.last == results(Array(rows.indices)))
     }
 
     @Test func cancellationFlushesCompletedScoresAndStopsBeforeTheNextRequest() async throws {
-        let fixture = try MaiaRankingTests.Fixture(go: """
-            echo "$elo" >> "$0.started"
-            if [ "$elo" = 1200 ]; then
-              \(reply)
-            fi
-            """)
-        defer { fixture.remove() }
+        let predictions = Predictions()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let rows = try (1200...1202).map(query)
-        let ranker = MaiaRanker(launcher: fixture.launcher)
+        let ranker = MaiaRanker { try await predictions.predict($0, pause: 1201) }
         let task = Task {
             var cache = MaiaScoreCache(file: file)
             await cache.collect(rows, ranker: ranker) { scores in #expect(scores.isEmpty) }
         }
         defer { task.cancel() }
         for _ in 0..<300 {
-            if (try? String(contentsOf: fixture.marker, encoding: .utf8)) == "1200\n1201\n" { break }
+            if await predictions.attempts.count >= 2 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         task.cancel()
         await task.value
-        #expect(try String(contentsOf: fixture.marker, encoding: .utf8) == "1200\n1201\n")
+        let attempts = await predictions.attempts
+        #expect(attempts == [1200, 1201])
         let saved = MaiaScoreCache(file: file)
         #expect(saved.lookup(rows[0])?.rank == 1)
         #expect(saved.lookup(rows[1]) == nil)
@@ -96,7 +91,8 @@ struct MaiaScoreCacheTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let request = try query(1200)
         let score = MaiaScore(best: "a8b8", first: "a8b8", rank: 1)
-        let old = ["v1", MaiaOpponent.local.sha256, request.moment.position.fen, "", "1200", request.best]
+        let old = ["v1", "9334017e4aff32de8be261f8c1a26f4fa0a99dc22aa8494465d7f1c12279f00e",
+                   request.moment.position.fen, "", "1200", request.best]
         let key = Data(SHA256.hash(data: Data(old.joined(separator: "\n").utf8))).base64EncodedString()
         try JSONEncoder().encode([key: score]).write(to: file)
         var cache = MaiaScoreCache(file: file)

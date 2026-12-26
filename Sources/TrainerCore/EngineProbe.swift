@@ -60,7 +60,7 @@ final class UCISession: @unchecked Sendable {
     }
 
     init(executable: URL, timeout: Duration, quality: QualityOfService = .userInitiated,
-         batch: BatchWorker? = nil, environment: [String: String]? = nil) throws {
+         batch: BatchWorker? = nil) throws {
         self.batch = batch
         try batch?.endpoint?.validateForLaunch()
         try Task.checkCancellation()
@@ -91,10 +91,9 @@ final class UCISession: @unchecked Sendable {
         deadline = .now + timeout
         process.qualityOfService = quality
         process.executableURL = executable
-        // Never forward shell credentials to an engine. Only Maia needs a custom environment.
+        // Never forward shell credentials to an engine.
         if let batch { process.arguments = batch.arguments }
-        let minimal = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
-        process.environment = batch == nil ? (environment ?? minimal) : minimal
+        process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
         process.standardInput = child
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

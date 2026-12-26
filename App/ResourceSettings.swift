@@ -213,9 +213,8 @@ struct ResourceSettings<Controls: View>: View {
             }
         }
         if !MaiaOpponent.included {
-            Text("Run these commands in Terminal from the project folder. The installer downloads the model and Python dependencies. Running it again tests an existing installation offline.")
+            Text("Run this command in Terminal from the project folder to install the verified Core ML model. Run it again to check your installation offline.")
                 .foregroundStyle(Desk.muted)
-            ResourceCommand(command: "brew install uv")
             ResourceCommand(command: "bash Scripts/install-maia.sh")
         } else if setup.maia == false {
             Text("Reinstall Blunderstudy to restore the included Maia player.").foregroundStyle(Desk.muted)
