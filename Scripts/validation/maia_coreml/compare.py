@@ -1,4 +1,5 @@
 """Fixed probability gates for the smoke tests and the full native comparison."""
+import argparse
 import base64
 import json
 import math
@@ -23,6 +24,8 @@ def check(name, rows, outputs):
     for row, output in zip(rows, outputs, strict=True):
         reference = row["probs"]
         if isinstance(output, dict):  # Swift independently constructs inputs and mask
+            # Reject accidentally feeding the full reference back as saved output.
+            assert output.keys() == {"tokens", "indices", "mover", "opponent", "probs"}
             assert all(output[k] == row[k] for k in ("tokens", "indices", "mover", "opponent"))
             actual = output["probs"]
         else:
@@ -87,21 +90,36 @@ def smoke(work, rows, variants):
             raise SystemExit(1)
 
 
-def native(work, rows):
+def requests(rows):
     # Keep all reference answers out of the native input stream.
-    requests = "".join(json.dumps({k: row[k] for k in ("line", "mover", "opponent")}) + "\n"
-                       for row in rows)
-    result = subprocess.run([work / "policy", work / "Maia.mlmodelc"], input=requests,
-                            stdout=subprocess.PIPE, text=True, timeout=300, check=True)
-    if not check("Swift", rows, map(json.loads, result.stdout.splitlines())):
+    return "".join(json.dumps({k: row[k] for k in ("line", "mover", "opponent")}) + "\n"
+                   for row in rows)
+
+
+def native(work, rows, saved_output=None):
+    if saved_output is not None:
+        output = saved_output.read_text()
+    else:
+        result = subprocess.run([work / "policy", work / "Maia.mlmodelc"], input=requests(rows),
+                                stdout=subprocess.PIPE, text=True, timeout=300, check=True)
+        output = result.stdout
+    if not check("Swift", rows, map(json.loads, output.splitlines())):
         raise SystemExit(1)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with assertions enabled")
-    work = Path(sys.argv[1])
-    stage = sys.argv[2]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("stage", choices=("smoke", "variants", "export", "native"))
+    remote = parser.add_mutually_exclusive_group()
+    remote.add_argument("--requests", action="store_true", help="Write only native request JSONL to stdout")
+    remote.add_argument("--saved-output", type=Path, help="Compare native policy JSONL from another Mac")
+    args = parser.parse_args()
+    work, stage = args.work, args.stage
+    if stage != "native" and (args.requests or args.saved_output):
+        parser.error("--requests and --saved-output require native")
     count = 1100 if stage in ("export", "native") else 20
     with (work / f"reference-{count}.jsonl").open() as f:
         rows = [json.loads(line) for line in f]
@@ -110,7 +128,7 @@ if __name__ == "__main__":
         smoke(work, rows, stage == "variants")
     elif stage == "export":
         verify_export(work, rows)
-    elif stage == "native":
-        native(work, rows)
+    elif args.requests:
+        sys.stdout.write(requests(rows))
     else:
-        raise SystemExit("Expected smoke, variants, export or native")
+        native(work, rows, args.saved_output)
