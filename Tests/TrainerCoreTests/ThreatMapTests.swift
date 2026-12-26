@@ -97,6 +97,24 @@ struct ThreatMapTests {
         #expect(map.inspect(4)?.attackers == [12])
     }
 
+    @Test func mateOrderAndNoveltyFollowEachSideToMove() throws {
+        let before = try Position(fen: "7k/6pp/8/2r5/8/3R4/PP6/K7 w - - 0 1")
+        let after = before.playing(try #require(before.parse("Rd4")))
+        let map = ThreatMap(after, previous: before)
+        #expect(map.threats.map(\.mateSAN) == ["Rc1#", "Rd8#"])
+        #expect(map.threats.map(\.target) == [0, 63])
+        #expect(map.threats.map(\.isNew) == [false, true])
+    }
+
+    @Test func matingEnPassantKeepsBothKingAndPawnTargets() throws {
+        let board = try Position(fen: "8/8/7p/R4pPk/7p/8/8/K5R1 w - f6 0 2")
+        let map = ThreatMap(board)
+        let mate = try #require(map.threats.first)
+        #expect(mate.mateSAN == "gxf6#" && mate.target == 39)
+        #expect(map.candidates.first { $0.move == mate.move }?.target == 37)
+        #expect(map.capturesToCheck.map(\.move.uci) == ["h6g5"])
+    }
+
     @Test func matingCaptureTargetsTheKingAndSurvivesMaterialFiltering() throws {
         let line = ["e2e4", "e7e5", "f1c4", "a7a6", "d1h5", "g8f6"]
         let board = try #require(Position().replay(line)?.last?.position)

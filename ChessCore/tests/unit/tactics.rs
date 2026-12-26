@@ -2,7 +2,7 @@ use super::*;
 use crate::tests::position;
 use gigachess::see::{self, ExchangeMode::Legal, MaterialValues};
 
-fn trace(fen: &str, text: &str) -> (Chess, Vec<WireMove>) {
+pub(super) fn trace(fen: &str, text: &str) -> (Chess, Vec<WireMove>) {
     let board: Chess = fen.parse::<Fen>().unwrap().into_position(Standard).unwrap();
     let mut pos = board.clone();
     let moves = text

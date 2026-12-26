@@ -45,9 +45,7 @@ fn gain(pos: &Chess, side: Color, target: Square, depth: u32, budget: &mut usize
         .into_iter()
         .filter(|&m| destination(m) == target)
     {
-        let mut next = pos.clone();
-        next.play_unchecked(m);
-        let value = gain(&next, side, target, depth + 1, budget)?;
+        let value = gain(&played(pos, m), side, target, depth + 1, budget)?;
         best = if pos.turn() == side {
             best.max(value)
         } else {
@@ -66,15 +64,33 @@ fn exchange_gain(pos: &Chess, capture: Move) -> Option<i32> {
 // The map also admits en passant. Recaptures are on the landing square.
 fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
     let target = destination(capture);
+    Some(gain(&played(pos, capture), pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+}
+
+fn played(pos: &Chess, m: Move) -> Chess {
     let mut next = pos.clone();
-    next.play_unchecked(capture);
-    Some(gain(&next, pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+    next.play_unchecked(m);
+    next
+}
+
+type Cancelled = extern "C" fn() -> u8;
+
+// Match Swift's exchangeResult: poll once immediately before each exchange.
+fn exchange_at_least(pos: &Chess, m: Move, minimum: u8, cancelled: Cancelled) -> Option<bool> {
+    if cancelled() != 0 {
+        return None;
+    }
+    Some(exchange_gain(pos, m)? >= i32::from(minimum))
 }
 
 #[path = "explanation.rs"]
 mod explanation;
+#[path = "fork.rs"]
+mod fork;
 #[path = "threats.rs"]
 mod threats;
+#[path = "witness.rs"]
+mod witness;
 
 fn wins(pos: &Chess, capture: Move) -> bool {
     exchange_gain(pos, capture).is_some_and(|v| v >= 3)
@@ -91,24 +107,24 @@ extern "C" fn st_exchange_at_least(board: Frame, mv: WireMove, minimum: u8) -> u
     })
 }
 
+fn new_targets(pos: &Chess, prev: &Chess) -> shakmaty::Bitboard {
+    let mut targets = shakmaty::Bitboard::EMPTY;
+    for (sq, piece) in pos.board() {
+        if piece.color == pos.turn()
+            && major(pos, sq)
+            && prev.board().piece_at(sq) == Some(piece)
+            && attacked(pos, sq, !pos.turn())
+            && !attacked(prev, sq, !pos.turn())
+        {
+            targets.add(sq);
+        }
+    }
+    targets
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn st_targets(board: Frame, previous: Frame) -> u64 {
-    guard(|| {
-        let pos = board.position()?;
-        let prev = previous.position()?;
-        let mut mask = 0;
-        for (sq, piece) in pos.board() {
-            if piece.color == pos.turn()
-                && major(&pos, sq)
-                && prev.board().piece_at(sq) == Some(piece)
-                && attacked(&pos, sq, !pos.turn())
-                && !attacked(&prev, sq, !pos.turn())
-            {
-                mask |= 1u64 << u32::from(sq);
-            }
-        }
-        Some(mask)
-    })
+    guard(|| Some(new_targets(&board.position()?, &previous.position()?).0))
 }
 
 fn safe_exit(after: &Chess, target: Square, side: Color) -> bool {
