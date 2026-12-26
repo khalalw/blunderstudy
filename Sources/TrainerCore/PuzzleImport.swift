@@ -156,13 +156,32 @@ private struct PuzzleCSV {
     }
 
     func parse(_ data: Data, digest: String, row: Int, range: ClosedRange<Int>) throws -> PuzzleRow? {
-        let values = try Self.split(data)
-        guard values.count == count else { throw LabError.invalid }
-        func field(_ name: String) -> String { fields[name].map { values[$0] } ?? "" }
-        let id = field("PuzzleId"), themes = field("Themes")
+        try data.withUnsafeBytes { buffer in
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            // Fast path for plain ASCII. Leave quoting and full UTF-8 validation
+            // to the original parser, including for fields we never store.
+            if bytes.contains(where: { $0 == 34 || $0 >= 128 }) {
+                let values = try Self.split(data)
+                guard values.count == count else { throw LabError.invalid }
+                return try parse(digest: digest, row: row, range: range) { values[$0].utf8 }
+            }
+            guard !bytes.contains(0) else { throw LabError.invalid }
+            let values = bytes.split(separator: 44, maxSplits: count, omittingEmptySubsequences: false)
+            guard values.count == count else { throw LabError.invalid }
+            return try parse(digest: digest, row: row, range: range) { values[$0] }
+        }
+    }
+
+    private func parse<Field: Collection<UInt8>>(digest: String, row: Int, range: ClosedRange<Int>,
+                                                 value: (Int) -> Field) throws -> PuzzleRow? {
+        func field(_ name: String) -> String { fields[name].map { String(decoding: value($0), as: UTF8.self) } ?? "" }
+        let id = field("PuzzleId")
         guard (1...64).contains(id.utf8.count), id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
-              let rating = Int(field("Rating")), (1...9999).contains(rating), !themes.isEmpty else { throw LabError.invalid }
-        guard range.contains(rating), !ExampleSkill.nominations(themes).isEmpty else { return nil }
+              let rating = Int(field("Rating")), (1...9999).contains(rating),
+              let theme = fields["Themes"], !value(theme).isEmpty else { throw LabError.invalid }
+        guard range.contains(rating) else { return nil }
+        let themes = field("Themes")
+        guard !ExampleSkill.nominations(themes).isEmpty else { return nil }
         let moves = field("Moves").split(separator: " ").map(String.init)
         guard (2...256).contains(moves.count), moves.allSatisfy({ (4...5).contains($0.utf8.count) }) else {
             throw LabError.invalid
