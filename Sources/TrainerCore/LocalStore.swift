@@ -191,12 +191,14 @@ public struct LocalStore: Sendable {
         let backup = URL(fileURLWithPath: path).deletingLastPathComponent()
             .appendingPathComponent("Before-recovery-\(UUID().uuidString).sqlite")
         try write([], revision: data.revision) { db in
+            try Task.checkCancellation()
             try db.backup(to: backup)
             for id in data.damagedAnalyses { try db.run("DELETE FROM game_analysis WHERE id = ?", key: id) }
             for id in data.damagedGames { try db.run("DELETE FROM games WHERE id = ?", key: id) }
             if data.practice != nil && (!data.skipped.isEmpty || !data.damagedGames.isEmpty) {
                 try PracticeHistory.replace(practice, in: db)
             }
+            try Task.checkCancellation()
         }
         return backup
     }

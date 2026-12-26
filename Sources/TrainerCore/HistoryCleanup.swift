@@ -124,7 +124,7 @@ public enum HistoryCleanup {
             lengths = Array(values.prefix(tables.count))
         }
         var snapshot = try LocalStore.snapshot(db, recover: true)
-        let (games, practice, _, _) = Library.validated(&snapshot)
+        let (games, practice, _, _) = try Library.validated(&snapshot)
         let index = games.indexed
         guard snapshot.failureCount == 0, snapshot.protected.isEmpty,
               practice.reviewList.allSatisfy({ Decision($0, library: index) != nil }),

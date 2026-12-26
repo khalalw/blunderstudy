@@ -4,6 +4,58 @@ import Testing
 
 @MainActor
 struct RecoveryTests {
+    @Test func parallelValidationMatchesSerialRecoveryInRecordOrder() throws {
+        let entries = try (0..<65).map { n -> LibraryGame in
+            let raw = Data("[Event \"Fixture \(n)\"]\n\n1.f3 e5 2.g4 Qh4# 0-1".utf8)
+            return LibraryGame(game: try #require(PGN.parse(raw).games.first), side: .white, imported: .distantPast)
+        }
+        var serial = LocalStore.Snapshot(revision: 7)
+        serial.games = entries.map(\.record)
+        var duplicate = entries[0].record
+        duplicate.side = .black
+        serial.games.insert(duplicate, at: 42)
+        serial.games.insert(StoredGame(id: "damaged", raw: Data(), imported: .now, side: .black), at: 2)
+        serial.analyses = entries.reversed().map(GameAnalysis.init)
+        let orphan = try ThinkingTests().timed()
+        serial.analyses.append(GameAnalysis(orphan))
+        var parallel = serial
+        let a = try Library.validated(&serial, workers: 1)
+        let b = try Library.validated(&parallel, workers: 4)
+        #expect(a.0.map(\.record) == entries.map(\.record))
+        #expect(a.0.map(\.record) == b.0.map(\.record))
+        #expect(a.2.mapValues(\.generation) == b.2.mapValues(\.generation))
+        #expect(b.2.count == entries.count)
+        #expect(parallel.damagedGames == [entries[0].id, "damaged"])
+        #expect(parallel.damagedAnalyses == [orphan.id])
+        #expect(parallel.damagedGames == serial.damagedGames)
+        #expect(parallel.damagedAnalyses == serial.damagedAnalyses)
+        #expect(parallel.skipped == serial.skipped && parallel.protected == serial.protected)
+        #expect(parallel.permitsIsolation == serial.permitsIsolation)
+    }
+
+    @Test func cancelledLoadLeavesDamagedAndValidGamesUntouched() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("test.sqlite")
+        let store = try LocalStore(file: file)
+        let good = try ThinkingTests().timed()
+        let bad = StoredGame(id: "damaged", raw: Data(), imported: .now, side: .black)
+        try store.save(adding: [good.record, bad], practice: JSONEncoder().encode(Practice()), revision: 0)
+        let library = Library()
+        let load = Task {
+            var snapshot = try store.snapshot(recover: true)
+            #expect(throws: CancellationError.self) { try Library.validated(&snapshot) }
+            #expect(snapshot.failureCount == 0)
+            await library.open(file: file)
+        }
+        load.cancel()
+        try await load.value
+        #expect(!library.ready && library.busy == nil && library.problem == nil)
+        let saved = try store.read()
+        #expect(saved.revision == 1 && saved.games == [bad, good.record])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.sqlite"])
+    }
+
     @Test func badRowsAreIsolatedWithOriginalsAndNoStaleWrites() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
