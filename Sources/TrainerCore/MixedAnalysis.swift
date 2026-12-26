@@ -98,9 +98,13 @@ extension Position {
         guard "Pp".contains(pieces[move.from]) else { return false }
         let enemy: Character = turn == .white ? "p" : "P"
         let ahead = move.to + (turn == .white ? 8 : -8)
-        return pieces.indices.contains(ahead) && (pieces[ahead] == enemy ||
-            [-1,1].contains { (ahead + $0) / 8 == ahead / 8 &&
-                pieces.indices.contains(ahead + $0) && pieces[ahead + $0] == enemy })
+        guard pieces.indices.contains(ahead) else { return false }
+        if pieces[ahead] == enemy { return true }
+        for square in [ahead - 1, ahead + 1] {
+            guard pieces.indices.contains(square), square / 8 == ahead / 8 else { continue }
+            if pieces[square] == enemy { return true }
+        }
+        return false
     }
 
     /// Require a positive positional feature, even when the engine sees equality.

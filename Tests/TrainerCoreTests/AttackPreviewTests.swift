@@ -397,6 +397,18 @@ struct AttackPreviewTests {
         }
     }
 
+    @Test func newestAvailableAttackPreviewTakesPrecedence() {
+        var result = MaterialTests().search([], loss: false).assessment
+        result.legacyAttackPreview = MaterialReview([0], .uncertain, "Old", detector: 3)
+        result.focusedPreview = MaterialReview([0], .uncertain, "Focused", detector: 10)
+        result.liveDeparture = MaterialReview([0], .uncertain, "Current", detector: MaterialReview.version)
+        #expect(result.attackPreview == result.liveDeparture)
+        result.liveDeparture = nil
+        #expect(result.attackPreview == result.focusedPreview)
+        result.focusedPreview = nil
+        #expect(result.attackPreview == result.legacyAttackPreview)
+    }
+
     @Test func previewVersionsRoundTripWithoutExposingNewProofsToOlderReaders() throws {
         struct OldFields: Decodable {
             var attackPreview: MaterialReview?

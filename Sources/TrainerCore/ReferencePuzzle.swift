@@ -346,7 +346,7 @@ public actor ReferencePuzzleStore {
         }
     }
 
-    func current(_ key: String, in db: Connection) throws -> ReferencePuzzle? {
+    nonisolated func current(_ key: String, in db: Connection) throws -> ReferencePuzzle? {
         try db.statement("SELECT record FROM puzzles WHERE id = ?") { statement in
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
             guard sqlite3_bind_text(statement, 1, key, -1, transient) == SQLITE_OK else { throw db.failure }
@@ -357,7 +357,7 @@ public actor ReferencePuzzleStore {
         }
     }
 
-    private func decode(_ statement: OpaquePointer, column: Int32, key: String) throws -> ReferencePuzzle {
+    private nonisolated func decode(_ statement: OpaquePointer, column: Int32, key: String) throws -> ReferencePuzzle {
         guard let bytes = sqlite3_column_blob(statement, column) else { throw LabError.invalid }
         let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
         let puzzle = try JSONDecoder().decode(ReferencePuzzle.self, from: data)

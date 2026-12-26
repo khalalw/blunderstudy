@@ -14,7 +14,11 @@ public struct Assessment: Sendable, Codable, Equatable {
     public internal(set) var material: MaterialReview? = nil
     /// Supplemental opportunity evidence for completed-game review only.
     public internal(set) var attackPreview: MaterialReview? {
-        get { liveDeparture ?? witnessPreview ?? departurePreview ?? focusedPreview ?? defensePreview ?? recapturePreview ?? exchangePreview ?? revisedAttackPreview ?? legacyAttackPreview }
+        get {
+            if let preview = liveDeparture ?? witnessPreview ?? departurePreview { return preview }
+            if let preview = focusedPreview ?? defensePreview ?? recapturePreview { return preview }
+            return exchangePreview ?? revisedAttackPreview ?? legacyAttackPreview
+        }
         set {
             legacyAttackPreview = newValue?.detector == 3 ? newValue : nil
             revisedAttackPreview = (4...5).contains(newValue?.detector ?? 0) ? newValue : nil
