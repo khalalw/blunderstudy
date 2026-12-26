@@ -136,6 +136,19 @@ public struct GameAnalysis: Codable, Sendable {
         results[index] ?? replies?[index]
     }
 
+    /// The current verdict for the mover, including the opponent in a game report.
+    public func grade(at ply: Int) -> Assessment.Grade? {
+        guard !disputed(ply) else { return nil }
+        if let ending = ending(at: ply), let goal = ending.before?.labOutcome,
+           let after = ending.played?.labOutcome {
+            guard goal != .loss else { return nil }
+            return after.opposite.preserves(goal) ? .sound : .miss
+        }
+        if let mixed = mixed?[ply], mixed.qualified?.exact == true { return mixed.original }
+        if episode(at: ply)?.exact == true { return .miss }
+        return reportMove(at: ply)?.assessment.trainingGrade
+    }
+
     func needsWitnessCheck(at ply: Int) -> Bool {
         guard let review = reportMove(at: ply), review.witnessCheck == nil,
               review.assessment.witness == nil, review.assessment.trainingGrade == .miss,

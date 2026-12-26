@@ -26,6 +26,8 @@ struct EndingReviewTests {
                              checked: .now, before: .win, best: nil, played: .draw), at: 0)
         let jobs = [item.id: job]
         #expect(GameMoment(item: item, ply: 0).grade(in: jobs) == .miss)
+        let report = GameReport(item: item, analysis: job)
+        #expect(report.turningPoints == [0] && !report.canPractice(0, item: item))
         var practice = Practice()
         practice.start(items: [.game(item.id, 0)], minutes: 5)
         practice.submit(item.game.moves[0], library: [item], analyses: jobs)

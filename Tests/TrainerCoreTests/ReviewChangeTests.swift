@@ -104,7 +104,7 @@ struct ReviewChangeTests {
             let result = try assessment(played, best, before: "cp 250", early: "cp 200")
             try record(result, at: 0, in: entry, job: &job)
             let report = GameReport(item: entry, analysis: job)
-            let mistakes = report.mistakes(in: entry, practice: Practice())
+            let mistakes = report.mistakes(in: entry)
             try #require(mistakes == [0] && report.turningPoints == mistakes)
             for index in mistakes {
                 #expect(entry.game.quality(at: index, analysis: job) == nil)
@@ -194,7 +194,7 @@ struct ReviewChangeTests {
         result.scores = .init(earlyBest: 1850, earlyPlayed: 950, best: 1950, played: 900, agreed: true)
         try record(result, at: 0, in: entry, job: &job)
         #expect(entry.game.quality(at: 0, analysis: job) == nil)
-        #expect(GameReport(item: entry, analysis: job).mistakes(in: entry, practice: Practice()) == [0])
+        #expect(GameReport(item: entry, analysis: job).mistakes(in: entry) == [0])
         #expect(entry.game.reviewExplanation(at: 0, analysis: job) == "d4 was better. This made your position worse.")
         let other = try item("1.a3 c5 1/2-1/2", side: .white)
         #expect(other.game.reviewExplanation(at: 0, analysis: job) == nil)
@@ -214,19 +214,41 @@ struct ReviewChangeTests {
         let checked = try assessment("a2a3 e7e5", "d2d4 d7d5", before: "cp 0", after: "cp -150")
         // The old WDL verdicts disagree. Both centipawn drops still count.
         let result = Assessment(best: checked.best, bestLine: checked.bestLine, playedLine: checked.playedLine,
-                                verdict: "", detail: "", stable: false,
+                                verdict: "", detail: "", stable: false, witness: checked.witness,
                                 scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 790, agreed: false),
                                 reviewEvidence: checked.reviewEvidence)
         try #require(result.trainingGrade == .miss && !result.stable && result.grade == nil)
         var job = GameAnalysis(entry)
         try record(result, at: 0, in: entry, job: &job)
-        #expect(GameReport(item: entry, analysis: job).moves[0] == nil)
+        let report = GameReport(item: entry, analysis: job)
+        #expect(report.turningPoints == [0] && report.hasReview)
+        #expect(report.moves[0] == nil && report.measured == 0 && report.points[1] == nil)
+        #expect(report.mistakes(in: entry) == (player == .white ? [0] : []))
+        if player == .white {
+            let decision = try #require(Decision(.game(entry.id, 0), library: [entry]))
+            #expect(decision.reportRetry(in: job) == result)
+            #expect(decision.originalAnswer(decision.example, in: [entry.id: job])?.grade == .miss)
+            #expect(!PersonalPuzzles.candidate(decision.exercise, item: entry, job: job))
+        }
         let who = player == .white ? "you’re" : "your opponent is"
         for inReport in [false, true] {
             let note = try #require(entry.game.reviewNote(at: 0, analysis: job, inReport: inReport))
             #expect(note.text == "d4 was better. The position was equal, but now \(who) worse.")
         }
         #expect(job.reportMove(at: 0)?.assessment == result)
+    }
+
+    @Test(arguments: [BoardPerspective.white, .black])
+    func historicalMissKeepsItsScoreButIsNotAKeyMoment(player: BoardPerspective) throws {
+        let entry = try item("1.a3 c5 1/2-1/2", side: player)
+        let result = try assessment("a2a3", "d2d4", before: "cp 114", after: "cp 56")
+        try #require(result.grade == .miss && result.trainingGrade == .sound)
+        try #require(result.standalonePuzzleWitness != nil)
+        var job = GameAnalysis(entry)
+        try record(result, at: 0, in: entry, job: &job)
+        let report = GameReport(item: entry, analysis: job)
+        #expect(report.measured == 1 && report.moves[0]?.assessment == result)
+        #expect(report.turningPoints.isEmpty && report.mistakes(in: entry).isEmpty)
     }
 
     @Test func quietMoveUsesTheActualBalanceFromEitherSeat() throws {
@@ -372,7 +394,11 @@ struct ReviewChangeTests {
         #expect(entry.game.reviewExplanation(at: 6, analysis: job) != nil)
         job.toggleDispute(6)
         #expect(entry.game.reviewExplanation(at: 6, analysis: job) == nil)
+        #expect(job.grade(at: 6) == nil && GameMoment(item: entry, ply: 6).grade(in: [entry.id: job]) == nil)
+        let disputed = GameReport(item: entry, analysis: job)
+        #expect(disputed.turningPoints.isEmpty && !disputed.canPractice(6, item: entry))
         job.toggleDispute(6)
+        #expect(GameReport(item: entry, analysis: job).turningPoints == [6])
         let uncertain = Assessment(best: "g1f3", bestLine: ["g1f3"], playedLine: ["d1h5"], verdict: "",
                                    detail: "", stable: false, scores: result.scores, reviewEvidence: result.reviewEvidence)
         try record(uncertain, at: 6, in: entry, job: &job)
@@ -390,5 +416,6 @@ struct ReviewChangeTests {
         end.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: .distantPast,
                              checked: .distantPast, before: .draw, best: .draw, played: .draw), at: 0)
         #expect(ending.game.reviewExplanation(at: 0, analysis: end) == nil)
+        #expect(end.grade(at: 0) == .sound && GameReport(item: ending, analysis: end).turningPoints.isEmpty)
     }
 }

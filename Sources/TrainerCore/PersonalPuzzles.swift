@@ -1,5 +1,12 @@
 import Foundation
 
+extension Assessment {
+    /// Standalone puzzles still require a historical miss and an agreed line before checking uniqueness.
+    var standalonePuzzleWitness: SearchWitness? {
+        stable && grade == .miss ? witness : nil
+    }
+}
+
 /// Derived directly from checked games, so deletion, correction and a new
 /// analysis cannot leave a second copy of a stale puzzle in the library.
 public struct PersonalPuzzles: Sendable {
@@ -29,7 +36,7 @@ public struct PersonalPuzzles: Sendable {
         guard case let .game(id, ply) = exercise, item.id == id,
               let job, job.gameID == id, !job.disputed(ply),
               let result = job.results[ply]?.assessment,
-              result.stable, result.grade == .miss, result.witness != nil,
+              result.standalonePuzzleWitness != nil,
               job.mixed?[ply]?.proof?.choices.contains(where: {
                   $0.grade == .sound && $0.playedLine.first != result.best
               }) != true,
@@ -62,7 +69,7 @@ public struct PersonalPuzzles: Sendable {
         var candidates = [(exercise: Exercise, board: String, priority: Int, date: Date)]()
         for item in games where !excludedGames.contains(item.id) {
             guard let job = analyses[item.id] else { continue }
-            for (ply, reviewed) in job.results where reviewed.assessment.grade == .miss {
+            for (ply, reviewed) in job.results where reviewed.assessment.standalonePuzzleWitness != nil {
                 if Task.isCancelled { break }
                 let exercise = Exercise.game(item.id, ply)
                 let reminder = schedule[exercise]
@@ -161,7 +168,7 @@ extension PersonalPuzzles {
                 let exercise = Exercise.game(item.id, ply)
                 let reminder = schedule[exercise]
                 guard item.automaticPractice || reminder?.manual == true, !blocked.contains(exercise),
-                      job.results[ply]?.assessment.grade == .miss, job.results[ply]?.assessment.material?.current == true,
+                      job.results[ply]?.assessment.standalonePuzzleWitness != nil, job.results[ply]?.assessment.material?.current == true,
                       !job.disputed(ply) else { continue }
                 if let check = job.puzzleChecks?[ply] {
                     if extensionTicket == nil, case let .unique(steps) = check,

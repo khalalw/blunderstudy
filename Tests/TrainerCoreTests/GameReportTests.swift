@@ -17,6 +17,38 @@ struct GameReportTests {
         return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
     }
 
+    @Test(arguments: [BoardPerspective.white, .black])
+    func referenceGamesKeepPlayerGradesAndListBothSides(side: BoardPerspective) throws {
+        let url = try #require(Bundle.module.url(forResource: "reference", withExtension: "pgn", subdirectory: "Fixtures"))
+        let games = PGN.parse(try Data(contentsOf: url)).games
+        try #require(games.count == 100)
+        for game in games {
+            let item = LibraryGame(game: game, side: side, imported: .distantPast)
+            var job = GameAnalysis(item)
+            var expected = [Int]()
+            for (ply, played) in game.moves.enumerated() {
+                let alternative = game.positions[ply].legalMoves.first { $0 != played }
+                let best = ply.isMultiple(of: 3) ? alternative ?? played : played
+                let review = move(played: played.uci, best: best.uci, before: 1100,
+                                  after: best == played ? 1100 : 800, agreed: !ply.isMultiple(of: 5))
+                if best != played { expected.append(ply) }
+                if game.positions[ply].turn == side {
+                    try job.record(review, at: ply, in: item)
+                } else {
+                    try job.recordReply(review, at: ply, in: item)
+                }
+            }
+            // Without disputes or exact overrides, the previous player rule used trainingGrade.
+            let analyses = [item.id: job]
+            let previous = item.playerPlies.map { job.results[$0]?.assessment.trainingGrade }
+            let grades = item.playerPlies.map { GameMoment(item: item, ply: $0).grade(in: analyses) }
+            #expect(grades == previous)
+            let counted = game.moves.indices.filter { job.grade(at: $0) == .miss }
+            #expect(counted == expected)
+            #expect(GameReport(item: item, analysis: job).turningPoints == counted)
+        }
+    }
+
     @Test func blackPerspectiveGapsAndImmediatePractice() throws {
         let item = try example(side: .black)
         var job = GameAnalysis(item)
@@ -41,7 +73,7 @@ struct GameReportTests {
         let report = GameReport(item: item, analysis: job)
         let engine = LocalEngine()
         #expect(engine.url == nil)
-        #expect(report.mistakes(in: item, practice: Practice()) == [0])
+        #expect(report.mistakes(in: item) == [0])
         let jobs = [item.id: job]
         for ply in [0, 2] {
             let exercise = Exercise.game(item.id, ply)

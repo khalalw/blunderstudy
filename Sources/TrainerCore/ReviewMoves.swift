@@ -4,9 +4,26 @@ extension Decision {
     /// Review works on any undisputed player decision with saved evidence,
     /// including positions deliberately excluded from single-solution drills.
     public func savedReview(in analyses: [String: GameAnalysis]) -> Assessment? {
-        guard case let .game(id, ply) = exercise, let job = analyses[id], job.gameID == id,
-              !job.disputed(ply), let saved = job.results[ply]?.assessment,
-              acceptsReview(saved) else { return nil }
+        guard let id = exercise.gameID, let saved = reviewLines(in: analyses[id]), acceptsReview(saved) else { return nil }
+        return saved
+    }
+
+    /// A counted mistake can be replayed with agreed saved lines. Instant credit
+    /// for a solution still requires the same evidence as a review in Today.
+    public func reportRetry(in job: GameAnalysis?) -> Assessment? {
+        guard case let .game(_, ply) = exercise, let job, let saved = reviewLines(in: job),
+              position.legalMoves.count > 1 else { return nil }
+        if job.grade(at: ply) == .miss {
+            guard saved.witness != nil, saved.best != example.uci, validate(saved, for: example) else { return nil }
+        } else {
+            guard saved.scores?.usable == true, acceptsReview(saved) else { return nil }
+        }
+        return saved
+    }
+
+    private func reviewLines(in job: GameAnalysis?) -> Assessment? {
+        guard case let .game(id, ply) = exercise, let job, job.gameID == id,
+              !job.disputed(ply), let saved = job.results[ply]?.assessment else { return nil }
         // A table can contradict the historical engine leader. In that case
         // let the table provide the answer instead of granting an instant match.
         if let ending = job.ending(at: ply), let goal = ending.before?.labOutcome,
@@ -75,18 +92,6 @@ extension Assessment {
         return Assessment(best: best, bestLine: bestLine, playedLine: bestLine, verdict: "Best move",
                           detail: "You found the saved Stockfish move.", stable: true, grade: .sound,
                           firstMove: verifiedBest)
-    }
-}
-
-extension GameReport {
-    public func mistakes(in item: LibraryGame, practice: Practice) -> [Int] {
-        let schedule = practice.schedule
-        return item.playerPlies.filter { index in
-            guard canPractice(index, item: item),
-                  let result = moves[index]?.assessment, result.trainingGrade == .miss,
-                  result.best != item.game.moves[index].uci else { return false }
-            return item.automaticPractice || schedule[.game(item.id, index)]?.manual == true
-        }
     }
 }
 

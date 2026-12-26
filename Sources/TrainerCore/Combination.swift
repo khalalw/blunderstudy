@@ -16,7 +16,7 @@ public struct PuzzlePlan: Sendable {
     }
 
     init?(root: Position, solution: Assessment, extraTurns: Int) {
-        guard let witness = solution.witness, solution.stable, solution.grade == .miss,
+        guard let witness = solution.standalonePuzzleWitness,
               solution.best == witness.discovery, solution.bestLine.first == solution.best else { return nil }
         self.init(root: root, best: solution.bestLine, earlier: witness.best, original: solution.playedLine, extraTurns: extraTurns)
     }

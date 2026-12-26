@@ -106,9 +106,7 @@ struct GameReportView: View {
 
     @ViewBuilder private func moves(_ report: GameReport) -> some View {
         let graph = ReportPreview(report: report, draft: draft)
-        let mistakes = report.mistakes(in: item, practice: library.practice).filter {
-            Exercise.game(item.id, $0).eligibleForStudy(in: library.gamesByID, analyses: library.analyses)
-        }
+        let mistakes = report.mistakes(in: item)
         VStack(alignment: .leading, spacing: 10) {
             if request != nil {
                 HStack {
@@ -169,18 +167,27 @@ struct GameReportView: View {
                                 .id("\(index)-\(job.generation)")
                         }
                         ThreatControls()
-                        if library.analyses[item.id]?.results[index]?.assessment.grade == .miss {
+                        let myMistake = game.positions[index].turn == item.side && report.turningPoints.contains(index)
+                        if myMistake {
                             GameAccountButton(library: library, exercise: .game(item.id, index))
                         }
                         if let episode = library.analyses[item.id]?.episode(at: index) {
                             EpisodeButton(library: library, episode: episode)
                         }
                         if let row {
-                            comparison(row, index: index, report: report, decision: decision)
+                            comparison(row, index: index, decision: decision)
                         } else if graph.provisional.contains(ply) {
                             Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
                         } else {
                             Text("No agreed Stockfish score for this move.").foregroundStyle(.secondary)
+                        }
+                        let manual = library.practice.dueDate(.game(item.id, index)) != nil
+                        if myMistake || item.automaticPractice || manual, report.canPractice(index, item: item) {
+                            Button("Retry blind") {
+                                request = nil
+                                line = nil
+                                blind = [index]
+                            }.buttonStyle(DeskButton(wide: true))
                         }
                     } else {
                         Text("Select a move on the graph or use ← and → to replay.").foregroundStyle(.secondary)
@@ -193,24 +200,26 @@ struct GameReportView: View {
                             Button(moveLabel(index)) { selectMoment(index) }.buttonStyle(.plain)
                         }
                     }
-                    Text("Key moments").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("Key moments (\(report.turningPoints.count))").font(.headline).accessibilityAddTraits(.isHeader)
                     if report.turningPoints.isEmpty {
-                        Text("No confirmed swings over 10 points in the moves checked so far.").foregroundStyle(.secondary)
+                        Text("No mistakes found in the moves checked so far.").foregroundStyle(.secondary)
                     }
                     ForEach(report.turningPoints, id: \.self) { index in
-                        if let score = report.moves[index]?.assessment.scores {
-                            Button { selectMoment(index) } label: {
-                                HStack {
-                                    Text(moveLabel(index)).fontWeight(.semibold)
-                                    Spacer()
-                                    let mine = game.positions[index].turn == item.side
-                                    Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
+                        Button { selectMoment(index) } label: {
+                            HStack {
+                                Text(moveLabel(index)).fontWeight(.semibold)
+                                Spacer()
+                                let mine = game.positions[index].turn == item.side
+                                Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
+                                if let score = report.moves[index]?.assessment.scores {
                                     Text("−\(score.loss, specifier: "%.1f")").monospacedDigit()
+                                } else {
+                                    Text("—").accessibilityLabel("No agreed score")
                                 }
-                                .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
-                                .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
+                            }
+                            .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                     Text("Scores are Stockfish estimates from your side. Gaps indicate missing, disputed or inconsistent analysis. Losses compare each mover with their best option.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -246,7 +255,7 @@ struct GameReportView: View {
         return String(board.fen.split(separator: " ").last ?? "1") + (board.turn == .white ? ". " : "… ") + game.san[index]
     }
 
-    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, report: GameReport, decision: Decision?) -> some View {
+    @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, decision: Decision?) -> some View {
         let result = row.assessment
         ForEach([false, true], id: \.self) { best in
             let moves = best ? result.bestLine : result.playedLine
@@ -274,14 +283,6 @@ struct GameReportView: View {
         if let decision {
             ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
                 .disabled(request != nil)
-        }
-        let manual = library.practice.dueDate(.game(item.id, index)) != nil
-        if report.canPractice(index, item: item), item.automaticPractice || manual {
-            Button("Retry blind") {
-                request = nil
-                line = nil
-                blind = [index]
-            }.buttonStyle(DeskButton(wide: true))
         }
     }
 }
@@ -483,7 +484,8 @@ struct BlindReportRetry: View {
             guard let move = submitted, answer == nil, engine.url != nil || board.smallEnding else { return }
             error = nil
             do {
-                let checked = try await engine.checkReview(solution, decision: decision, move: move)
+                let saved = decision.savedReview(in: library.analyses)
+                let checked = try await engine.checkReview(saved, decision: decision, move: move)
                 guard !Task.isCancelled, submitted == move else { return }
                 answer = checked
             } catch {
@@ -497,7 +499,8 @@ struct BlindReportRetry: View {
         guard submitted == nil else { return }
         error = nil
         submitted = move
-        answer = decision.originalAnswer(move, in: library.analyses) ?? solution.matchingSolution(move)
+        answer = decision.originalAnswer(move, in: library.analyses)
+            ?? decision.savedReview(in: library.analyses)?.matchingSolution(move)
         request = UUID()
     }
 }

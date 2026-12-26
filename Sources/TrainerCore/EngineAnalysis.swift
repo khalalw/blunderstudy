@@ -9,6 +9,7 @@ public struct Assessment: Sendable, Codable, Equatable {
     /// Agreement at both budgets. This is not an exact outcome or a personal win probability.
     public let stable: Bool
     public enum Grade: String, Codable, Sendable { case sound, miss }
+    /// On a saved game move this is the historical verdict. Use GameAnalysis.grade(at:) to count mistakes.
     public internal(set) var grade: Grade? = nil
     public internal(set) var material: MaterialReview? = nil
     /// Supplemental opportunity evidence for completed-game review only.

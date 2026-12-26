@@ -171,6 +171,7 @@ struct GameWorkspaceTests {
         let pair = ReviewStanding(Comparison(best: top, played: actual, practiceTolerance: false))
         let assessment = Assessment(best: top.root, bestLine: top.moves, playedLine: actual.moves,
                                     verdict: "Unclear", detail: "", stable: false,
+                                    witness: .init(discovery: top.root, best: top.moves, played: actual.moves),
                                     scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 790, agreed: false),
                                     reviewEvidence: .init(early: pair, late: pair, playedWasBest: false))
         try #require(assessment.trainingGrade == .miss && assessment.grade == nil)
@@ -178,6 +179,24 @@ struct GameWorkspaceTests {
         try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 0, in: item)
         library.checkpoint([job])
         let explanation = try #require(game.reviewExplanation(at: 0, analysis: job))
+        try #require(GameReport(item: item, analysis: job).measured == 0)
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
+            #expect(controls(window).keys.contains { $0.hasPrefix(item.title) && $0.contains("1 key moment") })
+        }
+        let today = StartView(library: library, sync: .constant(SyncRequests()), manual: false, training: .constant(false),
+                              page: .constant(.today), focus: .constant(.games), startCoordinates: { _ in })
+        try await mounted(today, library: library) { window in
+            let host = try #require(window.contentView)
+            // SwiftUI exposes the latest game's text inside the scroll area through hit-testing.
+            let frame = try #require(whyNotControl("Review game", in: host)?.accessibilityFrame?())
+            let count = stride(from: frame.minX - 20, through: frame.minX - 300, by: -20).contains { x in
+                let point = CGPoint(x: x, y: frame.midY - 10)
+                guard let hit = host.accessibilityHitTest(point) as AnyObject?,
+                      hit.accessibilityRole?() == .staticText else { return false }
+                return hit.accessibilityValue?() == "1 key moment"
+            }
+            #expect(count)
+        }
         try await mounted(GameReview(item: item, library: library, startPly: 1, back: {}), library: library) { window in
             let host = try #require(window.contentView)
             try checkExplanationOrder(explanation, in: host)
@@ -186,6 +205,15 @@ struct GameWorkspaceTests {
             try #require(try await key(window, "\u{f702}", code: 123))
             try await press(window, "Game report")
             try checkExplanationOrder(explanation, in: host)
+            #expect(whyNotControl("What happened?", in: host) != nil)
+            #expect(whyNotControl("1. f3, You, No agreed score", in: host) != nil)
+            #expect(controls(window)["Learn from mistakes (1)"] != nil)
+            let retry = try #require(whyNotControl("Retry blind", in: host))
+            try #require(retry.accessibilityPerformPress?() == true)
+            await refresh(window)
+            #expect(labels(host).contains("UNSCORED REVIEW"))
+            #expect(!labels(host).contains(explanation))
+            try #require(try await key(window, "\u{1b}", code: 53))
             try #require(library.edit { $0.start(items: [.game(item.id, 0)], minutes: 0) })
             await refresh(window)
             for button in ["Move list", "Game report"] {
