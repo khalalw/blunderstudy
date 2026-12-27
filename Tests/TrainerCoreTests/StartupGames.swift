@@ -4,7 +4,7 @@ import Foundation
 /// Generate once, outside any measurement. Counts share the same prefix, and
 /// changing analysis density never advances the move generator. GameAnalysis
 /// supplies its own opaque generation UUID, as on a normal save.
-func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1) throws
+func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1, varied: Bool = false) throws
     -> ([LibraryGame], [GameAnalysis]) {
     precondition((0...count).contains(analyses) && plies >= 16 && plies.isMultiple(of: 2) && stride > 0)
     let spread = (plies * 3 / 16) * 2
@@ -12,7 +12,7 @@ func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1) t
     var games = [LibraryGame](), jobs = [GameAnalysis]()
     for i in 0..<count {
         try Task.checkCancellation()
-        let item = try startupGame(i, length: lengths[i % lengths.count])
+        let item = try startupGame(i, length: lengths[i % lengths.count], varied: varied)
         games.append(item)
         guard i < analyses else { continue }
         var job = GameAnalysis(item)
@@ -22,7 +22,8 @@ func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1) t
             let targets = ply == 0 ? [] : root.newTargets(after: game.positions[ply - 1])
             let played = game.moves[ply...].prefix(6).map(\.uci)
             var best = played
-            if ply >= 6, (number + i).isMultiple(of: 7),
+            let alternative = varied ? !(number + i).isMultiple(of: 5) : (number + i).isMultiple(of: 7)
+            if ply >= 6, alternative,
                let other = root.legalMoves.first(where: { $0 != game.moves[ply] }) {
                 best = [other.uci]
                 var board = root.playing(other)
@@ -34,7 +35,18 @@ func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1) t
             // Simulate both comparison budgets. All lines go through the normal
             // verifier. No live engine or external source supplies these scores.
             let miss = best != played, score = miss ? 700 : 1100
-            let witness = SearchWitness(discovery: best[0], best: Array(best.prefix(4)), played: Array(played.prefix(4)))
+            // In the varied workload, earlier searches can choose different replies.
+            func earlier(_ line: [String]) -> [String] {
+                guard varied, let first = root.parse(line[0]) else { return Array(line.prefix(4)) }
+                var board = root.playing(first)
+                var result = [first.uci]
+                while result.count < 4, let reply = board.legalMoves.last {
+                    result.append(reply.uci)
+                    board = board.playing(reply)
+                }
+                return result
+            }
+            let witness = SearchWitness(discovery: best[0], best: earlier(best), played: earlier(played))
             let review = Assessment(best: best[0], bestLine: best, playedLine: played,
                 verdict: miss ? "Synthetic miss" : "Synthetic sound", detail: "Synthetic matched-budget comparison",
                 stable: true, grade: miss ? .miss : .sound,
@@ -48,7 +60,7 @@ func startupGames(count: Int, analyses: Int, plies: Int = 64, stride: Int = 1) t
     return (games, jobs)
 }
 
-private func startupGame(_ i: Int, length: Int) throws -> LibraryGame {
+private func startupGame(_ i: Int, length: Int, varied: Bool) throws -> LibraryGame {
     let openings = ["e4 e5 Nf3 Nc6 Bb5 a6", "d4 d5 c4 e6 Nc3 Nf6", "e4 c5 Nf3 d6 d4 cxd4",
                     "c4 e5 Nc3 Nf6 g3 d5", "d4 Nf6 c4 g6 Nc3 Bg7"]
     let opening = openings[i % openings.count].split(separator: " ").map(String.init)
@@ -89,8 +101,17 @@ private func startupGame(_ i: Int, length: Int) throws -> LibraryGame {
         let report = PGN.parse(Data(pgn.utf8))
         guard report.errors.isEmpty, report.games.count == 1, var game = report.games.first,
               game.moves.count == length else { throw StorageError("Invalid synthetic PGN.") }
-        game.archive = archive
-        game.sync = SyncLink(archive: archive, raw: game.raw, received: end, hasFile: false)
+        // Vary provenance independently of the move generator. One fifth identical
+        // sync, two fifths file + extra sync header and two fifths file alone.
+        switch varied ? i % 5 : 0 {
+        case 0:
+            game.archive = archive
+            game.sync = SyncLink(archive: archive, raw: game.raw, received: end, hasFile: false)
+        case 1, 2:
+            let source = Data(("[Event \"Rapid\"]\n" + pgn).utf8)
+            game.sync = SyncLink(archive: archive, raw: source, received: end, hasFile: true)
+        default: break
+        }
         return LibraryGame(game: game, side: i.isMultiple(of: 2) ? .white : .black, imported: end)
     }
     throw StorageError("Could not generate a completed synthetic game of the requested length.")

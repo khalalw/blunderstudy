@@ -44,6 +44,47 @@ struct ArchiveTests {
         #expect(throws: StorageError.self) { try ChessArchive.parse(Data("{}".utf8)) }
     }
 
+    @Test func validatesBothStoredArchiveSourcesAndKeepsTheFilePGN() throws {
+        // Without a final FEN, the move comparison itself must reject a different legal line.
+        var sourceRow = row
+        sourceRow["fen"] = nil
+        let report = try ChessArchive.parse(archive([sourceRow]))
+        let game = try #require(report.games.first)
+        let metadata = try #require(game.archive)
+        let edited = "[Event \"Annotated\"]\n" + pgn.replacingOccurrences(of: "0:09:59", with: "0:09:58")
+        let other = try #require(PGN.parse(Data(edited.utf8)).games.first)
+        func check(_ source: String, id: String? = nil, hasFile: Bool = true, received: Date? = nil,
+                   accepted: Bool) throws {
+            var entry = StoredGame(id: id ?? game.id, raw: game.raw, imported: metadata.finish, side: .white)
+            entry.archive = hasFile ? nil : metadata
+            entry.sync = SyncLink(archive: metadata, raw: Data(source.utf8),
+                                  received: received ?? metadata.finish, hasFile: hasFile)
+            var snapshot = LocalStore.Snapshot(revision: 0)
+            snapshot.games = [entry]
+            let games = try Library.validated(&snapshot).0
+            #expect(games.map(\.record) == (accepted ? [entry] : []))
+            #expect(snapshot.damagedGames == Set(accepted ? [] : [entry.id]))
+            #expect(games.allSatisfy { $0.game.tags == game.tags && $0.game.clocks == game.clocks })
+        }
+
+        // The provider ID and moves match even when a file and export have different bytes.
+        for source in [pgn, edited] {
+            try check(source, accepted: true)
+            try check(source, id: game.legacyFingerprint, accepted: true)
+            try check(source, id: other.legacyFingerprint, accepted: false)
+            try check(source, id: "chesscom-live-12346", accepted: false)
+            try check(source, received: metadata.finish.addingTimeInterval(-1), accepted: false)
+        }
+        try check(pgn, hasFile: false, accepted: true)
+        try check(pgn + "\n", hasFile: false, accepted: false)
+        try check(String(pgn.dropLast(3)), accepted: false)
+        try check(pgn + "\n\n1.e4 *", accepted: false)
+        try check(pgn + "\n\n1.e4 e5 1-0", accepted: false)
+        try check(pgn.replacingOccurrences(of: "Nf3", with: "Bc4"), accepted: false)
+        try check(pgn.replacingOccurrences(of: "600+5", with: "600+3"), accepted: false)
+        try check(pgn.replacingOccurrences(of: "12345", with: "12346"), accepted: false)
+    }
+
     @MainActor @Test func archiveRestoresAndDeduplicatesAcrossFormats() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

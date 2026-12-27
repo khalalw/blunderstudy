@@ -185,14 +185,27 @@ public struct Decision: Sendable {
     }
 
     static func validate(_ assessment: Assessment, on position: Position, for move: Move) -> Bool {
-        assessment.bestLine.first == assessment.best && assessment.playedLine.first == move.uci
-            && (assessment.tacticalTrace.map { $0.count <= 7 && position.replay($0) != nil } ?? true)
-            && (assessment.scores?.valid ?? true)
-            && (assessment.reviewEvidence?.valid ?? true)
-            && (assessment.comparison?.valid(for: assessment, at: position) ?? true)
-            && (assessment.mateOpportunity.map(position.isMatingLine) ?? true)
-            && (assessment.witness?.valid(on: position, move: move, best: assessment.best) ?? true)
-            && position.replay(assessment.bestLine) != nil && position.replay(assessment.playedLine) != nil
+        let best = assessment.bestLine, played = assessment.playedLine
+        guard best.first == assessment.best, played.first == move.uci,
+              assessment.scores?.valid ?? true, assessment.reviewEvidence?.valid ?? true,
+              assessment.comparison?.valid(for: assessment, at: position) ?? true,
+              assessment.mateOpportunity.map(position.isMatingLine) ?? true,
+              position.hasLegalLine(best), played == best || position.hasLegalLine(played) else { return false }
+
+        // Only legality carries over, for the full sequence at this exact root.
+        func legal(_ line: [String]) -> Bool {
+            line == best || line == played || position.hasLegalLine(line)
+        }
+        if let trace = assessment.tacticalTrace, trace.count > 7 || !legal(trace) { return false }
+        return assessment.witness?.valid(move: move, best: assessment.best, legal: legal) ?? true
+    }
+}
+
+extension Position {
+    // Validation needs the same native UCI checks, without converting every
+    // returned step into a second array of positions, moves and SAN strings.
+    func hasLegalLine(_ line: [String]) -> Bool {
+        (try? native.replay(line, uci: true)) != nil
     }
 }
 

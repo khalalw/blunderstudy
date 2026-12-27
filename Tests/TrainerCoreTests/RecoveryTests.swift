@@ -4,6 +4,61 @@ import Testing
 
 @MainActor
 struct RecoveryTests {
+    @Test func linkedDamageAndInvalidContinuationsStraddleRecoveryLimit() async throws {
+        let (items, jobs) = try startupGames(count: 5, analyses: 5, plies: 16)
+        var games = items.map(\.record)
+        // One bad link on identical bytes and one malformed, independent export.
+        games[0].sync?.owners = ["outsider"]
+        games[1].sync = SyncLink(archive: games[1].archive, raw: games[1].raw.dropLast(3),
+                                 received: games[1].imported, hasFile: true)
+        for failures in [5, 6] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let file = folder.appendingPathComponent("test.sqlite")
+            let store = try LocalStore(file: file)
+            var analyses = jobs
+            // A pair of rejected games orphans both analyses. Corrupt a late
+            // move in one or two more jobs without damaging their game records.
+            for i in 2..<(failures - 2) {
+                let json = String(decoding: try JSONEncoder().encode(jobs[i]), as: UTF8.self)
+                let bad = json.replacingOccurrences(of: items[i].game.moves[4].uci, with: "a1a1")
+                analyses[i] = try JSONDecoder().decode(GameAnalysis.self, from: Data(bad.utf8))
+            }
+            try store.save(adding: games, practice: JSONEncoder().encode(Practice()), revision: 0, analyses: analyses)
+            var snapshot = try store.snapshot(recover: true)
+            _ = try Library.validated(&snapshot)
+            #expect(snapshot.damagedGames == Set(games.prefix(2).map(\.id)))
+            #expect(snapshot.damagedAnalyses == Set(games.prefix(failures - 2).map(\.id)))
+            #expect(snapshot.failureCount == failures)
+            #expect(snapshot.permitsIsolation == (failures == 5))
+
+            let library = Library()
+            await library.open(file: file)
+            try #require(library.ready && library.temporary == (failures == 6))
+            #expect(library.games.map(\.record) == Array(games.dropFirst(2).reversed()))
+            #expect(Set(library.analyses.keys) == Set(games.dropFirst(failures - 2).map(\.id)))
+            let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("Before-recovery-") }
+            #expect(backups.count == (failures == 5 ? 1 : 0))
+            let original = try LocalStore(file: backups.first ?? file).snapshot(recover: true)
+            #expect(original.games == snapshot.games && original.analyses.count == jobs.count && original.revision == 1)
+            if failures == 5 {
+                let recovered = try store.read()
+                #expect(recovered.games == library.games.map(\.record) && recovered.analyses.count == 2)
+            }
+        }
+    }
+
+    @Test func cancellationBetweenSerialValidationRecordsThrows() async throws {
+        let validation = Task {
+            try Library.validationMap(Array(0..<32), workers: 1) { index in
+                if index == 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                return index
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await validation.value }
+    }
+
     @Test func parallelValidationMatchesSerialRecoveryInRecordOrder() throws {
         let entries = try (0..<65).map { n -> LibraryGame in
             let raw = Data("[Event \"Fixture \(n)\"]\n\n1.f3 e5 2.g4 Qh4# 0-1".utf8)

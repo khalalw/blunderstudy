@@ -28,7 +28,9 @@ struct StartupFixture {
             Self(label: label, games: games, analyses: jobs, attempts: attempts, observations: observations,
                  reminders: cards, plies: plies, stride: stride)
         }
-        return [variant("base"), variant("games", games: 1000), variant("length", plies: 112),
+        return [variant("repeat", jobs: 250, attempts: 2500, observations: 2500, cards: 250),
+                variant("varied", jobs: 250, attempts: 2500, observations: 2500, cards: 250),
+                variant("base"), variant("games", games: 1000), variant("length", plies: 112),
                 variant("sparse", jobs: 250, stride: 8), variant("half", jobs: 125), variant("dense", jobs: 250),
                 variant("untimed", jobs: 250, attempts: 10000, observations: 10000, cards: 1000),
                 variant("timed", jobs: 250, attempts: 10000, observations: 10000, cards: 1000),
@@ -192,7 +194,8 @@ struct StartupFixture {
         }
         let store = try LocalStore(file: file)
         guard games > 0 else { return }
-        let (items, jobs) = try startupGames(count: games, analyses: analyses, plies: plies, stride: stride)
+        let (items, jobs) = try startupGames(count: games, analyses: analyses, plies: plies, stride: stride,
+                                            varied: label == "varied")
         let practice = try history(items)
         try store.save(adding: items.map(\.record), removing: [], revision: 0, analyses: jobs, updating: [], sync: nil,
                        history: PracticeHistory(old: Practice(), new: practice).write)

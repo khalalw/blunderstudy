@@ -4,8 +4,10 @@ cd "$(python3 Scripts/validation/startup_stages.py)"
 MEASURE_STARTUP=matrix swift test -c release --disable-automatic-resolution --no-parallel \
     -Xswiftc -DSTARTUP_PROBE --filter syntheticStartupPerformance
 
-Timers inside a stage overlap it. SQL includes key and blob copies. Native replay
-and PGN counters sum thread CPU, not elapsed time across concurrent workers.
+Timers inside a stage overlap it. SQL includes key and blob copies. PGN timers
+sum thread CPU across workers. Set STARTUP_COUNTS=1 for a separate census of
+parses and native calls. Those counters contend across workers, so do not use
+the census run for timings.
 """
 from pathlib import Path
 import shutil
@@ -24,6 +26,7 @@ import Darwin
 import Synchronization
 
 enum StartupProbe {
+    static let counting = getenv("STARTUP_COUNTS") != nil
     static let counters = Mutex([String: Double]())
     static func take() -> [String: Double] {
         counters.withLock { values in
@@ -83,6 +86,10 @@ edit("Library",
      before("let (games, practice, analyses, sync) = try validated(&data)", 'restore.end("snapshot")'),
      before("let result = PGN.parse(entry.raw)", "let pgn = StartupProbe.thread"),
      after("let result = PGN.parse(entry.raw)", 'StartupProbe.add("pgnCPU", StartupProbe.thread - pgn)'),
+     before("if let link = entry.sync {", '''if StartupProbe.counting, let link = entry.sync {
+                StartupProbe.add("linked", 1)
+                StartupProbe.add("samePGN", link.raw == entry.raw ? 1 : 0)
+            }'''),
      before("let replayed = try validationMap", "var check = StartupProbe.Interval()"),
      before("for (entry, item) in zip(data.games, replayed)", 'check.end("replay")'),
      before("let valid = try validationMap", 'check.end("gameIndex")'),
@@ -91,9 +98,26 @@ edit("Library",
      before("snapshot = data", 'check.end("practiceCheck")'))
 edit("PGN",
      after("public static func parse(_ data: Data) -> PGNReport {",
-           'let parseStart = StartupProbe.thread\n        defer { StartupProbe.add("allPGNCPU", StartupProbe.thread - parseStart) }'),
+           '''if StartupProbe.counting { StartupProbe.add("parses", 1) }
+        let parseStart = StartupProbe.thread
+        defer { StartupProbe.add("allPGNCPU", StartupProbe.thread - parseStart) }'''),
      before("var position = initial\n            positions.append(initial)", "let legal = StartupProbe.thread"),
      after("san.append(step.notation)\n            }", 'StartupProbe.add("legalCPU", StartupProbe.thread - legal)'))
+edit("RustChess",
+     before('let line = tokens.joined(separator: " ")',
+            'if StartupProbe.counting { StartupProbe.add(uci ? "nativeUCI" : "nativeSAN", 1) }'))
+edit("Decision",
+     after("static func validate(_ assessment: Assessment, on position: Position, for move: Move) -> Bool {",
+           '''if StartupProbe.counting {
+            StartupProbe.add("assessments", 1)
+            StartupProbe.add("sameLines", assessment.bestLine == assessment.playedLine ? 1 : 0)
+            if let witness = assessment.witness {
+                StartupProbe.add("witnesses", 1)
+                StartupProbe.add("sameWitness", witness.best == witness.played ? 1 : 0)
+                StartupProbe.add("sameBest", witness.best == assessment.bestLine ? 1 : 0)
+                StartupProbe.add("samePlayed", witness.played == assessment.playedLine ? 1 : 0)
+            }
+        }'''))
 edit("LocalStore",
      before('try db.records("SELECT id, record FROM games ORDER BY rowid DESC")',
             'var stage = StartupProbe.Interval()'),

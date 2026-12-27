@@ -48,7 +48,7 @@ public struct MoveComparison: Codable, Equatable, Sendable {
         guard let grade = assessment.grade else { return false }
         if grade == .miss { return !sacrifice && otherLine.isEmpty }
         guard assessment.best == assessment.playedLine.first, let witness = assessment.witness,
-              let other = otherLine.first, other != assessment.best, position.replay(otherLine) != nil
+              let other = otherLine.first, other != assessment.best, position.hasLegalLine(otherLine)
         else { return false }
         return !sacrifice || (position.showsSacrifice(assessment.playedLine) && position.showsSacrifice(witness.played))
     }

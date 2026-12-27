@@ -120,6 +120,33 @@ struct LichessTests {
         #expect(item.game.replayClocks.allSatisfy { $0 == nil })
     }
 
+    @Test func rechecksStoredLichessOwnershipSideAndProviderRecord() async throws {
+        let data = try stream([row()]).data
+        let page = try await LichessSync.parse(data, name: "student", since: nil, until: Int64.max, now: now, limit: 2)
+        var entry = try #require(page.items.first?.record)
+        entry.sync?.username = "student"
+        entry.sync?.owners = ["student", "guest"]
+        var wrongSide = entry
+        wrongSide.side = .white
+        var stranger = entry
+        stranger.sync?.owners = ["student", "unknown"]
+        var wrongBoard = entry
+        wrongBoard.sync?.lichess?.lastFen = Position().fen
+        var wrongSource = entry
+        let text = String(decoding: entry.raw, as: UTF8.self)
+        let changed = text.replacingOccurrences(of: "GameId \"Ab12Cd34\"", with: "GameId \"WrongID1\"")
+        wrongSource.sync = SyncLink(archive: nil, raw: Data(changed.utf8), received: now, hasFile: true,
+                                    lichess: entry.sync?.lichess, username: "student")
+        let cases = [(entry, true), (wrongSide, false), (stranger, false), (wrongBoard, false), (wrongSource, false)]
+        for (sample, accepted) in cases {
+            var snapshot = LocalStore.Snapshot(revision: 0)
+            snapshot.games = [sample]
+            let games = try Library.validated(&snapshot).0
+            #expect(games.map(\.record) == (accepted ? [entry] : []))
+            #expect(snapshot.failureCount == (accepted ? 0 : 1))
+        }
+    }
+
     @Test func backfillResumesAfterThrottleAndRechecksLateFinishes() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let lib = await open(connected: true)

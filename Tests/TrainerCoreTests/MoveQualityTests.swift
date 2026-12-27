@@ -34,6 +34,106 @@ struct MoveQualityTests {
         #expect(!trades.showsSacrifice(["e2e8", "a8e8", "e1e8"]))
     }
 
+    private func repeatedLine(_ moves: [String]) -> Assessment {
+        Assessment(best: moves[0], bestLine: moves, playedLine: moves, verdict: "", detail: "",
+                   stable: true, grade: .sound,
+                   witness: SearchWitness(discovery: moves[0], best: moves, played: moves))
+    }
+
+    @Test func repeatedLinesMatchIndependentReplayAtBothBudgets() throws {
+        let board = Position()
+        let main = ["g1f3", "g8f6", "b1c3", "b8c6"]
+        let transposed = ["g1f3", "b8c6", "b1c3", "g8f6"]
+        let otherRoot = ["b1c3", "g8f6", "g1f3", "b8c6"]
+        let move = try #require(board.parse(main[0]))
+        let final = try #require(board.replay(main)?.last?.position)
+        #expect(board.replay(transposed)?.last?.position == final)
+        #expect(board.replay(otherRoot)?.last?.position == final)
+
+        // Change a different field each time, including a legal shared prefix
+        // followed by an illegal move and a legal but overlong tactical trace.
+        let cycle = main + ["f3g1", "f6g8", "c3b1", "c6b8"]
+        var candidates: [[String]] = [transposed, otherRoot, ["g1f3", "e7e5"], []]
+        for count in 1...cycle.count {
+            let prefix = Array(cycle.prefix(count))
+            candidates += [prefix, prefix + ["e2e5"]]
+        }
+        for candidate in candidates {
+            for index in 0..<5 {
+                var lines = Array(repeating: main, count: 5)
+                lines[index] = candidate
+                let result = Assessment(best: main[0], bestLine: lines[0], playedLine: lines[1],
+                    verdict: "", detail: "", stable: true, grade: .sound,
+                    witness: SearchWitness(discovery: main[0], best: lines[2], played: lines[3]),
+                    tacticalTrace: lines[4])
+                let expected = lines.prefix(4).allSatisfy { $0.first == move.uci }
+                    && lines[4].count <= 7 && lines.allSatisfy { board.replay($0) != nil }
+                #expect(Decision.validate(result, on: board, for: move) == expected, "Field \(index), \(candidate)")
+            }
+        }
+        let illegal = repeatedLine(cycle + ["e2e5"])
+        #expect(!Decision.validate(illegal, on: board, for: move))
+    }
+
+    @Test func identicalMovesStillRequireRightsAndPromotion() throws {
+        for (pieces, rights, token) in [
+            ("4k3/8/8/8/8/8/8/4K2R", "K -", "e1g1"),
+            ("4k3/8/8/3pP3/8/8/8/4K3", "- d6", "e5d6")
+        ] {
+            let board = try Position(fen: "\(pieces) w \(rights) 0 2")
+            let other = try Position(fen: "\(pieces) w - - 0 2")
+            let move = try #require(board.parse(token))
+            let result = repeatedLine([token])
+            #expect(Decision.validate(result, on: board, for: move))
+            #expect(!Decision.validate(result, on: other, for: move))
+        }
+        let board = try Position(fen: "4k3/P7/8/8/8/8/8/4K3 w - - 0 1")
+        let queen = try #require(board.parse("a7a8q"))
+        for token in ["a7a8q", "a7a8r", "a7a8b", "a7a8n"] {
+            let move = try #require(board.parse(token))
+            let result = repeatedLine([token])
+            #expect(Decision.validate(result, on: board, for: move))
+            #expect(Decision.validate(result, on: board, for: queen) == (move == queen))
+        }
+    }
+
+    @Test func repeatedLinesDoNotProveOtherEvidence() throws {
+        let board = try Position(fen: fen)
+        let move = try #require(board.parse(line[0]))
+        func valid(_ result: Assessment) -> Bool { Decision.validate(result, on: board, for: move) }
+        var result = repeatedLine(line)
+        result.mateOpportunity = line
+        result.tacticalTrace = line
+        result.comparison = MoveComparison(gap: 800, floor: 1800, otherLine: ["h2h3"], sacrifice: true)
+        #expect(valid(result))
+        result.grade = .miss
+        #expect(!valid(result))
+        result.grade = .sound
+        result.comparison = MoveComparison(gap: 800, floor: 1800, otherLine: line, sacrifice: false)
+        #expect(!valid(result))
+        result.comparison = nil
+        for witness in [
+            SearchWitness(discovery: "h2h3", best: line, played: line),
+            SearchWitness(discovery: line[0], best: ["h2h3"], played: line),
+            SearchWitness(discovery: line[0], best: line, played: ["h2h3"])
+        ] {
+            result.witness = witness
+            #expect(!valid(result))
+        }
+        result = repeatedLine([line[0]])
+        #expect(valid(result))
+        result.mateOpportunity = result.bestLine
+        #expect(!valid(result))
+        result.mateOpportunity = nil
+        result.scores = MatchedScores(earlyBest: 2001, earlyPlayed: 0, best: 0, played: 0, agreed: true)
+        #expect(!valid(result))
+        result.scores = nil
+        let contradictory = Data(#"{"best":{"mate":1,"centipawns":0},"played":{"centipawns":0}}"#.utf8)
+        let standing = try JSONDecoder().decode(ReviewStanding.self, from: contradictory)
+        result.reviewEvidence = ReviewEvidence(early: standing, late: standing, playedWasBest: true)
+        #expect(!valid(result))
+    }
+
     @Test func doNotOverstateSmallGapsOrUncertainMoves() throws {
         let root = try Position(fen: fen)
         var result = Assessment(best: line[0], bestLine: line, playedLine: line, verdict: "", detail: "",
