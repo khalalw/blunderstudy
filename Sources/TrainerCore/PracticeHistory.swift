@@ -162,7 +162,7 @@ struct PracticeHistory {
             return object
         }
         let decoder = JSONDecoder()
-        func read<T: Decodable>(_ table: Table, count: Int) throws -> [T] {
+        func read<T: Decodable & Sendable>(_ table: Table, count: Int) throws -> [T] {
             guard count > 0 else { return [] }
             let sql = """
                 SELECT slot, record FROM \(table.rawValue) AS h
@@ -173,6 +173,30 @@ struct PracticeHistory {
             var rows = [T]()
             var original = [Any]()
             var expected = 0
+
+            // Keep exports, short journals and thinking history on the serial
+            // path. Only the caller steps SQLite and checks slot continuity.
+            let chunkSize = 128
+            let workers = recover && document == nil && table != .thoughts && count > chunkSize
+                ? Library.validationWorkers : 0
+            let byteLimit = 1024 * 1024
+            var batch = [Data]()
+            var batchBytes = 0
+            func decodeBatch() throws {
+                guard !batch.isEmpty else { return }
+                let chunks = stride(from: 0, to: batch.count, by: chunkSize).map {
+                    batch[$0..<min($0 + chunkSize, batch.count)]
+                }
+                let decoded = try Library.validationMap(chunks, workers: workers) { chunk in
+                    let decoder = JSONDecoder()
+                    return chunk.compactMap { try? decoder.decode(T.self, from: $0) }
+                }
+                // validationMap preserves chunk order. The final count below
+                // accounts for every undecodable record across all batches.
+                for chunk in decoded { rows.append(contentsOf: chunk) }
+                batch.removeAll(keepingCapacity: true)
+                batchBytes = 0
+            }
             try db.statement(sql) { statement in
                 while true {
                     let status = sqlite3_step(statement)
@@ -180,13 +204,26 @@ struct PracticeHistory {
                     guard status == SQLITE_ROW, sqlite3_column_int64(statement, 0) == Int64(expected) else { throw failure }
                     expected += 1
                     let count = Int(sqlite3_column_bytes(statement, 1))
+                    // Drain before copying an oversized record and read it alone.
+                    if workers > 0 && batchBytes + count > byteLimit {
+                        try decodeBatch()
+                        try Task.checkCancellation()
+                    }
                     let data = sqlite3_column_blob(statement, 1).map { Data(bytes: $0, count: count) } ?? Data()
-                    if let value = try? decoder.decode(T.self, from: data) {
+                    // A failed blob allocation is not a damaged row. Check
+                    // before stepping again, while SQLite still has the error.
+                    if data.isEmpty && sqlite3_errcode(db.handle) == SQLITE_NOMEM { throw failure }
+                    if workers > 0 && count <= byteLimit {
+                        batch.append(data)
+                        batchBytes += count
+                        if batch.count == workers * chunkSize { try decodeBatch() }
+                    } else if let value = try? decoder.decode(T.self, from: data) {
                         rows.append(value)
                         if document != nil { original.append(try JSONSerialization.jsonObject(with: data)) }
-                    } else if !recover || sqlite3_errcode(db.handle) == SQLITE_NOMEM { throw failure }
+                    } else if !recover { throw failure }
                 }
             }
+            try decodeBatch()
             guard expected == count, !rows.isEmpty else { throw failure }
             if count != rows.count { skipped[table.rawValue] = count - rows.count }
             if document != nil {

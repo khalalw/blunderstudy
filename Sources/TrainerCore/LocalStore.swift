@@ -231,6 +231,8 @@ public struct LocalStore: Sendable {
             } else if try hasHistory(db) {
                 throw StorageError("The practice record is missing. History has not been reset.")
             }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch where recover {
             result.protected.append("practice history")
         }

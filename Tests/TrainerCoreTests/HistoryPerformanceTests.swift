@@ -543,6 +543,7 @@ func syntheticAnalyzedYearPerformance() async throws {
 }
 
 #if os(macOS)
+import CryptoKit
 import Darwin
 import Synchronization
 
@@ -905,5 +906,158 @@ func syntheticReminderPerformance() async throws {
             library.edit { $0.daily = DailySession(minutes: 10, count: 10, samples: false, seed: 42) }
         }
     }
+}
+
+// MEASURE_STARTUP=matrix swift test -c release --disable-automatic-resolution --no-parallel --filter syntheticStartupPerformance
+// Other selections: all, axes, probes, or comma-separated fixture names (including legacy).
+// STARTUP_EXPORT can name a new directory for the separate fresh-process app probe.
+// Scripts/validation/startup_stages.py adds nested stage timers in a disposable copy.
+// STARTUP_LATENCY_ONLY=1 omits the periodic heap and main-queue samplers. Use
+// this control in an ordinary Release build to check the cost of instrumentation.
+private func diskBytes() -> UInt64 {
+    var info = rusage_info_v4()
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+            proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+        }
+    }
+    precondition(result == 0)
+    return info.ri_diskio_bytesread
+}
+
+private func startupLog(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
+@MainActor
+private func startupSample(_ spec: StartupFixture, file: URL) async throws -> [String: Double] {
+    let library = Library()
+    #if STARTUP_PROBE
+    _ = StartupProbe.take()
+    #endif
+    var values = [String: Double]()
+    if ProcessInfo.processInfo.environment["STARTUP_LATENCY_ONLY"] == "1" {
+        let reads = diskBytes(), cpu = milliseconds(CLOCK_PROCESS_CPUTIME_ID)
+        let main = milliseconds(CLOCK_THREAD_CPUTIME_ID), start = milliseconds()
+        await library.open(file: file)
+        let elapsed = milliseconds() - start, thread = milliseconds(CLOCK_THREAD_CPUTIME_ID) - main
+        values = ["wall": elapsed, "main": thread, "background": milliseconds(CLOCK_PROCESS_CPUTIME_ID) - cpu - thread,
+                  "disk": Double(diskBytes() - reads)]
+    } else {
+        values = await sampledOpen(library, file: file)
+    }
+    #if STARTUP_PROBE
+    values.merge(StartupProbe.take()) { _, measured in measured }
+    #endif
+    try #require(library.ready && !library.temporary && library.problem == nil)
+    try #require(library.games.count == spec.games && library.analyses.count == spec.analyses)
+    try #require(library.practice.attempts.count == spec.attempts)
+    try #require((library.practice.measurements?.records.count ?? 0) == spec.observations)
+    try #require(library.practice.schedule.count == spec.reminders)
+    return values
+}
+
+@MainActor
+private func sampledOpen(_ library: Library, file: URL) async -> [String: Double] {
+    // Approximate blocking via the longest gap in a 5 ms main queue heartbeat.
+    // The final interval includes publication even if the next tick hasn't run.
+    let gaps = Mutex((last: milliseconds(), longest: 0.0))
+    @Sendable func beat() {
+        let now = milliseconds()
+        gaps.withLock {
+            $0.longest = max($0.longest, now - $0.last)
+            $0.last = now
+        }
+    }
+    let pulse = DispatchSource.makeTimerSource(queue: .main)
+    pulse.schedule(deadline: .now(), repeating: .milliseconds(5))
+    pulse.setEventHandler(handler: beat)
+    pulse.resume()
+    var row = ReminderSample()
+    let reads = diskBytes(), cpu = milliseconds(CLOCK_PROCESS_CPUTIME_ID)
+    await row.measure { await library.open(file: file) }
+    let total = milliseconds(CLOCK_PROCESS_CPUTIME_ID) - cpu
+    beat()
+    pulse.cancel()
+    let gap = gaps.withLock { $0.longest }
+    return ["wall": row.wall, "main": row.mainCPU, "background": total - row.mainCPU,
+            "gap": gap, "peak": Double(row.peak), "retained": Double(row.retained),
+            "disk": Double(diskBytes() - reads)]
+}
+
+@MainActor
+private func startupOpen(_ spec: StartupFixture, file: URL) async throws {
+    let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    let free = try Connection.transaction(path: file.path) { try $0.number("PRAGMA freelist_count") }
+    startupLog("fixture \(spec.label) bytes=\(bytes) freePages=\(free)")
+    var samples = [[String: Double]]()
+    for pass in 0...21 {
+        try Task.checkCancellation()
+        let row = try await startupSample(spec, file: file)
+        guard pass > 0 else { continue }
+        samples.append(row)
+        let json = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+        startupLog("open \(spec.label) \(pass) " + String(decoding: json, as: UTF8.self))
+    }
+    for key in samples[0].keys.sorted() {
+        let values = samples.compactMap { $0[key] }.sorted()
+        try #require(values.count == 21)
+        startupLog("startup \(spec.label) \(key) n=21 median=\(values[10]) p95=\(values[19]) max=\(values[20])")
+    }
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MEASURE_STARTUP"] != nil))
+func syntheticStartupPerformance() async throws {
+    #if DEBUG
+    throw StorageError("Use swift test -c release for startup benchmarks.")
+    #else
+    let env = ProcessInfo.processInfo.environment
+    let requested = env["MEASURE_STARTUP"] ?? ""
+    let selected: [StartupFixture]
+    switch requested {
+    case "matrix": selected = StartupFixture.matrix
+    case "all": selected = StartupFixture.matrix + [.legacy] + StartupFixture.axes
+    case "axes": selected = StartupFixture.axes
+    case "probes": selected = [.legacy] + (StartupFixture.matrix + StartupFixture.axes).filter {
+        ["medium", "superseded"].contains($0.label)
+    }
+    default:
+        let names = requested.split(separator: ",").map(String.init)
+        selected = (StartupFixture.matrix + [.legacy] + StartupFixture.axes).filter { names.contains($0.label) }
+        try #require(!names.isEmpty && names.count == selected.count)
+    }
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let export = env["STARTUP_EXPORT"].map { URL(fileURLWithPath: $0) }
+    if let export { try files.createDirectory(at: export, withIntermediateDirectories: false) }
+    for spec in selected {
+        try Task.checkCancellation()
+        let file = folder.appendingPathComponent(spec.label + ".sqlite")
+        if spec.label == "legacy" {
+            let fixture = try ReminderFixture()
+            let library = Library()
+            await library.open(file: file)
+            try library.merge(fixture.games, fromSync: true, analyze: false, state: library.syncState)
+            try #require(library.save(fixture.practice(spec.reminders), jobs: fixture.jobs))
+        } else {
+            try spec.write(file)
+        }
+        if let export {
+            // Let the launch probe catch a stale, swapped or overwritten export before starting the app.
+            let destination = export.appendingPathComponent(file.lastPathComponent)
+            try files.copyItem(at: file, to: destination)
+            let bytes = try Data(contentsOf: destination, options: .mappedIfSafe)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            try digest.write(to: destination.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
+        }
+        if requested == "probes" {
+            try StartupDecoding.run(file: file, label: spec.label)
+        } else {
+            try await startupOpen(spec, file: file)
+        }
+    }
+    #endif
 }
 #endif
