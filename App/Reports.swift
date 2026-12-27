@@ -408,10 +408,12 @@ private struct TransferView: View {
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 let period = later ? report.later : report.before
                 HStack {
-                    Picker("Positions", selection: $repeats) {
-                        Text("New (\(period.rows.count))").tag(false)
-                        Text("Repeats (\(period.repeats.count))").tag(true)
-                    }.deskSegments().labelsHidden().frame(width: 235)
+                    SegmentedChoice(title: "Positions", selection: $repeats,
+                                    options: [
+                                        ("New (\(period.rows.count))", false),
+                                        ("Repeats (\(period.repeats.count))", true)
+                                    ])
+                        .frame(width: 235)
                     Spacer()
                     Menu("Games (\(period.items.count))") {
                         ForEach(period.items) { item in

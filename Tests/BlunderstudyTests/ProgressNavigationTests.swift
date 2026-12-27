@@ -127,20 +127,8 @@ struct ProgressNavigationTests {
         }
 
         func select(_ label: String) async throws {
-            func picker(_ view: NSView) -> NSSegmentedControl? {
-                if let control = view as? NSSegmentedControl,
-                   (0..<control.segmentCount).contains(where: { control.label(forSegment: $0) == label }) {
-                    return control
-                }
-                for child in view.subviews {
-                    if let match = picker(child) { return match }
-                }
-                return nil
-            }
-            try await host.waitForUI { picker(host) != nil }
-            let control = try #require(picker(host), "Missing segment \(label)")
-            control.selectedSegment = try #require((0..<control.segmentCount).first { control.label(forSegment: $0) == label })
-            try #require(control.sendAction(control.action, to: control.target))
+            try await host.waitForUI { host.segments(containing: label) != nil }
+            try host.pressSegment(label)
             await Task.yield()
             host.layoutSubtreeIfNeeded()
         }

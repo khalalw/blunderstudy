@@ -192,11 +192,8 @@ struct PreviousPuzzleReview: View {
                         .onChange(of: savedReply) { playback = nil; step = 0 }
                     }
                 } else if !puzzle.played.isEmpty && !puzzle.solution.isEmpty && puzzle.played != puzzle.solution {
-                    Picker("Review line", selection: $solution) {
-                        Text("Your line").tag(false)
-                        Text(highlight == nil ? "Solution" : "Compare").tag(true)
-                    }
-                    .labelsHidden().deskSegments()
+                    SegmentedChoice(title: "Review line", selection: $solution,
+                                    options: [("Your line", false), (highlight == nil ? "Solution" : "Compare", true)])
                     .onChange(of: solution) { playback = nil; step = 0 }
                 }
                 if replay.count > 0 {

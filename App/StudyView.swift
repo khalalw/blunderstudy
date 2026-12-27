@@ -109,10 +109,9 @@ private struct Notebook: View {
                 } else {
                     WorkspaceBackButton(item == nil ? "Back" : "Back to game", action: dismiss)
                 }
-                Picker("Study library", selection: $lines) {
-                    Text("Studies").tag(false)
-                    Text("Repertoire").tag(true)
-                }.labelsHidden().deskSegments().fixedSize()
+                SegmentedChoice(title: "Study library", selection: $lines,
+                                options: [("Studies", false), ("Repertoire", true)])
+                    .fixedSize()
                 Spacer()
                 if isRoot { ReferenceLink() }
             }
@@ -367,12 +366,8 @@ private struct StudyEditor: View {
                 } else {
                     studyHeader
                     navigation
-                    Picker("Study tools", selection: $tab) {
-                        Text("Lines").tag(0)
-                        Text("Notes").tag(1)
-                        Text("Train").tag(2)
-                        Text("Files").tag(3)
-                    }.labelsHidden().deskSegments()
+                    SegmentedChoice(title: "Study tools", selection: $tab,
+                                    options: [("Lines", 0), ("Notes", 1), ("Train", 2), ("Files", 3)])
                     switch tab {
                     case 0: linesPanel
                     case 1: notesPanel

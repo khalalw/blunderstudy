@@ -71,10 +71,8 @@ struct LabLibrary: View {
                     Spacer()
                     Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                Picker("Positions", selection: $importing) {
-                    Text("Library").tag(false)
-                    Text("Add study").tag(true)
-                }.deskSegments().labelsHidden()
+                SegmentedChoice(title: "Positions", selection: $importing,
+                                options: [("Library", false), ("Add study", true)])
                 if importing {
                     LabImporter(library: library) {
                         query = LabSearch()

@@ -107,8 +107,8 @@ struct SparringSetup: View {
                     fieldLabel("Opponent")
                     HStack(spacing: 8) {
                         ViewThatFits(in: .horizontal) {
-                            SparringSegments(title: "Opponent", selection: $maia,
-                                             options: [("Maia", true), ("Stockfish", false)])
+                            SegmentedChoice(title: "Opponent", selection: $maia,
+                                            options: [("Maia", true), ("Stockfish", false)])
                                 .frame(minWidth: 154)
                             Picker("Opponent", selection: $maia) {
                                 Text("Maia").tag(true)
@@ -120,13 +120,13 @@ struct SparringSetup: View {
                 }
                 GridRow {
                     fieldLabel("Play as")
-                    SparringSegments(title: "Play as", selection: $color,
-                                     options: [("White", .white), ("Black", .black), ("Random", .random)])
+                    SegmentedChoice(title: "Play as", selection: $color,
+                                    options: [("White", .white), ("Black", .black), ("Random", .random)])
                 }
                 GridRow {
                     fieldLabel("Clock")
-                    SparringSegments(title: "Clock", selection: $timing.preset,
-                                     options: SparringTimeChoice.Preset.allCases.map { ($0.rawValue, $0) })
+                    SegmentedChoice(title: "Clock", selection: $timing.preset,
+                                    options: SparringTimeChoice.Preset.allCases.map { ($0.rawValue, $0) })
                         .help("Minutes per side + seconds added after each move")
                 }
             }
@@ -217,42 +217,6 @@ struct SparringSetup: View {
                                control: timing.control, instant: timing.timed && timing.instant, chessnut: chessnut))
         } catch {
             problem = error.localizedDescription
-        }
-    }
-}
-
-/// Keep native arrow keys and accessibility while distributing each row across the same width.
-private struct SparringSegments<Value: Equatable>: NSViewRepresentable {
-    let title: String
-    @Binding var selection: Value
-    let options: [(String, Value)]
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let view = NSSegmentedControl(labels: options.map { $0.0 }, trackingMode: .selectOne,
-                                      target: context.coordinator, action: #selector(Coordinator.choose))
-        view.segmentDistribution = .fillEqually
-        view.selectedSegmentBezelColor = NSColor(Desk.segmentFill)
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.setAccessibilityLabel(title)
-        return view
-    }
-
-    func updateNSView(_ view: NSSegmentedControl, context: Context) {
-        context.coordinator.parent = self
-        view.selectedSegment = options.firstIndex { $0.1 == selection } ?? -1
-        view.isEnabled = context.environment.isEnabled
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    @MainActor final class Coordinator: NSObject {
-        var parent: SparringSegments
-        init(parent: SparringSegments) { self.parent = parent }
-
-        @objc func choose(_ control: NSSegmentedControl) {
-            guard parent.options.indices.contains(control.selectedSegment) else { return }
-            parent.selection = parent.options[control.selectedSegment].1
         }
     }
 }

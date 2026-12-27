@@ -11,11 +11,11 @@ struct CoachNote: View {
         let example = comparing ? lesson.alternative ?? lesson.played : lesson.played
         VStack(alignment: .leading, spacing: 10) {
             if let other = lesson.alternative {
-                Picker("Compare moves", selection: $comparing) {
-                    Text("You · \(lesson.played.notation)").tag(false)
-                    Text("Compare · \(other.notation)").tag(true)
-                }
-                .deskSegments().labelsHidden()
+                SegmentedChoice(title: "Compare moves", selection: $comparing,
+                                options: [
+                                    ("You · \(lesson.played.notation)", false),
+                                    ("Compare · \(other.notation)", true)
+                                ])
             }
             if example.title != heading { Text(example.title).font(.headline) }
             Text("\(example.notation) · \(example.outcome.rawValue) · \(lesson.exact ? "Tablebase" : "Stockfish estimate")")

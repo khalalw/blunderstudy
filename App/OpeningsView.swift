@@ -109,10 +109,10 @@ struct OpeningsView: View {
                 }
                 Button("Repertoire", systemImage: "square.stack.3d.up") { repertoire = true }
                     .buttonStyle(DeskButton(primary: true))
-                Picker("Played as", selection: Binding(get: { side }, set: { side = $0; reset() })) {
-                    Text("White").tag(BoardPerspective.white)
-                    Text("Black").tag(BoardPerspective.black)
-                }.deskSegments().frame(width: 200).labelsHidden()
+                SegmentedChoice(title: "Played as", selection: Binding(
+                    get: { side }, set: { side = $0; reset() }
+                ), options: [("White", .white), ("Black", .black)])
+                    .frame(width: 200)
             }
             HStack(spacing: 18) {
                 VStack(spacing: 10) {

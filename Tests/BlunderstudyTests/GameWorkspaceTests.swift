@@ -102,9 +102,8 @@ struct GameWorkspaceTests {
     }
 
     private func select(_ label: String, in window: NSWindow) async throws {
-        let picker = try #require(input(NSSegmentedControl.self, in: window.contentView))
-        picker.selectedSegment = try #require((0..<picker.segmentCount).first { picker.label(forSegment: $0) == label })
-        try #require(picker.sendAction(picker.action, to: picker.target))
+        let host = try #require(window.contentView)
+        try host.pressSegment(label)
         await refresh(window)
     }
 

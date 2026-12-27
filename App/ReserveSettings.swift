@@ -42,10 +42,9 @@ struct ReserveSettings: View {
                 HStack {
                     Text("Ready per skill").font(.headline)
                     Spacer()
-                    Picker("Ready per skill", selection: preset) {
-                        ForEach([5, 10, 20], id: \.self) { count in Text("\(count)").tag(count) }
-                        Text("Custom").tag(0)
-                    }.labelsHidden().deskSegments().fixedSize()
+                    SegmentedChoice(title: "Ready per skill", selection: preset,
+                                    options: [("5", 5), ("10", 10), ("20", 20), ("Custom", 0)])
+                        .fixedSize()
                 }
                 if preset.wrappedValue == 0 {
                     VStack(spacing: 10) {

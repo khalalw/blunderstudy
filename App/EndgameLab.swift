@@ -59,9 +59,8 @@ struct LabLaunch: View {
                      ? "Pause after each verified move to learn the idea and compare alternatives."
                      : "Play without interruptions. Review the move that changed the result.")
                     .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-                Picker("Mode", selection: options.$mode) {
-                    ForEach(LabMode.allCases, id: \.self) { Text($0.rawValue) }
-                }.deskSegments().labelsHidden()
+                SegmentedChoice(title: "Mode", selection: options.$mode,
+                                options: LabMode.allCases.map { ($0.rawValue, $0) })
                 Picker("Opponent", selection: options.$difficulty) {
                     ForEach(LabDifficulty.allCases, id: \.self) { Text($0.rawValue) }
                 }

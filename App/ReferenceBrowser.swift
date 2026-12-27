@@ -422,12 +422,10 @@ struct ReferenceBrowser: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 if allowsExplorer {
-                    Picker("Opening database", selection: $database) {
-                        Text("Local").tag(nil as ExplorerSource?)
-                        ForEach(ExplorerSource.allCases, id: \.self) { source in
-                            Text(source.rawValue.capitalized).tag(Optional(source))
-                        }
-                    }.deskSegments().labelsHidden().disabled(shelf.busy || shelf.running)
+                    let databases = ExplorerSource.allCases.map { ($0.rawValue.capitalized, Optional($0)) }
+                    SegmentedChoice(title: "Opening database", selection: $database,
+                                    options: [("Local", nil)] + databases)
+                        .disabled(shelf.busy || shelf.running)
                 } else if supportsExplorer {
                     HiddenOpening(library: library)
                 }

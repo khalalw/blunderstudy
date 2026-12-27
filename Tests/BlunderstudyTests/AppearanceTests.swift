@@ -32,8 +32,25 @@ struct AppearanceTests {
         #expect(contrast(Desk.actionLabel, Desk.primaryFill, in: environment) >= 4.5)
         #expect(contrast(Desk.actionLabel, Desk.actionFill, in: environment) >= 4.5)
         #expect(contrast(.white, Desk.segmentFill, in: environment) >= 4.5)
+        #expect(contrast(Desk.segmentText, Desk.segmentActive, in: environment) >= 4.5)
+        #expect(contrast(Desk.segmentEdge, Desk.segmentActive, in: environment) >= 3)
+        #expect(contrast(Desk.segmentEdge, Desk.base, in: environment) >= 3)
         #expect(contrast(Desk.lavender, Desk.coal, in: environment) >= 4.5)
         #expect(BoardTheme.action.resolve(in: environment) == Desk.lavender.resolve(in: environment))
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func onlyTheSelectedSegmentHasAnOutline(scheme: ColorScheme, rated: Bool) throws {
+        let row = SegmentedChoice(title: "Game", selection: .constant(rated), options: [("Casual", false), ("Rated", true)])
+            .frame(width: 288).environment(\.colorScheme, scheme)
+        let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: row).cgImage))
+        // Sample the leading edge of each option and the track just outside the first one.
+        let start = try sample(pixels, x: 2)
+        let middle = try sample(pixels, x: 144)
+        let track = try sample(pixels, x: 0)
+        let environment = EnvironmentValues()
+        #expect(contrast(rated ? middle : start, track, in: environment) >= 3)
+        #expect(contrast(rated ? start : middle, track, in: environment) < 1.1)
     }
 
     @Test(arguments: [ColorScheme.light, .dark])

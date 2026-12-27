@@ -97,10 +97,9 @@ struct ReferencePuzzles: View {
                 Text("Saved on this Mac").font(.title3.bold())
                 Spacer()
                 if !rows.isEmpty {
-                    Picker("Selection", selection: $scoped) {
-                        Text("All collections").tag(false)
-                        Text(fromGame ? "This game" : "This page").tag(true)
-                    }.labelsHidden().deskSegments().frame(width: 260).disabled(work != nil)
+                    SegmentedChoice(title: "Selection", selection: $scoped,
+                                    options: [("All collections", false), (fromGame ? "This game" : "This page", true)])
+                        .frame(width: 260).disabled(work != nil)
                 }
             }
             Text("\(ready.count - due) new  ·  \(due) due now  ·  \(deck.puzzles.count) saved across all collections")

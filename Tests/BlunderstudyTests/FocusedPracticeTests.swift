@@ -28,20 +28,8 @@ struct FocusedPracticeTests {
     }
 
     private func select(_ label: String, in window: NSWindow) async throws {
-        func find(_ view: NSView) -> NSSegmentedControl? {
-            if let picker = view as? NSSegmentedControl,
-               (0..<picker.segmentCount).contains(where: { picker.label(forSegment: $0) == label }) {
-                return picker
-            }
-            for child in view.subviews {
-                if let found = find(child) { return found }
-            }
-            return nil
-        }
         let host = try #require(window.contentView)
-        let picker = try #require(find(host), "Missing \(label)")
-        picker.selectedSegment = try #require((0..<picker.segmentCount).first { picker.label(forSegment: $0) == label })
-        try #require(picker.sendAction(picker.action, to: picker.target))
+        try host.pressSegment(label)
         host.layoutSubtreeIfNeeded()
         await Task.yield()
         host.layoutSubtreeIfNeeded()

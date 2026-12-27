@@ -27,10 +27,9 @@ struct ProgressPage: View {
                 DeskTabs(title: "Progress", options: ProgressTab.allCases, selection: $section, label: \.rawValue)
                 Spacer()
                 if section == .practiceHistory {
-                    Picker("Practice history section", selection: $history) {
-                        Text("Decisions").tag(HistorySection.decisions)
-                        Text("Endgames").tag(HistorySection.endgames)
-                    }.deskSegments().labelsHidden().fixedSize()
+                    SegmentedChoice(title: "Practice history section", selection: $history,
+                                    options: [("Decisions", .decisions), ("Endgames", .endgames)])
+                        .fixedSize()
                 }
             }.padding(.horizontal, 14).background(Desk.surface)
             Rectangle().fill(Desk.rule).frame(height: 1)
@@ -179,11 +178,11 @@ struct MaterialView: View {
             let games = Set(rows.map { $0.item.id }).count
             Text("\(held) protected  ·  \(rows.count - held) left exposed  ·  \(Desk.count(games, "game")) with estimates")
                 .font(.headline)
-            Picker("Show", selection: $showOther) {
-                Text("Engine estimates (\(rows.count))").tag(false)
-                Text("Other reviews (\(other.count))").tag(true)
-            }
-            .deskSegments().labelsHidden()
+            SegmentedChoice(title: "Show", selection: $showOther,
+                            options: [
+                                ("Engine estimates (\(rows.count))", false),
+                                ("Other reviews (\(other.count))", true)
+                            ])
             if visible.isEmpty {
                 EmptyPane(showOther ? "No other reviews" : "No clear estimates yet",
                     systemImage: "magnifyingglass",

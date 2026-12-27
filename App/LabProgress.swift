@@ -18,9 +18,9 @@ struct LabProgress: View {
                 HStack {
                     Text("Endgame Lab").font(.displayTitle)
                     Spacer()
-                    Picker("Mode", selection: $mode) {
-                        ForEach(LabMode.allCases, id: \.self) { Text($0.rawValue) }
-                    }.deskSegments().labelsHidden().frame(width: 176)
+                    SegmentedChoice(title: "Mode", selection: $mode,
+                                    options: LabMode.allCases.map { ($0.rawValue, $0) })
+                        .frame(width: 176)
                 }
                 HStack {
                     Picker("Source", selection: $pool) {
@@ -30,10 +30,9 @@ struct LabProgress: View {
                         Text("References").tag("reference")
                     }.labelsHidden().fixedSize()
                     Spacer()
-                    Picker("Evidence", selection: $estimated) {
-                        Text("Exact").tag(false)
-                        Text("Includes estimates").tag(true)
-                    }.deskSegments().labelsHidden().frame(width: 250)
+                    SegmentedChoice(title: "Evidence", selection: $estimated,
+                                    options: [("Exact", false), ("Includes estimates", true)])
+                        .frame(width: 250)
                 }
                 if history.isEmpty {
                     EmptyPane("No attempts in this view", systemImage: "flag.checkered",

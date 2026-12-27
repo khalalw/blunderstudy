@@ -124,14 +124,11 @@ struct SettingsPageTests {
         await Task.yield()
         host.layoutSubtreeIfNeeded()
 
-        func segments(_ view: NSView) -> [NSSegmentedControl] {
-            if let picker = view as? NSSegmentedControl { return [picker] }
-            return view.subviews.flatMap { segments($0) }
-        }
-        let pickers = segments(host)
+        let pickers = host.segmentedGroups
         #expect(pickers.count == 1 + TrainingMode.allCases.count)
         for picker in pickers {
-            let frame = picker.convert(picker.bounds, to: host)
+            let screen = try #require(picker.accessibilityFrame?())
+            let frame = host.convert(window.convertFromScreen(screen), from: nil)
             #expect(abs(frame.maxX - CGFloat(width)) <= 2)
             #expect(frame.minX >= 150)
         }

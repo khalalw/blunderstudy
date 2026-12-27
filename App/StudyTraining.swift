@@ -138,10 +138,9 @@ struct StudyLineOptions: View {
         let selection = Selection(scope: scope, side: side, omitted: excluded, paths: study.nodes.map(\.id))
         let count = library.practice.studyReviewCount(for: study.id)
         Text("Train this line").font(.headline)
-        Picker("Play as", selection: Binding(get: { side }, set: { trainee = $0 })) {
-            Text("White").tag(BoardPerspective.white)
-            Text("Black").tag(BoardPerspective.black)
-        }.deskSegments()
+        SegmentedChoice(title: "Play as", selection: Binding(get: { side }, set: { trainee = $0 }),
+                        options: [("White", .white), ("Black", .black)])
+            .labeled
         Picker("Moves", selection: $scope) {
             Text("Current line").tag(0)
             if !study.children(of: study.path).isEmpty { Text("Branches from here").tag(1) }

@@ -131,12 +131,10 @@ struct GameReportView: View {
                 Text(name).font(.callout).lineLimit(3)
             }
             if section != 0 { ThreatControls() }
-            Picker("Report section", selection: $section) {
-                Text("Moves").tag(0)
-                Text("Time use").tag(1)
-                Text("Decisions").tag(2)
-            }.labelsHidden().deskSegments().disabled(request != nil)
-            .onChange(of: section) { line = nil }
+            SegmentedChoice(title: "Report section", selection: $section,
+                            options: [("Moves", 0), ("Time use", 1), ("Decisions", 2)])
+                .disabled(request != nil)
+                .onChange(of: section) { line = nil }
             if section == 2 {
                 MomentView(library: library, item: item, ply: ply, go: go, line: $line, step: $step)
             } else if section == 1 {

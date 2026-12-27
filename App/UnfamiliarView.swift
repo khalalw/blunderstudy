@@ -169,9 +169,9 @@ struct PuzzleSetup<BySkill: View>: View {
             HStack {
                 Text("Focused practice").font(.headline)
                 Spacer()
-                Picker("Focused practice", selection: $choice) {
-                    ForEach(FocusedPractice.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().deskSegments().fixedSize().disabled(busy)
+                SegmentedChoice(title: "Focused practice", selection: $choice,
+                                options: FocusedPractice.allCases.map { ($0.rawValue, $0) })
+                    .fixedSize().disabled(busy)
             }
             if choice == .skill {
                 bySkill()
@@ -318,12 +318,12 @@ struct ExampleHub: View {
         VStack(alignment: .leading, spacing: 14) {
             DisclosureGroup {
                 HStack(spacing: 16) {
-                    Picker("Source", selection: $source) {
-                        ForEach(ExampleSource.allCases, id: \.self) { item in
-                            Text(item == .all ? "All unfamiliar" : item.rawValue).tag(Optional(item))
-                        }
-                        Text("My games").tag(nil as ExampleSource?)
-                    }.labelsHidden().deskSegments().disabled(busy)
+                    let sources = ExampleSource.allCases.map {
+                        ($0 == .all ? "All unfamiliar" : $0.rawValue, Optional($0))
+                    }
+                    SegmentedChoice(title: "Source", selection: $source,
+                                    options: sources + [("My games", nil)])
+                        .disabled(busy)
                         .onChange(of: source) { notice = nil }
                     if source != .collection {
                         Toggle("Multi-move only", isOn: $combinations).disabled(busy)
