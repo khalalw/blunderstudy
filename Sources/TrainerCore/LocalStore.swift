@@ -155,13 +155,37 @@ public struct LocalStore: Sendable {
             }
             result.games.append(game)
         }
-        try db.records("SELECT id, record FROM game_analysis") { id, data in
-            guard let job = try? decoder.decode(GameAnalysis.self, from: data), job.gameID == id else {
-                result.damagedAnalyses.insert(id)
-                return
+
+        // Only the caller steps SQLite. Limit the number of blobs retained
+        // while workers decode independent slices in query order.
+        let workers = Library.validationWorkers
+        let chunkSize = 8
+        var rows = [(id: String, data: Data)]()
+        var analyses = [GameAnalysis]()
+        var damaged = Set<String>()
+        func decodeBatch() throws {
+            guard !rows.isEmpty else { return }
+            let chunks = stride(from: 0, to: rows.count, by: chunkSize).map {
+                rows[$0..<min($0 + chunkSize, rows.count)]
             }
-            result.analyses.append(job)
+            let decoded = try Library.validationMap(chunks, workers: workers) { chunk in
+                let decoder = JSONDecoder()
+                return chunk.map { try? decoder.decode(GameAnalysis.self, from: $0.data) }
+            }
+            for (row, job) in zip(rows, decoded.joined()) {
+                if let job, job.gameID == row.id { analyses.append(job) }
+                else { damaged.insert(row.id) }
+            }
+            rows.removeAll(keepingCapacity: true)
         }
+        try db.records("SELECT id, record FROM game_analysis") { id, data in
+            rows.append((id, data))
+            if rows.count == workers * chunkSize { try decodeBatch() }
+        }
+        try decodeBatch()
+        result.analyses = analyses
+        result.damagedAnalyses = damaged
+
         do {
             if let data = try db.practiceData() {
                 if let head = try? decoder.decode(Practice.self, from: data) {
