@@ -180,3 +180,32 @@ extension PracticeTests {
         #expect(history.reviewList.isEmpty)
     }
 }
+
+extension PracticeTests {
+    @Test func attemptKeepsFlatJSONAndCopiesIndependently() throws {
+        // Encoded with the original stored properties before copy-on-write storage.
+        let json = Data("""
+        {"activeSeconds":5,"assessment":{"best":"g1f3","bestLine":["g1f3"],"detail":"","grade":"sound",
+        "playedLine":["g1f3"],"stable":true,"verdict":"Synthetic"},"exercise":{"game":{"_0":"synthetic","_1":2}},
+        "id":"00000000-0000-0000-0000-000000000001","intervalDays":3,"manualOverride":false,
+        "puzzleSet":"00000000-0000-0000-0000-000000000002","reflection":"Repeat","revisit":true,
+        "san":"Nf3","submitted":86400,"uci":"g1f3","wasDueReview":true}
+        """.utf8)
+        let original = try JSONDecoder().decode(Attempt.self, from: json)
+        let encoded = try JSONEncoder().encode(original)
+        let saved = try #require(JSONSerialization.jsonObject(with: encoded) as? NSDictionary)
+        let legacy = try #require(JSONSerialization.jsonObject(with: json) as? NSDictionary)
+        #expect(saved == legacy)
+        var copy = original
+        copy.assessment?.grade = .miss
+        #expect(original.score == .sound && copy.score == .miss)
+        #expect(original != copy)
+        copy.assessment = original.assessment
+        #expect(original == copy)
+        var journal = [original, original]
+        journal[0].reflection = "Changed"
+        journal[0].revisit = false
+        #expect(journal[1].reflection == "Repeat" && journal[1].revisit)
+        #expect(try JSONDecoder().decode(Attempt.self, from: encoded) == original)
+    }
+}

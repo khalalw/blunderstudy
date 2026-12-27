@@ -1,30 +1,124 @@
 import Foundation
 
 public struct Attempt: Identifiable, Codable, Sendable, Equatable {
-    public let id: UUID
-    public let exercise: Exercise
-    public let submitted: Date
-    public let uci: String?
+    private struct Fields: Codable, Sendable, Equatable {
+        let id: UUID
+        let exercise: Exercise
+        let submitted: Date
+        let uci: String?
+        var hint: String?
+        var pair: PairAssignment?
+        let san: String
+        var assessment: Assessment?
+        var reflection: String?
+        var revisit: Bool
+        var intervalDays: Int?
+        var activeSeconds: Double?
+        var wasDueReview: Bool?
+        var manualOverride: Bool?
+        var puzzleSet: UUID?
+        var puzzle: PuzzleResult?
+        var mixed: MixedAttempt?
+    }
+
+    // Storage never escapes Attempt. Shared fields are read-only and Sendable.
+    // Every write goes through update, which first detaches a shared copy.
+    private final class Storage: @unchecked Sendable {
+        var fields: Fields
+        init(_ fields: Fields) { self.fields = fields }
+    }
+
+    private var storage: Storage
+
+    init(id: UUID, exercise: Exercise, submitted: Date, uci: String?, hint: String? = nil,
+         pair: PairAssignment? = nil, san: String, assessment: Assessment? = nil, reflection: String? = nil,
+         revisit: Bool = false, intervalDays: Int? = nil, activeSeconds: Double? = nil,
+         wasDueReview: Bool? = nil, manualOverride: Bool? = nil, puzzleSet: UUID? = nil,
+         puzzle: PuzzleResult? = nil, mixed: MixedAttempt? = nil) {
+        storage = Storage(Fields(id: id, exercise: exercise, submitted: submitted, uci: uci, hint: hint,
+            pair: pair, san: san, assessment: assessment, reflection: reflection, revisit: revisit,
+            intervalDays: intervalDays, activeSeconds: activeSeconds, wasDueReview: wasDueReview,
+            manualOverride: manualOverride, puzzleSet: puzzleSet, puzzle: puzzle, mixed: mixed))
+    }
+
+    public init(from decoder: Decoder) throws {
+        storage = Storage(try Fields(from: decoder))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try storage.fields.encode(to: encoder)
+    }
+
+    public static func == (lhs: Attempt, rhs: Attempt) -> Bool {
+        lhs.storage === rhs.storage || lhs.storage.fields == rhs.storage.fields
+    }
+
+    private mutating func update(_ change: (inout Fields) -> Void) {
+        if !isKnownUniquelyReferenced(&storage) { storage = Storage(storage.fields) }
+        change(&storage.fields)
+    }
+
+    public var id: UUID { storage.fields.id }
+    public var exercise: Exercise { storage.fields.exercise }
+    public var submitted: Date { storage.fields.submitted }
+    public var uci: String? { storage.fields.uci }
     /// A request for help is a scored miss, never an invented move or engine evaluation.
-    public internal(set) var hint: String?
+    public internal(set) var hint: String? {
+        get { storage.fields.hint }
+        set { update { $0.hint = newValue } }
+    }
+    public internal(set) var pair: PairAssignment? {
+        get { storage.fields.pair }
+        set { update { $0.pair = newValue } }
+    }
+    public var san: String { storage.fields.san }
+    public var assessment: Assessment? {
+        get { storage.fields.assessment }
+        set { update { $0.assessment = newValue } }
+    }
+    public var reflection: String? {
+        get { storage.fields.reflection }
+        set { update { $0.reflection = newValue } }
+    }
+    public var revisit: Bool {
+        get { storage.fields.revisit }
+        set { update { $0.revisit = newValue } }
+    }
+    public var intervalDays: Int? {
+        get { storage.fields.intervalDays }
+        set { update { $0.intervalDays = newValue } }
+    }
+    var activeSeconds: Double? {
+        get { storage.fields.activeSeconds }
+        set { update { $0.activeSeconds = newValue } }
+    }
+    // Only mark a successful scheduler update on an existing, due FSRS card.
+    var wasDueReview: Bool? {
+        get { storage.fields.wasDueReview }
+        set { update { $0.wasDueReview = newValue } }
+    }
+    var manualOverride: Bool? {
+        get { storage.fields.manualOverride }
+        set { update { $0.manualOverride = newValue } }
+    }
+    public internal(set) var puzzleSet: UUID? {
+        get { storage.fields.puzzleSet }
+        set { update { $0.puzzleSet = newValue } }
+    }
+    public internal(set) var puzzle: PuzzleResult? {
+        get { storage.fields.puzzle }
+        set { update { $0.puzzle = newValue } }
+    }
+    public internal(set) var mixed: MixedAttempt? {
+        get { storage.fields.mixed }
+        set { update { $0.mixed = newValue } }
+    }
+
     public var score: Assessment.Grade? { pair?.guided == true ? nil : (hint == nil ? assessment?.grade : .miss) }
-    public internal(set) var pair: PairAssignment?
     public var moves: [String] {
         if hint != nil { return puzzle?.run.prefix ?? [] }
         return puzzle?.moves ?? [uci].compactMap { $0 }
     }
-    public let san: String
-    public var assessment: Assessment?
-    public var reflection: String?
-    public var revisit: Bool = false
-    public var intervalDays: Int?
-    var activeSeconds: Double?
-    // Only mark a successful scheduler update on an existing, due FSRS card.
-    var wasDueReview: Bool?
-    var manualOverride: Bool?
-    public internal(set) var puzzleSet: UUID?
-    public internal(set) var puzzle: PuzzleResult?
-    public internal(set) var mixed: MixedAttempt?
 
     public var due: Date {
         submitted.addingTimeInterval(Double(intervalDays ?? 1) * 86_400)
