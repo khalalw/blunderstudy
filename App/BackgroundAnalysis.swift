@@ -78,7 +78,7 @@ struct BackgroundAnalysis: ViewModifier {
 
     @State private var summary = QueueSummary()
     @State private var pool = AnalysisPool()
-    @State private var scannedRevision: Int?
+    @State private var scannedRevision: EndingScan?
     private struct Schedule: Equatable {
         let epoch: UUID?
         let revision, completions: Int
@@ -95,13 +95,28 @@ struct BackgroundAnalysis: ViewModifier {
     @AppStorage("puzzles.paused") private var puzzlesPaused = false
     @State private var now = Date.now
 
-    static func pendingEndingScan(_ library: Library, after scanned: Int?) -> Int? {
-        guard library.ready, library.busy == nil, !library.temporary, library.analysisProblem == nil,
-              library.reportingGames.isEmpty, library.analysisChangeNumber != scanned else { return nil }
-        return library.analysisChangeNumber
+    struct EndingScan: Equatable {
+        let analysis: Int
+        let installation: Int
+
+        func permitted(hold: AnalysisHold?) -> Self? { hold == nil ? self : nil }
+
+        // A scan can publish analyses of its own, but it cannot cover a
+        // table selection that arrived while it was running.
+        func completed(at revision: Int) -> Self {
+            Self(analysis: revision, installation: installation)
+        }
     }
 
-    private var pendingEndings: Int? {
+    static func pendingEndingScan(_ library: Library, after scanned: EndingScan?,
+                                  using tables: EndgameTables = .shared) -> EndingScan? {
+        guard library.ready, library.busy == nil, !library.temporary, library.analysisProblem == nil,
+              library.reportingGames.isEmpty else { return nil }
+        let current = EndingScan(analysis: library.analysisChangeNumber, installation: tables.installationGeneration)
+        return current == scanned ? nil : current
+    }
+
+    private var pendingEndings: EndingScan? {
         guard summary.queued.isEmpty, !engine.interactiveAnalysisActive else { return nil }
         return Self.pendingEndingScan(library, after: scannedRevision)
     }
@@ -117,7 +132,7 @@ struct BackgroundAnalysis: ViewModifier {
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
         let workspace = NSWorkspace.shared.notificationCenter
-        let endingRevision = hold == nil ? pending : nil
+        let endingRevision = pending?.permitted(hold: hold)
         content
             .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
             .environment(\.analysisHold, hold)
@@ -187,9 +202,10 @@ struct BackgroundAnalysis: ViewModifier {
                 guard let endingRevision else { return }
                 while !Task.isCancelled {
                     refresh()
-                    guard hold == nil, pendingEndings == endingRevision else { return }
+                    guard pendingEndings?.permitted(hold: hold) == endingRevision else { return }
                     if let revision = await library.refreshEndings() {
-                        scannedRevision = revision
+                        guard !Task.isCancelled else { return }
+                        scannedRevision = endingRevision.completed(at: revision)
                         return
                     }
                     // Retry transient disk problems without a busy loop.

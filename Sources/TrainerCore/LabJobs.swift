@@ -43,17 +43,18 @@ private struct LabJobs {
         guard library.ready, library.busy == nil, library.analysisProblem == nil, library.reportingGames.isEmpty,
               !library.hasQueuedAnalysis, !Task.isCancelled else { return nil }
         let start = library.analysisChangeNumber
+        let installation = tables.installationGeneration
         guard let changes = try? await tables.updates(games: library.games, analyses: library.analyses) else { return nil }
         let committed = await library.checkpoint {
-            guard library.ready, library.analysisChangeNumber == start, library.busy == nil,
-                  library.analysisProblem == nil,
+            guard library.ready, library.analysisChangeNumber == start, tables.installationGeneration == installation,
+                  library.busy == nil, library.analysisProblem == nil,
                   library.reportingGames.isEmpty, !library.hasQueuedAnalysis else { return [] }
             return changes
         }
         // publishAnalyses assigns one dictionary entry per changed game.
         let expected = start + changes.count
         guard !Task.isCancelled, changes.isEmpty || committed, library.analysisChangeNumber == expected,
-              library.analysisProblem == nil else { return nil }
+              tables.installationGeneration == installation, library.analysisProblem == nil else { return nil }
         return expected
     }
 

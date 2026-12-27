@@ -68,34 +68,38 @@ struct ResourceTablesTests {
     @Test func failedProbeBadDigestAndSymlinkNeverReplaceSelection() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
+        let tables = EndgameTables(directory: fixture.root)
         await #expect(throws: StorageError.self) {
-            try await fixture.release.install(in: fixture.root, from: fixture.folder, progress: { _ in }, verify: { _ in false })
+            try await tables.install(from: fixture.folder, progress: { _ in }, release: { fixture.release }, verify: { _ in false })
         }
         try fixture.unchanged()
         try Data("corrupted".utf8).write(to: fixture.last)
         await #expect(throws: StorageError.self) {
-            try await fixture.release.install(in: fixture.root, from: fixture.folder, progress: { _ in }, verify: { _ in true })
+            try await tables.install(from: fixture.folder, progress: { _ in }, release: { fixture.release }, verify: { _ in true })
         }
         try fixture.unchanged()
         try FileManager.default.removeItem(at: fixture.last)
         let target = fixture.folder.appendingPathComponent("KPvK.rtbw")
         try FileManager.default.createSymbolicLink(at: fixture.last, withDestinationURL: target)
         await #expect(throws: StorageError.self) {
-            try await fixture.release.install(in: fixture.root, from: fixture.folder, progress: { _ in }, verify: { _ in true })
+            try await tables.install(from: fixture.folder, progress: { _ in }, release: { fixture.release }, verify: { _ in true })
         }
         try fixture.unchanged()
+        #expect(await tables.installationGeneration == 0)
     }
 
     @Test(arguments: [1, 2]) func canceledBeforePublication(_ stopAt: Int) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
+        let tables = EndgameTables(directory: fixture.root)
         let work = Task {
-            try await fixture.release.install(in: fixture.root, from: fixture.folder, progress: { count in
+            try await tables.install(from: fixture.folder, progress: { count in
                 if count == stopAt { withUnsafeCurrentTask { $0?.cancel() } }
-            }, verify: { _ in true })
+            }, release: { fixture.release }, verify: { _ in true })
         }
         await #expect(throws: CancellationError.self) { try await work.value }
         try fixture.unchanged()
+        #expect(await tables.installationGeneration == 0)
     }
 }
 #endif
