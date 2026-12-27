@@ -92,13 +92,22 @@ public enum EngineAnalysis {
                       refresh: Bool = false, puzzleSolution: String? = nil, worker: EngineWorker,
                       cache: Cache = .shared) async throws -> Assessment {
         let key = try request(executable, initialFEN, prefix, move, puzzleSolution: puzzleSolution)
-        let puzzle = puzzleSolution != nil
-        if !refresh, let result = await cache.lookup(key), !puzzle || result.stable { return result }
-        var result = try await search(key, worker: worker, training: true).assessment
-        if puzzle && !result.stable {
+        if !refresh, let result = await cache.lookup(key), puzzleSolution == nil || result.stable {
             try Task.checkCancellation()
-            result = try await search(key, worker: worker, deeper: true, training: true).assessment
+            return result
         }
+        let puzzle = try puzzleSolution.map { solution in
+            let line = try LabLine(initialFEN: initialFEN, prefix: prefix)
+            guard line.ended == nil, line.board.parse(solution)?.uci == solution,
+                  line.board.parse(move)?.uci == move else { throw Failure.invalidRequest }
+            return PuzzleSearch(board: line.board, cache: cache, refresh: refresh)
+        }
+        var result = try await search(key, worker: worker, training: true, puzzle: puzzle).assessment
+        if let puzzle, !result.stable {
+            try Task.checkCancellation()
+            result = try await search(key, worker: worker, deeper: true, training: true, puzzle: puzzle).assessment
+        }
+        try Task.checkCancellation()
         await cache.store(result, for: key)
         return result
     }
@@ -363,18 +372,27 @@ public enum EngineAnalysis {
         return try CacheKey(executable: executable, position: position, move: move, puzzleSolution: puzzleSolution)
     }
 
+    /// Only standard, single-threaded comparisons against a fixed solution can reuse a root.
+    private struct PuzzleSearch: Sendable {
+        let board: Position
+        let cache: Cache
+        let refresh: Bool
+    }
+
     private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false, training: Bool = false,
                                review board: Position? = nil, tactics: TacticalLine? = nil,
-                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false) async throws -> MaterialSearch {
+                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false,
+                               puzzle: PuzzleSearch? = nil) async throws -> MaterialSearch {
         let nodes = profile.preset.nodes
         return try await worker.run(key, timeout: .seconds(nodes > 200_000 ? 180 : 30), profile: profile) { session in
             try await compare(session, key: key, profile: profile, deeper: deeper, training: training,
-                              board: board, tactics: tactics, materialDefenses: materialDefenses)
+                              board: board, tactics: tactics, materialDefenses: materialDefenses, puzzle: puzzle)
         }
     }
 
     private static func compare(_ session: UCISession, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
-                                training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
+                                training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool,
+                                puzzle: PuzzleSearch?) async throws -> MaterialSearch {
         let position = key.position
         let move = key.move
         let nodes = profile.preset.nodes
@@ -404,11 +422,23 @@ public enum EngineAnalysis {
         var comparisons = [Comparison]()
         var defenseLines = [String: [SearchLine]]()
         let budgets = deeper ? [3 * nodes, 6 * nodes] : [nodes, 3 * nodes]
-        for budget in budgets {
+        var cached: [SearchLine]?
+        if let puzzle, !puzzle.refresh {
+            cached = await puzzle.cache.solution(for: key, budgets: budgets)
+        }
+        var solutionLines = [SearchLine]()
+        for (index, budget) in budgets.enumerated() {
             let played = try await session.search(position, nodes: budget, only: move)
+            if let puzzle { _ = try played.checked(in: puzzle.board) }
             var best = played
             for candidate in candidates.dropFirst() {
-                let alternative = try await session.search(position, nodes: budget, only: candidate)
+                let alternative: SearchLine
+                if let cached {
+                    alternative = cached[index]
+                } else {
+                    alternative = try await session.search(position, nodes: budget, only: candidate)
+                    if let puzzle { solutionLines.append(try alternative.checked(in: puzzle.board)) }
+                }
                 if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
                 if alternative.preferred(to: best) { best = alternative }
             }
@@ -446,6 +476,9 @@ public enum EngineAnalysis {
                                                          played: comparisons.map(\.played), budgets: budgets)
         }
         try Task.checkCancellation()
+        if let puzzle, !solutionLines.isEmpty {
+            await puzzle.cache.storeSolution(solutionLines, for: key, budgets: budgets)
+        }
         return MaterialSearch(assessment: assessment, earlierBest: first.best.moves,
                               earlierPlayed: first.played.moves,
                               decisiveLoss: assessment.stable && last.outcome == .loss,
@@ -514,11 +547,17 @@ public enum EngineAnalysis {
     struct CacheKey: Hashable, Encodable, Sendable {
         let executable: URL
         let position: String
-        let move: String
+        private(set) var move: String
         let puzzleSolution: String?
         let modified: Date?
         let size: Int?
         let inode: UInt64?
+
+        var solutionKey: Self {
+            var key = self
+            if let puzzleSolution { key.move = puzzleSolution }
+            return key
+        }
 
         init(executable: URL, position: String, move: String, puzzleSolution: String?) throws {
             guard executable.isFileURL else { throw Failure.invalidFile }
@@ -536,6 +575,23 @@ public enum EngineAnalysis {
     actor Cache {
         static let shared = Cache()
         var entries: [(CacheKey, Assessment)] = []
+
+        // A different submission still needs both of its own searches. Retain
+        // only a completed, legally replayed pair for the exact reference root.
+        private var solutions: [(key: CacheKey, budgets: [Int], lines: [SearchLine])] = []
+
+        func solution(for key: CacheKey, budgets: [Int]) -> [SearchLine]? {
+            let reference = key.solutionKey
+            return solutions.last { $0.key == reference && $0.budgets == budgets }?.lines
+        }
+
+        func storeSolution(_ lines: [SearchLine], for key: CacheKey, budgets: [Int]) {
+            guard !Task.isCancelled, lines.count == 2, lines.allSatisfy({ $0.root == key.puzzleSolution }) else { return }
+            let reference = key.solutionKey
+            solutions.removeAll { $0.key == reference && $0.budgets == budgets }
+            if solutions.count == 32 { solutions.removeFirst() }
+            solutions.append((reference, budgets, lines))
+        }
 
         func lookup(_ key: CacheKey) -> Assessment? {
             entries.last(where: { $0.0 == key })?.1
