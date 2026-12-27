@@ -3,7 +3,7 @@ import Foundation
 // Review screens can expose a different board from the one that was practiced.
 public enum LabScreen: String, Codable, Sendable { case review, history, source, reference, study }
 
-struct LabView: Codable, Sendable {
+struct LabView: Codable, Sendable, Equatable {
     let at: Date
     let screen: LabScreen
     let source: LabSource
@@ -14,7 +14,7 @@ struct LabView: Codable, Sendable {
     let practiceKey: String?
 }
 
-struct LabBaseline: Codable, Sendable {
+struct LabBaseline: Codable, Sendable, Equatable {
     let run: UUID
     let at: Date
     let pool: MaterialPool

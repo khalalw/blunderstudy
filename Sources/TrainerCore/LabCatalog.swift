@@ -31,7 +31,7 @@ public struct LabScan: Codable, Sendable, Equatable {
     public internal(set) var complete = false
 }
 
-struct LabEntry: Codable, Sendable {
+struct LabEntry: Codable, Sendable, Equatable {
     let seed: LabExercise
     var original: Data?
     var reserved: Bool
@@ -49,7 +49,7 @@ struct LabEntry: Codable, Sendable {
     }
 }
 
-struct LabCatalog: Codable, Sendable {
+struct LabCatalog: Codable, Sendable, Equatable {
     var entries = [LabEntry]()
     var scans = [String:LabScan]()
     var deferred: [LabSource:Date]?

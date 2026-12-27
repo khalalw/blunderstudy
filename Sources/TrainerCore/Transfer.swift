@@ -1,7 +1,7 @@
 import Foundation
 
 /// One registration per pool at the first displayed, graded defense exercise.
-struct TransferAnchor: Codable, Sendable {
+struct TransferAnchor: Codable, Sendable, Equatable {
     let pool: MaterialPool
     let feedback: Date
     let source: Exercise

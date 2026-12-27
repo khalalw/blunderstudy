@@ -1,6 +1,6 @@
 import Foundation
 
-struct LabPath: Codable, Sendable {
+struct LabPath: Codable, Sendable, Equatable {
     let stage: LabSelection?
     let available: Date
 }

@@ -232,7 +232,7 @@ public extension Library {
     }
 }
 
-struct StudyViewRecord: Codable, Sendable {
+struct StudyViewRecord: Codable, Sendable, Equatable {
     let gameID: String?
     let board: String
     let at: Date

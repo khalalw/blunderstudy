@@ -1,7 +1,7 @@
 import Foundation
 
 /// A second move from the same probe. Missing children never count as failed moves.
-struct LabComparison: Codable, Sendable {
+struct LabComparison: Codable, Sendable, Equatable {
     let uci: String?
     let outcome: LabOutcome?
     let wins: Int?

@@ -47,7 +47,7 @@ public enum LabSource: Codable, Hashable, Sendable {
 }
 
 /// Encode only the legal source prefix and continuation. Never infer a repetition from a FEN.
-public struct LabLine: Codable, Sendable {
+public struct LabLine: Codable, Sendable, Equatable {
     public private(set) var boards: [Position]
     public private(set) var moves: [Move]
     public var board: Position { boards[boards.count - 1] }
@@ -139,7 +139,7 @@ public struct LabLine: Codable, Sendable {
     }
 }
 
-public struct LabExercise: Codable, Sendable {
+public struct LabExercise: Codable, Sendable, Equatable {
     public let source: LabSource
     public let line: LabLine
     public let goal: LabOutcome

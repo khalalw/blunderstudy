@@ -18,7 +18,7 @@ extension SearchLine {
     }
 }
 
-struct LabEstimate: Codable, Sendable {
+struct LabEstimate: Codable, Sendable, Equatable {
     let budgets: [Int]
     let best: [SearchLine]
     let played: [SearchLine]
@@ -121,7 +121,7 @@ extension LabLine {
     }
 }
 
-public struct LabCheck: Codable, Identifiable, Sendable {
+public struct LabCheck: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     let ply: Int
     let submitted: Date

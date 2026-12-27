@@ -33,7 +33,7 @@ enum ChangedPosition: String, CaseIterable, Codable, Sendable {
     static let families = Set(roots.map(\.labFamily))
 }
 
-struct ChangedProof: Codable, Sendable {
+struct ChangedProof: Codable, Sendable, Equatable {
     let position: ChangedPosition
     let line: LabLine
     let winning: [String]
@@ -45,7 +45,7 @@ struct ChangedProof: Codable, Sendable {
     var survives: Bool { winning.contains(position.queen) }
 }
 
-struct ChangedVisit: Codable, Sendable {
+struct ChangedVisit: Codable, Sendable, Equatable {
     let id: UUID
     let proof: ChangedProof
     let guided: Bool

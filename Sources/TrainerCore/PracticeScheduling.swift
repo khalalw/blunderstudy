@@ -14,7 +14,7 @@ public struct DueReviews: Sendable {
 }
 
 extension Practice {
-    struct Reminder: Codable, Sendable {
+    struct Reminder: Codable, Sendable, Equatable {
         var due: Date
         var manual: Bool
         var card: Card?

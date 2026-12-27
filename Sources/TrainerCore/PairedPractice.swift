@@ -43,7 +43,7 @@ public struct PairAssignment: Codable, Sendable, Equatable {
     }
 }
 
-struct EpisodeView: Codable, Sendable {
+struct EpisodeView: Codable, Sendable, Equatable {
     let source: Exercise
     let episodeID: UUID
     let date: Date

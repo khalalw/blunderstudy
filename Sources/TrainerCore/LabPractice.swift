@@ -1,7 +1,7 @@
 import Foundation
 import FSRS
 
-public struct LabDecision: Codable, Sendable {
+public struct LabDecision: Codable, Sendable, Equatable {
     public let ply: Int
     public let submitted: Date
     public let before: LabOutcome?
@@ -23,7 +23,7 @@ public enum LabSelection: String, Codable, Sendable {
     case fresh, due, chosen, retry, leadIn, defense, unfamiliar
 }
 
-public struct LabRun: Codable, Sendable, Identifiable {
+public struct LabRun: Codable, Sendable, Identifiable, Equatable {
     public let id: UUID
     public let seed: LabExercise
     public let selection: LabSelection
@@ -153,13 +153,13 @@ extension EndgameTables {
     }
 }
 
-struct LabCard: Codable, Sendable {
+struct LabCard: Codable, Sendable, Equatable {
     let exercise: LabExercise
     var card: Card
     var path: LabPath?
 }
 
-public struct LabBook: Codable, Sendable {
+public struct LabBook: Codable, Sendable, Equatable {
     public internal(set) var current: LabRun?
     public internal(set) var history = [LabRun]()
     var catalog: LabCatalog?

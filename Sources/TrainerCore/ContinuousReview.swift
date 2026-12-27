@@ -6,7 +6,7 @@ public enum ReviewPool: String, Codable, Sendable {
 
 /// The current page is an ordinary practice set. Observation IDs let us skip
 /// boards already dealt without copying an ever-growing list into each save.
-struct ContinuousReview: Codable, Sendable {
+struct ContinuousReview: Codable, Sendable, Equatable {
     let pool: ReviewPool
     var firstPass = UUID()
     var previous = 0

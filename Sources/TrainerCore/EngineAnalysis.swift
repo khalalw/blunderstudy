@@ -679,7 +679,7 @@ extension UCISession {
 
 /// Stockfish can publish a final truncated PV with a bound at the node limit.
 /// Use only complete, exact-score UCI records with a valid WDL triple.
-struct SearchLine: Codable, Sendable {
+struct SearchLine: Codable, Sendable, Equatable {
     let wins, draws, losses: Int
     let moves: [String]
     let centipawns: Int?

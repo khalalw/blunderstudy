@@ -6,7 +6,7 @@ public enum PreparationTarget: Hashable, Sendable {
 }
 
 /// One first decision per normalized position, independent of recall and FSRS.
-struct PreparationResult: Codable, Sendable {
+struct PreparationResult: Codable, Sendable, Equatable {
     let submitted: Date
     let move: String
     let grade: Assessment.Grade?
