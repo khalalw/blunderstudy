@@ -190,7 +190,7 @@ struct DashboardView: View {
         } else if decisions(data).isEmpty {
             let pending = data.awaitingAnalysis
             EmptyPane(pending ? "Analysis pending" : "No matching decisions", systemImage: pending ? "cpu" : "shield",
-                description: Text(pending ? "Connect Stockfish in Settings and manage the queue in Games." :
+                description: Text(pending ? "Manage the analysis queue in Games." :
                         "Choose another category or period to explore the moves checked so far.")) {
                 if pending {
                     Button("Queue analysis for \(Desk.count(data.items.count, "game"))") {

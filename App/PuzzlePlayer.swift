@@ -146,7 +146,7 @@ struct PuzzlePlayer: View {
                     if !canCheck || error != nil {
                         Text(error ?? (retrying == nil && !unscored ? "Connect Stockfish to compare your move, or check it later in Practice history." : "Connect Stockfish to check this alternative."))
                         if !canCheck {
-                            AnalysisSettingsLink { Text("Set up Stockfish") }
+                            AnalysisSettingsLink { Text("Connect Stockfish") }
                         } else {
                             Button("Retry check") { error = nil; retry += 1 }
                         }

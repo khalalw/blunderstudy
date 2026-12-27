@@ -180,8 +180,8 @@ struct PeriodReportView: View {
             Text("You made no moves in \(games).")
         } else if engine.url == nil {
             HStack {
-                Text("Set up Stockfish to find patterns in \(games).")
-                AnalysisSettingsLink { Text("Set up Stockfish") }.buttonStyle(DeskButton())
+                Text("Connect Stockfish to find patterns in \(games).")
+                AnalysisSettingsLink { Text("Connect Stockfish") }.buttonStyle(DeskButton())
             }
         } else if !library.reportingGames.isDisjoint(with: data.games.map(\.id)) {
             Text("Checking moves for patterns…")

@@ -499,16 +499,16 @@ struct GameWorkspaceTests {
             let host = try #require(window.contentView)
             for _ in 0..<100 {
                 await refresh(window)
-                if controls(window)["Set up Stockfish"] != nil { break }
+                if controls(window)["Connect Stockfish"] != nil { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
             let text = labels(host)
             let target = count == 1 ? "this game" : "these 4 games"
-            #expect(text.contains("Set up Stockfish to find patterns in \(target)."))
+            #expect(text.contains("Connect Stockfish to find patterns in \(target)."))
             #expect(whyNotControl(count == 1 ? "1 game" : "4 games", in: host) == nil)
             #expect(!text.contains { $0.contains("Recurring themes") || $0.contains("Due reviews passed") ||
                                      $0.contains("Unfamiliar defenses") || $0.contains("Checking moves") })
-            try await press(window, "Set up Stockfish")
+            try await press(window, "Connect Stockfish")
             #expect(settings == .analysis)
         }
     }

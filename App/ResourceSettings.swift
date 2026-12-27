@@ -24,8 +24,10 @@ final class ResourceSetup {
     private(set) var testingMaia = false
 
     func refresh() async {
-        stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
-            .first(where: FileManager.default.isExecutableFile(atPath:))
+        if !AppPaths.includesEngines {
+            stockfishPath = ["/opt/homebrew/bin/stockfish", "/usr/local/bin/stockfish"]
+                .first(where: FileManager.default.isExecutableFile(atPath:))
+        }
         do {
             try await MaiaOpponent.checkInstallation()
             try Task.checkCancellation()
@@ -133,12 +135,12 @@ struct ResourceSettings<Controls: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("You can play through games and try sample positions offline without installing anything.")
+                Text("Endgame tables, reference games and extra puzzles are optional.")
                     .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }.disabled(setup.busy)
             }
-            row(.installStockfish, "Stockfish", "cpu", status: stockfishStatus) { stockfish }
+            row(.installStockfish, connection.engine.name ?? "Stockfish", "cpu", status: stockfishStatus) { stockfish }
             Divider()
             row(.maia, "Maia-3 5M", "person.crop.circle", status: maiaStatus) { maia }
             Divider()
@@ -185,14 +187,16 @@ struct ResourceSettings<Controls: View>: View {
 
     private var stockfishStatus: String {
         if connection.checking { return "Checking…" }
+        if connection.usingIncluded { return "Included" }
         if connection.engine.url != nil { return "Connected" }
-        if IncludedStockfish.url != nil { return "Included with the app" }
+        if connection.message != nil { return "Check connection" }
+        if AppPaths.includesEngines { return "Disconnected" }
         return setup.stockfishPath == nil ? "Not connected" : "Found on this Mac"
     }
 
     @ViewBuilder private var stockfish: some View {
         Text("Analyze completed games, check new answers and play a practice game.")
-        if connection.engine.url == nil && IncludedStockfish.url == nil {
+        if connection.engine.url == nil && !AppPaths.includesEngines {
             if let path = setup.stockfishPath {
                 Text(path).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
             } else {
@@ -208,7 +212,7 @@ struct ResourceSettings<Controls: View>: View {
         #if arch(arm64)
         switch setup.maia {
         case nil: "Checking…"
-        case .ready: MaiaOpponent.included ? "Included with the app" : "Installed"
+        case .ready: MaiaOpponent.included ? "Included" : "Installed"
         case .loadFailed: "Couldn’t load"
         case .unavailable: MaiaOpponent.included ? "Needs repair" : "Not installed"
         }
@@ -229,12 +233,12 @@ struct ResourceSettings<Controls: View>: View {
         }
         if setup.maia == .loadFailed {
             Text(MaiaOpponent.Failure.loadFailed.localizedDescription).foregroundStyle(Desk.warning)
-        } else if !MaiaOpponent.included {
+        } else if setup.maia == .unavailable && !MaiaOpponent.included {
             Text("Run this command in Terminal from the project folder to install the verified Core ML model. Run it again to check your installation offline.")
                 .foregroundStyle(Desk.muted)
             ResourceCommand(command: "bash Scripts/install-maia.sh")
         } else if setup.maia == .unavailable {
-            Text("Reinstall Blunderstudy to restore the included Maia player.").foregroundStyle(Desk.muted)
+            Text(MaiaOpponent.Failure.unavailable.localizedDescription).foregroundStyle(Desk.warning)
         }
         #else
         Text("Local Maia needs an Apple silicon Mac. Stockfish also supports Sparring.")

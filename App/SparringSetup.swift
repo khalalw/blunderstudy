@@ -146,7 +146,7 @@ struct SparringSetup: View {
                     .help("Pause for a local Stockfish estimate after each of your moves.")
             }
             if maia && installed == false {
-                ResourcesSettingsLink { Text("Set up Maia in Resources") }
+                ResourcesSettingsLink { Text(MaiaOpponent.included ? "Maia needs repair. Check Resources." : "Set up Maia in Resources") }
                     .font(.callout)
             }
             if missingStockfish {

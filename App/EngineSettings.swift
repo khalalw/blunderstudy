@@ -75,7 +75,12 @@ struct EngineSettings: View {
                 Divider()
                 ResourceSettings(setup: resources, connection: connection,
                                  canOpen: canOpenResources, open: openResource) {
-                    connectionControls
+                    if AppPaths.includesEngines && !connection.checking {
+                        if let message = connection.message { Text(message).foregroundStyle(Desk.warning) }
+                        manageEngine
+                    } else {
+                        connectionControls
+                    }
                 }
             }
         }
@@ -235,20 +240,16 @@ struct EngineSettings: View {
             HStack(spacing: 10) {
                 Image(systemName: "laptopcomputer").font(.title2).foregroundStyle(Desk.accent).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(connection.engine.name.map { "\($0) on this Mac" } ?? "Stockfish on this Mac").font(.headline)
+                    Text(connection.engine.name ?? "Stockfish").font(.headline)
                     if !connection.checking { Text(status).font(.callout).foregroundStyle(Desk.muted) }
                 }
                 Spacer()
-                if !connection.checking && (connection.engine.url != nil || connection.remembered) {
-                    Menu("Manage") {
-                        useIncludedEngine
-                        chooseEngine
-                        Button(connection.remembered ? "Disconnect and forget" : "Disconnect") {
-                            connection.disconnect()
-                        }
-                    }.fixedSize()
-                } else if !connection.checking && pane == .analysis && IncludedStockfish.url == nil {
-                    chooseEngine.fixedSize()
+                if !connection.checking {
+                    if AppPaths.includesEngines || connection.engine.url != nil || connection.remembered {
+                        manageEngine
+                    } else if pane == .analysis {
+                        chooseEngine.fixedSize()
+                    }
                 }
             }
             if connection.checking {
@@ -257,11 +258,9 @@ struct EngineSettings: View {
                     Text("Checking Stockfish…")
                     if let task { Button("Cancel") { task.cancel() } }
                 }
-            } else if connection.engine.url == nil && !connection.remembered &&
-                        (pane == .resources || IncludedStockfish.url != nil) {
+            } else if pane == .resources && connection.engine.url == nil && !connection.remembered {
                 HStack {
-                    useIncludedEngine
-                    if pane == .resources, let path = resources.stockfishPath {
+                    if let path = resources.stockfishPath {
                         Button("Use Homebrew copy…") {
                             let url = URL(fileURLWithPath: path)
                             selected = Selection(url: url, resolved: url.resolvingSymlinksInPath())
@@ -287,12 +286,28 @@ struct EngineSettings: View {
         .accessibilityHint("Review an SSH worker configuration without connecting.")
     }
 
-    @ViewBuilder private var useIncludedEngine: some View {
-        if let url = IncludedStockfish.url, connection.usingIncluded || url != connection.engine.url {
-            Button(connection.usingIncluded ? "Trust included Stockfish…" : "Use included Stockfish…") {
-                selected = Selection(url: url, resolved: url)
+    private var manageEngine: some View {
+        Menu("Manage") {
+            if let url = IncludedStockfish.url {
+                if !connection.usingIncluded {
+                    Button("Use included Stockfish") {
+                        task = Task {
+                            defer { task = nil }
+                            await connection.useIncluded()
+                        }
+                    }
+                } else if connection.persistentPlan {
+                    Button("Trust included Stockfish…") { selected = Selection(url: url, resolved: url) }
+                }
             }
-        }
+            chooseEngine
+            if connection.engine.url != nil || connection.remembered {
+                Divider()
+                Button(connection.remembered ? "Disconnect and forget" : "Disconnect") {
+                    connection.disconnect()
+                }
+            }
+        }.fixedSize()
     }
 
     private var chooseEngine: some View {
@@ -307,8 +322,10 @@ struct EngineSettings: View {
 
     private var status: String {
         if let message = connection.message { return message }
-        if connection.engine.url == nil { return "Choose a trusted local copy to check moves and analyze completed games." }
-        if connection.usingIncluded { return "Included with the app. Connects automatically on launch." }
+        if connection.usingIncluded { return "Included" }
+        if connection.engine.url == nil {
+            return AppPaths.includesEngines ? "Disconnected" : "Choose a trusted local copy to analyze completed games."
+        }
         return connection.remembered ? "Reconnects on launch while this copy is unchanged." : "Connected for this launch only."
     }
 

@@ -483,7 +483,7 @@ struct BlindReportRetry: View {
                         }
                     } else if engine.url == nil && !board.smallEnding {
                         Text("Your move is ungraded. Connect Stockfish to check it.").foregroundStyle(.secondary)
-                        AnalysisSettingsLink { Text("Set up Stockfish") }
+                        AnalysisSettingsLink { Text("Connect Stockfish") }
                     } else if let error {
                         Text(error)
                         Button("Retry check") { request = UUID() }

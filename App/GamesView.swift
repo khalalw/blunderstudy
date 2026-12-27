@@ -65,7 +65,7 @@ struct ImportView: View {
                     .foregroundStyle(.secondary)
                 Toggle("Queue my moves for Stockfish analysis", isOn: $analyze)
                 if analyze {
-                    Text("Runs while the app is open, including on battery. You can connect Stockfish later and pause in Games.")
+                    Text("Runs while the app is open, including on battery. Pause or resume analysis in Games.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("These are my completed games and the side is correct.", isOn: $confirmed)
@@ -641,7 +641,7 @@ struct GameReview: View {
                     } else if engine.url != nil {
                         Button("Check \(game.san[index])", action: evaluate)
                     } else {
-                        AnalysisSettingsLink { Text("Set up Stockfish to check moves") }
+                        AnalysisSettingsLink { Text("Connect Stockfish to check moves") }
                     }
                     ThreatControls()
                 }

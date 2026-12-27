@@ -822,6 +822,39 @@ extension EngineTests {
         let after = EngineConnection(preferences: prefs)
         await after.restore(included: updated) { Issue.record("Reconnected after disconnect") }
         #expect(after.engine.url == nil && !after.remembered)
+
+        await after.useIncluded(updated) { checked += 1 }
+        #expect(after.usingIncluded && !after.remembered && checked == 3)
+        let relaunched = EngineConnection(preferences: prefs)
+        await relaunched.restore(included: first) { checked += 1 }
+        #expect(relaunched.engine.url == first && relaunched.usingIncluded && checked == 4)
+        // A failed runtime signature check can disconnect LocalEngine directly.
+        relaunched.engine.disconnect()
+        #expect(!relaunched.usingIncluded)
+    }
+
+    @MainActor @Test func switchingBackToIncludedOnlyReplacesSavedChoiceAfterVerification() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let selected = try reviewFixture()
+        let included = try reviewFixture()
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            for file in [selected, included] { try? FileManager.default.removeItem(at: file) }
+        }
+        let connection = EngineConnection(preferences: prefs)
+        await connection.approve(selected, resolved: selected, remember: true)
+        await connection.useIncluded(included) { throw EngineProbe.Failure.invalidFile }
+        #expect(connection.message != nil && connection.remembered && connection.engine.url == selected)
+        let canceled = Task {
+            await connection.useIncluded(included) { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        await canceled.value
+        #expect(!connection.checking && connection.engine.url == selected && !connection.usingIncluded)
+        #expect(EngineConnection(preferences: prefs).remembered)
+        await connection.useIncluded(included) {}
+        #expect(connection.usingIncluded && connection.engine.url == included && connection.message == nil)
+        #expect(!EngineConnection(preferences: prefs).remembered)
     }
 
     @MainActor @Test func savedChoiceWinsEvenIfMissing() async throws {
@@ -852,6 +885,9 @@ extension EngineTests {
             prefs.removePersistentDomain(forName: domain)
             try? FileManager.default.removeItem(at: included)
         }
+        let damaged = EngineConnection(preferences: prefs)
+        await damaged.restore(included: nil, packaged: true) { Issue.record("Missing executable") }
+        #expect(damaged.engine.url == nil && damaged.message?.contains("Reinstall") == true)
         let invalid = EngineConnection(preferences: prefs)
         await invalid.restore(included: included) {
             try await IncludedStockfish.verify(in: included)
