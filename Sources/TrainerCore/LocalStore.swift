@@ -27,7 +27,7 @@ public struct StorageError: LocalizedError {
 public struct LocalStore: Sendable {
     private let path: String
     var file: URL { URL(fileURLWithPath: path) }
-    static let schemaVersion = 28
+    static let schemaVersion = 29
 
     public init(file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -50,17 +50,23 @@ public struct LocalStore: Sendable {
                     // Earlier stores support opaque practice bytes for export.
                     if version >= 15 && legacyPractice == nil { return }
                 }
-                // Validate the v27 split before creating tables or a backup. A damaged
+                // Validate existing split rows before creating tables or a backup. A damaged
                 // original can still supply verified games in a temporary session.
-                if version == 27 {
+                if version >= 27 {
+                    // An unexpected second schedule must never be merged with the inline one.
+                    guard try db.number("SELECT count(*) FROM sqlite_schema WHERE name = 'reminders' COLLATE NOCASE") == 0
+                    else { return }
                     if let head = legacyPractice {
                         previous = head
-                        previous.mixedViews = nil
-                        previous.measurements = nil
+                        previous.reminders = nil
+                        if version == 27 {
+                            previous.mixedViews = nil
+                            previous.measurements = nil
+                        }
                         guard head.historyLengths?.count == 4, head.notebook == nil,
-                              (try? PracticeParts.restore(db, into: &previous, recover: true, schema27: true)) != nil
+                              (try? PracticeParts.restore(db, into: &previous, recover: true, version: version)) != nil
                         else { return }
-                    } else if (try? Self.hasHistory(db, schema27: true)) != false { return }
+                    } else if (try? Self.hasHistory(db, version: version)) != false { return }
                 }
                 // Keep a consistent rollback copy for older builds.
                 try db.backup(to: file.deletingLastPathComponent()
@@ -85,7 +91,7 @@ public struct LocalStore: Sendable {
             if version < 4 {
                 try db.run("CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL)")
             }
-            if version < 28 {
+            if version < 29 {
                 try PracticeHistory.migrate(db, from: version, practice: legacyPractice, previous: previous)
             }
             // v15 could isolate v12 material evidence. v16 would drop study
@@ -158,11 +164,11 @@ public struct LocalStore: Sendable {
         try transaction { try Self.snapshot($0, recover: recover) }
     }
 
-    private static func hasHistory(_ db: Connection, schema27: Bool = false) throws -> Bool {
+    private static func hasHistory(_ db: Connection, version: Int = schemaVersion) throws -> Bool {
         try db.number("""
             SELECT EXISTS(SELECT 1 FROM attempts UNION ALL SELECT 1 FROM observations
                 UNION ALL SELECT 1 FROM thinking_history UNION ALL SELECT 1 FROM studies)
-            """) != 0 || PracticeParts.present(db, schema27: schema27)
+            """) != 0 || PracticeParts.present(db, version: version)
     }
 
     static func snapshot(_ db: Connection, recover: Bool) throws -> Snapshot {

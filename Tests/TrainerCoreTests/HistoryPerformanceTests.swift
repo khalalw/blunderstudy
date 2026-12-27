@@ -708,10 +708,13 @@ private extension ReminderSample {
         transaction = milliseconds() - start
         bytes = try Connection.transaction(path: store.file.path) { try $0.number("SELECT length(record) FROM practice") }
 
-        let encoding = milliseconds()
-        let size = try JSONEncoder().encode(after.schedule).count
-        codec = milliseconds() - encoding
-        try #require(size < bytes)
+        // A deletion binds just the key. Unrelated writes have no reminder payload.
+        if let changed, let reminder = after.schedule[changed] {
+            let encoding = milliseconds()
+            let data = try JSONEncoder().encode(PracticeParts.ReminderRow(exercise: changed, reminder: reminder))
+            codec = milliseconds() - encoding
+            try #require(!data.isEmpty)
+        }
 
         // Repeat just the copy-on-write mutations, without grading or searching.
         let copying = milliseconds()
@@ -746,14 +749,23 @@ private extension ReminderSample {
             h.measurements?.records = []
             h.mixedViews = nil
             h.measurements?.reveals = []
+            h.reminders = nil
             return h
         }
         let comparing = milliseconds()
         let slots = differences(before.attempts, after.attempts) +
             differences(before.measurements?.records ?? [], after.measurements?.records ?? [])
         let headChanged = head(before) != head(after)
+        let old = before.schedule, new = after.schedule
+        var edits = 0
+        if old != new {
+            for id in old.keys where new[id] == nil { edits += 1 }
+            for (id, reminder) in new where old[id] != reminder { edits += 1 }
+        }
         compare = milliseconds() - comparing
-        try #require(headChanged && slots == (answer ? 2 : attempt == nil ? 0 : 1))
+        try #require(headChanged == (answer || changed == nil))
+        try #require(edits == (changed == nil ? 0 : 1))
+        try #require(slots == (answer ? 2 : attempt == nil ? 0 : 1))
     }
 
     mutating func probeOpen(_ file: URL, practice: Practice, games: [String: LibraryGame]) throws {
@@ -764,9 +776,16 @@ private extension ReminderSample {
         try #require(snapshot.revision > 0 && snapshot.practice?.schedule == practice.schedule)
         let data = try Connection.transaction(path: file.path) { try $0.practiceData() }
         bytes = try #require(data).count
-        let encoded = try JSONEncoder().encode(practice.schedule)
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        let encoded = try practice.schedule.map {
+            try encoder.encode(PracticeParts.ReminderRow(exercise: $0.key, reminder: $0.value))
+        }
         let decoding = milliseconds()
-        let decoded = try JSONDecoder().decode([Exercise: Practice.Reminder].self, from: encoded)
+        var decoded = [Exercise: Practice.Reminder]()
+        for data in encoded {
+            let row = try decoder.decode(PracticeParts.ReminderRow.self, from: data)
+            decoded[row.exercise] = row.reminder
+        }
         codec = milliseconds() - decoding
         try #require(decoded == practice.schedule)
         // Open validates rather than diffing. Time the actual isolation pass
