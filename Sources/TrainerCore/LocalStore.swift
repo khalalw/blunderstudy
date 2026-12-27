@@ -40,7 +40,15 @@ public struct LocalStore: Sendable {
             guard try Self.recognizes(db, version: version) else {
                 throw StorageError("This file is not a recognized Blunderstudy library. The original was left unchanged.")
             }
+            var legacyPractice: Practice?
             if version > 0 && version < Self.schemaVersion {
+                if let bytes = try db.practiceData() {
+                    legacyPractice = try? JSONDecoder().decode(Practice.self, from: bytes)
+                    // Leave unreadable journal stores on their original schema.
+                    // Recovery can still replay games, and writes require v27.
+                    // Earlier stores support opaque practice bytes for export.
+                    if version >= 15 && legacyPractice == nil { return }
+                }
                 // Keep a consistent rollback copy for older builds.
                 try db.backup(to: file.deletingLastPathComponent()
                     .appendingPathComponent("Before-v\(max(3, version + 1))-\(UUID().uuidString).sqlite"))
@@ -65,7 +73,7 @@ public struct LocalStore: Sendable {
                 try db.run("CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL)")
             }
             if version < 27 {
-                try PracticeHistory.migrate(db, from: version)
+                try PracticeHistory.migrate(db, from: version, practice: legacyPractice)
             }
             // v15 could isolate v12 material evidence. v16 would drop study
             // metadata on the next write. v17 would drop a mixed daily session.

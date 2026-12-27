@@ -520,4 +520,40 @@ extension PracticePartsTests {
         #expect(library.practice == expected)
         #expect(try store.snapshot(recover: true).practice == (count > 5 ? original : expected))
     }
+
+    @MainActor @Test(arguments: [15, 22, 23, 26])
+    func unreadableLegacyPracticeOpensGamesTemporarily(_ version: Int) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        _ = try legacy(populated(game), game: game, version: version)
+        try Connection.transaction(path: file.path) { db in
+            try db.run("UPDATE practice SET record=X'ff'")
+        }
+        let bytes = try Data(contentsOf: file)
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.ready && library.temporary && library.problem != nil)
+        #expect(library.games.map(\.id) == [game.id])
+        library.remove(game)
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    @Test func migrationRejectsChangedButDecodableRows() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        _ = try legacy(populated(game), game: game, version: 26)
+        try Connection.transaction(path: file.path) { db in
+            try db.run("""
+                CREATE TRIGGER alter_run AFTER INSERT ON practice BEGIN
+                    UPDATE lab_runs SET record = CAST(json_set(CAST(record AS TEXT), '$.seconds', 999) AS BLOB);
+                END
+                """)
+        }
+        let bytes = try Data(contentsOf: file)
+        #expect(throws: StorageError.self) { try LocalStore(file: file) }
+        #expect(try Data(contentsOf: file) == bytes)
+        try Connection.transaction(path: file.path) { (db: Connection) throws -> Void in
+            #expect(try db.number("PRAGMA user_version") == 26)
+        }
+    }
 }

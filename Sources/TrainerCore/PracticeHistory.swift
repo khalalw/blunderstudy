@@ -12,7 +12,7 @@ struct PracticeHistory {
         case attempts, observations, thoughts = "thinking_history"
     }
 
-    static func migrate(_ db: Connection, from version: Int) throws {
+    static func migrate(_ db: Connection, from version: Int, practice: Practice?) throws {
         try PracticeParts.create(db)
         if version < 23 {
             try db.run("CREATE TABLE IF NOT EXISTS studies (slot INTEGER PRIMARY KEY, id TEXT NOT NULL, record BLOB NOT NULL)")
@@ -24,33 +24,36 @@ struct PracticeHistory {
                 try db.run("CREATE INDEX \(name)_latest ON \(name)(slot, seq DESC)")
             }
         }
-        guard let saved = try db.practiceData() else { return }
-        guard let practice = try? JSONDecoder().decode(Practice.self, from: saved) else {
-            // Pre-journal stores can carry opaque data for byte-for-byte export.
-            if version < 15 { return }
-            throw PracticeParts.failure
-        }
+        guard let practice else { return }
+        var fields: [String]?
         if try PracticeParts.present(db) {
             // Never overwrite a partially populated split or merge it with inline data.
-            var restored = practice, fields: [String]?
+            var restored = practice
             try PracticeParts.restore(db, into: &restored, recover: true, export: &fields)
             return
         }
         let history = PracticeHistory(old: Practice(), new: practice)
+        var expected = practice
         if version < 15 {
+            expected = head(practice)
             try history.write(db, initial: true)
         } else {
             // Migrate only the inline values. The existing journal and study
             // lengths must survive even though the corresponding arrays are empty.
-            var head = practice
-            if version < 23, head.historyLengths?.count == Table.allCases.count {
+            if version < 23, expected.historyLengths?.count == Table.allCases.count {
                 try history.writeStudies(db)
-                head.historyLengths?.append(practice.studies.count)
-                head.notebook = nil
+                expected.historyLengths?.append(practice.studies.count)
+                expected.notebook = nil
             }
-            guard head.historyLengths?.count == 4, head.notebook == nil else { throw PracticeParts.failure }
-            try history.writeHead(head, db, initial: true)
+            guard expected.historyLengths?.count == 4, expected.notebook == nil else { throw PracticeParts.failure }
+            try history.writeHead(expected, db, initial: true)
         }
+        // Compare the reconstructed head before committing. Even invalid but
+        // decodable records must survive unchanged for subsequent isolation.
+        guard let bytes = try db.practiceData(),
+              var restored = try? JSONDecoder().decode(Practice.self, from: bytes) else { throw PracticeParts.failure }
+        try PracticeParts.restore(db, into: &restored, recover: true, export: &fields)
+        guard restored == expected else { throw PracticeParts.failure }
     }
 
     private func changed<T: Equatable>(_ before: [T], _ after: [T], write: (Int, T) throws -> Void) rethrows {
