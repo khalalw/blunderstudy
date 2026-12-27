@@ -103,14 +103,22 @@ struct PracticePartsTests {
         _ = try LocalStore(file: file)
         return try Connection.transaction(path: file.path) { db in
             var head = value
-            if version == 27 {
-                // Schema 27 split Lab and repertoire history but kept game views
-                // and solution reveals in the practice row.
+            if version >= 27 {
+                // Both versions kept reminders inline. Only v28 split the replay rows.
                 var parts = value
-                parts.mixedViews = nil
-                parts.measurements = nil
+                parts.reminders = nil
+                if version == 27 {
+                    parts.mixedViews = nil
+                    parts.measurements = nil
+                } else {
+                    head.mixedViews = nil
+                    head.measurements?.reveals = []
+                }
                 try PracticeParts.write(from: Practice(), to: parts, initial: true, in: db)
-                for table in PracticeParts.reviewTables { try db.run("DROP TABLE \(table)") }
+                try db.run("DROP TABLE reminders")
+                if version == 27 {
+                    for table in PracticeParts.reviewTables { try db.run("DROP TABLE \(table)") }
+                }
                 head.labRecord = nil
                 head.repertoire = nil
                 head.registrations = nil
@@ -138,7 +146,7 @@ struct PracticePartsTests {
         }
     }
 
-    @Test(arguments: [14, 15, 22, 23, 24, 25, 26, 27])
+    @Test(arguments: [14, 15, 22, 23, 24, 25, 26, 27, 28])
     func migratesAllPartsIncludingDuplicateIDs(_ version: Int) throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
@@ -173,6 +181,8 @@ struct PracticePartsTests {
             let head = try JSONDecoder().decode(Practice.self, from: #require(try db.practiceData()))
             #expect(!PracticeParts.inline(head) && head.historyLengths == [1, 0, 0, 0])
             #expect(head.mixedViews == nil && head.measurements?.reveals.isEmpty == true)
+            #expect(head.reminders == nil)
+            #expect(try db.number("SELECT count(*) FROM reminders") == expected.schedule.count)
             #expect(try db.number("SELECT count(*) FROM mixed_views") == 1)
             #expect(try db.number("SELECT count(*) FROM reveals") == 2)
             #expect(try db.number("SELECT count(*) FROM attempts") == 1)
@@ -190,7 +200,7 @@ struct PracticePartsTests {
         }
     }
 
-    @Test(arguments: [26, 27])
+    @Test(arguments: [26, 27, 28])
     func migrationFailureRollsBackTablesHeadAndRevision(_ version: Int) throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
@@ -205,7 +215,10 @@ struct PracticePartsTests {
             #expect(try db.number("PRAGMA user_version") == version)
             #expect(try db.number("SELECT revision FROM changes") == 0)
             #expect(try db.practiceData() == saved)
-            for table in version == 27 ? PracticeParts.reviewTables : PracticeParts.tables {
+            var added = ["reminders"]
+            if version < 28 { added += PracticeParts.reviewTables }
+            if version < 27 { added = PracticeParts.tables }
+            for table in added {
                 #expect(try db.number("SELECT count(*) FROM sqlite_schema WHERE name='\(table)'") == 0)
             }
             try db.run("DROP TRIGGER fail")
@@ -213,12 +226,92 @@ struct PracticePartsTests {
         #expect(try LocalStore(file: file).snapshot().practice?.lab.history.count == 1)
     }
 
-    @MainActor @Test(arguments: ["DELETE FROM practice", "DELETE FROM practice_parts",
-                                 "UPDATE practice_parts SET record=X'ff'", "DELETE FROM lab_runs"])
-    func damagedSchema27CannotLoseExistingPartsDuringUpgrade(_ damage: String) async throws {
+    @Test(arguments: [false, true])
+    func migrationDistinguishesLegacyFromClearedSchedule(_ cleared: Bool) throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
-        _ = try legacy(populated(game), game: game, version: 27)
+        var value = try populated(game)
+        try #require(value.attempts.last?.revisit == true)
+        value.reminders = cleared ? [:] : nil
+        _ = try legacy(value, game: game, version: 28)
+        let store = try LocalStore(file: file)
+        let restored = try #require(store.snapshot().practice)
+        #expect(restored == value)
+        #expect(restored.schedule.isEmpty == cleared)
+        let bytes = try #require(store.read().practice)
+        #expect(try JSONDecoder().decode(Practice.self, from: bytes) == value)
+    }
+
+    @Test func migrationKeepsCardsOverridesAndReplaySequences() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        var value = try populated(game)
+        let item = Exercise.game(game.id, 2)
+        let move = game.game.moves[2]
+        let answer = Attempt(id: UUID(), exercise: item, submitted: date, uci: move.uci, san: game.game.san[2])
+        value.attempts.append(answer)
+        value.grade(answer, result: .miss, library: [game], analyses: [:])
+        value.scheduleReview(item, days: 14, now: date)
+        try #require(value.schedule[item]?.card?.reps == 1)
+        value.scheduleReview(.punish(game.id, 2), days: 3, now: date)
+        value.scheduleReview(.sample(Sample.all[0].id), days: 4, now: date)
+        _ = try legacy(value, game: game, version: 28)
+        try Connection.transaction(path: file.path) { db in
+            for table in PracticeParts.reviewTables { try db.run("UPDATE \(table) SET seq = seq + 10") }
+        }
+        let store = try LocalStore(file: file)
+        #expect(try store.snapshot().practice == value)
+        let bytes = try #require(store.read().practice)
+        #expect(try JSONDecoder().decode(Practice.self, from: bytes) == value)
+        try Connection.transaction(path: file.path) { (db: Connection) throws -> Void in
+            #expect(try db.number("SELECT count(*) FROM reminders") == 4)
+            #expect(try db.number("SELECT count(*) FROM mixed_views WHERE seq = 11") == 1)
+            #expect(try db.number("SELECT count(*) FROM reveals WHERE seq IN (11,12)") == 2)
+        }
+    }
+
+    @MainActor @Test(arguments: ["DELETE FROM reveals", "UPDATE mixed_views SET record=X'ff'",
+                                 "CREATE TABLE reminders (id TEXT PRIMARY KEY, record BLOB NOT NULL)"], [false, true])
+    func inconsistentTablesBlockReminderMigration(damage: String, legacySchedule: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        var practice = try populated(game)
+        if legacySchedule { practice.reminders = nil }
+        _ = try legacy(practice, game: game, version: 28)
+        try Connection.transaction(path: file.path) { try $0.run(damage) }
+        let bytes = try Data(contentsOf: file)
+        let library = Library()
+        await library.open(file: file)
+        #expect(library.ready && library.temporary && library.problem != nil)
+        #expect(library.games.map(\.id) == [game.id])
+        let notice = library.problem
+        library.remove(game)
+        #expect(library.games.isEmpty && library.problem == notice)
+        #expect(try Data(contentsOf: file) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [file.lastPathComponent])
+    }
+
+    @MainActor @Test func mismatchedReminderKeyProtectsTheOriginal() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game(), store = try LocalStore(file: file)
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(populated(game)), revision: 0)
+        try Connection.transaction(path: file.path) { db in
+            try db.run("UPDATE reminders SET id = ?", key: PracticeParts.ReminderRow.key(.game(game.id, 2)))
+        }
+        let bytes = try Data(contentsOf: file)
+        #expect(throws: StorageError.self) { try store.read() }
+        let library = Library()
+        await library.open(file: file)
+        #expect(library.ready && library.temporary && library.problem != nil)
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    @MainActor @Test(arguments: [27, 28], ["DELETE FROM practice", "DELETE FROM practice_parts",
+                                          "UPDATE practice_parts SET record=X'ff'", "DELETE FROM lab_runs"])
+    func damagedSplitCannotLoseExistingPartsDuringUpgrade(version: Int, damage: String) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        _ = try legacy(populated(game), game: game, version: version)
         try Connection.transaction(path: file.path) { try $0.run(damage) }
         let bytes = try Data(contentsOf: file)
         let library = Library()
@@ -392,6 +485,12 @@ extension PracticePartsTests {
             library.revealedSolution(decision)
             try check(["reveals", "practice_parts", "practice"])
         }
+        try #require(library.edit { $0.scheduleReview(decision, days: 3, now: date) })
+        try check(["reminders", "practice_parts"])
+        try #require(library.edit { $0.scheduleReview(decision, days: 7, now: date) })
+        try check(["reminders"])
+        try #require(library.edit { $0.scheduleReview(decision, days: nil, now: date) })
+        try check(["reminders", "practice_parts"])
         try #require(library.edit { $0.mixedViews?[0].recognized = true })
         try check(["mixed_views"])
         let copy = try JSONDecoder().decode(Practice.self, from: #require(try store.read().practice))
@@ -416,6 +515,31 @@ extension PracticePartsTests {
         #expect(!library.edit { $0.labRecord = nil; $0.repertoire = nil })
         let saved = try store.snapshot()
         #expect(saved.revision == 1 && saved.practice == old && library.practice == old)
+    }
+
+    @MainActor @Test func failedHeadWriteRollsBackReminderAttemptAndReveal() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game(), store = try LocalStore(file: file)
+        let old = try populated(game)
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(old), revision: 0)
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.practice == old && !library.temporary)
+        try Connection.transaction(path: file.path) { db in
+            try db.run("CREATE TRIGGER fail BEFORE INSERT ON practice BEGIN SELECT RAISE(ABORT,'test'); END")
+        }
+        let item = Exercise.game(game.id, 4)
+        #expect(!library.edit {
+            $0.scheduleReview(item, days: nil, now: date)
+            $0.measurements?.reveal(item, board: game.game.positions[4], at: date)
+        })
+        let saved = try store.snapshot()
+        #expect(saved.revision == 1 && saved.practice == old && library.practice == old)
+        try Connection.transaction(path: file.path) { (db: Connection) throws -> Void in
+            #expect(try db.number("SELECT count(*) FROM attempts") == 1)
+            #expect(try db.number("SELECT count(*) FROM reminders") == 1)
+            #expect(try db.number("SELECT count(*) FROM reveals") == 2)
+        }
     }
 
     @MainActor @Test func deletingGameCleansEveryPart() async throws {
@@ -497,7 +621,11 @@ extension PracticePartsTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game(), store = try LocalStore(file: file)
         let good = try ThinkingTests().timed()
-        let before = try populated(game, personal: true)
+        var before = try populated(game, personal: true)
+        let item = Exercise.game(good.id, 4)
+        before.scheduleReview(item, days: 7, now: date)
+        before.sawDecision(item, session: nil, now: date)
+        before.measurements?.reveal(item, board: good.game.positions[4], at: date)
         try store.save(adding: [game.record, good.record], practice: JSONEncoder().encode(before), revision: 0)
         try Connection.transaction(path: file.path) { db in
             try db.run("UPDATE games SET record=X'ff' WHERE id=?", key: game.id)
@@ -506,6 +634,9 @@ extension PracticePartsTests {
         await library.open(file: file)
         try #require(library.ready && !library.temporary && library.problem != nil)
         let saved = try #require(store.snapshot().practice)
+        #expect(saved.schedule.count == 1 && saved.schedule[item] == before.schedule[item])
+        #expect(saved.mixedViews?.map(\.exercise) == [item])
+        #expect(saved.measurements?.reveals.map(\.exercise) == [item])
         #expect(saved.lab.history.isEmpty && saved.lab.current == nil)
         #expect(saved.repertoire == before.repertoire)
         #expect(saved.registrations?.isEmpty == true && saved.skillBaselines?.isEmpty == true)
@@ -516,7 +647,7 @@ extension PracticePartsTests {
 }
 
 extension PracticePartsTests {
-    @MainActor @Test(arguments: [26, 27, LocalStore.schemaVersion], ["run", "card", "key", "entry", "reply"])
+    @MainActor @Test(arguments: [26, 27, 28, LocalStore.schemaVersion], ["run", "card", "key", "entry", "reply"])
     func recoverableRowsKeepOtherPracticeEditable(version: Int, damage: String) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
@@ -585,7 +716,7 @@ extension PracticePartsTests {
         #expect(try store.snapshot(recover: true).practice == (count > 5 ? original : expected))
     }
 
-    @MainActor @Test(arguments: [15, 22, 23, 26, 27])
+    @MainActor @Test(arguments: [15, 22, 23, 26, 27, 28])
     func unreadableLegacyPracticeOpensGamesTemporarily(_ version: Int) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
@@ -602,7 +733,7 @@ extension PracticePartsTests {
         #expect(try Data(contentsOf: file) == bytes)
     }
 
-    @Test(arguments: [26, 27])
+    @Test(arguments: [26, 27, 28])
     func migrationRejectsChangedButDecodableRows(_ version: Int) throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()

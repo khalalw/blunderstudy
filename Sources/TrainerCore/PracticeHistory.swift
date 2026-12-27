@@ -1,7 +1,7 @@
 import Foundation
 import CSQLite
 
-/// The practice row holds the current session, schedules and lengths. These
+/// The practice row holds the current session, metadata and lengths. These
 /// journals append only changed slots, including late grades and corrections.
 /// Shrinking a list removes its tail logically. Reuse appends a newer version.
 struct PracticeHistory {
@@ -27,11 +27,14 @@ struct PracticeHistory {
         guard let practice else { return }
         var expected = practice
         let history = PracticeHistory(old: Practice(), new: practice)
-        if version == 27 {
+        if version >= 27 {
             // Keep the validated split, journal lengths and original sequence numbers.
             expected = previous
-            expected.mixedViews = practice.mixedViews
-            expected.measurements = practice.measurements
+            if version == 27 {
+                expected.mixedViews = practice.mixedViews
+                expected.measurements = practice.measurements
+            }
+            expected.reminders = practice.reminders
             try PracticeHistory(old: previous, new: expected).writeHead(expected, db, initial: false, migrating: true)
         } else if try PracticeParts.present(db) {
             // Never overwrite a partially populated split or merge it with inline data.
@@ -136,6 +139,7 @@ struct PracticeHistory {
             copy.skillBaselines = nil
             copy.mixedViews = nil
             copy.measurements?.reveals = []
+            copy.reminders = nil
             return copy
         }
         let head = inline(practice)

@@ -201,7 +201,8 @@ public struct Practice: Codable, Sendable, Equatable {
     public init() {}
 
     // Nil means a legacy library. Derive its schedule once, before changing any attempts.
-    private var reminders: [Exercise: Reminder]?
+    // Persistence must keep nil distinct from a deliberately emptied schedule.
+    var reminders: [Exercise: Reminder]?
     var schedule: [Exercise: Reminder] {
         if let reminders { return reminders }
         var result = [Exercise: Reminder]()

@@ -17,6 +17,7 @@ struct PracticeParts: Codable, Equatable {
     let skills: Int?
     let mixedViews: Int?
     let reveals: Int?
+    let reminders: Int?
 
     init(_ practice: Practice) {
         let lab = practice.lab
@@ -34,37 +35,58 @@ struct PracticeParts: Codable, Equatable {
         skills = practice.skillBaselines?.count
         mixedViews = practice.mixedViews?.count
         reveals = practice.measurements?.reveals.count
+        reminders = practice.reminders?.count
     }
 
     static let reviewTables = ["mixed_views", "reveals"]
     static let ordered = ["lab_runs", "lab_views", "lab_entries", "lab_baselines", "registrations", "skill_baselines"] + reviewTables
-    static let keyed = ["lab_cards", "repertoire"]
+    static let keyed = ["lab_cards", "repertoire", "reminders"]
     static let singletons = ["lab_current", "practice_parts"]
     static let tables = ordered + keyed + singletons
     static let failure = StorageError("Saved practice data is missing or damaged. No records were reset.")
 
+    private static func exists(_ table: String, in version: Int) -> Bool {
+        if table == "reminders" { return version >= 29 }
+        if reviewTables.contains(table) { return version >= 28 }
+        return version >= 27
+    }
+
     static func create(_ db: Connection, from version: Int) throws {
-        for table in version == 27 ? reviewTables : ordered {
+        for table in ordered where !exists(table, in: version) {
             try db.run("CREATE TABLE IF NOT EXISTS \(table) (seq INTEGER PRIMARY KEY CHECK(seq > 0), record BLOB NOT NULL)")
         }
-        guard version < 27 else { return }
-        for table in keyed {
+        for table in keyed where !exists(table, in: version) {
             try db.run("CREATE TABLE IF NOT EXISTS \(table) (id TEXT PRIMARY KEY NOT NULL, record BLOB NOT NULL)")
         }
-        for table in singletons {
+        for table in singletons where !exists(table, in: version) {
             try db.run("CREATE TABLE IF NOT EXISTS \(table) (id INTEGER PRIMARY KEY CHECK(id = 1), record BLOB NOT NULL)")
         }
     }
 
-    static func present(_ db: Connection, schema27: Bool = false) throws -> Bool {
-        let available = schema27 ? tables.filter { !reviewTables.contains($0) } : tables
+    static func present(_ db: Connection, version: Int = LocalStore.schemaVersion) throws -> Bool {
+        let available = tables.filter { exists($0, in: version) }
         let query = available.map { "SELECT 1 FROM \($0)" }.joined(separator: " UNION ALL ")
         return try db.number("SELECT EXISTS(\(query))") != 0
     }
 
     static func inline(_ value: Practice) -> Bool {
         value.labRecord != nil || value.repertoire != nil || value.registrations != nil || value.skillBaselines != nil ||
-            value.mixedViews != nil || value.measurements?.reveals.isEmpty == false
+            value.mixedViews != nil || value.measurements?.reveals.isEmpty == false || value.reminders != nil
+    }
+
+    // The key addresses a single row. Keep the typed exercise in the record
+    // as well so moving a valid card to a different key fails validation.
+    struct ReminderRow: Codable {
+        let exercise: Exercise
+        let reminder: Practice.Reminder
+
+        static func key(_ exercise: Exercise) -> String {
+            switch exercise {
+            case .sample(let id): return "sample:\(id)"
+            case let .game(id, ply): return "game:\(ply):\(id)"
+            case let .punish(id, ply): return "punish:\(ply):\(id)"
+            }
+        }
     }
 
     // Ordered collections have no unique domain key. In particular, old runs
@@ -103,8 +125,8 @@ struct PracticeParts: Codable, Equatable {
                 try db.run("INSERT INTO \(table)(record) VALUES (?)", data: encoder.encode(row))
             }
         }
-        func keyed<K: Hashable, V: Encodable & Equatable>(_ table: String, _ before: [K: V], _ after: [K: V],
-                                                           key: (K) throws -> String) throws {
+        func keyed<K: Hashable, V: Equatable>(_ table: String, _ before: [K: V], _ after: [K: V],
+                                             key: (K) throws -> String, record: (K, V) throws -> Data) throws {
             guard before != after else { return }
             for id in before.keys where after[id] == nil {
                 try db.run("DELETE FROM \(table) WHERE id = ?", key: key(id))
@@ -112,7 +134,7 @@ struct PracticeParts: Codable, Equatable {
             }
             for (id, value) in after where before[id] != value {
                 let sql = before[id] == nil ? "INSERT INTO \(table) VALUES (?, ?)" : "UPDATE \(table) SET record = ?2 WHERE id = ?1"
-                try db.run(sql, key: key(id), data: encoder.encode(value))
+                try db.run(sql, key: key(id), data: record(id, value))
                 guard try db.number("SELECT changes()") == 1 else { throw failure }
             }
         }
@@ -128,8 +150,13 @@ struct PracticeParts: Codable, Equatable {
         }
         try ordered("mixed_views", old.mixedViews ?? [], new.mixedViews ?? [], matching: ==)
         try ordered("reveals", old.measurements?.reveals ?? [], new.measurements?.reveals ?? [], matching: ==)
-        try keyed("lab_cards", a.cards, b.cards) { $0 }
-        try keyed("repertoire", old.repertoire ?? [:], new.repertoire ?? [:], key: openingKey)
+        try keyed("lab_cards", a.cards, b.cards, key: { $0 }) { _, card in try encoder.encode(card) }
+        try keyed("repertoire", old.repertoire ?? [:], new.repertoire ?? [:], key: openingKey) { _, reply in
+            try encoder.encode(reply)
+        }
+        try keyed("reminders", old.reminders ?? [:], new.reminders ?? [:], key: ReminderRow.key) { exercise, reminder in
+            try encoder.encode(ReminderRow(exercise: exercise, reminder: reminder))
+        }
         if a.current != b.current {
             if let run = b.current {
                 let sql = a.current == nil ? "INSERT INTO lab_current VALUES (1, ?)" : "UPDATE lab_current SET record = ? WHERE id = 1"
@@ -157,7 +184,7 @@ struct PracticeParts: Codable, Equatable {
     /// On export reuse the validated JSON fragments verbatim. Re-encoding sets
     /// can change their order and JSONSerialization can drop leading U+FEFF.
     @discardableResult
-    static func restore(_ db: Connection, into value: inout Practice, recover: Bool, schema27: Bool = false,
+    static func restore(_ db: Connection, into value: inout Practice, recover: Bool, version: Int = LocalStore.schemaVersion,
                         exporting: Bool = false) throws -> (head: [String], measurements: [String]) {
         var export: [String]? = exporting ? [] : nil
         let decoder = JSONDecoder()
@@ -242,11 +269,28 @@ struct PracticeParts: Codable, Equatable {
         value.registrations = try rows("registrations", parts.registrations, "registrations", into: &export)
         value.skillBaselines = try rows("skill_baselines", parts.skills, "skillBaselines", into: &export)
         var nested: [String]? = exporting ? [] : nil
-        if !schema27 {
+        if version >= 28 {
             value.mixedViews = try rows("mixed_views", parts.mixedViews, "mixedViews", into: &export)
             // Reveals belong inside measurements, alongside the observation records.
             let reveals: [ObservationLog.Reveal]? = try rows("reveals", parts.reveals, "reveals", into: &nested)
             value.measurements?.reveals = reveals ?? []
+        }
+        if version >= 29 {
+            var schedule = [Exercise: Practice.Reminder]()
+            var pairs = [String]()
+            // Only export needs stable ordering. Let startup read in table order.
+            let sql = "SELECT id, record FROM reminders" + (exporting ? " ORDER BY id" : "")
+            try db.records(sql) { key, data in
+                let row: ReminderRow = try decode(data)
+                guard ReminderRow.key(row.exercise) == key,
+                      schedule.updateValue(row.reminder, forKey: row.exercise) == nil else { throw failure }
+                if exporting { pairs.append(try json(row.exercise) + "," + json(row.reminder)) }
+            }
+            guard schedule.count == (parts.reminders ?? 0) else { throw failure }
+            if parts.reminders != nil {
+                value.reminders = schedule
+                export?.append("\"reminders\":[\(pairs.joined(separator: ","))]")
+            }
         }
         // Recovery counts individual invalid Lab records before isolating them.
         guard PracticeParts(value) == parts, recover || lab.valid else { throw failure }
