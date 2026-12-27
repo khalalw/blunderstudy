@@ -26,55 +26,79 @@ func syntheticYearPerformance() async throws {
     }
     library.confirmImport(games)
     try #require(library.games.count == 3000)
+    let index = games.indexed
+    let pool = MaterialPool(games[0])
     let item = Exercise.sample(Sample.all[0].id)
-    let board = try #require(Decision(item, library: [])).position
-    let move = try #require(board.legalMoves.first)
     var practice = Practice(), log = ObservationLog()
+    var seen = Set<String>()
     for n in 0..<5000 {
         let date = now.addingTimeInterval(Double(n - 5000) * 6307)
-        practice.start(items: [item], minutes: 5)
+        // One new miss per ten attempts (~10 per week). Revisit when FSRS says due.
+        let miss = n.isMultiple(of: 10)
+        let exercise = miss ? Exercise.game(games[n / 10].id, 4) : practice.due(at: date).first ?? item
+        let decision = try #require(Decision(exercise, library: index))
+        let board = decision.position
+        let move = try #require(miss ? board.legalMoves.first { $0 != decision.example } : decision.example)
+        practice.start(items: [exercise], minutes: 5, now: date)
         let session = try #require(practice.active?.observationID)
-        log.select(.exercise(item), session: session, mode: .daily, position: board, family: board.practiceKey,
-                   pool: nil, guided: false, retry: false, now: date)
-        log.records[n].priorFamily = n > 0
-        log.records[n].priorBoard = n > 0
+        log.select(.exercise(exercise), session: session, mode: .daily, position: board, family: board.practiceKey,
+                   pool: exercise.gameID == nil ? nil : pool, guided: false, retry: false, now: date)
+        let prior = !seen.insert(board.practiceKey).inserted
+        log.records[n].priorFamily = prior
+        log.records[n].priorBoard = prior
         log.records[n].invitation = Invitation(eligible: true, rate: 0, draw: 20)
         log.mark(n, .displayed, at: date)
-        let submitted = practice.submit(move, library: [], now: date)
+        let submitted = practice.submit(move, library: index, now: date)
         try #require(submitted)
-        log.records[n].answer = practice.answer?.id
+        let answer = try #require(practice.answer)
+        if exercise.gameID != nil {
+            let best = decision.example.uci
+            let grade = Assessment(best: best, bestLine: [best], playedLine: [move.uci], verdict: "Synthetic",
+                                   detail: "", stable: true, grade: miss ? .miss : .sound)
+            practice.record(grade, for: answer.id, library: index)
+        }
+        log.records[n].answer = answer.id
         log.records[n].move = move.uci
         for kind in [TrainingObservation.Event.Kind.committed, .feedback, .closed] { log.mark(n, kind, at: date) }
         practice.finish()
     }
     practice.measurements = log
+    try #require(practice.schedule.values.filter { $0.card != nil }.count == 500)
+
     func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
-    func measure(_ initial: Practice) throws {
-        // Start both batches from the same 5,000 attempts and observations.
+    func timed(_ save: () -> Bool) throws -> Double {
+        let start = clock()
+        let saved = save()
+        let elapsed = clock() - start
+        try #require(saved)
+        return elapsed
+    }
+    func report(_ action: String, _ samples: [Double]) throws {
+        try #require(samples.count == 21)
+        let times = samples.sorted()
+        let bytes = try Connection.transaction(path: dbFile.path) { try $0.number("SELECT length(record) FROM practice") }
+        print("Synthetic year · \(action) · practice \(bytes) bytes · save ms median \(times[10]) p95 \(times[19])")
+    }
+    func puzzles(_ initial: Practice, label: String) throws {
+        let move = try #require(Decision(item, library: [])?.position.legalMoves.first)
         try #require(library.edit { $0 = initial })
         var times = [Double]()
         for sample in 1...21 {
             try #require(library.edit { $0.start(items: [item], minutes: 5) })
             library.displayExercise(item, rate: 0)
-            let start = clock()
-            let saved = library.edit { _ = $0.submit(move, library: []) }
-            times.append(clock() - start)
-            try #require(saved && library.practice.answer != nil)
-            if sample == 21 {
-                let bytes = try Connection.transaction(path: dbFile.path) { try $0.number("SELECT length(record) FROM practice") }
-                times.sort()
-                print("Synthetic year · \(initial.lab.history.count) Lab runs · \(initial.repertoire?.count ?? 0) replies" +
-                      " · practice \(bytes) bytes · save ms median \(times[10]) p95 \(times[19])")
-            }
+            times.append(try timed { library.edit { _ = $0.submit(move, library: []) } })
+            try #require(library.practice.answer != nil)
+            if sample == 21 { try report(label, times) }
             try #require(library.edit { $0.finish() })
         }
     }
-    try measure(practice)
+    try puzzles(practice, label: "puzzle without Lab or repertoire")
 
     // One completed rook ending a day, with a recorded decision for each player move.
     let line = try LabLine(start: Position(fen: "7k/8/8/8/8/8/8/RK6 w - - 0 1"))
     let seed = LabExercise(source: .study("Rook mate"), line: line, goal: .win, evidence: "Synthetic")
     var book = LabBook()
+    var views = [LabView]()
     for day in 1...365 {
         let date = now.addingTimeInterval(Double(day - 366) * 86_400)
         var run = LabRun(seed: seed, selection: .chosen, now: date)
@@ -89,11 +113,20 @@ func syntheticYearPerformance() async throws {
         }
         try #require(run.result == .win)
         book.history.append(run)
+        // Replay four in five endings once, including the starting board.
+        if !day.isMultiple(of: 5) {
+            let finished = try #require(run.finished)
+            for (ply, board) in run.line.boards.enumerated() {
+                views.append(LabView(at: finished.addingTimeInterval(Double(ply + 1) * 2), screen: .history,
+                                     source: seed.source, run: run.id, ply: ply, family: board.labFamily,
+                                     key: board.referenceKey.base64EncodedString(), practiceKey: board.practiceKey))
+            }
+        }
     }
+    book.views = views
     practice.labRecord = book
 
     // About ten new replies per week, each drilled once to include its review card.
-    let pool = MaterialPool(games[0])
     func openings() -> [OpeningEntry] {
         OpeningCoverage(games: games, analyses: [:], practice: practice, pool: pool, side: .white, days: nil).entries
     }
@@ -106,7 +139,63 @@ func syntheticYearPerformance() async throws {
         try #require(recalled)
     }
     try #require(practice.repertoire?.count == 500)
-    try measure(practice)
+    print("Synthetic year · \(practice.schedule.count) reminders · \(book.history.count) Lab runs · \(views.count) views · 500 replies")
+
+    // Three passes through the seven turns with replies. Simulate the check, not the saves.
+    let finished = try #require(book.history.last)
+    var plays = [Double](), checks = [Double](), replies = [Double](), turns = [Double]()
+    for _ in 0..<3 {
+        try #require(library.edit { $0 = practice })
+        try #require(library.startLab(seed, selection: .chosen))
+        let run = try #require(library.lab.current)
+        library.displayLab(run, rate: 0)
+        for ply in stride(from: 0, to: finished.ply - 1, by: 2) {
+            let move = finished.line.moves[ply], reply = finished.line.moves[ply + 1]
+            let submitted = Date()
+            let verdict = LabDecision(ply: ply, submitted: submitted, before: .win, after: .win,
+                                      best: move.uci, reply: nil, evidence: "Synthetic")
+            let token = try #require(library.lab.current?.token)
+            let play = try timed { library.playLab(move, token: token, now: submitted) }
+            plays.append(play)
+            if plays.count == 21 { try report("Lab play", plays) }
+            let pending = try #require(library.lab.current?.token)
+            let check = try timed { library.applyLab(.checked(verdict), token: pending) }
+            checks.append(check)
+            if checks.count == 21 { try report("Lab check", checks) }
+            let checked = try #require(library.lab.current?.token)
+            let response = try timed { library.applyLab(.reply(reply), token: checked) }
+            replies.append(response)
+            turns.append(play + check + response)
+        }
+        if turns.count == 21 {
+            try report("Lab reply", replies)
+            try report("Lab turn (play + check + reply)", turns)
+        }
+        // Close the observation before restoring the original 5,000-record log.
+        let last = try #require(library.lab.current)
+        try #require(library.leaveLab(last.token, end: true))
+    }
+
+    try puzzles(practice, label: "puzzle")
+    var steps = [Double]()
+    for step in 1...21 {
+        let ply = step <= finished.ply ? step : 2 * finished.ply - step
+        let board = finished.line.boards[ply]
+        steps.append(try timed {
+            library.sawLabBoard(board, source: seed.source, screen: .history, ply: ply, run: finished.id)
+        })
+    }
+    try #require(library.lab.views?.count == views.count + 21)
+    try report("Lab review step", steps)
+
+    var recalls = [Double]()
+    for entry in openings().filter({ $0.ready(at: now) }).prefix(21) {
+        let move = try #require(entry.prepared)
+        var recorded = false
+        recalls.append(try timed { library.edit { recorded = $0.recall(move, for: entry, now: now) } })
+        try #require(recorded)
+    }
+    try report("repertoire recall", recalls)
 
     let start = clock()
     let dashboard = GameDashboard(games: games, analyses: [:], pool: pool, days: nil)
@@ -121,6 +210,8 @@ func syntheticYearPerformance() async throws {
     await reopened.open(file: dbFile)
     #expect(reopened.ready && reopened.games.count == 3000 && reopened.practice.attempts.count == 5021)
     #expect(reopened.practice.lab.history.count == 365 && reopened.practice.repertoire?.count == 500)
+    #expect(reopened.practice.lab.views?.count == views.count + 21 && reopened.practice.schedule.count == 500)
+    #expect(reopened.practice.repertoire?.values.filter { $0.card?.reps == 2 }.count == 21)
     let compactStart = clock()
     let result = try HistoryCleanup.compact(dbFile)
     #expect(result.before.removable > 0 && result.after.removable == 0)
