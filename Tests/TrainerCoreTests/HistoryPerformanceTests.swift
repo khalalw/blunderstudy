@@ -11,8 +11,16 @@ func syntheticYearPerformance() async throws {
     let library = Library()
     await library.open(file: dbFile)
     let now = Date()
+    // Vary the opening so saved replies refer to distinct positions in the imported games.
+    let lines = ["e4", "d4", "c4", "g3", "f4"].flatMap { first in
+        ["e5", "d5", "c5", "e6", "d6"].flatMap { reply in
+            ["Nc3", "b3", "h3", "a3"].flatMap { second in
+                ["Nf6", "Nc6", "a6", "b6", "g6"].map { "1.\(first) \(reply) 2.\(second) \($0) 3.Nf3" }
+            }
+        }
+    }
     let games = try (0..<3000).map { i in
-        let pgn = "[Event \"Synthetic \(i)\"]\n[White \"Student\"]\n[Black \"Example\"]\n\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 1-0"
+        let pgn = "[Event \"Synthetic \(i)\"]\n[White \"Student\"]\n[Black \"Example\"]\n\n\(lines[i % lines.count]) 1-0"
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
         return LibraryGame(game: game, side: .white, imported: now.addingTimeInterval(Double(i - 3000) * 10512))
     }
@@ -40,19 +48,66 @@ func syntheticYearPerformance() async throws {
         practice.finish()
     }
     practice.measurements = log
-    try #require(library.edit { $0 = practice })
     func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
-    var times = [Double]()
-    for _ in 0..<21 {
-        try #require(library.edit { $0.start(items: [item], minutes: 5) })
-        library.displayExercise(item, rate: 0)
-        let start = clock()
-        let saved = library.edit { _ = $0.submit(move, library: []) }
-        times.append(clock() - start)
-        try #require(saved && library.practice.answer != nil)
-        try #require(library.edit { $0.finish() })
+    func measure(_ initial: Practice) throws {
+        // Start both batches from the same 5,000 attempts and observations.
+        try #require(library.edit { $0 = initial })
+        var times = [Double]()
+        for sample in 1...21 {
+            try #require(library.edit { $0.start(items: [item], minutes: 5) })
+            library.displayExercise(item, rate: 0)
+            let start = clock()
+            let saved = library.edit { _ = $0.submit(move, library: []) }
+            times.append(clock() - start)
+            try #require(saved && library.practice.answer != nil)
+            if sample == 21 {
+                let bytes = try Connection.transaction(path: dbFile.path) { try $0.number("SELECT length(record) FROM practice") }
+                times.sort()
+                print("Synthetic year · \(initial.lab.history.count) Lab runs · \(initial.repertoire?.count ?? 0) replies" +
+                      " · practice \(bytes) bytes · save ms median \(times[10]) p95 \(times[19])")
+            }
+            try #require(library.edit { $0.finish() })
+        }
     }
+    try measure(practice)
+
+    // One completed rook ending a day, with a recorded decision for each player move.
+    let line = try LabLine(start: Position(fen: "7k/8/8/8/8/8/8/RK6 w - - 0 1"))
+    let seed = LabExercise(source: .study("Rook mate"), line: line, goal: .win, evidence: "Synthetic")
+    var book = LabBook()
+    for day in 1...365 {
+        let date = now.addingTimeInterval(Double(day - 366) * 86_400)
+        var run = LabRun(seed: seed, selection: .chosen, now: date)
+        for san in "Kc2 Kg8 Kd3 Kf8 Ke4 Ke8 Kd5 Kd8 Kd6 Kc8 Kc6 Kb8 Ra2 Kc8 Ra8#".split(separator: " ") {
+            let move = try #require(run.line.board.parse(String(san)))
+            let at = date.addingTimeInterval(Double(run.ply + 1) * 5)
+            if run.canMove {
+                run.decisions.append(LabDecision(ply: run.ply, submitted: at, before: .win, after: .win,
+                                                 best: move.uci, reply: nil, evidence: "Synthetic"))
+            }
+            run.push(move, now: at)
+        }
+        try #require(run.result == .win)
+        book.history.append(run)
+    }
+    practice.labRecord = book
+
+    // About ten new replies per week, each drilled once to include its review card.
     let pool = MaterialPool(games[0])
+    func openings() -> [OpeningEntry] {
+        OpeningCoverage(games: games, analyses: [:], practice: practice, pool: pool, side: .white, days: nil).entries
+    }
+    for entry in openings() where entry.example.ply == 4 {
+        practice.prepare(entry.example.item.game.moves[4], for: entry)
+    }
+    for entry in openings() where entry.example.ply == 4 {
+        let reply = try #require(entry.prepared)
+        let recalled = practice.recall(reply, for: entry, now: entry.example.item.imported)
+        try #require(recalled)
+    }
+    try #require(practice.repertoire?.count == 500)
+    try measure(practice)
+
     let start = clock()
     let dashboard = GameDashboard(games: games, analyses: [:], pool: pool, days: nil)
     let second = clock()
@@ -61,10 +116,11 @@ func syntheticYearPerformance() async throws {
     let explorer = OpeningExplorer(games: games, analyses: [:], pool: pool, side: .white, days: nil, path: [])
     let end = clock()
     #expect(dashboard.items.count == 3000 && history.rows.isEmpty && explorer.reached == 3000)
-    print("Synthetic year ms · save median \(times.sorted()[10]) p95 \(times.sorted()[19]) dashboard \(second - start) material \(third - second) openings \(end - third)")
+    print("Synthetic year ms · dashboard \(second - start) material \(third - second) openings \(end - third)")
     let reopened = Library()
     await reopened.open(file: dbFile)
     #expect(reopened.ready && reopened.games.count == 3000 && reopened.practice.attempts.count == 5021)
+    #expect(reopened.practice.lab.history.count == 365 && reopened.practice.repertoire?.count == 500)
     let compactStart = clock()
     let result = try HistoryCleanup.compact(dbFile)
     #expect(result.before.removable > 0 && result.after.removable == 0)
