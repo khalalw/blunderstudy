@@ -95,14 +95,21 @@ struct BackgroundAnalysis: ViewModifier {
     @AppStorage("puzzles.paused") private var puzzlesPaused = false
     @State private var now = Date.now
 
-    private var needsEndings: Bool {
-        library.ready && library.busy == nil && !library.temporary && summary.queued.isEmpty &&
-            library.analysisProblem == nil && library.reportingGames.isEmpty && !engine.interactiveAnalysisActive && scannedRevision != library.changeNumber
+    static func pendingEndingScan(_ library: Library, after scanned: Int?) -> Int? {
+        guard library.ready, library.busy == nil, !library.temporary, library.analysisProblem == nil,
+              library.reportingGames.isEmpty, library.analysisChangeNumber != scanned else { return nil }
+        return library.analysisChangeNumber
+    }
+
+    private var pendingEndings: Int? {
+        guard summary.queued.isEmpty, !engine.interactiveAnalysisActive else { return nil }
+        return Self.pendingEndingScan(library, after: scannedRevision)
     }
 
     func body(content: Content) -> some View {
         let rankable = maiaAvailable && library.ready && !library.temporary && library.maiaRevision > 0 && !library.analyses.isEmpty
-        let monitoring = engine.url != nil || needsEndings || rankable
+        let pending = pendingEndings
+        let monitoring = engine.url != nil || pending != nil || rankable
         let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.maiaRevision : nil
         let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
             completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
@@ -110,7 +117,7 @@ struct BackgroundAnalysis: ViewModifier {
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
         let workspace = NSWorkspace.shared.notificationCenter
-        let endingRevision = needsEndings && hold == nil ? library.changeNumber : nil
+        let endingRevision = hold == nil ? pending : nil
         content
             .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
             .environment(\.analysisHold, hold)
@@ -178,9 +185,9 @@ struct BackgroundAnalysis: ViewModifier {
             }
             .task(id: endingRevision, priority: .utility) {
                 guard let endingRevision else { return }
-                while !Task.isCancelled && endingRevision == library.changeNumber {
+                while !Task.isCancelled {
                     refresh()
-                    guard hold == nil, needsEndings else { return }
+                    guard hold == nil, pendingEndings == endingRevision else { return }
                     if let revision = await library.refreshEndings() {
                         scannedRevision = revision
                         return

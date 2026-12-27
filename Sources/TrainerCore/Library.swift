@@ -86,7 +86,11 @@ public final class Library {
     }
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
-    public internal(set) var analyses: [String: GameAnalysis] = [:]
+    public internal(set) var analyses: [String: GameAnalysis] = [:] {
+        didSet { analysisChangeNumber += 1 }
+    }
+    /// Ending scans depend on published analyses, independent of practice saves.
+    public private(set) var analysisChangeNumber = 0
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     private var analysisRevisions = [String: Int]()
@@ -418,7 +422,7 @@ public final class Library {
             #if os(macOS)
             updateMaia(id, replacing: analyses[id], with: nil)
             #endif
-            analyses[id] = nil
+            if analyses[id] != nil { analyses[id] = nil }
             analysisRevisions[id] = nil
         }
         waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }

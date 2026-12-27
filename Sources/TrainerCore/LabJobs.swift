@@ -37,20 +37,22 @@ public extension Library {
 private struct LabJobs {
     let library: Library
 
-    /// Run behind the engine queue. A new import, dispute, recheck, deletion
-    /// or practice edit invalidates the snapshot before any write can happen.
+    /// Run behind the engine queue. Practice saves can proceed during a scan,
+    /// but never overwrite a newer analysis, dispute or deletion.
     func refreshEndings(using tables: EndgameTables) async -> Int? {
         guard library.ready, library.busy == nil, library.analysisProblem == nil, library.reportingGames.isEmpty,
               !library.hasQueuedAnalysis, !Task.isCancelled else { return nil }
-        let start = library.changeNumber
+        let start = library.analysisChangeNumber
         guard let changes = try? await tables.updates(games: library.games, analyses: library.analyses) else { return nil }
         let committed = await library.checkpoint {
-            guard library.changeNumber == start, library.busy == nil,
+            guard library.ready, library.analysisChangeNumber == start, library.busy == nil,
+                  library.analysisProblem == nil,
                   library.reportingGames.isEmpty, !library.hasQueuedAnalysis else { return [] }
             return changes
         }
-        let expected = start + (changes.isEmpty ? 0 : 1)
-        guard !Task.isCancelled, changes.isEmpty || committed, library.changeNumber == expected,
+        // publishAnalyses assigns one dictionary entry per changed game.
+        let expected = start + changes.count
+        guard !Task.isCancelled, changes.isEmpty || committed, library.analysisChangeNumber == expected,
               library.analysisProblem == nil else { return nil }
         return expected
     }
