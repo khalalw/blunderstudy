@@ -163,5 +163,51 @@ struct WorkspaceRestructureTests {
         #expect(library.practice.attempts.isEmpty)
     }
 
+    @Test(arguments: [0, 1])
+    func dashboardKeepsSidebarPixelsInPlace(reviews: Int) async throws {
+        _ = NSApplication.shared
+        let id = UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: id))
+        defer { store.removePersistentDomain(forName: id) }
+        let library = Library()
+        library.useTemporaryLibrary()
+        let pgn = "[Result \"0-1\"]\n\n1.f3 e5 2.g4 Qh4# 0-1"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        library.confirmImport([LibraryGame(game: game, side: .white, imported: .now)])
+        let route = Route()
+        route.page = .library
+        let host = NSHostingView(rootView: Shell(library: library, workspace: WorkspaceNavigation(), route: route)
+            .defaultAppStorage(store).environment(LocalEngine(preferences: store))
+            .environment(OnlinePlay(defaults: store)).environment(ExplorerSession(defaults: store))
+            .environment(\.reviewBadge, ReviewBadge(decisions: reviews))
+            .environment(\.accessibilityEnabled, true))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 950, height: 650),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        try await host.waitForUI { whyNotControl("Reference games", in: host) != nil }
+        // At 950 points the dashboard divides the available width into thirds.
+        // The button frames can match while centered glyphs round to different pixels.
+        func frame(_ title: String) throws -> CGRect {
+            let screen = try #require(whyNotControl(title, in: host)?.accessibilityFrame?())
+            return host.convert(window.convertFromScreen(screen), from: nil)
+        }
+        let rect = try frame("Today").union(frame("Games"))
+        func sidebar() throws -> Data {
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: image)
+            return try #require(image.representation(using: .png, properties: [:]))
+        }
+
+        let original = try sidebar()
+        let progress = try #require(whyNotControl("Progress", in: host))
+        try #require(progress.accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("Both sides", in: host) != nil }
+        let dashboard = try sidebar()
+        #expect(dashboard.elementsEqual(original))
+    }
+
     private struct MissingButton: Error { let title: String }
 }
