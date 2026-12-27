@@ -35,6 +35,19 @@ struct PracticeTests {
         #expect(sides.count == 2)
     }
 
+    @Test func decisionHistoryStopsAtTheDisplayedTurn() throws {
+        let game = try #require(PGN.parse(bytes).games.first)
+        let entry = LibraryGame(game: game, side: .white, imported: now)
+        for (exercise, ply) in [(Exercise.game(entry.id, 0), 0), (.game(entry.id, 8), 8), (.punish(entry.id, 8), 9)] {
+            let decision = try #require(Decision(exercise, library: [entry]))
+            #expect(decision.initialFEN == game.positions[0].fen)
+            #expect(decision.prefix == game.moves.prefix(ply).map(\.uci))
+            #expect(decision.position == game.positions[ply])
+        }
+        let sample = try #require(Decision(.sample(Sample.all[0].id), library: []))
+        #expect(sample.initialFEN == sample.position.fen && sample.prefix.isEmpty)
+    }
+
     @Test func personalQueueAvailableOnImportWithOriginalOrientation() throws {
         let report = PGN.parse(bytes)
         let game = try #require(report.games.first)
