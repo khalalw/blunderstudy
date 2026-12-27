@@ -20,6 +20,9 @@ int32_t st_moves(STBoard board, STMove *out, size_t capacity);
 STStep st_play(STBoard board, STMove move);
 // First mate in legal move order, or board.fullmove == 0.
 STStep st_first_mate(STBoard board);
+// A zero only allows any attack. A zero attack means no proof. Poll synchronously.
+typedef struct { STMove attack, defense, finish; } STMateLine;
+STMateLine st_mate_in_two(STBoard board, STMove only, uint8_t (*cancelled)(void));
 int32_t st_attacked(STBoard board, uint8_t square, uint8_t black);
 // Space-separated normalized main line. Positive count on success, negative
 // first invalid ply on a parse error, zero for an invalid call.

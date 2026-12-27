@@ -73,11 +73,55 @@ fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
 extern "C" fn st_first_mate(board: Frame) -> Step {
     guard(|| {
         let mut pos = board.position()?;
-        let mate = pos
-            .legal_moves()
-            .into_iter()
-            .find(|&m| played(&pos, m).is_checkmate())?;
+        let mate = first_mate(&pos)?;
         Some(Step::play(&mut pos, mate))
+    })
+}
+
+fn first_mate(pos: &Chess) -> Option<Move> {
+    pos.legal_moves()
+        .into_iter()
+        .find(|&m| played(pos, m).is_checkmate())
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MateLine {
+    attack: WireMove,
+    defense: WireMove,
+    finish: WireMove,
+}
+
+// The first defense is just an example. A single escape, including a quiet
+// move or an underpromotion, refutes the attack. Stalemate has no witness.
+#[unsafe(no_mangle)]
+extern "C" fn st_mate_in_two(board: Frame, only: WireMove, cancelled: Cancelled) -> MateLine {
+    guard(|| {
+        let pos = board.position()?;
+        'attack: for attack in pos.legal_moves() {
+            if only != WireMove::default() && WireMove::new(attack) != only {
+                continue;
+            }
+            let after = played(&pos, attack);
+            let mut example = None;
+            for defense in after.legal_moves() {
+                if cancelled() != 0 {
+                    return None;
+                }
+                let Some(finish) = first_mate(&played(&after, defense)) else {
+                    continue 'attack;
+                };
+                example.get_or_insert_with(|| MateLine {
+                    attack: WireMove::new(attack),
+                    defense: WireMove::new(defense),
+                    finish: WireMove::new(finish),
+                });
+            }
+            if example.is_some() {
+                return example;
+            }
+        }
+        None
     })
 }
 

@@ -10,7 +10,6 @@ final class PuzzleRefill {
         let range: ClosedRange<Int>
         let epoch: UUID?
         let pause: String?
-        var remotePuzzles = false
     }
 
     private struct Request {
@@ -51,7 +50,7 @@ final class PuzzleRefill {
         self.engine = engine
         guard configuration != config else { return }
         let filtersChanged = configuration?.range != config.range || configuration?.reserves != config.reserves
-        if filtersChanged {
+        if filtersChanged || (configuration?.epoch == nil) != (config.epoch == nil) {
             planner = ReservePlanner()
             supply = CandidateSupply()
         }
@@ -90,7 +89,7 @@ final class PuzzleRefill {
     }
 
     func canRequest(_ skill: ExampleSkill?, source: ExampleSource, combinationsOnly: Bool) -> Bool {
-        guard let config = configuration, config.pause == nil, config.epoch != nil,
+        guard let config = configuration, config.pause == nil,
               config.reserves.enabled, manual == 0 else { return false }
         return (skill.map { [$0] } ?? ExampleSkill.allCases).contains {
             config.reserves.target(for: $0) > 0 && supply.next($0, source: source, multi: combinationsOnly) != nil
@@ -129,7 +128,6 @@ final class PuzzleRefill {
             return
         }
         if let pause = config.pause { status = pause; return }
-        guard config.epoch != nil else { status = "Connect Stockfish to prepare puzzles."; return }
         let previous = task
         previous?.cancel()
         running = true
@@ -150,7 +148,7 @@ final class PuzzleRefill {
                 try await self.fill(config, library: library, engine: engine)
             } catch {
                 if !Task.isCancelled {
-                    self.status = "Automatic preparation stopped. Try a manual check or reconnect Stockfish."
+                    self.status = "Automatic preparation stopped. Try a manual check."
                 }
             }
         }
@@ -161,9 +159,10 @@ final class PuzzleRefill {
         let unclassified = try await store.hasUnclassified()
         try Task.checkCancellation()
         supply.csv = inventory.imported > 0
-        supply.collections = unclassified
+        supply.collections = unclassified && config.epoch != nil
         guard supply.csv || supply.collections else {
-            status = "Import a puzzle CSV or scan games to prepare more."
+            status = unclassified ? "Connect Stockfish to prepare collection puzzles." :
+                "Import a puzzle CSV or scan games to prepare more."
             return
         }
         if supply.csv && !recovered {
@@ -185,7 +184,7 @@ final class PuzzleRefill {
                 try Task.checkCancellation()
             }
             // Explicit Start/Next has a separate, short budget. No exposure is
-            // recorded here. Only the picker can reserve a verified result.
+            // recorded here. Only the picker can reserve a puzzle.
             if let request = demand {
                 let eligible = ExampleSkill.allCases.filter {
                     config.reserves.target(for: $0) > 0 && supply.next($0, source: request.source, multi: request.multi) != nil
@@ -220,8 +219,7 @@ final class PuzzleRefill {
                 return
             }
             status = "Preparing puzzles in the background…"
-            let checked = try await check(choice.skill, .all, choice.multi, config.range, engine,
-                                          background: config.remotePuzzles)
+            let checked = try await check(choice.skill, .all, choice.multi, config.range, engine)
             if checked {
                 allowance -= 1
                 if allowance == 0 { resume = .now.advanced(by: .seconds(600)) }
@@ -232,10 +230,10 @@ final class PuzzleRefill {
     }
 
     private func check(_ skill: ExampleSkill, _ source: ExampleSource, _ multi: Bool,
-                       _ range: ClosedRange<Int>, _ engine: LocalEngine, background: Bool = false) async throws -> Bool {
+                       _ range: ClosedRange<Int>, _ engine: LocalEngine) async throws -> Bool {
         while let next = supply.next(skill, source: source, multi: multi) {
             let result = try await store.prepareExamples(skill: skill, source: next, range: range,
-                engine: engine, importer: importer, limit: 1, combinationsOnly: multi, background: background)
+                engine: engine, importer: importer, limit: 1, combinationsOnly: multi)
             try Task.checkCancellation()
             supply.record(skill, from: next, multi: multi, combined: source == .all, checked: result.checked > 0)
             if !result.verified.isEmpty {
@@ -266,7 +264,6 @@ struct PuzzleRefillHost: ViewModifier {
     private var pause: String? {
         if !library.ready || library.busy != nil { return "Waiting for your library." }
         if library.temporary { return "Automatic preparation needs a saved library." }
-        if engine.url == nil { return "Connect Stockfish to prepare puzzles. Saved solutions work offline." }
         if let hold { return hold.rawValue }
         if screening || library.hasQueuedAnalysis || library.practice.active != nil || library.lab.current != nil {
             return "Personal games and training take priority."
@@ -276,8 +273,7 @@ struct PuzzleRefillHost: ViewModifier {
 
     func body(content: Content) -> some View {
         let config = PuzzleRefill.Configuration(reserves: PuzzleReserves(data: data),
-            range: min(low, high)...max(low, high), epoch: engine.backgroundSession, pause: pause,
-            remotePuzzles: engine.remotePuzzles)
+            range: min(low, high)...max(low, high), epoch: engine.backgroundSession, pause: pause)
         content
             .environment(refill)
             .onChange(of: config, initial: true) {

@@ -37,7 +37,7 @@ extension PuzzleFeedback {
 
     func explanation(graded: Bool) -> String? {
         switch self {
-        case .allowsMate: "Stockfish found a forced mate for your opponent."
+        case .allowsMate: "Your opponent has a forced mate."
         case .losingReply: "Stockfish gives your opponent a winning position after this move."
         case .winToDraw: "The tablebase shows a win becomes a draw."
         case .winToLoss: "The tablebase shows a win becomes a loss."

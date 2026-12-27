@@ -29,7 +29,6 @@ struct PuzzlePlayer: View {
     @State private var retry = 0
     @State private var rewind = PuzzleRewind()
     @State private var whyNot: WhyNotQuestion?
-    @State private var retryCheck: Assessment?
     @State private var inspecting: PracticeMiss?
     @State private var revealing = false
     @State private var solutionStep = 0
@@ -427,7 +426,7 @@ struct PuzzlePlayer: View {
         let saved = library.practice.savedRetryAnalysis(for: decision, analyses: library.analyses)
         guard let root = try? decision.replayLine(), practiceBoard?.run == run, practiceBoard?.missedMove == move,
               let miss = PracticeMiss(root: root, prefix: run.prefix, move: move, expected: run.line[run.ply],
-                                      assessment: library.practice.answer?.assessment, turnCheck: retryCheck, alternative: saved)
+                                      assessment: library.practice.answer?.assessment, turnCheck: practiceBoard?.turnCheck, alternative: saved)
         else { error = "Couldn’t replay this move."; return }
         inspecting = miss
     }
@@ -467,7 +466,7 @@ struct PuzzlePlayer: View {
         var accepted = false
         let saved = library.edit(context: trainingBoard?.interaction) {
             if let retrying {
-                accepted = $0.playRetry(move, attempt: retrying, expectedPly: ply, library: library.gamesByID)
+                accepted = $0.playRetry(move, attempt: retrying, expectedPly: ply, library: library.gamesByID, analyses: library.analyses)
                 return
             }
             accepted = $0.playPuzzle(move, exercise: exercise, expectedPly: ply,
@@ -475,7 +474,6 @@ struct PuzzlePlayer: View {
                                      library: library.gamesByID, analyses: library.analyses)
         }
         guard saved && accepted else { error = "Couldn’t save this move. Try again."; return }
-        retryCheck = nil
         error = nil
         awaitingReply = (practiceBoard?.run.ply ?? library.practice.active?.run?.ply) == ply + 2
     }
@@ -486,7 +484,6 @@ struct PuzzlePlayer: View {
             var accepted = false
             let saved = library.edit { accepted = $0.resolveRetry(id, check: check, library: library.gamesByID) }
             if !saved || !accepted { error = "Couldn’t verify this move." }
-            else { retryCheck = check }
             return
         }
         guard library.practice.active?.run?.requestID == id else { return }

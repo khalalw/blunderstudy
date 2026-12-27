@@ -277,6 +277,7 @@ struct ReferenceTurn: View {
     @State private var replying = false
     @State private var flash: PracticeFlash?
     @State private var inspecting: PracticeMiss?
+    @State private var retryReply: PracticeMiss?
     @State private var solvedLine: [String]?
     @State private var saved: ReferencePuzzle?
     @State private var blind: Bool?
@@ -488,7 +489,7 @@ struct ReferenceTurn: View {
             if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: requestFinish) }
         }
         .confirmSessionEnd(isPresented: $confirming, finish: leave)
-        .threatReview(frame.position, previous: prior, access: access, settled: review)
+        .threatReview(frame.position, previous: prior, access: access, settled: review, offlineOnly: solution != nil)
         .whyNot($whyNot, physical: active ? physical : nil, threatAccess: access)
         .practiceReply($inspecting, physical: active ? physical : nil)
         .onChange(of: seed.id) { whyNot = nil }
@@ -565,11 +566,11 @@ struct ReferenceTurn: View {
         }
         if !state.missedLatest(inCombination: solution != nil) {
             review = true
-            played = state.move != puzzle.proof.best
+            played = state.move != puzzle.best
             step = ply + 1
         } else {
             // The previous display already gave feedback. Resume ready to play.
-            hinted = attempt == nil
+            prepareRetry(attempt)
         }
     }
 
@@ -578,7 +579,7 @@ struct ReferenceTurn: View {
         let prefix = Array((solution ?? []).prefix(ply))
         let moves = solvedLine ?? (prefix + [attempt?.uci].compactMap { $0 })
         next(PreviousPuzzle(root: puzzle.line, played: moves,
-                            solution: solvedLine ?? solution ?? puzzle.proof.choices[0].bestLine,
+                            solution: solvedLine ?? solution ?? puzzle.proof?.choices.first?.bestLine ?? [],
                             reference: true, puzzleLine: solution != nil))
     }
 
@@ -589,7 +590,7 @@ struct ReferenceTurn: View {
             return solution
         }
         if played { return checked?.playedLine ?? [attempt?.uci].compactMap { $0 } }
-        return puzzle.proof.choices[0].bestLine
+        return puzzle.proof?.choices.first?.bestLine ?? []
     }
 
     private func playingBoard(frame: ReplayFrame, before: Bool, answerMove: ((Move) -> Void)?) -> some View {
@@ -663,7 +664,9 @@ struct ReferenceTurn: View {
             }
         }.buttonStyle(DeskButton(wide: true, inset: 6))
         if retry, let attempt, !locked {
-            Button("Show reply") { showReply(attempt) }.buttonStyle(DeskButton(wide: true))
+            if let retryReply {
+                Button("Show reply") { inspecting = retryReply }.buttonStyle(DeskButton(wide: true))
+            }
             analyzeMiss(attempt)
         }
     }
@@ -675,21 +678,22 @@ struct ReferenceTurn: View {
         }
     }
 
-    private func showReply(_ move: Move) {
-        let expected = solution?[ply] ?? puzzle.proof.best
-        let cached = checked ?? (ply == 0 ? puzzle.cached(move) : nil)
-        guard let miss = PracticeMiss(root: puzzle.line, prefix: Array((solution ?? []).prefix(ply)),
-                                      move: move.uci, expected: expected, assessment: cached, published: solution != nil)
-        else { notice = "Couldn’t replay this move."; return }
-        inspecting = miss
+    private func prepareRetry(_ move: Move?) {
+        attempt = move
+        hinted = move == nil
+        retryReply = move.flatMap { move in
+            let cached = checked ?? (ply == 0 ? puzzle.cached(move) : nil)
+            return PracticeMiss(root: puzzle.line, prefix: Array((solution ?? []).prefix(ply)),
+                                move: move.uci, expected: solution?[ply] ?? puzzle.best,
+                                assessment: cached, published: solution != nil)
+        }
     }
 
     private func takeBack() {
         guard !locked, !review, flash?.mark == .miss, let submitted else { return }
         // The grade is already saved. Change the prompt only once the pieces return.
         retry = true
-        hinted = false
-        attempt = submitted
+        prepareRetry(submitted)
         flash = nil
         self.submitted = nil
         attemptID = UUID()
@@ -720,6 +724,7 @@ struct ReferenceTurn: View {
                     switch progress {
                     case .reply:
                         attempt = nil
+                        retryReply = nil
                         submitted = nil
                         hinted = false
                         replying = true
@@ -770,7 +775,7 @@ struct ReferenceTurn: View {
                     attemptID = UUID()
                 } else if flash?.mark != .miss {
                     attempt = move
-                    played = move?.uci != puzzle.proof.best
+                    played = move?.uci != puzzle.best
                     review = true
                     step = 1
                 }
@@ -804,7 +809,7 @@ struct ReferenceTurn: View {
     // A Lichess line can advance past the decision covered by the stored root proof.
     static func question(_ puzzle: ReferencePuzzle, published: [String]?, ply: Int, revealed: Bool,
                          replayStep: Int? = nil, solved: Bool = false) -> WhyNotQuestion? {
-        WhyNotQuestion.after(line: puzzle.line, solution: published ?? [puzzle.proof.best], ply: ply,
+        WhyNotQuestion.after(line: puzzle.line, solution: published ?? [puzzle.best], ply: ply,
                              revealed: revealed, replayStep: replayStep, solved: solved)
     }
 
@@ -817,7 +822,7 @@ struct ReferenceTurn: View {
         } else if let attempt, checked?.practiceFeedback == .stillWinning {
             PuzzleVerdict(feedback: .stillWinning, san: board.san(attempt), graded: solved)
         } else if solved {
-            Text(attempt?.uci == puzzle.proof.best ? "Best move" : PuzzleFeedback.goodAlternative.title)
+            Text(attempt?.uci == puzzle.best ? "Best move" : PuzzleFeedback.goodAlternative.title)
                 .font(.title3.bold())
         } else if retry {
             Text("First attempt missed").font(.title3.bold())
@@ -870,7 +875,7 @@ struct ReferenceTurn: View {
         } else if solution == nil {
             if let best = puzzle.solution { Text("Solution · \(board.san(best))").font(.headline) }
         }
-        if solution == nil, let attempt, attempt.uci != puzzle.proof.best,
+        if solution == nil, let attempt, attempt.uci != puzzle.best,
            checked?.grade != .miss, checked?.practiceFeedback != .stillWinning {
             Text("Your move · \(board.san(attempt))")
         }
@@ -885,7 +890,7 @@ struct ReferenceTurn: View {
             Text("Why this position").font(.headline)
             Text(reason).foregroundStyle(Desk.muted)
         }
-        Text(puzzle.proof.exact ? "Local tables" : puzzle.engine).font(.caption).foregroundStyle(Desk.muted)
+        Text(puzzle.proof?.exact == true ? "Local tables" : puzzle.engine).font(.caption).foregroundStyle(Desk.muted)
         if invitation?.example.fromCSV == true { Text(puzzle.origins[0].label).foregroundStyle(Desk.muted) }
         ForEach(invitation?.example.fromCSV == true ? [] : puzzle.origins, id: \.self) { origin in
             let source = sources.first { $0.id == origin.digest }

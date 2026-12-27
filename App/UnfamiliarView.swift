@@ -229,7 +229,7 @@ struct ExampleHub: View {
     private let store = ReferencePuzzleStore.shared
     private var range: ClosedRange<Int> { min(low, high)...max(low, high) }
     private var blocked: Bool {
-        hold != nil || engine.url == nil || library.hasQueuedAnalysis || library.practice.daily != nil || library.practice.active != nil || library.lab.current != nil
+        hold != nil || (source == .collection && engine.url == nil) || library.hasQueuedAnalysis || library.practice.daily != nil || library.practice.active != nil || library.lab.current != nil
     }
     private var canPrepare: Bool {
         guard let source else { return false }
@@ -680,7 +680,7 @@ struct ExampleHub: View {
         checking = true
         run(manual: true) {
             let batch = try await store.prepareExamples(skill: skill, source: source, range: range, engine: engine,
-                                                        combinationsOnly: combinationsOnly, background: !library.temporary) { progress in
+                                                        combinationsOnly: combinationsOnly) { progress in
                 Task { @MainActor in if checking { notice = "\(progress.checked) checked" } }
             }
             notice = batch.checked == 0 ? "No unchecked candidates. Import a CSV or scan more games." :

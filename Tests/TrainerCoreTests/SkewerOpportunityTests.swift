@@ -140,8 +140,8 @@ extension SkewerOpportunityTests {
             let saved = UnfamiliarExample(puzzle: puzzle, skills: [.skewer], attack: nil, rating: nil, game: nil)
             let restored = try JSONDecoder().decode(UnfamiliarExample.self, from: JSONEncoder().encode(saved))
             #expect(restored.valid)
-            let fresh = try await ExampleInput.collection(puzzle).verify(executable: URL(fileURLWithPath: "/unused"),
-                                                                          worker: EngineWorker(), engine: "Fixture", check: {})
+            let fresh = try await puzzle.collectionExample(executable: URL(fileURLWithPath: "/unused"),
+                                                          worker: EngineWorker(), check: {})
             #expect((fresh?.skills.contains(.skewer) == true) == (line.count == 3))
         }
     }

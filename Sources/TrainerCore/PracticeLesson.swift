@@ -263,18 +263,18 @@ public enum PracticeLesson {
     /// case, describe what actually happens in the displayed variation.
     public static func idea(for puzzle: ReferencePuzzle, published: [String]?, at ply: Int,
                             checked: Assessment?, afterMiss: Bool = false) -> String? {
-        guard let proof = puzzle.proof.choices.first, proof.stable, proof.grade == .sound,
-              !Task.isCancelled, ply.isMultiple(of: 2) else { return nil }
+        guard !Task.isCancelled, ply.isMultiple(of: 2) else { return nil }
+        let answer = puzzle.proof?.choices.first
         if let published {
             guard published.indices.contains(ply) else { return nil }
-            if proof.bestLine.starts(with: published),
+            if let proof = answer, proof.stable, proof.grade == .sound, proof.bestLine.starts(with: published),
                let explanation = MoveExplanation(history: puzzle.line, assessment: proof, ply: ply),
                let text = reason(explanation, through: published.count - ply, afterMiss: afterMiss) {
                 return text
             }
             return line(from: puzzle.board, moves: published, at: ply, history: puzzle.line)
         }
-        guard ply == 0 else { return nil }
+        guard ply == 0, let proof = answer, proof.stable, proof.grade == .sound else { return nil }
         if let checked {
             guard checked.stable, let grade = checked.grade,
                   let move = checked.playedLine.first.flatMap(puzzle.board.parse),
@@ -291,7 +291,7 @@ public enum PracticeLesson {
                 if let text { return text }
             }
         }
-        if puzzle.proof.exact {
+        if puzzle.proof?.exact == true {
             guard let move = puzzle.board.parse(proof.best) else { return nil }
             let step = MoveComment(before: puzzle.board, move: move, after: puzzle.board.playing(move), positiveOnly: true)
             return [proof.detail, step.exactObservation.map(step.captureLead)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
@@ -308,14 +308,14 @@ public enum PracticeLesson {
     public static func revealedMiss(for puzzle: ReferencePuzzle, published: [String]?, at ply: Int,
                                     move: Move, checked: Assessment?) -> String? {
         guard !Task.isCancelled, ply >= 0, ply.isMultiple(of: 2) else { return nil }
-        let line = published ?? puzzle.proof.choices.first?.bestLine ?? []
+        let line = published ?? puzzle.proof?.choices.first?.bestLine ?? []
         guard line.indices.contains(ply), let frames = puzzle.board.replay(line),
               frames[ply].move != move else { return nil }
         let board = ply == 0 ? puzzle.board : frames[ply - 1].position
         guard board.legalMoves.contains(move) else { return nil }
         if ply == 0, let result = checked ?? puzzle.cached(move), result.stable, result.grade == .miss,
            result.best == line[0], Decision.validate(result, on: board, for: move) {
-            if puzzle.proof.exact || result.exactReview == true { return result.detail }
+            if puzzle.proof?.exact == true || result.exactReview == true { return result.detail }
             if let text = miss(in: puzzle.line, result: result, at: 0, published: published) { return text }
             if published == nil { return result.detail }
         }

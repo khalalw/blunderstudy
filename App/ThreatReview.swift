@@ -16,8 +16,8 @@ extension EnvironmentValues {
 
 extension View {
     func threatReview(_ position: Position, previous: Position?, access: ThreatAccess = .review,
-                      settled: Bool = true) -> some View {
-        modifier(ThreatReview(position: position, previous: previous, access: access, settled: settled))
+                      settled: Bool = true, offlineOnly: Bool = false) -> some View {
+        modifier(ThreatReview(position: position, previous: previous, access: access, settled: settled, offlineOnly: offlineOnly))
     }
 }
 
@@ -26,6 +26,7 @@ private struct ThreatReview: ViewModifier {
     let previous: Position?
     let access: ThreatAccess
     let settled: Bool
+    let offlineOnly: Bool
     @Environment(Library.self) private var library: Library?
     @Environment(OnlinePlay.self) private var online: OnlinePlay?
     @Environment(LocalEngine.self) private var engine: LocalEngine?
@@ -82,7 +83,7 @@ private struct ThreatReview: ViewModifier {
         let allowed = settled && visible && !blocked && online?.locked != true &&
             (access == .feedback || (access == .review && library?.showsOpeningNames == true))
         let frame = allowed && showThreats
-            ? Frame(position: position, previous: previous, connection: engine?.interactiveSession) : nil
+            ? Frame(position: position, previous: previous, connection: offlineOnly ? nil : engine?.interactiveSession) : nil
         // A stale map must never render, even for the first frame of a retry.
         let display = snapshot.flatMap { saved -> ThreatDisplay? in
             guard saved.frame == frame else { return nil }

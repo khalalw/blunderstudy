@@ -297,7 +297,7 @@ struct ResourceSettings<Controls: View>: View {
     @ViewBuilder private var puzzles: some View {
         Text("A verified set is included for offline practice. For more puzzles, download the CC0 database.")
         Link("Get the Lichess puzzle database", destination: URL(string: "https://database.lichess.org/#puzzles")!)
-        Text("In Puzzles, choose Lichess and Import or resume. Select the downloaded .csv.zst file or a plain CSV. Resume with the same export and Training range. Stockfish checks candidates before practice.").foregroundStyle(Desk.muted)
+        Text("In Puzzles, choose Lichess and Import or resume. Select the downloaded .csv.zst file or a plain CSV. Resume with the same export and Training range. Puzzles use the published Lichess solution and work offline.").foregroundStyle(Desk.muted)
         route("Open Puzzles", .puzzles)
     }
 

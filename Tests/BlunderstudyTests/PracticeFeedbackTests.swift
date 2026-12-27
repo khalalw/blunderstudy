@@ -17,8 +17,30 @@ struct PracticeFeedbackTests {
         #expect(miss.saved == nil)
         let comparison = try await engine.whyNot(miss.line, move: miss.move, best: miss.expected)
         let response = try #require(miss.response(to: comparison))
+        #expect(miss.localResponse == response)
         #expect(response.arrow?.uci == "a1c1")
         #expect(response.message == "Black can checkmate with Rxc1#.")
+    }
+
+    @Test func publishedReplyStopsAfterLocalEvidence() throws {
+        let root = try LabLine(start: Position())
+        #expect(PracticeMiss(root: root, prefix: [], move: "a2a3", expected: "e2e4",
+                             assessment: nil, published: true) == nil)
+        let mate = try #require(PracticeMiss(root: root, prefix: ["f2f3", "e7e5"], move: "g2g4", expected: "e2e4",
+                                             assessment: nil, published: true))
+        #expect(mate.localResponse?.arrow?.uci == "d8h4")
+        let personal = try #require(PracticeMiss(root: root, prefix: [], move: "a2a3", expected: "e2e4", assessment: nil))
+        #expect(personal.localResponse == nil)
+    }
+
+    @Test func onlyLegalReplyNeedsNoEngineOrEvaluation() throws {
+        let root = try LabLine(start: Position(fen: "r5k1/5ppp/8/8/8/1q6/4R3/4R1K1 w - - 0 1"))
+        for published in [true, false] {
+            let miss = try #require(PracticeMiss(root: root, prefix: [], move: "e2e8", expected: "e2a2",
+                                                 assessment: nil, published: published))
+            #expect(miss.localResponse?.arrow?.uci == "a8e8")
+            #expect(miss.localResponse?.message == "The only legal reply is Rxe8.")
+        }
     }
 
     @Test func laterMissUsesOnlyTheSubmittedBranch() throws {
@@ -31,6 +53,7 @@ struct PracticeFeedbackTests {
         }
         let moves = prefix + ["g2g4", "d8h4"]
         let actual = try miss(moves)
+        #expect(try miss([]).localResponse == actual.saved)
         #expect(actual.line.moves.map(\.uci) == prefix)
         #expect(actual.saved?.arrow?.uci == "d8h4")
         #expect(actual.saved?.message == "Black can checkmate with Qh4#.")

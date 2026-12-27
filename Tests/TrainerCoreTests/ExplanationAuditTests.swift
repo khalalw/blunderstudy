@@ -16,7 +16,7 @@ struct ExplanationAuditTests {
         var hits = [String: Int]()
         for index in stride(from: 0, to: 1900, by: 19) {
             let row = rows[index], puzzle = row.puzzle, board = puzzle.board
-            let result = try #require(puzzle.proof.choices.last)
+            let result = try #require(puzzle.proof?.choices.last)
             let witness = try #require(result.witness)
             let scores = try #require(result.scores)
             let move = try #require(board.parse(result.playedLine[0]))

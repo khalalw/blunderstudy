@@ -6,6 +6,63 @@ struct CombinationTests {
     let now = Date(timeIntervalSince1970: 1_790_000_000)
     let line = ["e2e8", "a8e8", "e1e8"]
 
+    @Test func shortMatesRequireEveryDefenseAndAnAvoidableLoss() throws {
+        let fen = "r5k1/5ppp/8/8/1q6/8/4R3/4R1K1 b - - 0 1"
+        let turn = try LabLine(start: Position(fen: fen))
+        let miss = try #require(turn.board.parse("Qb3"))
+        let defense = try #require(turn.board.parse("Qxe1+"))
+        let alsoLoses = try #require(turn.board.parse("Qc4"))
+        #expect(turn.mateAssessment(move: miss, solution: defense, verified: false) == nil)
+        #expect(turn.mateAssessment(move: miss, solution: alsoLoses, verified: true) == nil)
+        let result = try #require(turn.mateAssessment(move: miss, solution: defense, verified: true))
+        #expect(result.grade == .miss && result.puzzleFeedback == .allowsMate)
+        #expect(result.playedLine == [miss.uci] + line)
+        #expect(Decision.validate(result, on: turn.board, for: miss))
+        let after = try LabLine(start: turn.board, moves: [miss])
+        let attack = try #require(after.board.parse("Re8+"))
+        #expect(after.matingReply() == .consequence(attack, .allowsMate))
+        let alternative = try #require(after.board.parse("Ra2"))
+        let win = try #require(after.mateAssessment(move: attack, solution: alternative, verified: false))
+        #expect(win.grade == .sound && win.playedLine == line && win.witness == nil)
+        let escape = try LabLine(start: Position(fen: "r5k1/5pp1/7p/8/8/1q6/4R3/4R1K1 w - - 0 1"))
+        #expect(escape.matingReply() == nil)
+        let unknown = try LabLine(start: Position(fen: fen.replacingOccurrences(of: "0 1", with: "96 1")))
+        #expect(unknown.mateAssessment(move: miss, solution: defense, verified: true) == nil)
+    }
+
+    @Test func verifiedPersonalPuzzleGradesAMatingReplyAndRetryOffline() throws {
+        let data = Data("""
+        [SetUp "1"]
+        [FEN "r5k1/5ppp/8/8/1q6/8/4R3/4R1K1 b - - 0 1"]
+        [TimeControl "600+5"]
+
+        1... Qc4 2. Re8+ Rxe8 3. Rxe8# 1-0
+        """.utf8)
+        let game = try #require(PGN.parse(data).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: now.addingTimeInterval(-200000))
+        let best = "b4e1"
+        let witness = SearchWitness(discovery: best, best: [best], played: ["b4c4"])
+        let result = Assessment(best: best, bestLine: [best], playedLine: ["b4c4"], verdict: "Fixture", detail: "",
+                                stable: true, grade: .miss, material: .init([], .clear, "Fixture"), witness: witness)
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: now), at: 0, in: item)
+        try job.recordPuzzle(.unique([.engine(gap: 900, runner: ["b4c4"])]), at: 0, in: item)
+        let jobs = [item.id: job]
+        var p = Practice()
+        p.startPuzzles(PersonalPuzzles(games: [item], analyses: jobs, practice: p, now: now), count: 1)
+        let exercise = try #require(p.active?.current)
+        try play("Qb3", 0, &p, [item], jobs, exercise)
+        let answer = try #require(p.answer)
+        #expect(answer.score == .miss && answer.assessment?.puzzleFeedback == .allowsMate)
+        #expect(p.active?.run == nil && answer.assessment?.comparisonBudgets == nil)
+        let started = p.retryNow(answer.id, library: [item])
+        #expect(started)
+        let again = try #require(game.positions[0].parse("Qb2"))
+        let retried = p.playRetry(again, attempt: answer.id, expectedPly: 0, library: [item], analyses: jobs)
+        #expect(retried)
+        #expect(p.active?.retry?.outcome == .missed && p.attempts.count == 1)
+    }
+
     private func game() throws -> LibraryGame {
         let data = Data("""
         [SetUp "1"]

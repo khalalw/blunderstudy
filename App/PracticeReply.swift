@@ -9,7 +9,7 @@ struct PracticeMiss {
     let expected: Move
     let after: Position
     let saved: Response?
-    let published: Bool
+    let localResponse: Response?
 
     struct Response: Equatable {
         let message: String
@@ -25,7 +25,6 @@ struct PracticeMiss {
         self.move = played
         self.expected = best
         self.after = submitted.board
-        self.published = published
         if submitted.ended != nil {
             saved = Response(message: submitted.ended == .draw ? "Your move ends the game in a draw." : "The game ends here.")
         } else {
@@ -34,6 +33,19 @@ struct PracticeMiss {
                 ?? alternative?.practiceReply(at: line, prefix: prefix, move: played)
             saved = Self.response(evidence, after: submitted.board)
         }
+        if let local = saved ?? Self.response(submitted.matingReply(), after: submitted.board) {
+            localResponse = local
+        } else {
+            let replies = submitted.board.legalMoves
+            if replies.count == 1, let only = replies.first {
+                localResponse = Response(message: "The only legal reply is \(submitted.board.san(only)).", arrow: only)
+            } else {
+                localResponse = nil
+            }
+        }
+        // Published lines never fall through to an engine comparison. Offer
+        // the preview only when there is a concrete reply to put on the board.
+        if published && localResponse?.arrow == nil { return nil }
     }
 
     func response(to comparison: WhyNotComparison) -> Response? {
@@ -107,16 +119,15 @@ private struct PracticeReplyView: View {
         .environment(\.chessnutEnabled, false)
         .task(id: enabled ? engine.interactiveSession : nil) {
             guard enabled else { return }
-            response = miss.saved
+            response = miss.localResponse
             guard response == nil else { return }
-            let fallback = miss.published ? "Your move differs from the published line. " : ""
             do {
                 let result = try await engine.whyNot(miss.line, move: miss.move, best: miss.expected)
                 guard !Task.isCancelled else { return }
-                response = miss.response(to: result) ?? .init(message: fallback + "No clear reply was verified.")
+                response = miss.response(to: result) ?? .init(message: "No clear reply was verified.")
             } catch {
                 guard !Task.isCancelled else { return }
-                response = .init(message: fallback + (engine.url == nil ? "Stockfish isn’t connected." : "Couldn’t check the reply."))
+                response = .init(message: engine.url == nil ? "Stockfish isn’t connected." : "Couldn’t check the reply.")
             }
         }
         .onChange(of: response) { _, result in

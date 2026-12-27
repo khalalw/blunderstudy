@@ -189,9 +189,9 @@ Settings counts running, returned and saved moves. Saving requires validation an
 
 ## Public puzzle scans
 
-Enable **Settings → Analysis → Public puzzle scans** only for authorized public CSVs, including future imports. Automatic preparation and **Check up to 15 candidates** qualify. Lichess links with ply markers cannot prove permission. Unmatched rows, Start, Next, sources, supplied answers and skill selection stay local.
+Enable **Settings → Analysis → Public puzzle scans** only for authorized public game collections. Choose **Scan on worker** for each approved game or page. Ordinary scans stay local. Lichess puzzle CSVs use the published line and never go to a worker.
 
-Choose **Scan on worker** per approved public collection game or page. Ordinary scans stay local. Keep Blunderstudy open and your Mac awake. The idle worker checks one candidate at a time. Games interrupt scans. Automatic checks retry. Restart manual batches from saved checks. Disabling scans preserves game screening.
+Keep Blunderstudy open and your Mac awake. The idle worker checks one candidate at a time. Games interrupt scans. Restart manual batches from saved checks. Disabling scans preserves game screening.
 
 Release app slots before optionally comparing two synthetic candidates and one public puzzle. A synthetic game interrupts check four. No library access or receipt writes.
 

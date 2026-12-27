@@ -20,6 +20,32 @@ struct ExampleFeedbackTests {
                                                    range: 1000...1600, turnID: daily))
     }
 
+    @Test func publishedAnswerResumesAndCountsWithoutCreditingASkillDetector() async throws {
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let store = ReferencePuzzleStore(file: file)
+        let row = PuzzleRow(id: "Queen", fen: "5r1k/6pp/4Q2N/8/q7/8/5PPP/6K1 b - - 0 1",
+                            moves: ["a4a3", "e6g8", "f8g8", "h6f7"], rating: 1100, themes: "mate",
+                            url: "", digest: fixture.digest, row: 1)
+        let example = try #require(try row.publishedExample())
+        try await store.cache(example)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let turn = try #require(try await store.invite(.mate, focus: nil, excluding: history, source: .lichess,
+                                                        range: 1000...1600, turnID: UUID()))
+        #expect(try await store.playExample(turn, at: 0, move: example.puzzle.solution) == .reply)
+        let opened = ReferencePuzzleStore(file: file)
+        let resumed = try #require(try await opened.dailyReference(turn.id))
+        let saved = try #require(resumed.invitation)
+        #expect(resumed.cursor.ply == 2 && saved.example.puzzle.proof == nil)
+        let board = try #require(example.puzzle.board.replay(["e6g8", "f8g8"])?.last?.position)
+        let wrong = try #require(board.parse("h6g4"))
+        #expect(try await opened.playExample(saved, at: 2, move: wrong) == .missed)
+        let feedback = try #require(try await opened.recordExampleFeedback(saved))
+        #expect(!feedback.qualifies && feedback.grade == .miss && feedback.budgets == nil)
+        #expect(try await opened.pendingExampleFeedback().isEmpty)
+        #expect(try await opened.playExample(saved, at: 2, move: board.parse("h6f7")) == .solved)
+        #expect(try await opened.exampleResults().results[.mate]?.solved == 0)
+    }
+
     @Test func onlyDisplayedFeedbackCountsAcrossDailyResumeAndCSVRemoval() async throws {
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let store = ReferencePuzzleStore(file: file)
@@ -136,7 +162,8 @@ struct ExampleFeedbackTests {
         let line = try LabLine(start: start, moves: [try #require(start.parse("a4a3"))])
         let origin = ReferenceOrigin(digest: fixture.digest, row: 2, ply: 1, label: "Synthetic")
         let candidate = ReferenceCandidate(line: line, origin: origin, priority: 0)
-        let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: first.example.puzzle.proof, engine: "Fixture"))
+        let originalProof = try #require(first.example.puzzle.proof)
+        let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: originalProof, engine: "Fixture"))
         try await store.cache(UnfamiliarExample(puzzle: puzzle, skills: [.mate], attack: nil, rating: 1100,
                                                 game: nil, solution: first.example.solution))
         let history = try ReferenceExposure(games: [], practice: Practice())

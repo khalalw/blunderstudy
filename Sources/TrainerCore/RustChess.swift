@@ -49,6 +49,12 @@ struct RustBoard: Sendable {
         return step.board.fullmove == 0 ? nil : step
     }
 
+    func mateInTwo(only: Move? = nil) -> [Move]? {
+        let line = st_mate_in_two(state, only?.wire ?? STMove()) { Task.isCancelled ? 1 : 0 }
+        guard line.attack.from != line.attack.to else { return nil }
+        return [Move(line.attack), Move(line.defense), Move(line.finish)]
+    }
+
     func playing(_ move: Move) -> STStep? {
         let step = st_play(state, move.wire)
         return step.board.fullmove == 0 ? nil : step

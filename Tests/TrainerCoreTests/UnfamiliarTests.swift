@@ -127,7 +127,8 @@ struct UnfamiliarTests {
         let second = row("Second", "5r1k/6pp/4Q2N/8/q7/8/5PPP/6K1 b - - 0 1", "a4b4 e6g8 f8g8 h6f7", "mate")
         let origin = ReferenceOrigin(digest: digest, row: 2, ply: 1, label: "Lichess · Second")
         let candidate = ReferenceCandidate(line: try second.root(), origin: origin, priority: 0)
-        let harder = try #require(ReferencePuzzle(candidate: candidate, proof: easy.proof, engine: "Fixture"))
+        let originalProof = try #require(easy.proof)
+        let harder = try #require(ReferencePuzzle(candidate: candidate, proof: originalProof, engine: "Fixture"))
         try await store.cache(UnfamiliarExample(puzzle: harder, skills: [.mate], attack: nil, rating: 1450,
                                                 game: nil, solution: Array(second.moves.dropFirst())))
         let history = try ReferenceExposure(games: [], practice: Practice())
@@ -457,57 +458,44 @@ struct UnfamiliarTests {
         #expect(ExampleSkill.nominations("defensiveMove pin fork skewer mateIn5 hangingPiece endgame") == ExampleSkill.allCases)
     }
 
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func cancelledRefillLeavesCandidatePending() async throws {
+    @MainActor @Test func cancelledRefillLeavesCandidatePending() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
         let importer = PuzzleImport(file: folder.appendingPathComponent("import"))
         let file = try csv(["mateIn1,1000,g2g4 d8h4,\(setup),Black,,"])
         _ = try await importer.read(file)
         let engine = LocalEngine()
-        try await engine.connect(URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])))
-        defer { engine.disconnect() }
-        engine.updatePool(hold: .lowPower, reduced: false)
         let task = Task {
-            try await store.prepareExamples(skill: .mate, source: .all, range: 1000...1600,
-                                            engine: engine, importer: importer, limit: 1)
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.prepareExamples(skill: .mate, source: .all, range: 1000...1600,
+                                                   engine: engine, importer: importer, limit: 1)
         }
-        try await Task.sleep(for: .milliseconds(50))
-        task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try await importer.pending(.mate, range: 1000...1600, limit: 1).count == 1)
         #expect(try await store.exampleSummary().verified.isEmpty)
-        engine.updatePool(hold: nil, reduced: false)
         let result = try await store.prepareExamples(skill: .mate, source: .all, range: 1000...1600,
                                                      engine: engine, importer: importer, limit: 1)
-        #expect(result.checked == 1)
+        #expect(result.checked == 1 && result.verified[.mate] == 1)
         #expect(try await importer.pending(.mate, range: 1000...1600, limit: 1).isEmpty)
     }
 
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func realOfflineProofExposureHintRetryAndRemoval() async throws {
+    @MainActor @Test func publishedLineExposureHintRetryAndRemovalWithoutEngine() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = LocalEngine()
-        try await engine.connect(URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])))
-        let input = ExampleInput.csv(row("A", "5r1k/6pp/4Q2N/8/q7/8/5PPP/6K1 b - - 0 1", "a4a3 e6g8 f8g8 h6f7", "mate"))
-        engine.updatePool(hold: .lowPower, reduced: false)
-        let waiting = Task { try await engine.verifyExample(input) }
-        try await Task.sleep(for: .milliseconds(40))
-        waiting.cancel()
-        await #expect(throws: CancellationError.self) { try await waiting.value }
-        engine.updatePool(hold: nil, reduced: false)
-        let cold = try await engine.verifyExample(input)
-        let warm = try await engine.verifyExample(input)
-        let example = try #require(cold)
-        #expect(example.skills == [.mate] && warm?.puzzle.proof.best == example.puzzle.proof.best)
+        let input = row("A", "5r1k/6pp/4Q2N/8/q7/8/5PPP/6K1 b - - 0 1", "a4a3 e6g8 f8g8 h6f7", "mate")
+        let example = try #require(try input.publishedExample())
+        #expect(example.skills == [.mate] && example.puzzle.proof == nil)
+        #expect(example.valid && !example.puzzle.valid && !example.puzzle.eligibleForStudy)
+        #expect(example.solution == ["e6g8", "f8g8", "h6f7"])
         let multiple = row("M", "6k1/8/5KQ1/8/8/8/1R4PP/8 b - - 0 1", "g8h8 g6g7", "mate")
-        let root = try multiple.root()
-        #expect((TacticalProbe(root.board, ply: 1).options[.mate]?.count ?? 0) > 1)
-        let ambiguous = try await engine.verifyExample(.csv(multiple))
-        #expect(ambiguous == nil)
-        let wrong = try await engine.verifyExample(.csv(row("B", setup, "g2g4 d8h4", "defensiveMove")))
-        #expect(wrong == nil)
-        engine.disconnect()
+        #expect(try multiple.publishedExample() != nil)
+        #expect(try row("B", setup, "g2g4 b8c6", "mate").publishedExample() == nil)
+        #expect(try row("C", setup, "g2g4 d8h4 e2e4 a7a6", "mate").publishedExample() == nil)
+        var invalid = example
+        invalid.solution = nil
+        #expect(!invalid.valid)
+        invalid.solution = ["h6f5"]
+        #expect(!invalid.valid)
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("references"))
         let personal = try ReferenceExposure(games: [], practice: Practice())
         let focus = ExampleFocus(games: [], analyses: [:], practice: Practice())
@@ -518,7 +506,7 @@ struct UnfamiliarTests {
         #expect(again == nil)
         let best = try #require(example.puzzle.solution)
         let answer = try await engine.checkReference(example.puzzle, move: best)
-        #expect(answer?.grade == .sound)
+        #expect(answer == nil)
         #expect(try await store.playExample(invitation, at: 0, move: nil) == .missed)
         #expect(try await store.playExample(invitation, at: 0, move: best) == .reply)
         let final = try #require(example.puzzle.board.replay(["e6g8", "f8g8"])?.last?.position.parse("h6f7"))
@@ -553,10 +541,9 @@ struct UnfamiliarTests {
         defer { engine.disconnect() }
         let publicPuzzle = row("01MiZ", "r1b2rk1/p1ppq3/5n1p/2p3p1/2Q1p3/2N2P2/PPP2KPP/4RB1R b - - 1 15",
                                "d7d5 c3d5 f6g4 f2g1", "defensiveMove")
-        let verified = try await engine.verifyExample(.csv(publicPuzzle))
-        let example = try #require(verified)
-        #expect(example.skills == [.defense] && example.puzzle.proof.best == "c3d5")
-        #expect(example.attack?.current == true)
+        let example = try #require(try publicPuzzle.publishedExample())
+        #expect(example.skills == [.defense] && example.puzzle.best == "c3d5")
+        #expect(example.attack == nil && example.puzzle.proof == nil)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
         try await store.cache(example)
@@ -570,7 +557,9 @@ struct UnfamiliarTests {
             prefix: root.moves.map(\.uci), probe: MaterialProbe(position: root.board, previous: before),
             tactics: TacticalLine(root: root.board, previous: before, previousMove: root.moves.last),
             profile: .init(.standard), worker: EngineWorker(), revision: MaterialReview.previousVersion, verify: {})
-        let earlier = UnfamiliarExample(puzzle: example.puzzle, skills: [.defense], attack: old.preview,
+        let candidate = ReferenceCandidate(line: root, origin: try #require(example.puzzle.origins.first), priority: 0)
+        let legacy = try await engine.referencePuzzle(candidate)
+        let earlier = UnfamiliarExample(puzzle: try #require(legacy), skills: [.defense], attack: old.preview,
                                         rating: example.rating, game: example.game, solution: example.solution)
         let previous = ReferencePuzzleStore(file: folder.appendingPathComponent("previous"))
         try await previous.cache(earlier)

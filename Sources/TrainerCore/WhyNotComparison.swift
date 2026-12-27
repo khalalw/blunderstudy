@@ -90,6 +90,12 @@ public enum PracticeReplyEvidence: Equatable, Sendable {
 }
 
 extension Assessment {
+    mutating func retainReply(from early: Comparison) {
+        guard stable, grade == .miss, early.best.root == best, playedLine.count >= 2,
+              early.played.moves.starts(with: playedLine.prefix(2)) else { return }
+        replyLine = early.played.moves
+    }
+
     public func practiceReply(at turn: LabLine, prefix: [String], move: Move) -> PracticeReplyEvidence? {
         let branch = prefix + [move.uci]
         guard stable, playedLine.starts(with: branch), turn.ended == nil,
@@ -102,8 +108,8 @@ extension Assessment {
               let reply = after.board.parse(uci) else { return nil }
         // Immediate mate is provable on the board even for older saved checks.
         if after.board.san(reply).hasSuffix("#") { return .checkmate(reply) }
-        guard let witness, witness.played.starts(with: branch), scores?.usable != false,
-              let variation = VerifiedVariation(history: turn, early: Array(witness.played.dropFirst(prefix.count)),
+        guard let earlier = witness?.played ?? replyLine, earlier.starts(with: branch), scores?.usable != false,
+              let variation = VerifiedVariation(history: turn, early: Array(earlier.dropFirst(prefix.count)),
                                                 late: Array(playedLine.dropFirst(prefix.count)), played: true),
               variation.reply?.move == reply else { return nil }
         if variation.losesToCapture { return .capture(reply) }

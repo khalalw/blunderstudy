@@ -269,6 +269,29 @@ fn first_mate_returns_the_complete_step_or_an_empty_board() {
 }
 
 #[test]
+fn two_move_mate_requires_a_reply_and_covers_every_defense() {
+    extern "C" fn active() -> u8 {
+        0
+    }
+    extern "C" fn stopped() -> u8 {
+        1
+    }
+    let fen = "r5k1/5ppp/8/8/8/1q6/4R3/4R1K1 w - - 0 1";
+    let (_, moves) = trace(fen, "e2e8 a8e8 e1e8");
+    let any = WireMove::default();
+    for only in [any, moves[0]] {
+        let found = st_mate_in_two(position(fen), only, active);
+        assert!([found.attack, found.defense, found.finish] == moves.as_slice());
+        assert!(st_mate_in_two(position(fen), only, stopped).attack == any);
+        let escape = position("r5k1/5pp1/7p/8/8/1q6/4R3/4R1K1 w - - 0 1");
+        assert!(st_mate_in_two(escape, only, active).attack == any);
+    }
+    let (board, stale) = trace("k7/8/2K5/8/8/8/8/1Q6 w - - 0 1", "b1b6");
+    assert!(st_mate_in_two(Frame::from_pos(&board), stale[0], active).attack == any);
+    assert!(st_mate_in_two(Frame::default(), any, active).attack == any);
+}
+
+#[test]
 fn material_offers_use_legal_attackers_and_the_original_piece_values() {
     for (fen, text, expected) in [
         // An undefended rook can be taken by a king. A defended rook cannot.

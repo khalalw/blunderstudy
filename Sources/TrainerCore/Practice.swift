@@ -379,12 +379,23 @@ public struct Practice: Codable, Sendable, Equatable {
         if let replay = decision.originalAnswer(move, in: analyses) {
             record(replay, for: id, library: library, analyses: analyses)
         } else if let mixed {
-            if let result = mixed.proof.trainingMatch(move) { record(result, for: id, library: library, analyses: analyses) }
+            let proof = mixed.proof
+            if let result = proof.trainingMatch(move) {
+                record(result, for: id, library: library, analyses: analyses)
+            } else if let best = decision.position.parse(proof.best),
+                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: proof.uniqueness != nil) {
+                record(result, for: id, library: library, analyses: analyses)
+            }
         } else {
             let solution = active?.puzzleSet != nil
                 ? PersonalPuzzles.solution(for: exercise, games: library, analyses: analyses, issuedIn: active)
                 : decision.savedReview(in: analyses)
-            if let result = solution?.matchingSolution(move) { record(result, for: id, library: library, analyses: analyses) }
+            if let result = solution?.matchingSolution(move) {
+                record(result, for: id, library: library, analyses: analyses)
+            } else if active?.puzzleSet != nil, let solution, let best = decision.position.parse(solution.best),
+                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: true) {
+                record(result, for: id, library: library, analyses: analyses)
+            }
         }
         return true
     }
@@ -622,6 +633,13 @@ public extension Practice {
             return complete(run, plan: plan, decision: decision, check: saved,
                             library: library, analyses: analyses, now: now)
         }
+        if run.pending != nil {
+            let verified = active?.pair?.line(for: exercise).proof.accepted ?? decision.verifiedPuzzle(run, in: analyses)
+            if let local = decision.mateAssessment(move, run: run, verified: verified) {
+                return complete(run, plan: plan, decision: decision, check: local,
+                                library: library, analyses: analyses, now: now)
+            }
+        }
         active?.run = run
         return true
     }
@@ -698,6 +716,7 @@ public struct ImmediateRetry: Codable, Sendable, Equatable {
     public fileprivate(set) var puzzleFeedback: PuzzleFeedback?
     /// Keep the latest branch across pause and resume, separate from the scored attempt.
     public fileprivate(set) var missedMove: String?
+    public fileprivate(set) var turnCheck: Assessment?
     fileprivate(set) var awaitingRetryInput: Bool?
 
     public func hintSquare(from root: Position) -> Int? {
@@ -808,13 +827,15 @@ public extension Practice {
         guard let answer, answer.id == id, answer.exercise == active?.current,
               var run = answer.retryStart, let root = Decision(answer.exercise, library: library)?.position else { return false }
         var missed = answer.hint == nil ? answer.moves.last : nil
+        var turnCheck: Assessment?
         if let retry = active?.retry, retry.outcome == .missed {
             run = PuzzleRun(line: run.line, ply: retry.run.ply)
             missed = retry.run.pending
+            turnCheck = retry.turnCheck
         }
         guard run.position(from: root) != nil else { return false }
         if !automatic, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
-        active?.retry = ImmediateRetry(run: run, showingHint: false, missedMove: missed,
+        active?.retry = ImmediateRetry(run: run, showingHint: false, missedMove: missed, turnCheck: turnCheck,
                                        awaitingRetryInput: automatic ? true : nil)
         return true
     }
@@ -827,7 +848,8 @@ public extension Practice {
     }
 
     @discardableResult
-    mutating func playRetry(_ move: Move, attempt: UUID, expectedPly: Int, library: some GameLookup) -> Bool {
+    mutating func playRetry(_ move: Move, attempt: UUID, expectedPly: Int, library: some GameLookup,
+                            analyses: [String: GameAnalysis] = [:]) -> Bool {
         guard let answer, answer.id == attempt, var retry = active?.retry, retry.outcome == nil,
               retry.run.pending == nil, retry.run.ply == expectedPly,
               let decision = Decision(answer.exercise, library: library),
@@ -835,6 +857,7 @@ public extension Practice {
         if retry.awaitingRetryInput == true, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
         retry.awaitingRetryInput = nil
         retry.missedMove = nil
+        retry.turnCheck = nil
         retry.showingHint = false
         if retry.run.accept(move) { retry.outcome = .matched }
         else if let result = answer.savedRetry(move, run: retry.run, decision: decision) {
@@ -842,6 +865,14 @@ public extension Practice {
             retry.puzzleFeedback = result.puzzleFeedback
         }
         active?.retry = retry
+        if retry.outcome == nil, let id = retry.run.requestID {
+            let verified = answer.pair?.line(for: answer.exercise).proof.accepted
+                ?? answer.mixed.map { $0.proof.uniqueness != nil && $0.proof.best == retry.run.line.first }
+                ?? decision.verifiedPuzzle(retry.run, in: analyses)
+            if let local = decision.mateAssessment(move, run: retry.run, verified: verified) {
+                return resolveRetry(id, check: local, library: library)
+            }
+        }
         return true
     }
 
@@ -852,7 +883,7 @@ public extension Practice {
               let board = retry.run.position(from: root), check.playedLine.first == pending,
               check.bestLine.first == check.best, check.stable == (check.grade != nil),
               answer.mixed != nil || check.best == pending || check.best == retry.run.line[retry.run.ply],
-              board.replay(check.playedLine) != nil, board.replay(check.bestLine) != nil else { return false }
+              let move = board.parse(pending), Decision.validate(check, on: board, for: move) else { return false }
         if active?.unscored != true, answer.puzzle != nil || answer.mixed?.proof.uniqueness != nil,
            answer.pair?.line(for: answer.exercise).alternatives == nil, check.grade == .sound {
             if puzzleAlternatives == nil { puzzleAlternatives = [] }
@@ -860,6 +891,7 @@ public extension Practice {
         }
         active?.retry?.outcome = check.grade == .sound ? .alternative : check.grade == .miss ? .missed : .unclear
         active?.retry?.puzzleFeedback = check.puzzleFeedback
+        if check.grade == .miss { active?.retry?.turnCheck = check }
         return true
     }
 }

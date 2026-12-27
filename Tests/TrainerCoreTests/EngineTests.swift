@@ -418,6 +418,101 @@ struct EngineTests {
         }
     }
 
+    @Test func puzzleReusesOnlyTheCheckedSolutionPair() async throws {
+        let file = try fixture("""
+            echo "$line" >> "$0.log"
+            root=${line##* }
+            case "$root" in
+                e2e4) cp=150 ;;
+                d2d4) cp=200 ;;
+                *) cp=0 ;;
+            esac
+            echo "info depth 10 score cp $cp wdl 0 1000 0 pv $root e7e5"
+            echo "bestmove $root"
+        """)
+        let log = file.appendingPathExtension("log")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: log)
+        }
+        func check(_ move: String, solution: String = "e2e4", prefix: [String] = [],
+                   refresh: Bool = false) async throws -> Assessment {
+            try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: prefix,
+                                           move: move, refresh: refresh, puzzleSolution: solution)
+        }
+        func searches() throws -> [Substring] {
+            try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        }
+
+        // The submitted move can outrank the reference. Cache the actual reference.
+        #expect(try await check("d2d4").best == "d2d4")
+        #expect(try searches().count == 4)
+        let second = try await check("g1f3")
+        #expect(second.best == "e2e4" && second.grade == .miss)
+        #expect(try searches().dropFirst(4) == ["go nodes 200000 searchmoves g1f3", "go nodes 600000 searchmoves g1f3"])
+        #expect(try await check("g1f3", refresh: true) == second)
+        _ = try await check("c2c4", solution: "d2d4")
+        _ = try await check("b1c3", prefix: ["g1f3", "g8f6", "f3g1", "f6g8"])
+        #expect(try searches().count == 18)
+    }
+
+    @Test(arguments: [false, true])
+    func puzzleReplyUsesBothBudgetsAtTheMissedTurn(split: Bool) async throws {
+        let file = try fixture("""
+            case "$line" in
+                *d2f3) root=d2f3; pv="g7g6"; score="cp 0 wdl 0 1000 0" ;;
+                *) root=a2a3; pv="d8d2 h2h3 g7g6 f1e1 f8g7 e1f1 f7f6"
+                   if [ "\(split)" = true ]; then
+                       case "$line" in *200000*) pv="a7a6" ;; esac
+                   fi
+                   score="cp -380 wdl 0 0 1000" ;;
+            esac
+            echo "info depth 15 score $score pv $root $pv"
+            echo "bestmove $root"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let fen = "3r2k1/p4ppp/8/8/8/8/P2N3P/6K1 w - - 0 1"
+        let prefix = ["g1f1", "g8f8"]
+        let root = try Position(fen: fen)
+        let line = try LabLine(initialFEN: fen, prefix: prefix)
+        let move = try #require(line.board.parse("a3"))
+        let reply = try #require(line.board.playing(move).parse("Rxd2"))
+        let check = try await EngineAnalysis.check(executable: file, initialFEN: fen, prefix: prefix,
+                                                   move: move.uci, puzzleSolution: "d2f3")
+        #expect(check.stable && check.grade == .miss && check.witness == nil)
+        let expected: PracticeReplyEvidence? = split ? nil : .capture(reply)
+        #expect(check.practiceReply(at: line, prefix: [], move: move) == expected)
+        let moves = prefix + ["d2f3"]
+        let plan = try #require(PuzzlePlan(root: root, best: moves, earlier: moves))
+        var run = PuzzleRun(line: moves, ply: 2)
+        _ = run.accept(move)
+        let result = PuzzleResult(run: run, plan: plan, root: root, retry: false)
+        let saved = try #require(result.assessment(check, root: root))
+        let restored = try JSONDecoder().decode(Assessment.self, from: JSONEncoder().encode(saved))
+        #expect(restored.practiceReply(at: line, prefix: prefix, move: move) == expected)
+        #expect(restored.practiceReply(at: line, prefix: [], move: move) == nil)
+        #expect(restored.witness == nil)
+    }
+
+    @Test func illegalEarlyPuzzleLineCannotSeedAnotherComparison() async throws {
+        let file = try fixture("""
+            root=${line##* }
+            case "$line" in
+                *200000*e2e4) reply=e2e3 ;;
+                *) reply=e7e5 ;;
+            esac
+            echo "info depth 10 score cp 0 wdl 0 1000 0 pv $root $reply"
+            echo "bestmove $root"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for move in ["d2d4", "g1f3"] {
+            await #expect(throws: EngineProbe.Failure.invalidResponse) {
+                try await EngineAnalysis.check(executable: file, initialFEN: initial, prefix: [],
+                                               move: move, puzzleSolution: "e2e4")
+            }
+        }
+    }
+
     @Test func rejectsMalformedResponses() async throws {
         for record in [
             "info depth 8 score cp -20 lowerbound wdl 10 950 40 pv e2e4",

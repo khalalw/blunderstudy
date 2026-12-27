@@ -40,6 +40,10 @@ public extension Practice {
                   let root = Decision(answer.exercise, library: library)?.position,
                   let start = answer.retryStart, retry.run.line == start.line, retry.run.ply >= start.ply,
                   let board = retry.run.position(from: root) else { return false }
+            if let check = retry.turnCheck {
+                guard let uci = retry.missedMove ?? retry.run.pending, let move = board.parse(uci),
+                      check.stable, check.grade == .miss, Decision.validate(check, on: board, for: move) else { return false }
+            }
             if let missed = retry.missedMove {
                 guard retry.outcome == nil, retry.run.pending == nil, missed != retry.run.line[retry.run.ply],
                       board.parse(missed)?.uci == missed else { return false }

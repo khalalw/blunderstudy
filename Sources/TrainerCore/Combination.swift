@@ -168,12 +168,13 @@ public struct PuzzleResult: Sendable, Codable, Equatable {
         if let pending = run.pending {
             guard let check, check.playedLine.first == pending, check.bestLine.first == check.best,
                   check.best == run.line[run.ply] || check.best == pending,
-                  position.replay(check.playedLine) != nil, position.replay(check.bestLine) != nil,
+                  let move = position.parse(pending), Decision.validate(check, on: position, for: move),
                   check.stable == (check.grade != nil) else { return nil }
             let verdict = check.grade == .sound ? "Good alternative" :
                 check.grade == .miss ? "Missed on move \(run.ply / 2 + 1)" : "Ungraded"
             return Assessment(best: first, bestLine: run.line, playedLine: run.prefix + check.playedLine,
                               verdict: verdict, detail: check.detail, stable: check.stable, grade: check.grade,
+                              replyLine: check.replyLine.map { run.prefix + $0 },
                               exactReview: check.exactReview, firstMove: run.ply == 0 ? check.firstMove : nil,
                               puzzleFeedback: check.puzzleFeedback)
         }
