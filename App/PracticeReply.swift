@@ -10,6 +10,7 @@ struct PracticeMiss {
     let after: Position
     let saved: Response?
     let published: Bool
+    let submitted: LabLine
 
     struct Response: Equatable {
         let message: String
@@ -24,6 +25,7 @@ struct PracticeMiss {
         self.line = line
         self.move = played
         self.expected = best
+        self.submitted = submitted
         self.after = submitted.board
         self.published = published
         if submitted.ended != nil {
@@ -34,6 +36,10 @@ struct PracticeMiss {
                 ?? alternative?.practiceReply(at: line, prefix: prefix, move: played)
             saved = Self.response(evidence, after: submitted.board)
         }
+    }
+
+    var localResponse: Response? {
+        saved ?? Self.response(submitted.matingReply(), after: after)
     }
 
     func response(to comparison: WhyNotComparison) -> Response? {
@@ -107,7 +113,7 @@ private struct PracticeReplyView: View {
         .environment(\.chessnutEnabled, false)
         .task(id: enabled ? engine.interactiveSession : nil) {
             guard enabled else { return }
-            response = miss.saved
+            response = miss.localResponse
             guard response == nil else { return }
             let fallback = miss.published ? "Your move differs from the published line. " : ""
             do {

@@ -17,6 +17,7 @@ struct PracticeFeedbackTests {
         #expect(miss.saved == nil)
         let comparison = try await engine.whyNot(miss.line, move: miss.move, best: miss.expected)
         let response = try #require(miss.response(to: comparison))
+        #expect(miss.localResponse == response)
         #expect(response.arrow?.uci == "a1c1")
         #expect(response.message == "Black can checkmate with Rxc1#.")
     }
@@ -31,6 +32,7 @@ struct PracticeFeedbackTests {
         }
         let moves = prefix + ["g2g4", "d8h4"]
         let actual = try miss(moves)
+        #expect(try miss([]).localResponse == actual.saved)
         #expect(actual.line.moves.map(\.uci) == prefix)
         #expect(actual.saved?.arrow?.uci == "d8h4")
         #expect(actual.saved?.message == "Black can checkmate with Qh4#.")

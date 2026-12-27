@@ -379,12 +379,23 @@ public struct Practice: Codable, Sendable, Equatable {
         if let replay = decision.originalAnswer(move, in: analyses) {
             record(replay, for: id, library: library, analyses: analyses)
         } else if let mixed {
-            if let result = mixed.proof.trainingMatch(move) { record(result, for: id, library: library, analyses: analyses) }
+            let proof = mixed.proof
+            if let result = proof.trainingMatch(move) {
+                record(result, for: id, library: library, analyses: analyses)
+            } else if let best = decision.position.parse(proof.best),
+                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: proof.uniqueness != nil) {
+                record(result, for: id, library: library, analyses: analyses)
+            }
         } else {
             let solution = active?.puzzleSet != nil
                 ? PersonalPuzzles.solution(for: exercise, games: library, analyses: analyses, issuedIn: active)
                 : decision.savedReview(in: analyses)
-            if let result = solution?.matchingSolution(move) { record(result, for: id, library: library, analyses: analyses) }
+            if let result = solution?.matchingSolution(move) {
+                record(result, for: id, library: library, analyses: analyses)
+            } else if active?.puzzleSet != nil, let solution, let best = decision.position.parse(solution.best),
+                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: true) {
+                record(result, for: id, library: library, analyses: analyses)
+            }
         }
         return true
     }
@@ -622,6 +633,13 @@ public extension Practice {
             return complete(run, plan: plan, decision: decision, check: saved,
                             library: library, analyses: analyses, now: now)
         }
+        if run.pending != nil {
+            let verified = active?.pair?.line(for: exercise).proof.accepted ?? decision.verifiedPuzzle(run, in: analyses)
+            if let local = decision.mateAssessment(move, run: run, verified: verified) {
+                return complete(run, plan: plan, decision: decision, check: local,
+                                library: library, analyses: analyses, now: now)
+            }
+        }
         active?.run = run
         return true
     }
@@ -830,7 +848,8 @@ public extension Practice {
     }
 
     @discardableResult
-    mutating func playRetry(_ move: Move, attempt: UUID, expectedPly: Int, library: some GameLookup) -> Bool {
+    mutating func playRetry(_ move: Move, attempt: UUID, expectedPly: Int, library: some GameLookup,
+                            analyses: [String: GameAnalysis] = [:]) -> Bool {
         guard let answer, answer.id == attempt, var retry = active?.retry, retry.outcome == nil,
               retry.run.pending == nil, retry.run.ply == expectedPly,
               let decision = Decision(answer.exercise, library: library),
@@ -846,6 +865,14 @@ public extension Practice {
             retry.puzzleFeedback = result.puzzleFeedback
         }
         active?.retry = retry
+        if retry.outcome == nil, let id = retry.run.requestID {
+            let verified = answer.pair?.line(for: answer.exercise).proof.accepted
+                ?? answer.mixed.map { $0.proof.uniqueness != nil && $0.proof.best == retry.run.line.first }
+                ?? decision.verifiedPuzzle(retry.run, in: analyses)
+            if let local = decision.mateAssessment(move, run: retry.run, verified: verified) {
+                return resolveRetry(id, check: local, library: library)
+            }
+        }
         return true
     }
 

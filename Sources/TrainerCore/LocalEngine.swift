@@ -348,7 +348,7 @@ public final class LocalEngine {
     }
 
     public func checkReference(_ puzzle: ReferencePuzzle, move: Move) async throws -> Assessment? {
-        if let known = puzzle.proof.trainingMatch(move) { return known }
+        if let known = puzzle.proof.trainingMatch(move) ?? puzzle.mateAssessment(move) { return known }
         let board = puzzle.board
         guard url != nil, !puzzle.proof.exact, board.legalMoves.contains(move),
               let best = board.parse(puzzle.proof.best) else { return nil }

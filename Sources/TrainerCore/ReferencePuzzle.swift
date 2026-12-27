@@ -163,6 +163,11 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
 
     public func cached(_ move: Move) -> Assessment? { proof.match(move) }
 
+    func mateAssessment(_ move: Move) -> Assessment? {
+        guard let solution, proof.uniqueness != nil else { return nil }
+        return line.mateAssessment(move: move, solution: solution, verified: true)
+    }
+
     mutating func restoreMiss(_ attempt: ReferenceAttempt?) {
         first = attempt
         latest = attempt
@@ -183,6 +188,7 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
             if let result {
                 guard Decision.validate(result, on: board, for: move),
                       cached(move) != nil || (result.comparisonBudgets == MixedSearch.budgets && result.scores != nil)
+                      || result == mateAssessment(move)
                 else { throw LabError.invalid }
                 if result.stable && result.grade == .sound && move.uci != proof.best { retired = true }
             }

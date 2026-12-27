@@ -466,7 +466,7 @@ struct PuzzlePlayer: View {
         var accepted = false
         let saved = library.edit(context: trainingBoard?.interaction) {
             if let retrying {
-                accepted = $0.playRetry(move, attempt: retrying, expectedPly: ply, library: library.gamesByID)
+                accepted = $0.playRetry(move, attempt: retrying, expectedPly: ply, library: library.gamesByID, analyses: library.analyses)
                 return
             }
             accepted = $0.playPuzzle(move, exercise: exercise, expectedPly: ply,
