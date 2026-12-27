@@ -42,11 +42,14 @@ struct TacticalProbe {
         var result: [Skill: [Move]] = [Self.phase(board, ply: ply): []]
         if board.inCheck { result[.check] = [] }
         guard includeMotifs else { options = result; return }
+        // Keep every exact mate, even when the saved choice was a different move.
+        let candidateOnly = candidate != nil && board.native.firstMate == nil
         for move in moves {
+            let matches = candidate == nil || move.uci == candidate
+            if candidateOnly && !matches { continue }
             let next = board.playing(move)
             if next.inCheck && next.legalMoves.isEmpty { result[.mate, default: []].append(move) }
-            // Reports need all exact mates but only the discovered move's other motifs.
-            if let candidate, move.uci != candidate { continue }
+            guard matches else { continue }
             let shapes = TacticalShape.candidates(on: board, move: move, after: next, includeExisting: true)
             for skill in Set(shapes.map(\.skill)) { result[skill, default: []].append(move) }
         }
