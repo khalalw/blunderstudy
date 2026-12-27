@@ -8,6 +8,17 @@ struct ReviewBadge: Equatable {
     var endings = 0
     var puzzles = 0
     var studies = 0
+    // The first measurement describes the snapshot already being planned.
+    // Later count changes can mean new work became due between minute ticks.
+    private(set) var previewRevision = 0
+
+    func replacing(_ previous: Self?) -> Self {
+        guard let previous else { return self }
+        var next = self
+        next.previewRevision = previous.previewRevision + (previous.count == count ? 0 : 1)
+        return next
+    }
+
     var count: Int { decisions + endings + puzzles + studies }
 
     var label: String? {
@@ -34,7 +45,7 @@ struct ReviewBadges: ViewModifier {
     @Environment(LocalEngine.self) private var engine
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
     @AppStorage(TodayOptions.includeEndgamesKey) private var includeEndgames = false
-    @State private var badge = ReviewBadge()
+    @State private var badge: ReviewBadge?
     @State private var refresh = Date.now
 
     private struct Request: Equatable {
@@ -50,8 +61,8 @@ struct ReviewBadges: ViewModifier {
         let request = Request(ready: library.ready, revision: library.practiceChangeNumber,
                               engineAvailable: engine.url != nil, includeEndgames: includeEndgames, includeStudies: includeStudies, refresh: refresh)
         content
-            .environment(\.reviewBadge, badge)
-            .onChange(of: badge.label, initial: true) { NSApp.dockTile.badgeLabel = badge.label }
+            .environment(\.reviewBadge, badge ?? ReviewBadge())
+            .onChange(of: badge?.label, initial: true) { NSApp.dockTile.badgeLabel = badge?.label }
             .onDisappear { NSApp.dockTile.badgeLabel = nil }
             .onReceive(NotificationCenter.default.publisher(for: .referenceReviewsChanged)) { _ in refresh = .now }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh = .now }
@@ -72,7 +83,7 @@ struct ReviewBadges: ViewModifier {
                     engineAvailable: request.engineAvailable, includeEndgames: request.includeEndgames, includeStudies: request.includeStudies)
                 guard !Task.isCancelled else { return }
                 badge = ReviewBadge(decisions: due.decisions.count, endings: due.endings.count,
-                                    puzzles: due.puzzles.count, studies: due.studies.count)
+                                    puzzles: due.puzzles.count, studies: due.studies.count).replacing(badge)
             }
     }
 }

@@ -42,12 +42,15 @@ struct TodayStart: View {
     }
 
     private enum Request: Equatable {
-        case preview(Date, games: Int, reviews: Int)
+        case preview(Date, games: Int, reviewRevision: Int)
         case start(Launch)
     }
 
     var body: some View {
-        let request = launch.map(Request.start) ?? .preview(now, games: library.games.count, reviews: badge.count)
+        // Let the first preview finish populating DailyReports. Publishing the
+        // initial badge must not cancel it and start the same report again.
+        let request = launch.map(Request.start) ?? .preview(now, games: library.games.count,
+                                                           reviewRevision: badge.previewRevision)
         VStack(alignment: .leading, spacing: 13) {
             TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…") {
                 notice = nil

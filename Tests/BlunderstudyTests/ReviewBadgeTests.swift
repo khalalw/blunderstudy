@@ -15,6 +15,19 @@ struct ReviewBadgeTests {
         #expect(ReviewBadge(decisions: 139, endings: 2, puzzles: 1).description == "142 reviews due")
     }
 
+    @Test func onlyChangesAfterTheInitialCountRefreshThePreview() {
+        for count in [0, 7] {
+            let initial = ReviewBadge(decisions: count).replacing(nil)
+            #expect(initial.previewRevision == ReviewBadge().previewRevision)
+            let unchanged = ReviewBadge(decisions: count).replacing(initial)
+            #expect(unchanged.previewRevision == initial.previewRevision)
+            let added = ReviewBadge(decisions: count, studies: 1).replacing(unchanged)
+            #expect(added.previewRevision != unchanged.previewRevision)
+            let removed = ReviewBadge(decisions: count).replacing(added)
+            #expect(removed.previewRevision != added.previewRevision)
+        }
+    }
+
     private struct BadgeReader: View {
         @Environment(\.reviewBadge) private var badge
         let report: (Int) -> Void
