@@ -59,7 +59,7 @@ enum StartupProbe {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
         let now = ms
         if let last {
-            times["maxGap"] = max(times["maxGap"] ?? 0, now - last - 5)
+            recordGap(now - last - 5, at: now)
         } else {
             mark("visible")
             window.orderBack(nil)
@@ -76,16 +76,26 @@ enum StartupProbe {
             window.displayIfNeeded()
             CATransaction.flush()
             mark(early ? "early" : "today")
-            times["mainCPU"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
-            times["cpu"] = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e6
-            var usage = rusage()
-            getrusage(RUSAGE_SELF, &usage)
-            times["peakRSS"] = Double(usage.ru_maxrss)
+            recordGap(ms - now - 5, at: ms)
+            resources(prefix: "")
+            times["maxGap"] = times["throughGap"] ?? 0
             var heap = malloc_statistics_t()
             malloc_zone_statistics(nil, &heap)
             times["heap"] = Double(heap.size_in_use)
-            monitor.cancel()
             if let path = environment["PROBE_CAPTURE"] { inspect(window, path) }
+            if environment["PROBE_IDLE"] != nil {
+                monitor.cancel()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    mark("idleStart")
+                    resources(prefix: "settled.")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 125) {
+                        mark("idleEnd")
+                        resources(prefix: "idle.")
+                        finish()
+                    }
+                }
+                return
+            }
             if environment["PROBE_PRACTICE"] == nil { finish() }
             // Send only to this synthetic window, even when another app is active.
             let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -96,17 +106,37 @@ enum StartupProbe {
         }
     }
 
+    private static func resources(prefix: String) {
+        times[prefix + "mainCPU"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+        times[prefix + "cpu"] = Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e6
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        times[prefix + "peakRSS"] = Double(usage.ru_maxrss)
+    }
+
+    private static func recordGap(_ gap: Double, at now: Double) {
+        if gap > times["throughGap", default: 0] {
+            times["throughGap"] = gap
+            times["gapEnd"] = now
+        }
+    }
+
     static func practice() {
         guard times["key"] != nil else { return }
         DispatchQueue.main.async {
             NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })?.displayIfNeeded()
             CATransaction.flush()
             mark("practice")
+            if let last { recordGap(ms - last - 5, at: ms) }
+            resources(prefix: "practice.")
             finish()
         }
     }
 
     private static func finish() -> Never {
+        monitor.cancel()
+        times.merge(PlanningProbe.read()) { _, measured in measured }
+        times["recommendationOnlyMS"] = (times["recommendationsMS"] ?? 0) - (times["reportMS"] ?? 0)
         FileHandle.standardOutput.write(try! JSONEncoder().encode(times))
         exit(0)
     }

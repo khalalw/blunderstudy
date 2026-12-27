@@ -55,6 +55,12 @@ struct DailyPlanner: Sendable {
     /// Only the next turn is committed. At each boundary, rebuild from live
     /// eligibility, actual elapsed time, and what the player has already seen.
     func choices() async -> [DailyChoice] {
+        var links: ReferenceLinks?
+        return await choices(starterLinks: &links)
+    }
+
+    func choices(starterLinks: inout ReferenceLinks?) async -> [DailyChoice] {
+        starterLinks = nil
         let seed = session.seed &+ UInt64(session.results.count)
         var random = DailyRandom(state: seed)
         let minutes = session.unlimited ? 45 : max(10, session.minutes)
@@ -109,6 +115,7 @@ struct DailyPlanner: Sendable {
         if session.studiesOnly == true { return select(candidates, using: &random) }
 
         let weaknesses = ExampleFocus(games: session.samples ? [] : games, analyses: analyses, practice: practice)
+        guard !Task.isCancelled else { return [] }
 
         func add(_ item: Exercise, kind: DailyKind) {
             guard let board = Decision(item, library: index)?.position, !used.contains(board.practiceKey),
@@ -160,6 +167,7 @@ struct DailyPlanner: Sendable {
         if !session.samples {
             let eligible = games.filter(\.automaticPractice)
             let exact = await EndgameTables.shared.confirmedChoices(items: eligible, analyses: analyses)
+            guard !Task.isCancelled else { return [] }
             var pool = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
                                       confirmedEndings: exact, prior: assessed, dueReviews: due, reports: reports,
                                       using: &random) { patterns in
@@ -171,6 +179,7 @@ struct DailyPlanner: Sendable {
             }
             // The fixed-set selector caps reviews before Today can exclude
             // already-seen boards. Consider the remaining cards here too.
+            guard !Task.isCancelled else { return [] }
             let queued = Set(pool)
             pool += due.filter { $0.gameID != nil && !queued.contains($0) }
             let puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
@@ -202,10 +211,12 @@ struct DailyPlanner: Sendable {
                 add(item, kind: .decision)
             }
             guard !Task.isCancelled else { return [] }
-            if !session.referencesUnavailable, await resources.store.hasExamples,
-               let history = try? await referenceHistory(sources: sources),
-               let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
-                                                                 linked: resources.linked, now: now) {
+            if await !resources.store.hasExamples {
+                starterLinks = ReferenceLinks()
+            } else if !session.referencesUnavailable, let history = try? await referenceHistory(sources: sources),
+                      let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
+                                                                        linked: resources.linked, now: now) {
+                starterLinks = refs.starterLinks
                 let cost = pace(.reference)
                 for puzzle in refs.due where !used.contains(puzzle.board.practiceKey) && !families.contains(puzzle.board.labFamily) {
                     let origins = refs.sources[puzzle.id] ?? puzzle.gameKeys

@@ -130,20 +130,39 @@ public struct DecisionPattern: Sendable, Identifiable {
         self.id = id
         examples = rows.reversed()
         self.repeats = repeats
-        disputed = rows.filter(\.disputed).count
-        let graded = rows.filter { !$0.disputed && $0.grade != nil }
-        resolved = graded.count
-        games = Set(graded.map { $0.moment.item.id }).count
-        let missed = graded.filter { $0.grade == .miss }
-        misses = missed.count
-        missGames = Set(missed.map { $0.moment.item.id }).count
-        let first = graded.filter { !$0.heldOut && $0.moment.item.game.playedAt != nil }
-        let recent = graded.filter(\.heldOut)
-        earlier = first.count
-        earlierMisses = first.filter { $0.grade == .miss }.count
-        later = recent.count
-        laterMisses = recent.filter { $0.grade == .miss }.count
-        let priorGames = Set(first.filter { $0.grade == .miss }.map { $0.moment.item.id })
+        var disputed = 0, resolved = 0, misses = 0
+        var earlier = 0, earlierMisses = 0, later = 0, laterMisses = 0
+        var games = Set<String>(), missGames = Set<String>(), priorGames = Set<String>()
+        for row in rows {
+            if row.disputed { disputed += 1; continue }
+            guard let grade = row.grade else { continue }
+            let game = row.moment.item.id
+            resolved += 1
+            games.insert(game)
+            if grade == .miss {
+                misses += 1
+                missGames.insert(game)
+            }
+            if row.heldOut {
+                later += 1
+                if grade == .miss { laterMisses += 1 }
+            } else if row.moment.item.game.playedAt != nil {
+                earlier += 1
+                if grade == .miss {
+                    earlierMisses += 1
+                    priorGames.insert(game)
+                }
+            }
+        }
+        self.disputed = disputed
+        self.resolved = resolved
+        self.misses = misses
+        self.games = games.count
+        self.missGames = missGames.count
+        self.earlier = earlier
+        self.earlierMisses = earlierMisses
+        self.later = later
+        self.laterMisses = laterMisses
         repeatedLater = earlier >= 10 && priorGames.count >= 3 && laterMisses > 0
     }
 
@@ -160,14 +179,14 @@ public struct DecisionPattern: Sendable, Identifiable {
         }
     }
 
-    static func build(items: [LibraryGame], groups: [SkillSummary], decisions: [String: Assessment.Grade],
+    static func build(items: [LibraryGame], groups: [Skill: [SkillExample]], decisions: [String: Assessment.Grade],
                       analyses: [String: GameAnalysis], practice: Practice, confirmedEndings: Set<Exercise>) -> [DecisionPattern] {
         guard let first = items.first else { return [] }
         let pool = MaterialPool(first)
         guard items.allSatisfy({ MaterialPool($0) == pool }) else { return [] }
         // Hold back the newest fifth of dated games, including ties at the
         // boundary. Unknown finish times never supply chronological evidence.
-        let dates = items.compactMap { $0.game.playedAt }.sorted(by: >)
+        let dates = items.reversed().compactMap { $0.game.playedAt }
         let split = dates.count >= 5 ? dates[(dates.count - 1) / 5] : nil
         var rows = [DecisionContext: [PatternExample]]()
         func append(_ context: DecisionContext, _ moment: GameMoment, _ grade: Assessment.Grade?) {
@@ -178,13 +197,13 @@ public struct DecisionPattern: Sendable, Identifiable {
             rows[context, default: []].append(PatternExample(context: context, moment: moment, grade: grade,
                 disputed: disputed, heldOut: later, reply: effect))
         }
-        for group in groups {
-            for row in group.examples where row.option == nil || row.engineChoice {
+        for skill in Skill.allCases {
+            for row in groups[skill] ?? [] where row.option == nil || row.engineChoice {
                 if Task.isCancelled { return [] }
                 let moment = row.moment, ply = moment.ply
-                append(.skill(group.id), moment, row.grade)
+                append(.skill(skill), moment, row.grade)
                 // Every real choice belongs to exactly one phase.
-                guard [.opening, .middle, .end].contains(group.id), let job = analyses[moment.item.id],
+                guard [.opening, .middle, .end].contains(skill), let job = analyses[moment.item.id],
                       let assessment = job.results[ply]?.assessment else { continue }
                 if let material = assessment.material, material.current, !material.targets.isEmpty {
                     append(.material, moment, assessment.defenseGrade(for: row.grade))
@@ -199,22 +218,37 @@ public struct DecisionPattern: Sendable, Identifiable {
                 }
             }
         }
-        let mistakes = decisions.values.filter { $0 == .miss }.count
+        let mistakes = decisions.values.count { $0 == .miss }
         var comparisons = [DecisionContext: WeaknessComparison]()
         var patterns = rows.map { context, observations in
-            let ordered = observations.sorted {
-                ($0.moment.item.game.playedAt ?? .distantFuture, $0.moment.item.id, $0.moment.ply)
-                < ($1.moment.item.game.playedAt ?? .distantFuture, $1.moment.item.id, $1.moment.ply)
+            // SkillReport walks games in date and ID order, then plies in order.
+            // Only the contexts collected across phases need to merge those runs.
+            let ordered: [PatternExample]
+            if case .skill = context {
+                ordered = observations
+            } else {
+                ordered = observations.sorted {
+                    ($0.moment.item.game.playedAt ?? .distantFuture, $0.moment.item.id, $0.moment.ply)
+                    < ($1.moment.item.game.playedAt ?? .distantFuture, $1.moment.item.id, $1.moment.ply)
+                }
             }
             var seen = Set<String>()
-            let distinct = ordered.filter { seen.insert($0.moment.position.practiceKey).inserted }
             // Exclude the whole decision even if the context has its own grade
             // (e.g. the player saved a piece but made another mistake).
-            let excluded = seen.compactMap { decisions[$0] }
+            var excluded = 0, excludedMisses = 0
+            let distinct = ordered.filter { row in
+                let key = row.moment.position.practiceKey
+                guard seen.insert(key).inserted else { return false }
+                if let grade = decisions[key] {
+                    excluded += 1
+                    if grade == .miss { excludedMisses += 1 }
+                }
+                return true
+            }
             let pattern = Self(id: context, rows: distinct, repeats: observations.count - distinct.count)
             let theme = FocusPool.Theme(chances: pattern.resolved, misses: pattern.misses)
-            comparisons[context] = WeaknessComparison(theme: theme, other: decisions.count - excluded.count,
-                                                       otherMisses: mistakes - excluded.count { $0 == .miss })
+            comparisons[context] = WeaknessComparison(theme: theme, other: decisions.count - excluded,
+                                                       otherMisses: mistakes - excludedMisses)
             return pattern
         }
         let significant = significantThemes(comparisons)

@@ -58,19 +58,24 @@ public struct PersonalPuzzles: Sendable {
         var blocked = Set(excluding.compactMap(key))
         blocked.formUnion(retired.compactMap(key))
         let excludedGames = Set(excluding.compactMap(\.gameID))
-        var last = [String: Date]()
-        for attempt in practice.attempts where attempt.score != nil {
-            if let key = key(attempt.exercise) { last[key] = max(last[key] ?? .distantPast, attempt.submitted) }
-        }
+        // Don't reconstruct the history of every board for an empty deck.
+        lazy var last: [String: Date] = {
+            var dates = [String: Date]()
+            for attempt in practice.attempts where attempt.score != nil {
+                if let key = key(attempt.exercise) { dates[key] = max(dates[key] ?? .distantPast, attempt.submitted) }
+            }
+            return dates
+        }()
         for (exercise, reminder) in schedule where reminder.due > now {
             if let key = key(exercise) { blocked.insert(key) }
         }
 
         var candidates = [(exercise: Exercise, board: String, priority: Int, date: Date)]()
         for item in games where !excludedGames.contains(item.id) {
-            guard let job = analyses[item.id] else { continue }
-            for (ply, reviewed) in job.results where reviewed.assessment.standalonePuzzleWitness != nil {
+            guard let job = analyses[item.id], let checks = job.puzzleChecks else { continue }
+            for (ply, check) in checks where check.accepted {
                 if Task.isCancelled { break }
+                guard let reviewed = job.results[ply], reviewed.assessment.standalonePuzzleWitness != nil else { continue }
                 let exercise = Exercise.game(item.id, ply)
                 let reminder = schedule[exercise]
                 guard !retired.contains(exercise), item.automaticPractice || reminder?.manual == true,

@@ -14,12 +14,157 @@ struct TodayStartTests {
         let host = NSHostingView(rootView: view)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
+        try #require(try sendReturn(window))
+        return window
+    }
+
+    private func sendReturn(_ window: NSWindow) throws -> Bool {
         let event = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        try #require(window.performKeyEquivalent(with: event))
-        return window
+        return window.performKeyEquivalent(with: event)
+    }
+
+    private func waitFor(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(condition())
+    }
+
+    @Test(arguments: [false, true])
+    func earlyReturnKeepsPreviewUntilNavigation(leave: Bool) async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ReferencePuzzleStore(file: file)
+        var gate: CheckedContinuation<Void, Never>?
+        var calls = 0, starts = 0
+        var cancelled: Bool?
+        let options = TodayOptions(minutes: 10, unlimited: false, samples: true)
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
+                              training: Binding(get: { false }, set: { if $0 { starts += 1 } }), store: store) {
+            calls += 1
+            if calls == 1 {
+                await withCheckedContinuation { gate = $0 }
+                cancelled = Task.isCancelled
+            }
+            return []
+        }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { gate?.resume(); window.contentView = nil }
+        window.contentView = NSHostingView(rootView: view)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await waitFor { gate != nil }
+        try #require(try sendReturn(window))
+        _ = try sendReturn(window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(starts == 0 && calls == 1)
+        if leave {
+            window.contentView = nil
+            // A second visit may finish before the cancelled read returns.
+            window.contentView = NSHostingView(rootView: view)
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await waitFor { calls >= 2 }
+        }
+        gate?.resume()
+        gate = nil
+        try await waitFor { cancelled != nil && (leave || starts > 0) }
+        #expect(cancelled == leave)
+        #expect(starts == (leave ? 0 : 1))
+        #expect((library.practice.daily == nil) == leave)
+        #expect(calls == 2)
+    }
+
+    @Test func queuedReturnSurvivesSuccessiveImportsAndStartsFromCurrentGames() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var gate: CheckedContinuation<Void, Never>?
+        var calls = 0, starts = 0
+        var cancelled = false
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()),
+                              options: TodayOptions(minutes: 10, unlimited: false, samples: false), now: .now,
+                              training: Binding(get: { false }, set: { if $0 { starts += 1 } }),
+                              store: ReferencePuzzleStore(file: file)) {
+            calls += 1
+            if calls == 1 {
+                await withCheckedContinuation { gate = $0 }
+                cancelled = Task.isCancelled
+            } else if calls == 2 {
+                await withCheckedContinuation { gate = $0 }
+            }
+            return []
+        }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { gate?.resume(); window.contentView = nil }
+        window.contentView = NSHostingView(rootView: view)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await waitFor { gate != nil }
+        try #require(try sendReturn(window))
+        for moves in ["1.e4 e5 2.Nf3 Nc6", "1.d4 d5 2.c4 e6", "1.c4 e5 2.Nc3 Nf6"] {
+            let game = try #require(PGN.parse(Data("[Result \"1-0\"]\n\n\(moves) 1-0".utf8)).games.first)
+            library.confirmImport([LibraryGame(game: game, side: .white, imported: .distantPast)])
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(calls == 1 && starts == 0)
+        }
+        try #require(library.games.count == 3)
+        gate?.resume()
+        gate = nil
+        try await waitFor { calls == 2 && gate != nil }
+        let due = Exercise.game(library.games[1].id, 2)
+        try #require(library.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
+        gate?.resume()
+        gate = nil
+        try await waitFor { starts == 1 }
+        #expect(!cancelled && calls == 2)
+        #expect(library.practice.active?.current == due)
+        #expect(library.practice.daily?.slot?.due == true)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func connectingDuringFirstPreviewReplacesTheOfflineRequest() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let engine = LocalEngine()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let options = TodayOptions(minutes: 10, unlimited: false, samples: false, includeEndgames: true)
+        var gate: CheckedContinuation<Void, Never>?
+        var requests = [Bool]()
+        var cancelled = false
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
+                              training: .constant(false), store: ReferencePuzzleStore(file: file)) {
+            requests.append(engine.url != nil)
+            if requests.count == 1 {
+                await withCheckedContinuation { gate = $0 }
+                cancelled = Task.isCancelled
+            }
+            return []
+        }
+        .environment(engine)
+        .environment(\.reviewBadge, ReviewBadge(endings: 1).replacing(nil))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { gate?.resume(); window.contentView = nil; engine.disconnect() }
+        window.contentView = NSHostingView(rootView: view)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await waitFor { gate != nil }
+        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        try await engine.connect(URL(fileURLWithPath: path))
+        try await waitFor { requests.count == 2 }
+        gate?.resume()
+        gate = nil
+        try await waitFor { cancelled }
+        #expect(requests == [false, true])
+        #expect(library.practice.daily == nil)
     }
 
     @Test func emptyTodayOffersOneAddGamesMenu() async throws {
