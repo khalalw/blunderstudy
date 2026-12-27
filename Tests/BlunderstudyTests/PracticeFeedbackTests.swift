@@ -79,6 +79,52 @@ struct PracticeFeedbackTests {
         }
     }
 
+    @Test func finalCheckStaysOnTheAcceptedMoveUntilAdvance() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 0)
+        let next = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise, next], minutes: 5, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        let host = NSHostingView(rootView: Session(library: library)
+            .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { accessiblePracticeText(host).contains("Hint") }
+        let move = try #require(game.positions[0].parse("e4"))
+        let sound = Assessment(best: move.uci, bestLine: [move.uci], playedLine: [move.uci],
+                               verdict: "Sound", detail: "", stable: true, grade: .sound)
+        try #require(library.edit {
+            $0.submit(move, library: [item])
+            if let id = $0.answer?.id { $0.record(sound, for: id, library: [item]) }
+        })
+        let label = "e4, White Pawn, Correct move"
+        try await host.waitForUI { whyNotControl(label, in: host) != nil }
+        try await Task.sleep(for: .seconds(1))
+        #expect(whyNotControl(label, in: host) != nil)
+        for (control, square) in [("Previous", "e2, White Pawn"), ("Next move", label),
+                                  ("Details", label), ("In the game   f3", "f3, White Pawn")] {
+            try await host.waitForUI { whyNotControl(control, in: host) != nil }
+            let button = try #require(whyNotControl(control, in: host), "Missing \(control)")
+            try #require(button.accessibilityPerformPress?() == true)
+            await Task.yield()
+            try await host.waitForUI { whyNotControl(square, in: host) != nil }
+        }
+        #expect(whyNotControl("f3, White Pawn, Correct move", in: host) == nil)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "n", charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45))
+        try #require(window.performKeyEquivalent(with: key))
+        try await host.waitForUI { library.practice.active?.current == next }
+        #expect(!accessiblePracticeText(host).contains("Correct move"))
+    }
+
     @Test func quickRetryKeepsTheScoreAndRevealsOnlyTheReplyOnRequest() async throws {
         _ = NSApplication.shared
         let library = Library()
@@ -111,7 +157,10 @@ struct PracticeFeedbackTests {
         let id = try #require(library.practice.answer?.id)
         let due = try #require(library.practice.dueDate(exercise))
         try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
-        #expect(!accessiblePracticeText(host).contains("Qh4"))
+        let firstMiss = accessiblePracticeText(host)
+        #expect(firstMiss.contains("White to move") && firstMiss.contains("Hint"))
+        #expect(!firstMiss.contains("Qh4") && !firstMiss.contains("Try again"))
+        #expect(whyNotControl("Show solution", in: host) == nil)
         try await press("Show reply")
         try await host.waitForUI { accessiblePracticeText(host).contains("Qh4#") }
         let text = accessiblePracticeText(host).replacingOccurrences(of: "e4, Empty", with: "")
@@ -121,11 +170,15 @@ struct PracticeFeedbackTests {
         #expect(!accessiblePracticeText(host).contains("Qh4"))
         try #require(library.edit { $0.playRetry(game.moves[2], attempt: id, expectedPly: 0, library: [item]) })
         try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
+        #expect(whyNotControl("Show reply", in: host) != nil)
+        #expect(whyNotControl("Try again", in: host) == nil)
+        try await host.waitForUI { library.practice.active?.retry?.outcome == nil }
         try await host.waitForUI { whyNotControl("Show reply", in: host) != nil }
         let correction = try #require(game.positions[2].parse("e4"))
         try #require(library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) })
         try await host.waitForUI { whyNotControl("e4, White Pawn, Correct move", in: host) != nil }
-        try await host.waitForUI { whyNotControl("e4, White Pawn, Correct move", in: host) == nil }
+        try await Task.sleep(for: .seconds(1))
+        #expect(whyNotControl("e4, White Pawn, Correct move", in: host) != nil)
         #expect(library.practice.active?.retry?.outcome == .matched)
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
         #expect(library.practice.answer?.score == .miss)

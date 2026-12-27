@@ -52,6 +52,14 @@ struct SessionView: View {
         if let previous, library.practice.answer?.id != answerID { recall?.previous = previous }
     }
 
+    private func takeBack() {
+        guard let answer = library.practice.answer, answer.id == session.submitted,
+              library.practice.active?.retry == session.retry else { return }
+        // If a save fails, leave the ordinary manual retry actions available.
+        flash = nil
+        library.edit { $0.retryNow(answer.id, library: library.gamesByID, automatic: true) }
+    }
+
     private func requestFinish() {
         if library.practiceSetAnswered { finish() }
         else { confirming = true }
@@ -88,9 +96,11 @@ struct SessionView: View {
                             if library.practice.daily != nil { next() }
                             else { library.edit { $0.skipUnavailableMixed(exercise) } }
                         }
-                    } else if let retry = session.retry, let answer = library.practice.answer {
-                        PuzzlePlayer(library: library, exercise: exercise, decision: decision, run: retry.run,
-                                     retrying: answer.id, next: next, flash: flash)
+                    } else if let answer = library.practice.answer,
+                              let run = session.retry?.run ?? (flash?.mark == .miss ? answer.puzzle?.run : nil) {
+                        PuzzlePlayer(library: library, exercise: exercise, decision: decision, run: run,
+                                     retrying: session.retry == nil ? nil : answer.id, next: next,
+                                     flash: flash, takeBack: takeBack)
                     } else if library.practice.usesPuzzle(exercise), library.practice.answer == nil,
                               session.pair != nil || exercise.isPunishment || session.puzzleSet != nil || session.run != nil ||
                                 library.practice.plan(for: exercise, library: library.gamesByID, analyses: library.analyses) != nil {
@@ -108,7 +118,8 @@ struct SessionView: View {
                         }
                     } else {
                         DecisionView(library: library, decision: decision, exercise: exercise, answer: library.practice.answer, next: next,
-                                     decisionSeconds: { started.map { max(0, uptime - $0) } ?? 0 }, flash: flash)
+                                     decisionSeconds: { started.map { max(0, uptime - $0) } ?? 0 },
+                                     flash: flash, takeBack: takeBack)
                     }
                 }
                 .id(exercise)
@@ -243,6 +254,7 @@ struct DecisionView: View {
     var history = false
     var decisionSeconds: () -> Double = { 0 }
     var flash: PracticeFlash?
+    var takeBack: () -> Void = {}
     @Environment(LocalEngine.self) private var engine
 
     @Environment(\.blindMix) private var blindMix
@@ -305,6 +317,14 @@ struct DecisionView: View {
         let replyTree = solved && playback == nil && destination != nil && destination?.wrappedValue == nil
             ? replay.flatMap { frame in answer.flatMap { try? analysis($0, at: frame.current) } } : nil
         let rewound = before || rewind.previous
+        // A delayed grade can arrive after the player has stepped back. Only
+        // hold the prompt when the submitted move and its timer are on screen.
+        let boardFlash: PracticeFlash? = if let answer, let replay, playback == nil,
+                                           replay.current == answer.moves.count,
+                                           (line ?? answer.moves).starts(with: answer.moves) {
+            flash
+        } else { nil }
+        let takingBack = boardFlash?.mark == .miss
         let visible = replay?.position ?? (rewound ? decision.previous ?? position : position)
         let answering = answer == nil && !opening.active && !rewind.locked
         let action: ((Move) -> Void)? = answering ? { submit($0) } : nil
@@ -315,7 +335,7 @@ struct DecisionView: View {
                                     previous: answering ? decision.previous : nil,
                                     lastMove: answering ? decision.previousMove : nil, play: action)
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: !history, physical: history ? nil : physical) {
-            board(replay: replay, before: rewound, replyTree: replyTree, answerMove: action)
+            board(replay: replay, before: rewound, replyTree: replyTree, answerMove: action, boardFlash: boardFlash)
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
                 if history {
@@ -324,7 +344,7 @@ struct DecisionView: View {
                 if unscored {
                     Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.accent)
                 }
-                if let answer, let replay {
+                if let answer, let replay, !takingBack {
                     let missed = !history && answer.score == .miss
                     if missed && !revealed {
                         if answer.hint != nil {
@@ -383,7 +403,7 @@ struct DecisionView: View {
                         }
                         if expanded { details(answer) }
                     }
-                } else if opening.active {
+                } else if opening.active && !takingBack {
                     Text("Opponent’s move").font(.headline)
                 } else if rewind.locked {
                     Text("Opponent’s move").font(.headline)
@@ -397,13 +417,13 @@ struct DecisionView: View {
                         Text("No verified hint is saved here. Your score is unchanged.").foregroundStyle(.secondary)
                     }
                 }
-                if !opening.active, answer == nil, decision.previous != nil, decision.previousMove != nil {
-                    PuzzleMoveControls(rewind: rewind)
-                }
-                if !history, !opening.active, answer == nil {
+                if !history, takingBack || (!opening.active && answer == nil) {
+                    if decision.previous != nil, decision.previousMove != nil {
+                        PuzzleMoveControls(rewind: rewind)
+                    }
                     PreviousPuzzleButton(position: position)
                 }
-            }.buttonStyle(DeskButton())
+            }.buttonStyle(DeskButton()).disabled(takingBack)
         }
         .threatReview(visible, previous: replay?.previous ?? decision.previous, access: threatAccess, settled: settled)
         .whyNot($whyNot, physical: history ? nil : physical, threatAccess: threatAccess)
@@ -453,7 +473,7 @@ struct DecisionView: View {
     }
 
     @ViewBuilder private func board(replay: Replay?, before: Bool, replyTree: AnalysisBoard?,
-                                    answerMove: ((Move) -> Void)?) -> some View {
+                                    answerMove: ((Move) -> Void)?, boardFlash: PracticeFlash?) -> some View {
         if let replay, let answer {
             let play: ((Move) -> Void)? = replyTree?.canPlay == true ? {
                 if let replyTree { explore($0, tree: replyTree, answer: answer, replay: replay) }
@@ -464,10 +484,7 @@ struct DecisionView: View {
                            line == answer.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
                        inspectPieces: true, play: play)
                 .environment(\.playingSolution, playback != nil)
-                .practiceFlash(!solutionRevealed && playback == nil && replay.current == answer.moves.count ? flash : nil) {
-                    guard library.practice.answer?.id == answer.id, library.practice.active?.retry == nil else { return }
-                    library.edit { $0.retryNow(answer.id, library: library.gamesByID, automatic: true) }
-                }
+                .practiceFlash(boardFlash, retry: takeBack)
         } else {
             ChessBoard(position: before ? decision.previous ?? position : position, side: position.turn,
                        highlight: before ? nil : decision.previousMove, replayPly: before ? -1 : 0,

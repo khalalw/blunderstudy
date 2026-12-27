@@ -5,9 +5,9 @@ enum PracticeMark {
     case correct, miss
 
     var label: String { self == .correct ? "Correct move" : "Miss" }
-    var duration: Duration { self == .correct ? .milliseconds(600) : .seconds(1) }
+    static let feedbackDelay: Duration = .milliseconds(600)
 
-    func badge(diameter: CGFloat) -> some View {
+    @MainActor func badge(diameter: CGFloat) -> some View {
         // Draw the glyph so VoiceOver reads the square, not the system "Close" icon.
         Path { path in
             if self == .correct {
@@ -22,12 +22,9 @@ enum PracticeMark {
             }
         }
             .applying(CGAffineTransform(scaleX: diameter, y: diameter))
-            .stroke(.white, style: StrokeStyle(lineWidth: diameter * 0.11, lineCap: .round, lineJoin: .round))
-            .frame(width: diameter, height: diameter)
-            .background(self == .correct ? Color(red: 0.07, green: 0.51, blue: 0.29)
-                                          : Color(red: 0.86, green: 0.2, blue: 0.22), in: Circle())
-            .overlay(Circle().strokeBorder(.white, lineWidth: diameter * 0.05))
-            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+            .stroke(style: StrokeStyle(lineWidth: diameter * 0.11, lineCap: .round, lineJoin: .round))
+            .moveBadge(color: self == .correct ? Desk.mint : MoveQuality.blunder.badgeStyle.color,
+                       diameter: diameter, onBoard: true)
     }
 }
 
@@ -80,25 +77,27 @@ private struct FlashFeedback: ViewModifier {
     let flash: PracticeFlash?
     let retry: () -> Void
     @Environment(\.isEnabled) private var enabled
-    @State private var visible: UUID?
     @State private var completed: UUID?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.practiceMark, visible == flash?.id ? flash?.mark : nil)
+            .environment(\.practiceMark, flash?.mark)
             .task(id: enabled ? flash?.id : nil) {
-                visible = nil
                 guard enabled, let flash, flash.id != completed else { return }
-                visible = flash.id
                 AccessibilityNotification.Announcement(flash.mark.label).post()
-                do { try await Task.sleep(for: flash.mark.duration) }
+                // The final check belongs to the submitted position. Stepping
+                // away and back restores the badge without another announcement.
+                if flash.mark == .correct {
+                    completed = flash.id
+                    return
+                }
+                do { try await Task.sleep(for: PracticeMark.feedbackDelay) }
                 catch { return }
-                guard !Task.isCancelled, visible == flash.id else { return }
+                guard !Task.isCancelled else { return }
                 // A covered board cancels the delay. Finish it only after the
                 // player has returned and the same feedback is still current.
                 completed = flash.id
-                visible = nil
-                if flash.mark == .miss { retry() }
+                retry()
             }
     }
 }
