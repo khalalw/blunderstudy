@@ -17,7 +17,7 @@ struct PracticeMiss {
     }
 
     init?(root: LabLine, prefix: [String], move: String, expected: String,
-          assessment: Assessment?, turnCheck: Assessment? = nil, published: Bool = false) {
+          assessment: Assessment?, turnCheck: Assessment? = nil, alternative: Assessment? = nil, published: Bool = false) {
         guard prefix.count.isMultiple(of: 2), let line = try? root.continuing(prefix),
               let played = line.board.parse(move), let best = line.board.parse(expected), played != best,
               let submitted = try? line.continuing([move]) else { return nil }
@@ -31,6 +31,7 @@ struct PracticeMiss {
         } else {
             let evidence = turnCheck?.practiceReply(at: line, prefix: [], move: played)
                 ?? assessment?.practiceReply(at: line, prefix: prefix, move: played)
+                ?? alternative?.practiceReply(at: line, prefix: prefix, move: played)
             saved = Self.response(evidence, after: submitted.board)
         }
     }

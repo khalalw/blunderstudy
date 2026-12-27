@@ -727,14 +727,31 @@ extension Attempt {
               moves == run.prefix + [move.uci], assessment.playedLine.starts(with: moves),
               let uci, let first = decision.position.parse(uci), decision.validate(assessment, for: first)
         else {
-            guard run.ply == 0 else { return nil }
-            return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
+            return savedAlternative(move, at: run.ply)
         }
         return assessment
+    }
+
+    fileprivate func savedAlternative(_ move: Move, at ply: Int) -> Assessment? {
+        guard ply == 0 else { return nil }
+        return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
     }
 }
 
 public extension Practice {
+    /// An instant retry grade never passes through the engine callback. Look up
+    /// the actual retry move again after takeback, even on a resumed board.
+    func savedRetryAnalysis(for decision: Decision, analyses: [String: GameAnalysis]) -> Assessment? {
+        guard let answer, answer.exercise == decision.exercise, let retry = active?.retry,
+              retry.run.ply == 0, let missed = retry.missedMove,
+              let move = decision.position.parse(missed) else { return nil }
+        if let saved = answer.savedAlternative(move, at: retry.run.ply) { return saved }
+        // The practice grade for the game move can omit the original search lines.
+        guard move == decision.example, let saved = decision.savedReview(in: analyses),
+              saved.best == retry.run.line.first, saved.grade == .miss, saved.trainingGrade == .miss else { return nil }
+        return saved
+    }
+
     /// For ordinary decisions, never use the actual game move as a fallback.
     /// Samples have an authored example. Imported games require saved evidence.
     func decisionHint(for exercise: Exercise, library: some GameLookup, analyses: [String: GameAnalysis]) -> Move? {

@@ -407,9 +407,10 @@ struct PuzzlePlayer: View {
     }
 
     private func showReply(_ move: String) {
-        guard let root = try? decision.replayLine(), practiceBoard?.run == run,
+        let saved = library.practice.savedRetryAnalysis(for: decision, analyses: library.analyses)
+        guard let root = try? decision.replayLine(), practiceBoard?.run == run, practiceBoard?.missedMove == move,
               let miss = PracticeMiss(root: root, prefix: run.prefix, move: move, expected: run.line[run.ply],
-                                      assessment: library.practice.answer?.assessment, turnCheck: retryCheck)
+                                      assessment: library.practice.answer?.assessment, turnCheck: retryCheck, alternative: saved)
         else { error = "Couldn’t replay this move."; return }
         inspecting = miss
     }

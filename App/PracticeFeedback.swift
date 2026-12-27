@@ -81,20 +81,22 @@ private struct FlashFeedback: ViewModifier {
     let retry: () -> Void
     @Environment(\.isEnabled) private var enabled
     @State private var visible: UUID?
-    @State private var handled: UUID?
+    @State private var completed: UUID?
 
     func body(content: Content) -> some View {
         content
             .environment(\.practiceMark, visible == flash?.id ? flash?.mark : nil)
             .task(id: enabled ? flash?.id : nil) {
                 visible = nil
-                guard enabled, let flash, flash.id != handled else { return }
-                handled = flash.id
+                guard enabled, let flash, flash.id != completed else { return }
                 visible = flash.id
                 AccessibilityNotification.Announcement(flash.mark.label).post()
                 do { try await Task.sleep(for: flash.mark.duration) }
                 catch { return }
                 guard !Task.isCancelled, visible == flash.id else { return }
+                // A covered board cancels the delay. Finish it only after the
+                // player has returned and the same feedback is still current.
+                completed = flash.id
                 visible = nil
                 if flash.mark == .miss { retry() }
             }

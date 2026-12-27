@@ -44,6 +44,18 @@ struct PracticeFeedbackTests {
                              expected: "e2e4", assessment: nil) == nil)
     }
 
+    @Test func savedAlternativeCanExplainADifferentMissOffline() throws {
+        let root = try LabLine(start: Position(fen: "2r3k1/5ppp/p7/3n4/2P1P3/1P6/5PPP/2N3K1 w - - 0 1"))
+        func check(_ line: [String]) -> Assessment {
+            Assessment(best: "e4d5", bestLine: ["e4d5"], playedLine: line,
+                       verdict: "Miss", detail: "", stable: true, grade: .miss)
+        }
+        let miss = try #require(PracticeMiss(root: root, prefix: [], move: "c4d5", expected: "e4d5",
+                                             assessment: check(["c4c5"]), alternative: check(["c4d5", "c8c1"])))
+        #expect(miss.saved?.arrow?.uci == "c8c1")
+        #expect(miss.saved?.message == "Black can checkmate with Rxc1#.")
+    }
+
     @Test func keepsBlackAtBottomAndDistinguishesPromotions() throws {
         let line = try LabLine(start: Position(fen: "6k1/1P5p/8/8/8/8/1p5P/6K1 b - - 0 1"))
         let miss = try #require(PracticeMiss(root: line, prefix: [], move: "b2b1n", expected: "b2b1q", assessment: nil))
@@ -118,6 +130,39 @@ struct PracticeFeedbackTests {
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
         #expect(library.practice.answer?.score == .miss)
         #expect(library.practice.dueDate(exercise) == due)
+    }
+
+    @Test func coveringTheBoardForSettingsResumesTakebackOnlyOnce() async throws {
+        _ = NSApplication.shared
+        let root = Position()
+        let move = try #require(root.parse("e4"))
+        let flash = PracticeFlash(mark: .miss)
+        var retries = 0
+        func board(covered: Bool) -> some View {
+            ChessBoard(position: root.playing(move), side: .white, highlight: move)
+                .practiceFlash(flash) { retries += 1 }
+                .workspaceCovered(covered)
+                .environment(\.accessibilityEnabled, true)
+        }
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 480, height: 480),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: board(covered: false))
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { whyNotControl("e4, White Pawn, Miss", in: host) != nil }
+        host.rootView = board(covered: true)
+        host.refreshHost()
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(retries == 0)
+        host.rootView = board(covered: false)
+        try await host.waitForUI { retries == 1 }
+        host.rootView = board(covered: true)
+        host.refreshHost()
+        await Task.yield()
+        host.rootView = board(covered: false)
+        host.refreshHost()
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(retries == 1)
     }
 
     @Test func disappearingBoardCancelsAutomaticTakeback() async throws {
