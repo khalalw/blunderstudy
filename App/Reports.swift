@@ -4,27 +4,16 @@ import TrainerCore
 struct ReportBody: View {
     let library: Library
     let scope: ReportScope
-    @State private var report: SkillReport?
 
     var body: some View {
-        Group {
-            if let report {
-                SkillsView(library: library, data: report)
-            } else {
-                ProgressView("Checking positions…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .task(id: library.changeNumber) {
-            let games = library.games, analyses = library.analyses, practice = library.practice
-            let worker = Task.detached(priority: .userInitiated) { [scope] in
-                let dashboard = GameDashboard(games: games, analyses: analyses, pool: scope.pool,
-                                              days: scope.days == 0 ? nil : scope.days)
-                let verified = await EndgameTables.shared.confirmedChoices(items: dashboard.items, analyses: analyses)
-                return SkillReport(items: dashboard.items, analyses: analyses, practice: practice, confirmedEndings: verified)
-            }
-            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            guard !Task.isCancelled else { return }
-            report = result
+        ReportSnapshot(revision: library.changeNumber, filter: scope, loading: "Checking positions…") {
+            [games = library.games, analyses = library.analyses, practice = library.practice, scope] in
+            let dashboard = GameDashboard(games: games, analyses: analyses, pool: scope.pool,
+                                          days: scope.days == 0 ? nil : scope.days)
+            let verified = await EndgameTables.shared.confirmedChoices(items: dashboard.items, analyses: analyses)
+            return SkillReport(items: dashboard.items, analyses: analyses, practice: practice, confirmedEndings: verified)
+        } content: { report in
+            SkillsView(library: library, data: report)
         }
     }
 }

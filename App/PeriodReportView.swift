@@ -57,7 +57,6 @@ struct PeriodReportView: View {
     @Environment(\.analysisHold) private var hold
     @State private var period = ReportPeriod.week
     @State private var date = Date.now
-    @State private var report: PeriodReport?
     @State private var focus = 0
     @State private var selected: GameMoment?
     @State private var attempt: Attempt?
@@ -79,67 +78,17 @@ struct PeriodReportView: View {
                     .labelStyle(.iconOnly).disabled(window.end > .now)
                 ReportActions(library: library, period: (pool, window))
             }
-            if let report {
-                // Due reviews can come from games played before this period.
-                let hasResults = report.skills.checked > 0 || !report.retention.isEmpty || !report.transfer.later.rows.isEmpty
-                if hasResults {
-                    HStack(spacing: 10) {
-                        metric(0, "Recurring themes", report.skills.hasEnoughForRecurrence ? "\(report.recurringThemes.count)" : "—", "arrow.triangle.2.circlepath")
-                        metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
-                        metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
-                    }
-                }
-                if hasResults || report.undated > 0 {
-                    HStack {
-                        if hasResults {
-                            Button(Desk.count(report.games.count, "game")) { focus = 3 }.buttonStyle(.link)
-                            Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
-                            Spacer()
-                        }
-                        if report.undated > 0 {
-                            Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
-                        }
-                    }.foregroundStyle(.secondary).font(.callout)
-                }
-                let unchecked = report.skills.checked == 0 && (!hasResults || focus == 0)
-                if unchecked {
-                    if report.skills.total > 0 { Text(report.skills.emptyMessage) }
-                    analysisStatus(report)
-                }
-                if !unchecked || !report.games.isEmpty {
-                    Divider()
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            switch unchecked ? 3 : focus {
-                            case 0: mistakes(report)
-                            case 1: reviews(report.retention)
-                            case 2: transfer(report.transfer)
-                            default:
-                                Text("Games completed this period").font(.system(size: 16, weight: .semibold))
-                                openingNotice(hasGames: !report.games.isEmpty)
-                                ForEach(report.games) { item in
-                                    row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.id(focus).id(window)
-                }
-            } else {
-                ProgressView("Checking this period…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .task(id: Load(window: window, revision: library.changeNumber)) {
-            let games = library.games, analyses = library.analyses, practice = library.practice
-            let task = Task.detached(priority: .userInitiated) { [pool, window] in
+            ReportSnapshot(revision: library.changeNumber, filter: Load(window: window, pool: pool),
+                           loading: "Checking this period…") {
+                [games = library.games, analyses = library.analyses, practice = library.practice, pool, window] in
                 let items = games.filter { MaterialPool($0) == pool && $0.game.playedAt.map(window.contains) == true }
                 let exact = await EndgameTables.shared.confirmedChoices(items: items, analyses: analyses)
                 return PeriodReport(games: games, analyses: analyses, practice: practice, pool: pool, window: window,
                                     confirmedEndings: exact)
+            } content: { report in
+                results(report)
             }
-            let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            if !Task.isCancelled { report = result }
         }
-        .onChange(of: window) { report = nil }
         .workspaceDestination(item: $selected) { MomentReview(library: library, moment: $0, title: "Reports") }
         .workspaceDestination(item: $attempt) { AttemptReview(library: library, id: $0.id) }
         .workspaceDestination(item: $game) { item in
@@ -147,9 +96,58 @@ struct PeriodReportView: View {
         }
     }
 
+    private func results(_ report: PeriodReport) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Due reviews can come from games played before this period.
+            let hasResults = report.skills.checked > 0 || !report.retention.isEmpty || !report.transfer.later.rows.isEmpty
+            if hasResults {
+                HStack(spacing: 10) {
+                    metric(0, "Recurring themes", report.skills.hasEnoughForRecurrence ? "\(report.recurringThemes.count)" : "—", "arrow.triangle.2.circlepath")
+                    metric(1, "Due reviews passed", "\(report.retention.filter { $0.score == .sound }.count) / \(report.retention.count)", "calendar")
+                    metric(2, "Unfamiliar defenses", "\(report.transfer.later.saves) / \(report.transfer.later.resolved)", "shield")
+                }
+            }
+            if hasResults || report.undated > 0 {
+                HStack {
+                    if hasResults {
+                        Button(Desk.count(report.games.count, "game")) { focus = 3 }.buttonStyle(.link)
+                        Text("·  \(report.skills.checked) / \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
+                        Spacer()
+                    }
+                    if report.undated > 0 {
+                        Text(report.undated == 1 ? "1 undated game excluded" : "\(report.undated) undated games excluded")
+                    }
+                }.foregroundStyle(.secondary).font(.callout)
+            }
+            let unchecked = report.skills.checked == 0 && (!hasResults || focus == 0)
+            if unchecked {
+                if report.skills.total > 0 { Text(report.skills.emptyMessage) }
+                analysisStatus(report)
+            }
+            if !unchecked || !report.games.isEmpty {
+                Divider()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        switch unchecked ? 3 : focus {
+                        case 0: mistakes(report)
+                        case 1: reviews(report.retention)
+                        case 2: transfer(report.transfer)
+                        default:
+                            Text("Games completed this period").font(.system(size: 16, weight: .semibold))
+                            openingNotice(hasGames: !report.games.isEmpty)
+                            ForEach(report.games) { item in
+                                row("vs. \(item.opponent) · \(item.date)", item.result, item: item) { game = item }
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.id(focus).id(window)
+            }
+        }
+    }
+
     private struct Load: Equatable {
         let window: DateInterval
-        let revision: Int
+        let pool: MaterialPool
     }
 
     private var title: String {

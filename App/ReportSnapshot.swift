@@ -21,7 +21,8 @@ struct ReportScroll<Content: View>: View {
 struct ReportSnapshot<Filter: Equatable, Output: Sendable, Content: View>: View {
     let revision: Int
     let filter: Filter
-    let compute: @Sendable () -> Output
+    var loading: LocalizedStringKey? = nil
+    let compute: @Sendable () async -> Output
     @ViewBuilder let content: (Output) -> Content
 
     private struct Request: Equatable {
@@ -29,21 +30,28 @@ struct ReportSnapshot<Filter: Equatable, Output: Sendable, Content: View>: View 
         let filter: Filter
     }
 
+    @State private var running: Request?
     @State private var cached: (Request, Output)?
 
     var body: some View {
         let request = Request(revision: revision, filter: filter)
+        // Pin the task ID during a same-filter refresh. When it finishes,
+        // SwiftUI starts just the latest revision if more saves arrived.
+        let active = running.flatMap { $0.filter == filter ? $0 : nil } ?? request
         Group {
             if let cached, cached.0.filter == filter {
                 // Screening saves each move separately. Keep the current report interactive
                 // until its replacement is ready so every save doesn't dim the whole page.
                 content(cached.1)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView { if let loading { Text(loading) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: request) {
-            guard cached?.0 != request else { return }
+        .task(id: active) {
+            guard !Task.isCancelled, cached?.0 != request else { return }
+            running = request
+            defer { if running == request { running = nil } }
             let task = Task.detached(priority: .userInitiated, operation: compute)
             let value = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !Task.isCancelled else { return }
