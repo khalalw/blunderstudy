@@ -249,9 +249,13 @@ public final class Library {
         return (store, games, practice, data.revision, analyses, sync, notice)
     }
 
+    nonisolated static var validationWorkers: Int {
+        max(1, min(6, ProcessInfo.processInfo.activeProcessorCount))
+    }
+
     // Cleanup validates inside a synchronous SQLite transaction. Keep each
     // batch bounded and join it before checking cancellation on the caller.
-    private nonisolated static func validationMap<Input: Sendable, Output: Sendable>(
+    nonisolated static func validationMap<Input: Sendable, Output: Sendable>(
         _ records: [Input], workers: Int, transform: @Sendable (Input) -> Output
     ) throws -> [Output] {
         let width = max(1, min(workers, records.count))
@@ -282,7 +286,7 @@ public final class Library {
 
     /// Validation only. The caller decides whether to isolate failures or refuse maintenance.
     nonisolated static func validated(_ snapshot: inout LocalStore.Snapshot,
-                                      workers: Int = min(6, ProcessInfo.processInfo.activeProcessorCount)) throws
+                                      workers: Int = validationWorkers) throws
         -> ([LibraryGame], Practice, [String: GameAnalysis], SyncAccounts) {
         try Task.checkCancellation()
         var data = snapshot

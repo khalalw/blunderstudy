@@ -78,9 +78,9 @@ func syntheticYearPerformance() async throws {
         try #require(samples.count == 21)
         let times = samples.sorted()
         let bytes = try Connection.transaction(path: dbFile.path) { try $0.number("SELECT length(record) FROM practice") }
-        print("Synthetic year · \(action) · practice \(bytes) bytes · save ms median \(times[10]) p95 \(times[19])")
+        print("Synthetic year · \(action) · practice \(bytes) bytes · ms median \(times[10]) p95 \(times[19])")
     }
-    func puzzles(_ initial: Practice, label: String) throws {
+    func puzzles(_ initial: Practice, label: String, in library: Library) throws {
         let move = try #require(Decision(item, library: [])?.position.legalMoves.first)
         try #require(library.edit { $0 = initial })
         var times = [Double]()
@@ -93,7 +93,7 @@ func syntheticYearPerformance() async throws {
             try #require(library.edit { $0.finish() })
         }
     }
-    try puzzles(practice, label: "puzzle without Lab, repertoire or baselines")
+    try puzzles(practice, label: "puzzle without Lab, repertoire or baselines", in: library)
 
     // First qualifying feedback halfway through the year. Each pool keeps its
     // own 90-day snapshot and the transfer anchor also freezes all known IDs.
@@ -205,7 +205,7 @@ func syntheticYearPerformance() async throws {
         try #require(library.leaveLab(last.token, end: true))
     }
 
-    try puzzles(practice, label: "puzzle")
+    try puzzles(practice, label: "puzzle", in: library)
     var steps = [Double]()
     for step in 1...21 {
         let ply = step <= finished.ply ? step : 2 * finished.ply - step
@@ -248,6 +248,33 @@ func syntheticYearPerformance() async throws {
     #expect(result.before.removable > 0 && result.after.removable == 0)
     #expect(result.after.journals.map(\.live) == [5021, 5021, 0])
     print("Synthetic year cleanup ms \(clock() - compactStart) · rows \(result.before.removable) · bytes \(result.before.bytes) → \(result.after.bytes)")
+
+    let scaled = Library()
+    await scaled.open(file: dbFile)
+    // The recorded games were practiced at ply four. Use a different pair of
+    // opening moves each time so the display path must check the full history.
+    try #require(scaled.edit { $0 = practice })
+    var displays = [Double]()
+    for n in 0..<21 {
+        let fresh = Exercise.game(games[n * 20].id, 2)
+        try #require(scaled.edit { $0.start(items: [fresh], minutes: 5) })
+        let before = clock()
+        scaled.displayExercise(fresh, rate: 0)
+        displays.append(clock() - before)
+        let i = try #require(scaled.practice.currentObservation)
+        try #require(scaled.practice.measurements?.records[i].priorBoard == false)
+        try #require(scaled.edit { $0.finish() })
+    }
+    try report("unseen board including save", displays)
+
+    // Scale the answer journal alone, leaving the same reminders and observations.
+    for n in 0..<45_000 {
+        let game = games[n % games.count]
+        practice.attempts.append(Attempt(id: UUID(), exercise: .game(game.id, 4), submitted: now,
+            uci: game.game.moves[4].uci, san: game.game.san[4]))
+    }
+    try #require(practice.attempts.count == 50_000)
+    try puzzles(practice, label: "puzzle at 50,000 attempts", in: scaled)
 }
 
 @MainActor @Test func migratesHistoryAndAppendsOnlyEditedSlots() async throws {
@@ -389,11 +416,36 @@ func syntheticAnalyzedYearPerformance() async throws {
     let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
     var samples = [String: [Double]]()
     func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    #if os(macOS)
+    var peakRSS: UInt64 = 0
+    #endif
     for _ in 1...21 {
         let library = Library()
+        #if os(macOS)
+        // Process high-water marks also include fixture construction and reports.
+        // Sample resident bytes only while opening the library.
+        let memory = Task.detached {
+            var peak: UInt64 = 0
+            repeat {
+                var info = proc_taskinfo()
+                let size = Int32(MemoryLayout.size(ofValue: info))
+                if proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &info, size) == size {
+                    peak = max(peak, info.pti_resident_size)
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            } while !Task.isCancelled
+            return peak
+        }
+        #endif
         let start = clock()
         await library.open(file: file)
         samples["open", default: []].append(clock() - start)
+        #if os(macOS)
+        memory.cancel()
+        let resident = await memory.value
+        try #require(resident > 0)
+        peakRSS = max(peakRSS, resident)
+        #endif
         try #require(library.ready && !library.temporary && library.problem == nil)
         try #require(library.games.count == 3000 && library.analyses.count == 3000 && library.practice.attempts.count == 5000)
         let original = library.practice
@@ -428,6 +480,9 @@ func syntheticAnalyzedYearPerformance() async throws {
         #expect(picks == [.game("chesscom-live-10000001802", 18), .punish("chesscom-live-10000000000", 10)])
         #expect(counts == [29973, 5992, 0, 402, 0, 0, 0, 163])
     }
+    #if os(macOS)
+    print("Analyzed year · peak open RSS \(peakRSS) bytes")
+    #endif
     for (label, values) in samples.sorted(by: { $0.key < $1.key }) {
         let times = values.sorted()
         print("Analyzed year · \(label) ms median \(times[10]) p95 \(times[19])")

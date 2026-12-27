@@ -4,6 +4,26 @@ import Testing
 
 @MainActor
 struct MeasurementTests {
+    @Test func priorAttemptsRespectTranspositionsAndCastlingRights() throws {
+        let source = try InsightsTests().game("1.Nf3 Nf6 2.Ng1 Ng8 3.e4", id: 1)
+        let lostRights = try InsightsTests().game("1.Nf3 Nf6 2.Rg1 Ng8 3.Rh1 Nf6 4.Ng1 Ng8 5.e4", id: 2)
+        let fresh = try InsightsTests().game("1.e4 e5", id: 3)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([source, lostRights, fresh])
+        for (item, ply, expected) in [(lostRights, 8, false), (source, 4, true)] {
+            let target = Exercise.game(fresh.id, 0)
+            try #require(library.edit {
+                $0 = Practice()
+                $0.attempts = [Attempt(id: UUID(), exercise: .game(item.id, ply), submitted: .distantPast,
+                                       uci: "e2e4", san: "e4")]
+                $0.start(items: [target], minutes: 5)
+            })
+            library.displayExercise(target, rate: 0)
+            #expect(library.practice.measurements?.records.last?.priorBoard == expected)
+        }
+    }
+
     @Test func selectionsAreNotExposuresAndResumeIsIdempotent() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

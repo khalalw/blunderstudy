@@ -4,6 +4,32 @@ import Testing
 @testable import TrainerCore
 
 struct RustChessTests {
+    @Test func practiceKeysMatchSavedHistory() throws {
+        func original(_ position: Position) -> String {
+            var fields = Array(position.fen.split(separator: " ").prefix(4))
+            if fields[3] != "-", !position.legalMoves.contains(where: {
+                position.pieces[$0.from].lowercased() == "p" && position.pieces[$0.to] == " " && $0.from % 8 != $0.to % 8
+            }) { fields[3] = "-" }
+            return fields.joined(separator: " ")
+        }
+        let fixture = try #require(Bundle.module.url(forResource: "reference", withExtension: "pgn", subdirectory: "Fixtures"))
+        let games = PGN.parse(try Data(contentsOf: fixture)).games
+        try #require(games.count == 100)
+        for board in games.flatMap(\.positions) {
+            #expect(board.practiceKey.utf8.elementsEqual(original(board).utf8))
+        }
+        for (fen, suffix) in [
+            ("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 17 42", " b KQkq -"),
+            ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", " w - d6"),
+            ("4k3/8/8/3p4/8/8/8/4K3 w - d6 0 2", " w - -"),
+            ("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", " w - -"),
+        ] {
+            let board = try Position(fen: fen)
+            #expect(board.practiceKey.utf8.elementsEqual(original(board).utf8))
+            #expect(board.practiceKey.hasSuffix(suffix))
+        }
+    }
+
     @Test func independentGamesAndMoveSets() throws {
         let fixture = try #require(Bundle.module.url(forResource: "reference", withExtension: "pgn", subdirectory: "Fixtures"))
         let data = try Data(contentsOf: fixture)

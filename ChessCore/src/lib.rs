@@ -1,8 +1,11 @@
 //! Narrow value-based ABI. Rust borrows each input and output only for one call.
 //! No Rust allocation, reference or panic crosses the ABI.
 use shakmaty::{
-    CastlingMode::Standard, Chess, Color, EnPassantMode, FromSetup, Move, Piece, Position, Role,
-    Setup, Square, fen::Fen, san::SanPlus, uci::UciMove,
+    CastlingMode::Standard,
+    Chess, Color, EnPassantMode, FromSetup, Move, Piece, Position, Role, Setup, Square,
+    fen::{Epd, Fen},
+    san::SanPlus,
+    uci::UciMove,
 };
 use std::{
     num::NonZeroU32,
@@ -192,12 +195,24 @@ unsafe extern "C" fn st_load(fen: *const u8, len: usize) -> Frame {
 unsafe extern "C" fn st_fen(board: Frame, out: *mut u8, capacity: usize) -> usize {
     guard(|| {
         let text = Fen::from_position(&board.position()?, EnPassantMode::Always).to_string();
-        if out.is_null() || capacity < text.len() {
-            return None;
-        }
-        unsafe { slice::from_raw_parts_mut(out, text.len()) }.copy_from_slice(text.as_bytes());
-        Some(text.len())
+        unsafe { write_text(&text, out, capacity) }
     })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn st_practice_key(board: Frame, out: *mut u8, capacity: usize) -> usize {
+    guard(|| {
+        let text = Epd::from_position(&board.position()?, EnPassantMode::Legal).to_string();
+        unsafe { write_text(&text, out, capacity) }
+    })
+}
+
+unsafe fn write_text(text: &str, out: *mut u8, capacity: usize) -> Option<usize> {
+    if out.is_null() || capacity < text.len() {
+        return None;
+    }
+    unsafe { slice::from_raw_parts_mut(out, text.len()) }.copy_from_slice(text.as_bytes());
+    Some(text.len())
 }
 
 // For threat analysis only. Never add a pass to a game or repetition history.

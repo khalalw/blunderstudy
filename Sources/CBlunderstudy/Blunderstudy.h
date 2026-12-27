@@ -13,6 +13,8 @@ typedef struct { uint8_t from, to, promotion; } STMove;
 typedef struct { STBoard board; STMove move; uint8_t san[16]; } STStep;
 STBoard st_load(const char *fen, size_t length);
 size_t st_fen(STBoard board, uint8_t *out, size_t capacity);
+// Four EPD fields, with a target square only for a legal en passant capture.
+size_t st_practice_key(STBoard board, uint8_t *out, size_t capacity);
 STBoard st_pass(STBoard board);
 int32_t st_moves(STBoard board, STMove *out, size_t capacity);
 STStep st_play(STBoard board, STMove move);

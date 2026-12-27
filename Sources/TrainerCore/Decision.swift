@@ -83,9 +83,13 @@ public enum Exercise: Codable, Hashable, Sendable {
     }
 
     func practiceKey(in games: some GameLookup) -> String? {
+        practicePosition(in: games)?.practiceKey
+    }
+
+    func practicePosition(in games: some GameLookup) -> Position? {
         guard let id = gameID, let ply = sourcePly, let game = games.game(withID: id)?.game,
               game.moves.indices.contains(ply) else { return nil }
-        return game.positions[ply + (isPunishment ? 1 : 0)].practiceKey
+        return game.positions[ply + (isPunishment ? 1 : 0)]
     }
 
     var sibling: Exercise? {
@@ -119,8 +123,10 @@ public struct Decision: Sendable {
     public let position: Position
     public let previous: Position?
     public let previousMove: Move?
-    public let initialFEN: String
-    public let prefix: [String]
+    private let start: Position
+    private let history: ArraySlice<Move>
+    public var initialFEN: String { start.fen }
+    public var prefix: [String] { history.map(\.uci) }
     public let example: Move
     public let note: String
     public let source: String
@@ -136,8 +142,8 @@ public struct Decision: Sendable {
             example = move
             previous = nil
             previousMove = nil
-            initialFEN = board.fen
-            prefix = []
+            start = board
+            history = []
             note = sample.note
             source = "Sample position"
         case let .punish(id, ply):
@@ -147,8 +153,8 @@ public struct Decision: Sendable {
             previous = game.positions[ply]
             previousMove = game.moves[ply]
             position = game.positions[ply + 1]
-            initialFEN = game.positions[0].fen
-            prefix = game.moves.prefix(ply + 1).map(\.uci)
+            start = game.positions[0]
+            history = game.moves.prefix(ply + 1)
             // The source move is the player's mistake. An actual reply is optional.
             example = game.moves[ply]
             source = "Opponent’s side · \(item.timeControl)"
@@ -161,8 +167,8 @@ public struct Decision: Sendable {
             position = game.positions[ply]
             previous = ply > 0 ? game.positions[ply - 1] : nil
             previousMove = ply > 0 ? game.moves[ply - 1] : nil
-            initialFEN = game.positions[0].fen
-            prefix = game.moves.prefix(ply).map(\.uci)
+            start = game.positions[0]
+            history = game.moves.prefix(ply)
             example = game.moves[ply]
             source = "vs. \(item.opponent)  ·  \(item.timeControl)"
             if ply + 1 < game.moves.count {

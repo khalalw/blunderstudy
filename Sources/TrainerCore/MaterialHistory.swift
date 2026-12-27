@@ -52,14 +52,7 @@ public struct MaterialRow: Identifiable, Sendable {
 }
 
 extension Position {
-    var practiceKey: String {
-        var fields = Array(fen.split(separator: " ").prefix(4))
-        // An en passant field only distinguishes positions if the capture is legal.
-        if fields[3] != "-", !legalMoves.contains(where: {
-            pieces[$0.from].lowercased() == "p" && pieces[$0.to] == " " && $0.from % 8 != $0.to % 8
-        }) { fields[3] = "-" }
-        return fields.joined(separator: " ")
-    }
+    var practiceKey: String { native.practiceKey }
 }
 
 public struct MaterialHistory: Sendable {
