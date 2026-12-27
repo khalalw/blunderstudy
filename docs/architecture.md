@@ -74,6 +74,10 @@ Rank qualifying themes by total win chance lost on misses using the smaller loss
 
 ### First attempts and scheduling
 
+Regular practice marks a newly accepted solver move for 600 ms before showing the opponent’s reply. A miss stays visible for one second. If Settings interrupts that second, the timer restarts when the same miss is visible again. The board then restores the position at that decision, including earlier accepted moves. The automatic takeback alone does not count as another attempt. The retry retains the last missed move separately from the scored answer so **Show reply** can reconstruct that branch after a pause.
+
+**Show reply** uses saved evidence for the exact branch first. For a different first move on a retry, it checks the saved alternatives used for grading. These alternatives apply only at the original decision. Only an explicit request can start a local comparison. The preview exposes the opponent’s reply alone and cancels when closed. Immediate mate can be checked directly on the board. Other arrows require both search budgets to agree on the reply and support a consequence. The comparison never writes a grade or a review date.
+
 Conceal source, theme, prior result, evaluation, solution and selection reason before commitment and on a blind retry. Apply this to titles, accessibility, shortcuts, highlights, lights and sounds. Replaying an observed move reveals only history. Hint use can count as a miss without a fabricated chess move. Skipping can expose a position without answering it. Retry, replay and analysis cannot overwrite the first result. The recap distinguishes ungraded turns and withholds a missed solution the player has not seen.
 
 [PracticeScheduling](../Sources/TrainerCore/PracticeScheduling.swift) uses FSRS-6 default weights, 0.9 requested retention, no fuzz and no short-term steps. Exercise IDs own dates. Preserve manual overrides and future dates. Only the latest applicable attempt can update a card. A miss uses Again with a one-day interval. A sound due answer uses Good. An inconclusive answer leaves the schedule alone.

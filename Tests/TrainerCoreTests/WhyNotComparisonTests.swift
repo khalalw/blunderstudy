@@ -17,6 +17,7 @@ struct WhyNotComparisonTests {
         let other = try trial(line, "c4d5 g8f8", score: "cp 10 wdl 10 990 0")
         let result = try WhyNotComparison(line: line, best: best, played: other)
         #expect(result.text == "cxd5 also works.")
+        #expect(result.practiceReply == .alsoWorks)
         #expect(result.bestLine == ["e4d5", "g8f8"])
         #expect(result.playedLine == ["c4d5", "g8f8"])
     }
@@ -27,6 +28,8 @@ struct WhyNotComparisonTests {
         let other = try trial(line, "g2g4 d8h4", score: "mate -1 wdl 0 0 1000")
         let result = try WhyNotComparison(line: line, best: best, played: other)
         #expect(result.text == "g4 allows Qh4#.")
+        let mate = try #require(line.board.playing(other.move).parse("d8h4"))
+        #expect(result.practiceReply == .checkmate(mate))
         #expect(result.playedLine == ["g2g4", "d8h4"])
         #expect(result.bestLine == ["e2e4", "g8f6"])
     }
@@ -41,6 +44,11 @@ struct WhyNotComparisonTests {
         let settled = try trial(line, "a2a3 d8d2 h2h3 g7g6 g1f1 g8f8 f1g1 f8e8", score: lost)
         let result = try WhyNotComparison(line: line, best: best, played: settled)
         #expect(result.text == "a3 comes out 3 points down. Nf3 comes out even.")
+        let reply = try #require(line.board.playing(other.move).parse("d8d2"))
+        #expect(result.practiceReply == .capture(reply))
+        let quiet = try trial(line, "a2a3 a7a6", score: lost)
+        let split = MixedTrial(move: other.move, early: quiet.early, late: settled.late)
+        #expect(try WhyNotComparison(line: line, best: best, played: split).practiceReply == nil)
         let short = try trial(line, "a2a3 d8d2", score: lost)
         let disagreement = MixedTrial(move: other.move, early: short.early, late: other.late)
         let limited = try WhyNotComparison(line: line, best: best, played: disagreement)
@@ -53,6 +61,7 @@ struct WhyNotComparisonTests {
         let other = try trial(line, "a2a3 d8d2 d1d2 g7g6 h2h3 h7h6 g1f1 g8g7", score: lost)
         let result = try WhyNotComparison(line: line, best: best, played: other)
         #expect(result.text == "Stockfish prefers Qe2. Step through both lines to see the difference.")
+        #expect(result.practiceReply == nil)
     }
 
     @Test func noInventedReasonForAQuietDifferenceOrAnIllegalReply() throws {

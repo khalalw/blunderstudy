@@ -24,16 +24,29 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
-4. On a miss, **Try again** keeps the solution hidden. Choose **Show solution** and step through the reply with ← and →. **Compare** shows what changes after another move. After solving, try playing the opponent’s reply yourself. Escape returns from analysis.
+4. Watch the piece you moved. A green ✓ stays for 600 milliseconds before the opponent replies. A red × stays for a second, then the board takes back just your last move. Captured pieces return and you can try again immediately.
 5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
 
 - **Good alternative** earns credit. In personal exercises, saved checks work offline. [Stockfish](#stockfish) can verify a new move. A sound alternative can end a combination early.
 - **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
-- **Ungraded** means there wasn’t enough evidence. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
+- **Ungraded** means there wasn’t enough evidence. The board skips the ✓ and ×. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
 
-After solving or choosing **Show solution**, step through the line to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. **Try again** keeps these details hidden.
+After the board resets, choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis first and asks local Stockfish only if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
+
+<details>
+<summary>See an example where two pawns can take the same knight</summary>
+
+| 1. A red × marks cxd5 | 2. The pawn and knight return |
+| --- | --- |
+| ![The white pawn from c4 has a red × on d5.](images/practice-miss.png) | ![The pawn is back on c4, the knight is on d5 and Show reply is available.](images/practice-retry.png) |
+| **3. Show reply explains the danger** | **4. A green ✓ marks exd5** |
+| ![Moving the c-pawn lets the rook take the knight on c1 with checkmate.](images/practice-reply.png) | ![Taking with the e-pawn instead keeps the c-file blocked.](images/practice-correct.png) |
+
+</details>
+
+After solving or choosing **Show solution**, step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 

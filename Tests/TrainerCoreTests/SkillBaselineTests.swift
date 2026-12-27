@@ -186,6 +186,15 @@ struct SkillBaselineTests {
         try #require(practice.active?.retry?.outcome == .missed)
         #expect(practice.measurements?.records[0].has(.retry) == false)
         let before = practice
+        var automatic = before
+        try #require(automatic.retryNow(id, library: [item], automatic: true) == true)
+        automatic.trackChanges(from: before, games: [item], analyses: jobs, now: now)
+        #expect(automatic.measurements?.records[0].has(.retry) == false)
+        let ready = automatic
+        let move = try #require(item.game.positions[3].parse("b8c6"))
+        try #require(automatic.playRetry(move, attempt: id, expectedPly: 0, library: [item]) == true)
+        automatic.trackChanges(from: ready, games: [item], analyses: jobs, now: now)
+        #expect(automatic.measurements?.records[0].has(.retry) == true)
         practice.sawSkillFeedback(id, games: [item], analyses: jobs, now: now)
         #expect(practice.skillBaselines?.first?.skills.contains(.skill(.mate)) == true)
         var retried = before

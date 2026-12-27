@@ -1,0 +1,184 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Blunderstudy
+@testable import TrainerCore
+
+@MainActor
+struct PracticeFeedbackTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func localStockfishFindsReplyForAnUncachedMiss() async throws {
+        let executable = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        let engine = LocalEngine()
+        try await engine.connect(URL(fileURLWithPath: executable))
+        defer { engine.disconnect() }
+        let root = try LabLine(start: Position(fen: "6k1/5ppp/8/8/8/8/5PPP/r2R2K1 w - - 0 1"))
+        let miss = try #require(PracticeMiss(root: root, prefix: [], move: "d1c1", expected: "d1a1", assessment: nil))
+        #expect(miss.saved == nil)
+        let comparison = try await engine.whyNot(miss.line, move: miss.move, best: miss.expected)
+        let response = try #require(miss.response(to: comparison))
+        #expect(response.arrow?.uci == "a1c1")
+        #expect(response.message == "Black can checkmate with Rxc1#.")
+    }
+
+    @Test func laterMissUsesOnlyTheSubmittedBranch() throws {
+        let root = try LabLine(start: Position())
+        let prefix = ["f2f3", "e7e5"]
+        func miss(_ line: [String], stable: Bool = true, grade: Assessment.Grade? = .miss) throws -> PracticeMiss {
+            let saved = Assessment(best: "f2f3", bestLine: prefix + ["e2e4"], playedLine: line,
+                                   verdict: "", detail: "", stable: stable, grade: grade)
+            return try #require(PracticeMiss(root: root, prefix: prefix, move: "g2g4", expected: "e2e4", assessment: saved))
+        }
+        let moves = prefix + ["g2g4", "d8h4"]
+        let actual = try miss(moves)
+        #expect(actual.line.moves.map(\.uci) == prefix)
+        #expect(actual.saved?.arrow?.uci == "d8h4")
+        #expect(actual.saved?.message == "Black can checkmate with Qh4#.")
+        #expect(try miss(moves, stable: false, grade: nil).saved == nil)
+        #expect(try miss(moves, grade: .sound).saved?.arrow == nil)
+        #expect(try miss(["g2g4", "d8h4"]).saved == nil)
+        #expect(try miss(prefix + ["e2e4", "d8h4"]).saved == nil)
+        #expect(try miss(prefix + ["g2g4", "a7a4"]).saved == nil)
+        #expect(try miss(prefix + ["g2g4", "b8c6"]).saved == nil)
+        #expect(PracticeMiss(root: root, prefix: ["a1a7", "e7e5"], move: "g2g4",
+                             expected: "e2e4", assessment: nil) == nil)
+    }
+
+    @Test func savedAlternativeCanExplainADifferentMissOffline() throws {
+        let root = try LabLine(start: Position(fen: "2r3k1/5ppp/p7/3n4/2P1P3/1P6/5PPP/2N3K1 w - - 0 1"))
+        func check(_ line: [String]) -> Assessment {
+            Assessment(best: "e4d5", bestLine: ["e4d5"], playedLine: line,
+                       verdict: "Miss", detail: "", stable: true, grade: .miss)
+        }
+        let miss = try #require(PracticeMiss(root: root, prefix: [], move: "c4d5", expected: "e4d5",
+                                             assessment: check(["c4c5"]), alternative: check(["c4d5", "c8c1"])))
+        #expect(miss.saved?.arrow?.uci == "c8c1")
+        #expect(miss.saved?.message == "Black can checkmate with Rxc1#.")
+    }
+
+    @Test func keepsBlackAtBottomAndDistinguishesPromotions() throws {
+        let line = try LabLine(start: Position(fen: "6k1/1P5p/8/8/8/8/1p5P/6K1 b - - 0 1"))
+        let miss = try #require(PracticeMiss(root: line, prefix: [], move: "b2b1n", expected: "b2b1q", assessment: nil))
+        #expect(miss.line.board.turn == .black && miss.after.turn == .white)
+        #expect(miss.after.pieces[1] == "n")
+        for side in BoardPerspective.allCases {
+            for square in [0, 7, 56, 63] {
+                let center = badgeCenter(square: square, side: side, size: 40, diameter: 16)
+                #expect((8...312).contains(center.x) && (8...312).contains(center.y))
+            }
+        }
+    }
+
+    private struct Session: View {
+        let library: Library
+
+        var body: some View {
+            if let active = library.practice.active {
+                SessionView(library: library, session: active, close: {})
+            }
+        }
+    }
+
+    @Test func quickRetryKeepsTheScoreAndRevealsOnlyTheReplyOnRequest() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: Session(library: library)
+            .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func press(_ title: String) async throws {
+            try await host.waitForUI { whyNotControl(title, in: host) != nil }
+            let button = try #require(whyNotControl(title, in: host))
+            try #require(button.accessibilityPerformPress?() == true)
+            await Task.yield()
+        }
+        try await host.waitForUI { accessiblePracticeText(host).contains("Hint") }
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "Miss", detail: "", stable: true, grade: .miss)
+        try #require(library.edit {
+            $0.submit(game.moves[2], library: [item])
+            if let id = $0.answer?.id { $0.record(miss, for: id, library: [item]) }
+        })
+        let id = try #require(library.practice.answer?.id)
+        let due = try #require(library.practice.dueDate(exercise))
+        try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
+        #expect(!accessiblePracticeText(host).contains("Qh4"))
+        try await press("Show reply")
+        try await host.waitForUI { accessiblePracticeText(host).contains("Qh4#") }
+        let text = accessiblePracticeText(host).replacingOccurrences(of: "e4, Empty", with: "")
+        #expect(!text.contains("e4"))
+        try await press("Back to retry")
+        try await host.waitForUI { whyNotControl("Show reply", in: host) != nil }
+        #expect(!accessiblePracticeText(host).contains("Qh4"))
+        try #require(library.edit { $0.playRetry(game.moves[2], attempt: id, expectedPly: 0, library: [item]) })
+        try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
+        try await host.waitForUI { whyNotControl("Show reply", in: host) != nil }
+        let correction = try #require(game.positions[2].parse("e4"))
+        try #require(library.edit { $0.playRetry(correction, attempt: id, expectedPly: 0, library: [item]) })
+        try await host.waitForUI { whyNotControl("e4, White Pawn, Correct move", in: host) != nil }
+        try await host.waitForUI { whyNotControl("e4, White Pawn, Correct move", in: host) == nil }
+        #expect(library.practice.active?.retry?.outcome == .matched)
+        #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
+        #expect(library.practice.answer?.score == .miss)
+        #expect(library.practice.dueDate(exercise) == due)
+    }
+
+    @Test func coveringTheBoardForSettingsResumesTakebackOnlyOnce() async throws {
+        _ = NSApplication.shared
+        let root = Position()
+        let move = try #require(root.parse("e4"))
+        let flash = PracticeFlash(mark: .miss)
+        var retries = 0
+        func board(covered: Bool) -> some View {
+            ChessBoard(position: root.playing(move), side: .white, highlight: move)
+                .practiceFlash(flash) { retries += 1 }
+                .workspaceCovered(covered)
+                .environment(\.accessibilityEnabled, true)
+        }
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 480, height: 480),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: board(covered: false))
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { whyNotControl("e4, White Pawn, Miss", in: host) != nil }
+        host.rootView = board(covered: true)
+        host.refreshHost()
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(retries == 0)
+        host.rootView = board(covered: false)
+        try await host.waitForUI { retries == 1 }
+        host.rootView = board(covered: true)
+        host.refreshHost()
+        await Task.yield()
+        host.rootView = board(covered: false)
+        host.refreshHost()
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(retries == 1)
+    }
+
+    @Test func disappearingBoardCancelsAutomaticTakeback() async throws {
+        _ = NSApplication.shared
+        var fired = false
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 480, height: 480),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let root = Position()
+        let move = try #require(root.parse("e4"))
+        let host = NSHostingView(rootView: ChessBoard(position: root.playing(move), side: .white, highlight: move)
+            .practiceFlash(PracticeFlash(mark: .miss)) { fired = true }.environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { whyNotControl("e4, White Pawn, Miss", in: host) != nil }
+        window.contentView = nil
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(!fired)
+    }
+}

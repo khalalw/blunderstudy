@@ -271,6 +271,36 @@ struct MixedDecisionTests {
         #expect(report.rows.first?.graded == 1 && report.rows.first?.sound == 0)
     }
 
+    @Test func differentRetryMissReusesItsOwnSavedReplyAfterResume() throws {
+        let game = try fixture("1.f3 e5 2.a3 Nc6 3.g4 Qh4# 0-1")
+        let decision = try #require(Decision(.game(game.id, 4), library: [game]))
+        let root = try decision.replayLine()
+        let best = try trial(root, "e4 Nf6", 550)
+        let first = try trial(root, "h3 Nf6", 100)
+        let second = try trial(root, "g4 Qh4#", 0, mate: -1)
+        let choices = [best, first, second].map { $0.assessment(against: best) }
+        let proof = MixedProof(kind: .defense, choices: choices, exact: false,
+                               uniqueness: .engine(gap: 600, runner: [first.move.uci]))
+        var job = GameAnalysis(game)
+        try job.record(ReviewedMove(assessment: choices[2], engine: "Fixture", checked: now), at: 4, in: game)
+        try job.recordMixed(MixedReview(proof: proof, original: .miss, engine: "Fixture", checked: now),
+                            at: 4, in: game)
+        var practice = Practice()
+        let jobs = [game.id: job]
+        practice.startMixed(MixedDeck(games: [game], analyses: jobs, practice: practice, now: now), count: 1)
+        practice.submit(first.move, library: [game], analyses: jobs, now: now)
+        let answer = try #require(practice.answer)
+        practice.retryNow(answer.id, library: [game], automatic: true)
+        practice.playRetry(second.move, attempt: answer.id, expectedPly: 0, library: [game])
+        try #require(practice.active?.retry?.outcome == .missed)
+        practice.retryNow(answer.id, library: [game], automatic: true)
+        let resumed = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
+        let saved = try #require(resumed.savedRetryAnalysis(for: decision, analyses: [:]))
+        let mate = try #require(root.board.playing(second.move).parse("Qh4#"))
+        #expect(saved.practiceReply(at: root, prefix: [], move: second.move) == .checkmate(mate))
+        #expect(resumed.answer == answer && resumed.attempts.count == 1)
+    }
+
     @Test func legacyEvidenceAndSecondAnswersStayOutOfNewDrills() throws {
         let game = try fixture(spanish)
         var job = try prepared(game)

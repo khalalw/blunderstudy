@@ -6,6 +6,9 @@ public struct WhyNotComparison: Sendable {
     public let text: String
     public let bestLine: [String]
     public let playedLine: [String]
+    /// A practice preview must never parse the comparison text or disclose
+    /// its solution. A line by itself doesn't establish that the move failed.
+    public let practiceReply: PracticeReplyEvidence?
 
     static func search(_ executable: URL, line: LabLine, move: Move, best: Move,
                        worker: EngineWorker) async throws -> Self {
@@ -32,6 +35,14 @@ public struct WhyNotComparison: Sendable {
         let alternative = try Self.continuation(played.late, after: line, move: played.move)
         bestLine = reference.moves.dropFirst(start).map(\.uci)
         playedLine = alternative.moves.dropFirst(start).map(\.uci)
+        let evidence = played.assessment(against: best, practical: true)
+        if result.stable, result.grade == .sound {
+            practiceReply = .alsoWorks
+        } else if result.best == best.move.uci, result.stable, result.scores?.usable == true {
+            practiceReply = evidence.practiceReply(at: line, prefix: [], move: played.move)
+        } else {
+            practiceReply = nil
+        }
 
         let move = alternative.notation(start)
         if result.grade == .sound {
@@ -52,7 +63,6 @@ public struct WhyNotComparison: Sendable {
         }
         // compare() grades against unrestricted candidates. Only after that
         // check succeeds may the selected pair supply the explanation.
-        let evidence = played.assessment(against: best, practical: true)
         let facts = MoveExplanation(history: line, assessment: evidence)
         try Task.checkCancellation()
         text = facts?.comparison ?? "Stockfish prefers \(solution). Step through both lines to see the difference."
@@ -68,5 +78,39 @@ public struct WhyNotComparison: Sendable {
             history.append(step.move)
         }
         return history
+    }
+}
+
+/// Only expose evidence about the submitted branch before solution reveal.
+public enum PracticeReplyEvidence: Equatable, Sendable {
+    case alsoWorks
+    case checkmate(Move)
+    case capture(Move)
+    case consequence(Move, PuzzleFeedback)
+}
+
+extension Assessment {
+    public func practiceReply(at turn: LabLine, prefix: [String], move: Move) -> PracticeReplyEvidence? {
+        let branch = prefix + [move.uci]
+        guard stable, playedLine.starts(with: branch), turn.ended == nil,
+              turn.board.legalMoves.contains(move) else { return nil }
+        var after = turn
+        after.append(move)
+        guard after.ended == nil else { return nil }
+        if grade == .sound { return .alsoWorks }
+        guard grade == .miss, let uci = playedLine.dropFirst(branch.count).first,
+              let reply = after.board.parse(uci) else { return nil }
+        // Immediate mate is provable on the board even for older saved checks.
+        if after.board.san(reply).hasSuffix("#") { return .checkmate(reply) }
+        guard let witness, witness.played.starts(with: branch), scores?.usable != false,
+              let variation = VerifiedVariation(history: turn, early: Array(witness.played.dropFirst(prefix.count)),
+                                                late: Array(playedLine.dropFirst(prefix.count)), played: true),
+              variation.reply?.move == reply else { return nil }
+        if variation.losesToCapture { return .capture(reply) }
+        if let feedback = puzzleFeedback, feedback == .allowsMate ||
+            (feedback == .losingReply && variation.reply?.target == nil) {
+            return .consequence(reply, feedback)
+        }
+        return nil
     }
 }

@@ -203,8 +203,12 @@ struct CombinationTests {
         p.resolveRetry(request, check: failed, library: games)
         #expect(p.active?.retry?.outcome == .missed)
         #expect(p.active?.retry?.puzzleFeedback == .allowsMate)
-        p.retryNow(id, library: games)
+        p.retryNow(id, library: games, automatic: true)
         #expect(p.active?.retry?.run.ply == 2 && p.active?.retry?.run.pending == nil)
+        let resumed = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(p))
+        #expect(resumed.validPuzzleHistory(in: games))
+        #expect(resumed.active?.retry?.missedMove == board.parse("Rf1")?.uci)
+        #expect(resumed.active?.retry?.run.position(from: root) == board)
         #expect(p.active?.retry?.puzzleFeedback == nil)
         #expect(p.answer?.score == .miss && p.attempts.count == 1)
     }

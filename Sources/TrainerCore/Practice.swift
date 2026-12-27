@@ -431,7 +431,7 @@ public struct Practice: Codable, Sendable, Equatable {
             grade(attempts[index], result: result, library: library, analyses: analyses)
             attempts[index].revisit = schedule[attempts[index].exercise] != nil
         }
-        // Hold the played position until the player explicitly takes the move back.
+        // Hold the played position for feedback until manual or timed takeback.
         // Reuse the terminal retry state so a relaunch cannot start another check.
         if !disputed, assessment.stable, assessment.grade == .miss, let answer, answer.id == id,
            answer.puzzle != nil || answer.mixed != nil, var run = answer.retryStart,
@@ -696,6 +696,9 @@ public struct ImmediateRetry: Codable, Sendable, Equatable {
     public fileprivate(set) var showingHint: Bool
     public fileprivate(set) var outcome: Outcome?
     public fileprivate(set) var puzzleFeedback: PuzzleFeedback?
+    /// Keep the latest branch across pause and resume, separate from the scored attempt.
+    public fileprivate(set) var missedMove: String?
+    fileprivate(set) var awaitingRetryInput: Bool?
 
     public func hintSquare(from root: Position) -> Int? {
         guard showingHint, outcome == nil, run.pending == nil,
@@ -724,14 +727,31 @@ extension Attempt {
               moves == run.prefix + [move.uci], assessment.playedLine.starts(with: moves),
               let uci, let first = decision.position.parse(uci), decision.validate(assessment, for: first)
         else {
-            guard run.ply == 0 else { return nil }
-            return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
+            return savedAlternative(move, at: run.ply)
         }
         return assessment
+    }
+
+    fileprivate func savedAlternative(_ move: Move, at ply: Int) -> Assessment? {
+        guard ply == 0 else { return nil }
+        return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
     }
 }
 
 public extension Practice {
+    /// An instant retry grade never passes through the engine callback. Look up
+    /// the actual retry move again after takeback, even on a resumed board.
+    func savedRetryAnalysis(for decision: Decision, analyses: [String: GameAnalysis]) -> Assessment? {
+        guard let answer, answer.exercise == decision.exercise, let retry = active?.retry,
+              retry.run.ply == 0, let missed = retry.missedMove,
+              let move = decision.position.parse(missed) else { return nil }
+        if let saved = answer.savedAlternative(move, at: retry.run.ply) { return saved }
+        // The practice grade for the game move can omit the original search lines.
+        guard move == decision.example, let saved = decision.savedReview(in: analyses),
+              saved.best == retry.run.line.first, saved.grade == .miss, saved.trainingGrade == .miss else { return nil }
+        return saved
+    }
+
     /// For ordinary decisions, never use the actual game move as a fallback.
     /// Samples have an authored example. Imported games require saved evidence.
     func decisionHint(for exercise: Exercise, library: some GameLookup, analyses: [String: GameAnalysis]) -> Move? {
@@ -784,15 +804,18 @@ public extension Practice {
     }
 
     @discardableResult
-    mutating func retryNow(_ id: UUID, library: some GameLookup) -> Bool {
+    mutating func retryNow(_ id: UUID, library: some GameLookup, automatic: Bool = false) -> Bool {
         guard let answer, answer.id == id, answer.exercise == active?.current,
               var run = answer.retryStart, let root = Decision(answer.exercise, library: library)?.position else { return false }
+        var missed = answer.hint == nil ? answer.moves.last : nil
         if let retry = active?.retry, retry.outcome == .missed {
             run = PuzzleRun(line: run.line, ply: retry.run.ply)
+            missed = retry.run.pending
         }
         guard run.position(from: root) != nil else { return false }
-        if active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
-        active?.retry = ImmediateRetry(run: run, showingHint: false)
+        if !automatic, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
+        active?.retry = ImmediateRetry(run: run, showingHint: false, missedMove: missed,
+                                       awaitingRetryInput: automatic ? true : nil)
         return true
     }
 
@@ -809,6 +832,9 @@ public extension Practice {
               retry.run.pending == nil, retry.run.ply == expectedPly,
               let decision = Decision(answer.exercise, library: library),
               let board = retry.run.position(from: decision.position), board.legalMoves.contains(move) else { return false }
+        if retry.awaitingRetryInput == true, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
+        retry.awaitingRetryInput = nil
+        retry.missedMove = nil
         retry.showingHint = false
         if retry.run.accept(move) { retry.outcome = .matched }
         else if let result = answer.savedRetry(move, run: retry.run, decision: decision) {
