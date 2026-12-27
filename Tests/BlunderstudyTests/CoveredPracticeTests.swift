@@ -59,7 +59,9 @@ struct CoveredPracticeTests {
             round.submit(prompt.answer)
         }
         var closed = false
-        try await mounted(CoordinateView(round: round) { closed = true }) { window, cover in
+        let view = CoordinateView(round: round) { closed = true }.environment(\.accessibilityEnabled, true)
+        try await mounted(view) { window, cover in
+            let host = try #require(window.contentView)
             let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
@@ -67,10 +69,10 @@ struct CoveredPracticeTests {
             try await Task.sleep(for: .milliseconds(550))
             cover(false)
             // Only the summary binds Escape to Done. The final feedback is still visible on return.
+            #expect(whyNotControl("Done", in: host) == nil)
             #expect(!window.performKeyEquivalent(with: escape))
             #expect(!closed)
-            try await Task.sleep(for: .milliseconds(550))
-            window.contentView?.layoutSubtreeIfNeeded()
+            try await host.waitForUI { whyNotControl("Done", in: host) != nil }
             #expect(window.performKeyEquivalent(with: escape))
             #expect(closed)
         }
