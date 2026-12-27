@@ -20,6 +20,19 @@ extension MoveQuality {
     }
 }
 
+extension View {
+    func moveBadge(color: Color, diameter: CGFloat, onBoard: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: diameter * 0.25, style: .continuous)
+        return foregroundStyle(color)
+            .frame(width: diameter, height: diameter)
+            .background {
+                shape.fill(Desk.surface)
+                shape.fill(color.opacity(0.18))
+            }
+            .shadow(color: .black.opacity(onBoard ? 0.35 : 0), radius: 2, y: 1)
+    }
+}
+
 struct QualityMark: View {
     let quality: MoveQuality
     var diameter: CGFloat = 19
@@ -27,7 +40,6 @@ struct QualityMark: View {
 
     var body: some View {
         let style = quality.badgeStyle
-        let shape = RoundedRectangle(cornerRadius: diameter * 0.25, style: .continuous)
         Group {
             if style.symbol {
                 Image(systemName: style.glyph)
@@ -37,13 +49,7 @@ struct QualityMark: View {
                     .font(.system(size: diameter * (style.glyph.count > 1 ? 0.59 : 0.69), weight: .heavy))
             }
         }
-        .foregroundStyle(style.color)
-        .frame(width: diameter, height: diameter)
-        .background {
-            shape.fill(Desk.surface)
-            shape.fill(style.color.opacity(0.18))
-        }
-        .shadow(color: .black.opacity(onBoard ? 0.35 : 0), radius: 2, y: 1)
+        .moveBadge(color: style.color, diameter: diameter, onBoard: onBoard)
         .accessibilityLabel(quality.rawValue).help(quality.rawValue)
     }
 }

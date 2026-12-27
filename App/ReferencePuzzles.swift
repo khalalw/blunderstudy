@@ -302,12 +302,11 @@ struct ReferenceTurn: View {
     private var previous: Position? { puzzle.line.boards.dropLast().last }
     private var solution: [String]? { invitation?.example.solution }
     private var focused: Bool { invitation != nil && daily == nil && !blindMix }
-    private var answeredPosition: Bool { review || (retry && submitted != nil) }
-    private var completedSet: Bool { invitation == nil && remaining == 1 && answeredPosition }
+    private var completedSet: Bool { invitation == nil && remaining == 1 && review }
     private var advanceTitle: String {
         if daily != nil { return "Next" }
         if invitation != nil { return "Next puzzle" }
-        return remaining == 1 ? (answeredPosition ? "Done" : "Skip retry") : "Next position"
+        return remaining == 1 ? (review ? "Done" : "Skip retry") : "Next position"
     }
 
     private func requestFinish() {
@@ -321,7 +320,7 @@ struct ReferenceTurn: View {
     private var leading: Bool { intro.active && blind != nil && opening }
     private var locked: Bool { work != nil || replying || leading || rewind.locked }
     private var visibleOutcome: UUID? {
-        guard blind != nil, !locked, original == nil, cancelWait == nil, review || retry else { return nil }
+        guard blind != nil, !locked, original == nil, cancelWait == nil, review || retry || flash?.mark == .miss else { return nil }
         return invitation?.id
     }
     private var solved: Bool { solvedLine != nil || (checked?.stable == true && checked?.grade == .sound) }
@@ -342,7 +341,7 @@ struct ReferenceTurn: View {
     private var threatAccess: ThreatAccess {
         // The explicit analysis link can revisit the miss after takeback.
         // The practice board itself still requires review before showing threats.
-        guard answeredPosition || (retry && attempt != nil), !locked, original == nil, cancelWait == nil else { return .hidden }
+        guard review || (retry && attempt != nil), !locked, original == nil, cancelWait == nil else { return .hidden }
         if let turnID, library.practice.daily?.current == .reference(turnID) { return .feedback }
         return .review
     }
@@ -374,6 +373,7 @@ struct ReferenceTurn: View {
                                     lastMove: answering ? frame.lastMove : nil,
                                     showingHint: answering && hinted, play: action)
         let active = blind != nil && original == nil && cancelWait == nil
+        let checkingMove = submitted != nil && work != nil && solution == nil
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
             if let original {
                 ChessBoard(position: original.positions[originalPly], side: board.turn,
@@ -412,23 +412,16 @@ struct ReferenceTurn: View {
                         if !focused && ply > 0 { hintActions }
                     } else if review {
                         feedback
-                    } else if let submitted, !locked {
-                        missVerdict(submitted)
-                        PuzzleMissActions(retry: takeBack,
-                                          show: showSolution, nextTitle: advanceTitle, next: advance) {
-                            analyzeMiss(submitted)
-                        }
-                        Text("First miss kept · Retries are unscored").foregroundStyle(Desk.muted)
-                    } else if submitted == nil && blindMix && ply == 0 && !retry {
+                    } else if checkingMove {
+                        MoveCheckProgress()
+                    } else if blindMix && ply == 0 && !retry {
                         MixPrompt(turn: board.turn, hint: { commit(nil) }, skip: { next(nil) })
                             .disabled(locked || blind == nil)
-                    } else if submitted == nil {
+                    } else {
                         entry
                         if !focused { hintActions }
-                    } else {
-                        MoveCheckProgress()
                     }
-                    if !review, submitted == nil, !replying, !leading, work == nil, blind != nil {
+                    if !review, !checkingMove, !replying, !leading, work == nil || submitted != nil, blind != nil {
                         if history.count > 0 {
                             PuzzleMoveControls(rewind: rewind, count: history.count)
                         }
@@ -445,7 +438,7 @@ struct ReferenceTurn: View {
                     if daily == nil, invitation != nil, !blindMix || review || retry {
                         if let nextNotice { Text(nextNotice).foregroundStyle(Desk.muted) }
                     }
-                    if review || (retry && submitted == nil) {
+                    if review || (retry && !checkingMove) {
                         Button(advanceTitle, action: advance)
                             .buttonStyle(DeskButton(primary: review, wide: true))
                             .keyboardShortcut(review ? .defaultAction : nil)
@@ -471,9 +464,10 @@ struct ReferenceTurn: View {
                 }
             }
             .buttonStyle(DeskButton())
+            .disabled(!review && submitted != nil && cancelWait == nil)
         }
         .navigationTitle(original == nil ? "Practice" : "Source game")
-        .onChange(of: retry && !answeredPosition) { _, unfinished in retrying?(unfinished) }
+        .onChange(of: retry && !review && submitted == nil) { _, unfinished in retrying?(unfinished) }
         .practiceKey(.escape, when: completedSet && daily == nil && original == nil && !locked, action: leave)
         .onChange(of: visibleOutcome, initial: true) { _, id in
             guard let id, let invitation, invitation.id == id else { return }
@@ -519,7 +513,7 @@ struct ReferenceTurn: View {
         .task(id: replying) {
             guard replying else { return }
             AccessibilityNotification.Announcement(PracticeMark.correct.label).post()
-            do { try await Task.sleep(for: PracticeMark.correct.duration) }
+            do { try await Task.sleep(for: PracticeMark.feedbackDelay) }
             catch { return }
             replying = false
         }
@@ -609,7 +603,7 @@ struct ReferenceTurn: View {
                    hintSquare: hint?.from, inspectPieces: review, play: play)
             .environment(\.playingSolution, playback != nil)
             .transformEnvironment(\.practiceMark) { if replying { $0 = .correct } }
-            .practiceFlash(frame.lastMove == submitted && playback == nil && !rewind.locked ? flash : nil,
+            .practiceFlash(frame.ply == ply + 1 && frame.lastMove == submitted && playback == nil && !rewind.locked ? flash : nil,
                            retry: takeBack)
             .task {
                 guard intro.active else { return }
@@ -691,9 +685,13 @@ struct ReferenceTurn: View {
     }
 
     private func takeBack() {
-        guard !locked, !review, retry, submitted != nil else { return }
+        guard !locked, !review, flash?.mark == .miss, let submitted else { return }
+        // The grade is already saved. Change the prompt only once the pieces return.
+        retry = true
+        hinted = false
+        attempt = submitted
         flash = nil
-        submitted = nil
+        self.submitted = nil
         attemptID = UUID()
     }
 
@@ -727,11 +725,11 @@ struct ReferenceTurn: View {
                         replying = true
                         ply += 2
                     case .missed:
-                        attempt = move
-                        retry = true
-                        hinted = move == nil
-                        if hinted { attemptID = UUID() }
-                        else { flash = PracticeFlash(mark: .miss) }
+                        if move == nil {
+                            retry = true
+                            hinted = true
+                            attemptID = UUID()
+                        } else { flash = PracticeFlash(mark: .miss) }
                     case .solved:
                         guard let move else { return }
                         solvedLine = Array(solution.prefix(ply)) + [move.uci]
@@ -762,16 +760,16 @@ struct ReferenceTurn: View {
                 }
                 answered?()
                 saved = update
-                attempt = move
                 checked = result
                 if move != nil, let result, result.stable, let grade = result.grade {
                     flash = PracticeFlash(mark: grade == .sound ? .correct : .miss)
                 }
-                if move == nil || (result?.stable == true && result?.grade == .miss) {
-                    hinted = move == nil
+                if move == nil {
+                    hinted = true
                     retry = true
-                    if hinted { attemptID = UUID() }
-                } else {
+                    attemptID = UUID()
+                } else if flash?.mark != .miss {
+                    attempt = move
                     played = move?.uci != puzzle.proof.best
                     review = true
                     step = 1
