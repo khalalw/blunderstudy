@@ -16,7 +16,7 @@ public struct LabSettings: Codable, Sendable, Equatable {
     }
 }
 
-public struct LabHint: Codable, Sendable {
+public struct LabHint: Codable, Sendable, Equatable {
     public let ply: Int
     public let at: Date
     public let square: Int

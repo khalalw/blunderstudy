@@ -132,7 +132,7 @@ public enum HistoryCleanup {
         if let bytes = try db.practiceData() {
             guard let head = try? JSONDecoder().decode(Practice.self, from: bytes),
                   let values = head.historyLengths, values.count == tables.count + 1,
-                  head.notebook == nil,
+                  head.notebook == nil, !PracticeParts.inline(head),
                   head.attempts.isEmpty, head.thoughts.isEmpty, head.measurements?.records.isEmpty != false else {
                 throw StorageError("Missing or inconsistent practice history lengths.")
             }

@@ -10,7 +10,7 @@ public enum GameReason: String, Codable, CaseIterable, Sendable {
 
 /// An account is scoped to the historical choice. Nothing is inferred from
 /// clock time, engine scores or a later practice attempt.
-public struct GameAccount: Codable, Sendable {
+public struct GameAccount: Codable, Sendable, Equatable {
     public let reason: GameReason?
     public let note: String
     public let date: Date
@@ -55,7 +55,7 @@ public enum DecisionContext: Hashable, Codable, Sendable {
     }
 }
 
-struct PatternEdit: Codable, Sendable {
+struct PatternEdit: Codable, Sendable, Equatable {
     let context: DecisionContext
     let disputed: Bool
     let date: Date

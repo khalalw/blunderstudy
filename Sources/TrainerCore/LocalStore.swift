@@ -27,7 +27,7 @@ public struct StorageError: LocalizedError {
 public struct LocalStore: Sendable {
     private let path: String
     var file: URL { URL(fileURLWithPath: path) }
-    static let schemaVersion = 26
+    static let schemaVersion = 27
 
     public init(file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -40,7 +40,15 @@ public struct LocalStore: Sendable {
             guard try Self.recognizes(db, version: version) else {
                 throw StorageError("This file is not a recognized Blunderstudy library. The original was left unchanged.")
             }
+            var legacyPractice: Practice?
             if version > 0 && version < Self.schemaVersion {
+                if let bytes = try db.practiceData() {
+                    legacyPractice = try? JSONDecoder().decode(Practice.self, from: bytes)
+                    // Leave unreadable journal stores on their original schema.
+                    // Recovery can still replay games, and writes require v27.
+                    // Earlier stores support opaque practice bytes for export.
+                    if version >= 15 && legacyPractice == nil { return }
+                }
                 // Keep a consistent rollback copy for older builds.
                 try db.backup(to: file.deletingLastPathComponent()
                     .appendingPathComponent("Before-v\(max(3, version + 1))-\(UUID().uuidString).sqlite"))
@@ -64,8 +72,8 @@ public struct LocalStore: Sendable {
             if version < 4 {
                 try db.run("CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL)")
             }
-            if version < 23 {
-                try PracticeHistory.migrate(db, from: version)
+            if version < 27 {
+                try PracticeHistory.migrate(db, from: version, practice: legacyPractice)
             }
             // v15 could isolate v12 material evidence. v16 would drop study
             // metadata on the next write. v17 would drop a mixed daily session.
@@ -161,7 +169,8 @@ public struct LocalStore: Sendable {
                     result.practice = try PracticeHistory.restore(head, db: db, recover: recover,
                         skipped: &result.skipped, export: &result.rawPractice)
                 } else {
-                    guard !recover, try db.number("SELECT EXISTS(SELECT 1 FROM studies)") == 0 else {
+                    guard !recover, try db.number("SELECT EXISTS(SELECT 1 FROM studies)") == 0,
+                          try !PracticeParts.present(db) else {
                         throw StorageError("The practice record is unreadable. It has not been reset.")
                     }
                     result.rawPractice = data
@@ -169,7 +178,7 @@ public struct LocalStore: Sendable {
             } else if try db.number("""
                 SELECT EXISTS(SELECT 1 FROM attempts UNION ALL SELECT 1 FROM observations
                     UNION ALL SELECT 1 FROM thinking_history UNION ALL SELECT 1 FROM studies)
-                """) != 0 {
+                """) != 0 || PracticeParts.present(db) {
                 throw StorageError("The practice record is missing. History has not been reset.")
             }
         } catch where recover {
@@ -212,8 +221,9 @@ public struct LocalStore: Sendable {
             if let value = try? JSONDecoder().decode(Practice.self, from: practice), value.historyLengths == nil {
                 try PracticeHistory.replace(value, in: db)
             } else {
-                guard try db.number("SELECT EXISTS(SELECT 1 FROM studies)") == 0 else {
-                    throw StorageError("An unreadable practice record cannot replace the notebook.")
+                guard try db.number("SELECT EXISTS(SELECT 1 FROM studies)") == 0,
+                      try !PracticeParts.present(db) else {
+                    throw StorageError("An unreadable practice record cannot replace saved practice data.")
                 }
                 try db.run("INSERT OR REPLACE INTO practice (id, record) VALUES (1, ?)", data: practice)
             }

@@ -56,7 +56,7 @@ public struct StudyDrill: Sendable, Identifiable {
     }
 }
 
-public struct StudyDecision: Sendable, Codable {
+public struct StudyDecision: Sendable, Codable, Equatable {
     let key: String
     public let prefix: [String]
     public internal(set) var answers: [String]
@@ -70,7 +70,7 @@ public struct StudyDecision: Sendable, Codable {
     }
 }
 
-struct StudyCard: Codable, Sendable {
+struct StudyCard: Codable, Sendable, Equatable {
     var id = UUID()
     let studyID: UUID
     var decision: StudyDecision
@@ -91,7 +91,7 @@ public struct StudyPrompt: Sendable, Identifiable {
     public let gameID: String?
 }
 
-struct StudyReturn: Codable, Sendable {
+struct StudyReturn: Codable, Sendable, Equatable {
     let cardID: UUID
     // A single chapter already owns its replies. Only persist a snapshot
     // when the prompt also draws from another chapter.

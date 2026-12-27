@@ -10,7 +10,7 @@ public enum DailyKind: String, Codable, Sendable {
     case decision, puzzle, practical, reference, ending, sample, study
 }
 
-public struct DailyResult: Codable, Sendable {
+public struct DailyResult: Codable, Sendable, Equatable {
     static let replayReason = "Extra practice without a new grade."
     public let kind: DailyKind
     public let due: Bool
@@ -22,14 +22,14 @@ public struct DailyResult: Codable, Sendable {
 
 /// A set's observation ID is not the answer ID. For study recall the prompt
 /// itself owns the first reply, so retain it when closing the slot.
-enum DailyReview: Codable, Sendable {
+enum DailyReview: Codable, Sendable, Equatable {
     case attempt(UUID, DecisionContext?)
     case reference(UUID)
     case ending(UUID)
     case study(StudyReturn)
 }
 
-struct DailyUse: Codable, Sendable {
+struct DailyUse: Codable, Sendable, Equatable {
     var game: String?
     var relatedGames: Set<String>?
     var allGames: Set<String> {
@@ -45,7 +45,7 @@ struct DailyUse: Codable, Sendable {
     var skill: ExampleSkill?
 }
 
-struct DailySlot: Codable, Sendable {
+struct DailySlot: Codable, Sendable, Equatable {
     let kind: DailyKind
     let due: Bool
     let reason: String
@@ -58,7 +58,7 @@ struct DailySlot: Codable, Sendable {
     var protectedBoards: Set<String>?
 }
 
-public struct DailySession: Identifiable, Codable, Sendable {
+public struct DailySession: Identifiable, Codable, Sendable, Equatable {
     public private(set) var id = UUID()
     public let minutes: Int
     public let count: Int

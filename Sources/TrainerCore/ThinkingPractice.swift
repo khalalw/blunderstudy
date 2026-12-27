@@ -151,7 +151,7 @@ public struct ThinkingDraft: Codable, Sendable, Equatable {
     }
 }
 
-public struct ThinkingSet: Codable, Sendable {
+public struct ThinkingSet: Codable, Sendable, Equatable {
     public private(set) var id = UUID()
     public let mode: ThinkingMode
     public let clock: ThinkingClock

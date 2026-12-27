@@ -92,7 +92,7 @@ public struct MixedAttempt: Codable, Sendable, Equatable {
     public internal(set) var mode: DecisionMode?
 }
 
-struct MixedView: Codable, Sendable {
+struct MixedView: Codable, Sendable, Equatable {
     let exercise: Exercise
     let session: UUID?
     let at: Date

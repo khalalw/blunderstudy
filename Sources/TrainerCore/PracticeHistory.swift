@@ -12,8 +12,11 @@ struct PracticeHistory {
         case attempts, observations, thoughts = "thinking_history"
     }
 
-    static func migrate(_ db: Connection, from version: Int) throws {
-        try db.run("CREATE TABLE IF NOT EXISTS studies (slot INTEGER PRIMARY KEY, id TEXT NOT NULL, record BLOB NOT NULL)")
+    static func migrate(_ db: Connection, from version: Int, practice: Practice?) throws {
+        try PracticeParts.create(db)
+        if version < 23 {
+            try db.run("CREATE TABLE IF NOT EXISTS studies (slot INTEGER PRIMARY KEY, id TEXT NOT NULL, record BLOB NOT NULL)")
+        }
         if version < 15 {
             for table in Table.allCases {
                 let name = table.rawValue
@@ -21,16 +24,36 @@ struct PracticeHistory {
                 try db.run("CREATE INDEX \(name)_latest ON \(name)(slot, seq DESC)")
             }
         }
-        let saved = try db.practiceData()
-        guard let saved, let practice = try? JSONDecoder().decode(Practice.self, from: saved) else { return }
-        let history = PracticeHistory(old: Practice(), new: practice)
-        if version < 15 {
-            try history.write(db)
-        } else if practice.historyLengths?.count == Table.allCases.count {
-            // The previous head already points to journals. Its empty arrays
-            // must not reset their lengths or append a second version.
-            try history.writeHead(practice, db)
+        guard let practice else { return }
+        var fields: [String]?
+        if try PracticeParts.present(db) {
+            // Never overwrite a partially populated split or merge it with inline data.
+            var restored = practice
+            try PracticeParts.restore(db, into: &restored, recover: true, export: &fields)
+            return
         }
+        let history = PracticeHistory(old: Practice(), new: practice)
+        var expected = practice
+        if version < 15 {
+            expected = head(practice)
+            try history.write(db, initial: true)
+        } else {
+            // Migrate only the inline values. The existing journal and study
+            // lengths must survive even though the corresponding arrays are empty.
+            if version < 23, expected.historyLengths?.count == Table.allCases.count {
+                try history.writeStudies(db)
+                expected.historyLengths?.append(practice.studies.count)
+                expected.notebook = nil
+            }
+            guard expected.historyLengths?.count == 4, expected.notebook == nil else { throw PracticeParts.failure }
+            try history.writeHead(expected, db, initial: true)
+        }
+        // Compare the reconstructed head before committing. Even invalid but
+        // decodable records must survive unchanged for subsequent isolation.
+        guard let bytes = try db.practiceData(),
+              var restored = try? JSONDecoder().decode(Practice.self, from: bytes) else { throw PracticeParts.failure }
+        try PracticeParts.restore(db, into: &restored, recover: true, export: &fields)
+        guard restored == expected else { throw PracticeParts.failure }
     }
 
     private func changed<T: Equatable>(_ before: [T], _ after: [T], write: (Int, T) throws -> Void) rethrows {
@@ -46,10 +69,21 @@ struct PracticeHistory {
     // Full imports and recovery have no reliable previous slot mapping.
     static func replace(_ practice: Practice, in db: Connection) throws {
         try db.run("DELETE FROM studies")
-        try PracticeHistory(old: Practice(), new: practice).write(db)
+        for table in PracticeParts.tables { try db.run("DELETE FROM \(table)") }
+        try PracticeHistory(old: Practice(), new: practice).write(db, initial: true)
     }
 
     func write(_ db: Connection) throws {
+        let initial = try db.number("SELECT EXISTS(SELECT 1 FROM practice)") == 0
+        if initial {
+            guard old == Practice(), try !PracticeParts.present(db) else { throw PracticeParts.failure }
+        } else {
+            guard try db.number("SELECT count(*) FROM practice_parts") == 1 else { throw PracticeParts.failure }
+        }
+        try write(db, initial: initial)
+    }
+
+    private func write(_ db: Connection, initial: Bool) throws {
         let encoder = JSONEncoder()
         func append<T: Encodable & Equatable>(_ table: Table, _ before: [T], _ after: [T]) throws {
             try changed(before, after) { i, value in
@@ -59,19 +93,26 @@ struct PracticeHistory {
         try append(.attempts, old.attempts, new.attempts)
         try append(.observations, old.measurements?.records ?? [], new.measurements?.records ?? [])
         try append(.thoughts, old.thoughts, new.thoughts)
-        var head = new
-        head.historyLengths = [new.attempts.count, new.measurements?.records.count ?? 0, new.thoughts.count]
+        try writeStudies(db)
+        try writeHead(Self.head(new), db, initial: initial)
+    }
+
+    private static func head(_ value: Practice) -> Practice {
+        var head = value
+        head.historyLengths = [value.attempts.count, value.measurements?.records.count ?? 0,
+                               value.thoughts.count, value.studies.count]
         head.attempts = []
         head.measurements?.records = []
         head.thinkingHistory = nil
-        try writeHead(head, db)
+        head.notebook = nil
+        return head
     }
 
     // Keep just the current version of each study. Retaining every edit
     // would duplicate the original PGN and returned analyses on every save.
-    private func writeHead(_ practice: Practice, _ db: Connection) throws {
+    private func writeStudies(_ db: Connection) throws {
         let encoder = JSONEncoder()
-        let studies = practice.studies
+        let studies = new.studies
         try changed(old.studies, studies) { slot, study in
             try db.run("INSERT OR REPLACE INTO studies VALUES (\(slot), ?, ?)",
                        key: study.id.uuidString, data: encoder.encode(study))
@@ -79,10 +120,22 @@ struct PracticeHistory {
         if old.studies.count > studies.count {
             try db.run("DELETE FROM studies WHERE slot >= \(studies.count)")
         }
-        var head = practice
-        head.historyLengths?.append(studies.count)
-        head.notebook = nil
-        try db.run("INSERT OR REPLACE INTO practice VALUES (1,?)", data: encoder.encode(head))
+    }
+
+    private func writeHead(_ practice: Practice, _ db: Connection, initial: Bool) throws {
+        try PracticeParts.write(from: old, to: new, initial: initial, in: db)
+        func inline(_ value: Practice) -> Practice {
+            var copy = value
+            copy.labRecord = nil
+            copy.repertoire = nil
+            copy.registrations = nil
+            copy.skillBaselines = nil
+            return copy
+        }
+        let head = inline(practice)
+        if initial || head != inline(Self.head(old)) {
+            try db.run("INSERT OR REPLACE INTO practice VALUES (1,?)", data: JSONEncoder().encode(head))
+        }
     }
 
     static func restore(_ head: Practice, db: Connection, recover: Bool,
@@ -139,6 +192,8 @@ struct PracticeHistory {
             return rows
         }
         var result = head
+        var fields: [String]? = export == nil ? nil : []
+        try PracticeParts.restore(db, into: &result, recover: recover, export: &fields)
         result.historyLengths = nil
         result.attempts = try read(.attempts, count: lengths[0])
         result.measurements?.records = try read(.observations, count: lengths[1])
@@ -163,6 +218,10 @@ struct PracticeHistory {
         if var document {
             document.removeValue(forKey: "historyLengths")
             var data = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+            if let fields, !fields.isEmpty {
+                guard data.count > 2, data.popLast() == UInt8(ascii: "}") else { throw failure }
+                data.append(contentsOf: ("," + fields.joined(separator: ",") + "}").utf8)
+            }
             if !studies.isEmpty {
                 // JSONSerialization strips leading U+FEFF when reading a
                 // string, changing PGN bytes. Keep the notebook in Codable.

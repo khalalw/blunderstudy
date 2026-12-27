@@ -31,7 +31,7 @@ public struct Attempt: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public struct PracticeSet: Codable, Sendable {
+public struct PracticeSet: Codable, Sendable, Equatable {
     var observationID: UUID? = UUID()
     var continuous: ContinuousReview?
     var dueOnly: Bool?
@@ -40,7 +40,7 @@ public struct PracticeSet: Codable, Sendable {
     public var unlimited: Bool { continuous != nil }
     public var unscored: Bool { continuous?.repeating == true }
     public var reviewed: Int { (continuous?.previous ?? 0) + cursor }
-    struct SkillSession: Codable, Sendable {
+    struct SkillSession: Codable, Sendable, Equatable {
         let skill: ExampleSkill?
     }
     var skillSession: SkillSession?
@@ -75,7 +75,7 @@ public struct PracticeSet: Codable, Sendable {
     }
 }
 
-public struct Practice: Codable, Sendable {
+public struct Practice: Codable, Sendable, Equatable {
     public internal(set) var daily: DailySession?
     var dailyCosts: [DailyKind: [Double]]?
     var measurements: ObservationLog?
@@ -592,7 +592,7 @@ public extension Practice {
 
 /// A practice board attached to an already committed miss. Even a perfect
 /// continuation can only change this board, never the original result.
-public struct ImmediateRetry: Codable, Sendable {
+public struct ImmediateRetry: Codable, Sendable, Equatable {
     public enum Outcome: String, Codable, Sendable { case matched, alternative, missed, unclear }
     public fileprivate(set) var run: PuzzleRun
     public fileprivate(set) var showingHint: Bool

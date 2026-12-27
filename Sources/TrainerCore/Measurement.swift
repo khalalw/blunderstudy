@@ -80,12 +80,12 @@ struct TrainingObservation: Codable, Sendable, Equatable {
     func has(_ kind: Event.Kind) -> Bool { events.contains { $0.kind == kind } }
 }
 
-struct ObservationLog: Codable, Sendable {
+struct ObservationLog: Codable, Sendable, Equatable {
     var records = [TrainingObservation]()
     var changes: [ChangedVisit]?
     var studyViews: [StudyViewRecord]?
     var order = 0
-    struct Reveal: Codable, Sendable {
+    struct Reveal: Codable, Sendable, Equatable {
         let exercise: Exercise
         let board: String
         let at: Date

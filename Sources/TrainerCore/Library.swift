@@ -329,7 +329,9 @@ public final class Library {
             analyses[analysis.gameID] = analysis
         }
         var practice = data.practice ?? Practice()
-        for id in data.damagedGames { practice.removeGame(id) }
+        if data.practice != nil {
+            for id in data.damagedGames { practice.removeGame(id) }
+        }
         let hadNotebook = !practice.studies.isEmpty
         practice.isolateInvalid(in: index, skipped: &data.skipped)
         if hadNotebook && practice.studies.isEmpty { data.protected.append("the study notebook") }

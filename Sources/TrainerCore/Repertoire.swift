@@ -6,7 +6,7 @@ public struct OpeningID: Codable, Hashable, Sendable {
     let key: String
 }
 
-struct Preparation: Codable, Sendable {
+struct Preparation: Codable, Sendable, Equatable {
     let move: String
     var card: Card?
     var latestRecall: TrainingContext?
