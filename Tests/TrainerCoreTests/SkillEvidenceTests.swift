@@ -32,11 +32,15 @@ struct SkillEvidenceTests {
             Position(),
             Position(fen: "4k3/8/8/3N4/8/8/8/4K2r w - - 0 1"),
             Position(fen: "2r4k/8/8/3N4/8/8/8/4K3 w - - 0 1"),
-            Position(fen: "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1")
+            Position(fen: "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1"),
+            Position(fen: "5k2/8/5n2/8/8/8/8/4K2R w K - 0 1"),
+            Position(fen: "4k3/4q3/8/3pP3/8/8/8/4R1K1 w - d6 0 2"),
+            Position(fen: "2r1k3/P7/8/8/8/8/8/4K3 w - - 0 1")
         ]
+        let invalid = ["invalid", "e1h1", "e1g1 ", "e5d6+", "e5d9", "a7a8Q", "a7a8", "a7i7q"]
         for board in positions {
             let all = TacticalProbe(board, ply: 8).options
-            for candidate in board.legalMoves.map(\.uci) + ["invalid"] {
+            for candidate in board.legalMoves.map(\.uci) + invalid {
                 var expected = all
                 for (skill, moves) in all where skill != .mate && !moves.isEmpty {
                     let matches = moves.filter { $0.uci == candidate }
@@ -46,5 +50,14 @@ struct SkillEvidenceTests {
             }
         }
         #expect((TacticalProbe(positions[3], ply: 8).options[.mate]?.count ?? 0) > 1)
+    }
+
+    @Test func phaseCountsBothColorsAtMaterialAndPlyBoundaries() throws {
+        let twenty = try Position(fen: "4k2r/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
+        let twentyOne = try Position(fen: "1n2k1b1/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
+        #expect(TacticalProbe.phase(twenty, ply: 19) == .end)
+        #expect(TacticalProbe.phase(twenty, ply: 20) == .end)
+        #expect(TacticalProbe.phase(twentyOne, ply: 19) == .opening)
+        #expect(TacticalProbe.phase(twentyOne, ply: 20) == .middle)
     }
 }

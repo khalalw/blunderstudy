@@ -25,15 +25,34 @@ public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
 struct TacticalProbe {
     let options: [Skill: [Move]]
     static func phase(_ board: Position, ply: Int) -> Skill {
-        let material = board.pieces.reduce(0) { sum, piece in
-            switch piece.uppercased() {
-            case "Q": sum + 9
-            case "R": sum + 5
-            case "B", "N": sum + 3
-            default: sum
+        withUnsafeBytes(of: board.native.state.pieces) { pieces in
+            var material = 0
+            for piece in pieces {
+                switch piece {
+                case UInt8(ascii: "Q"), UInt8(ascii: "q"): material += 9
+                case UInt8(ascii: "R"), UInt8(ascii: "r"): material += 5
+                case UInt8(ascii: "B"), UInt8(ascii: "b"), UInt8(ascii: "N"), UInt8(ascii: "n"): material += 3
+                default: continue
+                }
+                if material > 20 { return ply < 20 ? .opening : .middle }
             }
+            return .end
         }
-        return material <= 20 ? .end : (ply < 20 ? .opening : .middle)
+    }
+
+    // Match the exact UCI bytes against legal moves without formatting each one.
+    private static func match(_ uci: String, in moves: [Move]) -> Move? {
+        guard (4...5).contains(uci.utf8.count) else { return nil }
+        let bytes = Array(uci.utf8)
+        func square(_ offset: Int) -> Int? {
+            let file = Int(bytes[offset]) - Int(UInt8(ascii: "a"))
+            let rank = Int(bytes[offset + 1]) - Int(UInt8(ascii: "1"))
+            guard (0..<8).contains(file), (0..<8).contains(rank) else { return nil }
+            return rank * 8 + file
+        }
+        guard let from = square(0), let to = square(2) else { return nil }
+        let promotion = bytes.count == 5 ? bytes[4] : nil
+        return moves.first { $0.from == from && $0.to == to && $0.promotion?.asciiValue == promotion }
     }
 
     init(_ board: Position, ply: Int, includeMotifs: Bool = true, candidate: String? = nil) {
@@ -43,9 +62,10 @@ struct TacticalProbe {
         if board.inCheck { result[.check] = [] }
         guard includeMotifs else { options = result; return }
         // Keep every exact mate, even when the saved choice was a different move.
+        let selected = candidate.flatMap { Self.match($0, in: moves) }
         let candidateOnly = candidate != nil && board.native.firstMate == nil
         for move in moves {
-            let matches = candidate == nil || move.uci == candidate
+            let matches = candidate == nil || move == selected
             if candidateOnly && !matches { continue }
             let next = board.playing(move)
             if next.inCheck && next.legalMoves.isEmpty { result[.mate, default: []].append(move) }
@@ -85,9 +105,16 @@ public struct SkillSummary: Sendable, Identifiable {
     init(_ id: Skill, _ examples: [SkillExample]) {
         self.id = id
         self.examples = examples
-        sound = examples.filter { $0.grade == .sound }.count
-        misses = examples.filter { $0.grade == .miss }.count
-        distinctGames = Set(examples.filter { $0.grade != nil }.map { $0.moment.item.id }).count
+        var games = Set<String>()
+        var sound = 0, misses = 0
+        for example in examples {
+            guard let grade = example.grade else { continue }
+            if grade == .sound { sound += 1 } else { misses += 1 }
+            games.insert(example.moment.item.id)
+        }
+        self.sound = sound
+        self.misses = misses
+        distinctGames = games.count
     }
 }
 
@@ -156,6 +183,11 @@ public struct SkillReport: Sendable {
 
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice = Practice(),
                 confirmedEndings: Set<Exercise> = []) {
+        self.init(items: items, analyses: analyses, practice: practice, confirmedEndings: confirmedEndings, workers: 1)
+    }
+
+    init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
+         confirmedEndings: Set<Exercise>, workers: Int) {
         var examples = [Skill: [SkillExample]]()
         var decisions = [String: Assessment.Grade]()
         var checked = 0, total = 0, disputed = 0
@@ -163,34 +195,57 @@ public struct SkillReport: Sendable {
         let distinct = items.filter { seen.insert($0.game.id).inserted }.sorted {
             ($0.game.playedAt ?? .distantFuture, $0.id) < ($1.game.playedAt ?? .distantFuture, $1.id)
         }
-        for item in distinct {
-            total += item.playerPlies.count
-            guard let job = analyses[item.id] else { continue }
-            for ply in item.playerPlies {
+        // Board probes are independent. Bound temporary rows and merge in game
+        // and ply order so the earliest graded encounter still sets the baseline.
+        struct Evidence: Sendable {
+            var total: Int
+            var checked = 0, disputed = 0
+            var grades = [(String, Assessment.Grade)]()
+            var examples = [Skill: [SkillExample]]()
+        }
+        @Sendable func collect(_ item: LibraryGame) -> Evidence {
+            let plies = item.playerPlies
+            var result = Evidence(total: plies.count)
+            guard let job = analyses[item.id] else { return result }
+            for ply in plies {
                 if Task.isCancelled { break }
                 guard job.results[ply] != nil else { continue }
-                checked += 1
-                if job.disputed(ply) { disputed += 1; continue }
+                result.checked += 1
+                if job.disputed(ply) { result.disputed += 1; continue }
                 let rows = Self.examples(item: item, ply: ply, analyses: analyses)
-                // All overlapping skills share the move grade. Keep the first
-                // graded encounter with each board for the comparison pool.
                 if let grade = rows.values.first?.grade {
-                    let key = item.game.positions[ply].practiceKey
-                    if decisions[key] == nil { decisions[key] = grade }
+                    result.grades.append((item.game.positions[ply].practiceKey, grade))
                 }
                 for (skill, row) in rows {
-                    examples[skill, default: []].append(row)
+                    result.examples[skill, default: []].append(row)
                 }
+            }
+            return result
+        }
+        let width = distinct.count < 32 ? 1 : workers
+        for start in stride(from: 0, to: distinct.count, by: 32) {
+            let batch = Array(distinct[start...].prefix(32))
+            guard let results = try? Library.validationMap(batch, workers: width, transform: collect) else { break }
+            for result in results {
+                total += result.total
+                checked += result.checked
+                disputed += result.disputed
+                for (key, grade) in result.grades where decisions[key] == nil { decisions[key] = grade }
+                for (skill, rows) in result.examples { examples[skill, default: []] += rows }
             }
         }
         self.checked = checked
         self.total = total
         self.disputed = disputed
-        let observed = Skill.allCases.map { SkillSummary($0, examples[$0] ?? []) }
-        patterns = DecisionPattern.build(items: distinct, groups: observed, decisions: decisions,
+        patterns = DecisionPattern.build(items: distinct, groups: examples, decisions: decisions,
                                          analyses: analyses, practice: practice, confirmedEndings: confirmedEndings)
-        groups = observed.map { group in
-            SkillSummary(group.id, group.examples.reversed().filter { !practice.contested(.skill(group.id), at: $0.id) })
+        groups = Skill.allCases.map { skill in
+            var rows = examples.removeValue(forKey: skill) ?? []
+            if practice.patternEdits != nil {
+                rows.removeAll { practice.contested(.skill(skill), at: $0.id) }
+            }
+            rows.reverse()
+            return SkillSummary(skill, rows)
         }
         recurring = Self.recurringGroups(groups, patterns: patterns)
         recommendation = recurring.first

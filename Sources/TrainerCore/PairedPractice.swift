@@ -67,7 +67,7 @@ public struct PairDeck {
         for (exercise, reminder) in schedule where reminder.due > now {
             if let position = key(exercise) { blocked.insert(position) }
         }
-        let last = Dictionary(practice.attempts.map { ($0.exercise, $0.submitted) }, uniquingKeysWith: max)
+        lazy var last = Dictionary(practice.attempts.lazy.map { ($0.exercise, $0.submitted) }, uniquingKeysWith: max)
         let seen = Set((practice.mixedViews ?? []).compactMap { key($0.exercise) })
         var checked = 0, verified = 0
         var choices = [(Exercise, Date, Date, String, String)]()

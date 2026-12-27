@@ -133,8 +133,8 @@ public struct MixedDeck: Sendable {
         for (exercise, reminder) in schedule where reminder.due > now || puzzles.contains(exercise) {
             if let value = key(exercise) { blocked.insert(value) }
         }
-        let seen = Set(practice.attempts.compactMap { key($0.exercise) } +
-                       (practice.mixedViews ?? []).compactMap { key($0.exercise) })
+        lazy var seen = Set(practice.attempts.compactMap { key($0.exercise) } +
+                            (practice.mixedViews ?? []).compactMap { key($0.exercise) })
         var picks = [Pick]()
         var checked = 0, qualified = 0, several = 0
         for item in games where !usedGames.contains(item.id) {

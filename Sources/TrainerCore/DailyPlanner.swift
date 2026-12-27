@@ -109,6 +109,7 @@ struct DailyPlanner: Sendable {
         if session.studiesOnly == true { return select(candidates, using: &random) }
 
         let weaknesses = ExampleFocus(games: session.samples ? [] : games, analyses: analyses, practice: practice)
+        guard !Task.isCancelled else { return [] }
 
         func add(_ item: Exercise, kind: DailyKind) {
             guard let board = Decision(item, library: index)?.position, !used.contains(board.practiceKey),
@@ -160,6 +161,7 @@ struct DailyPlanner: Sendable {
         if !session.samples {
             let eligible = games.filter(\.automaticPractice)
             let exact = await EndgameTables.shared.confirmedChoices(items: eligible, analyses: analyses)
+            guard !Task.isCancelled else { return [] }
             var pool = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
                                       confirmedEndings: exact, prior: assessed, dueReviews: due, reports: reports,
                                       using: &random) { patterns in
@@ -171,6 +173,7 @@ struct DailyPlanner: Sendable {
             }
             // The fixed-set selector caps reviews before Today can exclude
             // already-seen boards. Consider the remaining cards here too.
+            guard !Task.isCancelled else { return [] }
             let queued = Set(pool)
             pool += due.filter { $0.gameID != nil && !queued.contains($0) }
             let puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)

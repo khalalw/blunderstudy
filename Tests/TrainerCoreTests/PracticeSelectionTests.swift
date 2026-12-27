@@ -190,3 +190,55 @@ extension PracticeSelectionTests {
         #expect(cache !== library.dailyReportCache)
     }
 }
+
+extension PracticeSelectionTests {
+    @MainActor @Test func parallelReportsPreserveTheFirstEncounterAndSeededDraw() throws {
+        let (games, jobs) = try startupGames(count: 40, analyses: 40, plies: 24)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.games = games
+        library.checkpoint(jobs)
+        let analyses = library.analyses
+        let now = games[0].imported
+        let practice = library.practice
+        let snapshot = DailyReports(library)
+        let parallel = try #require(snapshot.report(items: games, confirmedEndings: []))
+        let serial = SkillReport(items: games, analyses: analyses)
+        #expect(parallel.checked == serial.checked && parallel.total == serial.total)
+        #expect(parallel.groups.map { $0.examples.map(\.id) } == serial.groups.map { $0.examples.map(\.id) })
+        #expect(parallel.patterns.map(\.id) == serial.patterns.map(\.id))
+        for (a, b) in zip(parallel.patterns, serial.patterns) {
+            #expect(a.examples.map(\.id) == b.examples.map(\.id))
+            #expect(a.eligibleForFocus == b.eligibleForFocus && a.misses == b.misses && a.repeats == b.repeats)
+        }
+        var left = DailyRandom(state: 57), right = left
+        let ordered = practice.queue(personal: true, library: games, minutes: 20, now: now,
+                                     analyses: analyses, using: &left)
+        let cached = practice.queue(personal: true, library: games, minutes: 20, now: now,
+                                    analyses: analyses, reports: snapshot, using: &right)
+        #expect(!ordered.isEmpty && ordered == cached && left.state == right.state)
+    }
+
+    @MainActor @Test func lateReportCannotReplaceNewerDisputeEvidence() throws {
+        let item = try fixture.game("1.e4 e5 2.Qh5 Nf6 3.Nc3", id: 3)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.games = [item]
+        var job = try attack(item, exposed: true)
+        library.checkpoint([job])
+        let old = DailyReports(library)
+        job.toggleDispute(4)
+        library.checkpoint([job])
+        let current = DailyReports(library)
+        let saved = try #require(current.report(items: [item], confirmedEndings: []))
+        #expect(saved.disputed == 1)
+        #expect(old.report(items: [item], confirmedEndings: [])?.disputed == 0)
+        let reused = try #require(current.report(items: [item], confirmedEndings: []))
+        #expect(reused.disputed == 1)
+        // Getting the right count via a second rebuild would mask an eviction.
+        let hit = saved.groups.withUnsafeBufferPointer { original in
+            reused.groups.withUnsafeBufferPointer { original.baseAddress == $0.baseAddress }
+        }
+        #expect(hit)
+    }
+}

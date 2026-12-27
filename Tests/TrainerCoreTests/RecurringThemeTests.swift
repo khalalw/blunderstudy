@@ -66,7 +66,7 @@ struct RecurringThemeTests {
         #expect(period.recurringThemes.map(\.id) == [.material])
     }
 
-    @Test(arguments: [9, 10])
+    @MainActor @Test(arguments: [9, 10])
     func soundMatesCountInBothProgressAndToday(verifiedMates: Int) async throws {
         // 5/14 against 0/14 has a one-sided probability of about 0.0204.
         // It passes with two phases but fails once mate is a third testable theme.
@@ -81,9 +81,10 @@ struct RecurringThemeTests {
             let item = try InsightsTests().game(moves, id: i, end: now.addingTimeInterval(Double(i - 20)))
             var job = GameAnalysis(item)
             let miss = i < 4 || i == 12
-            let opening = GameReportTests().move(played: "h2h3", best: miss ? "b1c3" : "h2h3",
-                                                 before: 1100, after: miss ? 500 : 1100)
-            try job.record(opening, at: 4, in: item)
+            var opening = GameReportTests().move(played: "h2h3", best: miss ? "b1c3" : "h2h3",
+                                                 before: 1100, after: miss ? 500 : 1100).assessment
+            opening.material = .init([], .clear, "Fixture")
+            try job.record(.init(assessment: opening, engine: "Fixture", checked: now), at: 4, in: item)
             let mate = GameReportTests().move(played: "d1h5", best: "d1h5", before: 2000, after: 2000)
             try job.record(mate, at: 20, in: item)
             if i >= verifiedMates { practice.toggleFinding(.skill(.mate), at: .game(item.id, 20)) }
@@ -95,8 +96,26 @@ struct RecurringThemeTests {
         let progress = SkillReport(items: games, analyses: jobs, practice: practice)
         var today = [DecisionPattern]()
         var rng = DailyRandom(state: 17)
-        _ = practice.queue(personal: true, library: games, minutes: 20, now: now,
-                           analyses: jobs, using: &rng) { today = $0 }
+        let picks = practice.queue(personal: true, library: games, minutes: 20, now: now,
+                                   analyses: jobs, using: &rng) { today = $0 }
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.games = games
+        library.checkpoint(Array(jobs.values))
+        try #require(library.edit { $0 = practice })
+        // A cold build and a cache hit must agree with direct selection, down
+        // to the random state used for the next draw.
+        for _ in 0..<2 {
+            var seeded = DailyRandom(state: 17)
+            var focus = [DecisionContext]()
+            let cached = practice.queue(personal: true, library: games, minutes: 20, now: now,
+                                        analyses: jobs, reports: DailyReports(library), using: &seeded) {
+                focus = $0.filter(\.eligibleForFocus).map(\.id)
+            }
+            #expect(cached == picks)
+            #expect(seeded.state == rng.state)
+            #expect(focus == today.filter(\.eligibleForFocus).map(\.id))
+        }
         let period = PeriodReport(games: games, analyses: jobs, practice: practice, pool: MaterialPool(games[0]),
                                   window: DateInterval(start: now.addingTimeInterval(-60), end: now), now: now)
         for patterns in [progress.patterns, today, period.skills.patterns] {
