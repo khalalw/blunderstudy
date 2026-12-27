@@ -19,15 +19,16 @@ func syntheticYearPerformance() async throws {
             }
         }
     }
+    let clocks = ["600", "600+5", "900+10"]
     let games = try (0..<3000).map { i in
-        let pgn = "[Event \"Synthetic \(i)\"]\n[White \"Student\"]\n[Black \"Example\"]\n\n\(lines[i % lines.count]) 1-0"
-        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
-        return LibraryGame(game: game, side: .white, imported: now.addingTimeInterval(Double(i - 3000) * 10512))
+        try InsightsTests().game(lines[i % lines.count], id: 10_000_000_000 + i, clock: clocks[i % clocks.count],
+                                 end: now.addingTimeInterval(Double(i - 3000) * 10512))
     }
-    library.confirmImport(games)
-    try #require(library.games.count == 3000)
+    try library.merge(games, fromSync: true, analyze: false, state: library.syncState)
+    try #require(library.games.count == 3000 && library.games.allSatisfy { $0.transferEligible })
     let index = games.indexed
-    let pool = MaterialPool(games[0])
+    let pools = games.prefix(3).map(MaterialPool.init)
+    let pool = pools[0]
     let item = Exercise.sample(Sample.all[0].id)
     var practice = Practice(), log = ObservationLog()
     var seen = Set<String>()
@@ -42,7 +43,7 @@ func syntheticYearPerformance() async throws {
         practice.start(items: [exercise], minutes: 5, now: date)
         let session = try #require(practice.active?.observationID)
         log.select(.exercise(exercise), session: session, mode: .daily, position: board, family: board.practiceKey,
-                   pool: exercise.gameID == nil ? nil : pool, guided: false, retry: false, now: date)
+                   pool: exercise.gameID.flatMap { index[$0] }.map(MaterialPool.init), guided: false, retry: false, now: date)
         let prior = !seen.insert(board.practiceKey).inserted
         log.records[n].priorFamily = prior
         log.records[n].priorBoard = prior
@@ -92,7 +93,35 @@ func syntheticYearPerformance() async throws {
             try #require(library.edit { $0.finish() })
         }
     }
-    try puzzles(practice, label: "puzzle without Lab or repertoire")
+    try puzzles(practice, label: "puzzle without Lab, repertoire or baselines")
+
+    // First qualifying feedback halfway through the year. Each pool keeps its
+    // own 90-day snapshot and the transfer anchor also freezes all known IDs.
+    let midpoint = now.addingTimeInterval(-182 * 86_400)
+    practice.registrations = try pools.map { pool in
+        let answer = try #require(practice.attempts.first { attempt in
+            attempt.submitted >= midpoint && attempt.exercise.gameID.flatMap { index[$0] }.map(MaterialPool.init) == pool
+        })
+        let known = games.filter { $0.imported <= answer.submitted }
+        let baseline = known.filter { MaterialPool($0) == pool && SkillBaseline.eligible($0, at: answer.submitted) }
+        return TransferAnchor(pool: pool, feedback: answer.submitted, source: answer.exercise,
+            detector: MaterialReview.version, engine: "Synthetic", baseline: Set(baseline.map(\.id)),
+            known: Set(known.map(\.id)), attemptID: answer.id, coverage: 0, method: 2)
+    }
+    // Four unfamiliar skills, one new topic a week, captured in all three pools.
+    for (week, skill) in [ExampleSkill.fork, .pin, .skewer, .mate].enumerated() {
+        let date = midpoint.addingTimeInterval(Double(week) * 7 * 86_400)
+        let event = ExampleFeedback(id: UUID(), exampleID: "synthetic-\(week)", board: lines[week], skill: skill,
+            submitted: date, feedback: date, grade: .sound, hint: false, fromCSV: false, method: SkillBaseline.method,
+            detector: MaterialReview.version, rules: ReviewedMove.rulesVersion, engine: "Synthetic",
+            profile: nil, budgets: nil, exact: false)
+        practice.sawExampleFeedback(event, games: games, analyses: [:])
+    }
+    try #require(practice.registrations?.count == 3 && practice.skillBaselines?.count == 12)
+    let encoder = JSONEncoder()
+    let registrations = try encoder.encode(practice.registrations).count
+    let skills = try encoder.encode(practice.skillBaselines).count
+    print("Synthetic year · 3 registrations \(registrations) bytes · 12 skill baselines \(skills) bytes · combined \(registrations + skills) bytes")
 
     // One completed rook ending a day, with a recorded decision for each player move.
     let line = try LabLine(start: Position(fen: "7k/8/8/8/8/8/8/RK6 w - - 0 1"))
@@ -198,13 +227,14 @@ func syntheticYearPerformance() async throws {
     try report("repertoire recall", recalls)
 
     let start = clock()
-    let dashboard = GameDashboard(games: games, analyses: [:], pool: pool, days: nil)
+    let dashboards = pools.map { GameDashboard(games: games, analyses: [:], pool: $0, days: nil) }
     let second = clock()
     let history = MaterialHistory(items: games, analyses: [:])
     let third = clock()
-    let explorer = OpeningExplorer(games: games, analyses: [:], pool: pool, side: .white, days: nil, path: [])
+    let explorers = pools.map { OpeningExplorer(games: games, analyses: [:], pool: $0, side: .white, days: nil, path: []) }
     let end = clock()
-    #expect(dashboard.items.count == 3000 && history.rows.isEmpty && explorer.reached == 3000)
+    #expect(dashboards.map { $0.items.count } == [1000, 1000, 1000] && history.rows.isEmpty)
+    #expect(explorers.map(\.reached) == [1000, 1000, 1000])
     print("Synthetic year ms · dashboard \(second - start) material \(third - second) openings \(end - third)")
     let reopened = Library()
     await reopened.open(file: dbFile)
@@ -212,6 +242,7 @@ func syntheticYearPerformance() async throws {
     #expect(reopened.practice.lab.history.count == 365 && reopened.practice.repertoire?.count == 500)
     #expect(reopened.practice.lab.views?.count == views.count + 21 && reopened.practice.schedule.count == 500)
     #expect(reopened.practice.repertoire?.values.filter { $0.card?.reps == 2 }.count == 21)
+    #expect(reopened.practice.registrations?.count == 3 && reopened.practice.skillBaselines?.count == 12)
     let compactStart = clock()
     let result = try HistoryCleanup.compact(dbFile)
     #expect(result.before.removable > 0 && result.after.removable == 0)
