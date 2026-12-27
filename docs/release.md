@@ -73,7 +73,7 @@ Quit the app before testing. These checks use synthetic data. The 100 cancellati
 
 ```sh
 ENGINE_STRESS=1 swift test -c release --no-parallel --filter cancelAndRestart
-MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNotebookCheckpoints|syntheticYearPerformance'
+MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNotebookCheckpoints|syntheticYearPerformance|syntheticReplayPerformance'
 swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Chessnut|MoveSoundTests'
 ```
 

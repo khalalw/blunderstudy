@@ -46,6 +46,7 @@ struct GameReportTests {
             let counted = game.moves.indices.filter { job.grade(at: $0) == .miss }
             #expect(counted == expected)
             #expect(GameReport(item: item, analysis: job).turningPoints == counted)
+            #expect(job.keyMomentCount(in: item) == counted.count)
         }
     }
 

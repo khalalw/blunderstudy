@@ -579,8 +579,10 @@ struct ReviewChangeTests {
         #expect(job.grade(at: 6) == nil && GameMoment(item: entry, ply: 6).grade(in: [entry.id: job]) == nil)
         let disputed = GameReport(item: entry, analysis: job)
         #expect(disputed.turningPoints.isEmpty && !disputed.canPractice(6, item: entry))
+        #expect(job.keyMomentCount(in: entry) == 0)
         job.toggleDispute(6)
         #expect(GameReport(item: entry, analysis: job).turningPoints == [6])
+        #expect(job.keyMomentCount(in: entry) == 1)
         let uncertain = Assessment(best: "g1f3", bestLine: ["g1f3"], playedLine: ["d1h5"], verdict: "",
                                    detail: "", stable: false, scores: result.scores, reviewEvidence: result.reviewEvidence)
         try record(uncertain, at: 6, in: entry, job: &job)
@@ -599,6 +601,7 @@ struct ReviewChangeTests {
                              checked: .distantPast, before: .draw, best: .draw, played: .draw), at: 0)
         #expect(ending.game.reviewExplanation(at: 0, analysis: end)?.contains("passed pawn") == true)
         #expect(end.grade(at: 0) == .sound && GameReport(item: ending, analysis: end).turningPoints.isEmpty)
+        #expect(end.keyMomentCount(in: ending) == 0)
     }
 
     @Test func aDevelopmentComparisonKeepsThePawnMovesPurpose() throws {

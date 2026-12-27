@@ -189,9 +189,12 @@ struct ConfidenceTests {
         #expect(library.practice.measurements?.records.last?.invitation?.state == .exposed)
     }
 
-    @Test func solutionWhilePausedPreventsCleanForecast() throws {
+    @Test func solutionWhilePausedPreventsCleanForecast() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Paused.sqlite")
         let library = Library()
-        library.useTemporaryLibrary()
+        await library.open(file: file)
         let item = try ThinkingTests().timed()
         library.confirmImport([item])
         let exercise = Exercise.game(item.id, 4)
@@ -200,8 +203,12 @@ struct ConfidenceTests {
         library.edit { _ = $0.submit(item.game.moves[4], library: [item]) }
         let prompt = try #require(library.practice.confidencePrompt)
         library.revealedSolution(exercise)
-        #expect(!library.respondToConfidence(prompt.id, probability: 75))
-        #expect(library.respondToConfidence(prompt.id, probability: nil))
-        #expect(library.practice.measurements?.records.first?.invitation?.state == .exposed)
+        let reopened = Library()
+        await reopened.open(file: file)
+        #expect(reopened.practice.measurements == library.practice.measurements)
+        #expect(reopened.practice.measurements?.reveals.map(\.exercise) == [exercise])
+        #expect(!reopened.respondToConfidence(prompt.id, probability: 75))
+        #expect(reopened.respondToConfidence(prompt.id, probability: nil))
+        #expect(reopened.practice.measurements?.records.first?.invitation?.state == .exposed)
     }
 }
