@@ -22,6 +22,27 @@ struct PracticeFeedbackTests {
         #expect(response.message == "Black can checkmate with Rxc1#.")
     }
 
+    @Test func publishedReplyStopsAfterLocalEvidence() throws {
+        let root = try LabLine(start: Position())
+        #expect(PracticeMiss(root: root, prefix: [], move: "a2a3", expected: "e2e4",
+                             assessment: nil, published: true) == nil)
+        let mate = try #require(PracticeMiss(root: root, prefix: ["f2f3", "e7e5"], move: "g2g4", expected: "e2e4",
+                                             assessment: nil, published: true))
+        #expect(mate.localResponse?.arrow?.uci == "d8h4")
+        let personal = try #require(PracticeMiss(root: root, prefix: [], move: "a2a3", expected: "e2e4", assessment: nil))
+        #expect(personal.localResponse == nil)
+    }
+
+    @Test func onlyLegalReplyNeedsNoEngineOrEvaluation() throws {
+        let root = try LabLine(start: Position(fen: "r5k1/5ppp/8/8/8/1q6/4R3/4R1K1 w - - 0 1"))
+        for published in [true, false] {
+            let miss = try #require(PracticeMiss(root: root, prefix: [], move: "e2e8", expected: "e2a2",
+                                                 assessment: nil, published: published))
+            #expect(miss.localResponse?.arrow?.uci == "a8e8")
+            #expect(miss.localResponse?.message == "The only legal reply is Rxe8.")
+        }
+    }
+
     @Test func laterMissUsesOnlyTheSubmittedBranch() throws {
         let root = try LabLine(start: Position())
         let prefix = ["f2f3", "e7e5"]

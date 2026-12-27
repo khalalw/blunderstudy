@@ -286,10 +286,10 @@ public final class LocalEngine {
         return result
     }
 
-    private func puzzleSearch<T: Sendable>(publicPosition: Bool, localPriority: AnalysisWorkers.Priority,
+    private func puzzleSearch<T: Sendable>(publicPosition: Bool,
         _ search: @escaping @MainActor (URL, EngineWorker, String) async throws -> T) async throws -> T {
         guard publicPosition, remotePuzzles, let remote = batchPool, let batch = remote.batch else {
-            return try await pooled(localPriority) { [self] executable, worker in
+            return try await pooled(.requested) { [self] executable, worker in
                 try await search(executable, worker, name ?? "Stockfish")
             }
         }
@@ -323,24 +323,17 @@ public final class LocalEngine {
         }
     }
 
-    func verifyExample(_ input: ExampleInput, background: Bool = false) async throws -> UnfamiliarExample? {
+    func verifyCollection(_ puzzle: ReferencePuzzle) async throws -> UnfamiliarExample? {
         let started = session
-        var eligible = false
-        if background, remotePuzzles, case .csv(let row) = input, row.hasPuzzleGameLink {
-            let root = try row.root()
-            try row.validateContinuation(from: root)
-            eligible = !root.board.needsTables
-        }
-        return try await puzzleSearch(publicPosition: eligible, localPriority: .routine) { [self] executable, worker, engine in
-            try await input.verify(executable: executable, worker: worker, engine: engine) { [self] in
+        return try await pooled(.routine) { [self] executable, worker in
+            try await puzzle.collectionExample(executable: executable, worker: worker) { [self] in
                 try await self.verify(started)
             }
         }
     }
 
     public func referencePuzzle(_ candidate: ReferenceCandidate, publicScan: Bool = false) async throws -> ReferencePuzzle? {
-        try await puzzleSearch(publicPosition: publicScan && !candidate.line.board.needsTables,
-                               localPriority: .requested) { executable, worker, engine in
+        try await puzzleSearch(publicPosition: publicScan && !candidate.line.board.needsTables) { executable, worker, engine in
             let proof = try await MixedDetector.detect(candidate.line, executable: executable, worker: worker)
             guard let proof else { return nil }
             return ReferencePuzzle(candidate: candidate, proof: proof, engine: engine)
@@ -348,10 +341,11 @@ public final class LocalEngine {
     }
 
     public func checkReference(_ puzzle: ReferencePuzzle, move: Move) async throws -> Assessment? {
-        if let known = puzzle.proof.trainingMatch(move) ?? puzzle.mateAssessment(move) { return known }
+        guard let proof = puzzle.proof else { return nil }
+        if let known = proof.trainingMatch(move) ?? puzzle.mateAssessment(move) { return known }
         let board = puzzle.board
-        guard url != nil, !puzzle.proof.exact, board.legalMoves.contains(move),
-              let best = board.parse(puzzle.proof.best) else { return nil }
+        guard url != nil, !proof.exact, board.legalMoves.contains(move),
+              let best = board.parse(proof.best) else { return nil }
         return try await compareAnswer(puzzle.line, reference: best, move: move, policy: .reference)
     }
 

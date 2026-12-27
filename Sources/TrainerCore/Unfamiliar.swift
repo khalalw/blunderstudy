@@ -24,31 +24,33 @@ extension Assessment {
     }
 }
 
-/// Only allow public puzzle rows and already verified reference games.
-/// A personal position is familiar as soon as the game is imported.
-enum ExampleInput: Sendable {
-    case csv(PuzzleRow)
-    case collection(ReferencePuzzle)
+/// A CSV supplies the opponent's setup move and the complete solver line.
+extension PuzzleRow {
+    func publishedExample() throws -> UnfamiliarExample? {
+        try Task.checkCancellation()
+        let line = try root()
+        let solution = Array(moves.dropFirst())
+        guard let first = solution.first else { return nil }
+        let origin = ReferenceOrigin(digest: digest, row: row, ply: 1, label: "Lichess · \(id)")
+        let puzzle = ReferencePuzzle(published: first, line: line, origin: origin)
+        let skills = ExampleSkill.nominations(themes)
+        let example = UnfamiliarExample(puzzle: puzzle, skills: skills, attack: nil, rating: rating,
+                                        game: game, solution: solution)
+        return example.valid ? example : nil
+    }
+}
 
-    func verify(executable: URL, worker: EngineWorker, engine: String,
-                check: @Sendable () async throws -> Void) async throws -> UnfamiliarExample? {
-        let line: LabLine
-        let nominations: [ExampleSkill]
-        switch self {
-        case .csv(let row):
-            line = try row.root()
-            nominations = ExampleSkill.nominations(row.themes)
-        case .collection(let puzzle):
-            line = puzzle.line
-            nominations = ExampleSkill.allCases
-        }
+extension ReferencePuzzle {
+    func collectionExample(executable: URL, worker: EngineWorker,
+                           check: @Sendable () async throws -> Void) async throws -> UnfamiliarExample? {
+        guard first == nil, !retired, valid, let proof else { return nil }
         let board = line.board
         guard line.supportsEstimate, !line.claimable, board.legalMoves.count > 1 else { return nil }
         let geometry = TacticalProbe(board, ply: line.moves.count)
         let mates = geometry.options[.mate] ?? []
         guard mates.count < 2 else { return nil }
         var attack: MaterialReview?
-        if nominations.contains(.defense), let previous = line.boards.dropLast().last {
+        if let previous = line.boards.dropLast().last {
             let probe = MaterialProbe(position: board, previous: previous)
             if probe.forPreview.neglect != nil {
                 let frozen = try await EngineAnalysis.detectMaterial(executable: executable,
@@ -60,46 +62,17 @@ enum ExampleInput: Sendable {
                 }
             }
         }
-        guard nominations.contains(where: { skill in
-            if skill == .defense { return attack != nil }
-            if skill == .hanging {
-                let previous = line.boards.dropLast().last
-                return board.legalMoves.contains { board.takesHangingPiece($0, previous: previous) }
-            }
-            return skill == .mate || skill.motif.flatMap { geometry.options[$0] } != nil
-        }) else { return nil }
-
-        // No source answer participates in discovery or the all-rivals search.
         try await check()
-        let puzzle: ReferencePuzzle
-        var rating: Int?, game: String?, solution: [String]?
-        switch self {
-        case .csv(let row):
-            let origin = ReferenceOrigin(digest: row.digest, row: row.row, ply: 1, label: "Lichess · \(row.id)")
-            let candidate = ReferenceCandidate(line: line, origin: origin, priority: 0)
-            guard let proof = try await MixedDetector.detect(line, executable: executable, worker: worker),
-                  let verified = ReferencePuzzle(candidate: candidate, proof: proof, engine: engine),
-                  row.moves.dropFirst().first == proof.best else { return nil }
-            guard let moves = row.solution(for: verified) else { return nil }
-            solution = moves
-            puzzle = verified
-            rating = row.rating
-            game = row.game
-        case .collection(let saved):
-            guard saved.first == nil, !saved.retired, saved.valid else { return nil }
-            puzzle = saved
-        }
         // Require a concrete payoff for new labels. Previously saved examples
         // retain their original geometric check when reopened.
-        let skills = nominations.filter { skill in
-            guard UnfamiliarExample.matches(skill, puzzle, geometry, attack) else { return false }
+        let skills = ExampleSkill.allCases.filter { skill in
+            guard UnfamiliarExample.matches(skill, self, geometry, attack) else { return false }
             guard let motif = skill.motif, motif.materialTactic else { return true }
-            guard let answer = puzzle.proof.choices.first else { return false }
-            return TacticalOpportunity.confirmed(motif, history: puzzle.line, assessment: answer) != nil
+            guard let answer = proof.choices.first else { return false }
+            return TacticalOpportunity.confirmed(motif, history: line, assessment: answer) != nil
         }
         guard !skills.isEmpty else { return nil }
-        let example = UnfamiliarExample(puzzle: puzzle, skills: skills, attack: attack, rating: rating,
-                                        game: game, solution: solution)
+        let example = UnfamiliarExample(puzzle: self, skills: skills, attack: attack, rating: nil, game: nil)
         return example.valid ? example : nil
     }
 }
@@ -110,15 +83,15 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
     let attack: MaterialReview?
     let rating: Int?
     let game: String?
-    // The published puzzle ends on a solver turn. The search PV may end earlier
-    // or contain unrelated play after the combination.
+    // A published puzzle ends on a solver turn. Older records can also
+    // carry an independent search line of a different length.
     public internal(set) var solution: [String]? = nil
     public var id: String { puzzle.id }
     public var fromCSV: Bool { rating != nil }
 
     static func matches(_ skill: ExampleSkill, _ puzzle: ReferencePuzzle, _ geometry: TacticalProbe,
                         _ attack: MaterialReview?) -> Bool {
-        guard let move = puzzle.solution, let answer = puzzle.proof.choices.first else { return false }
+        guard let move = puzzle.solution, let answer = puzzle.proof?.choices.first else { return false }
         switch skill {
         case .hanging:
             return answer.winsHangingPiece(on: puzzle.board, previous: puzzle.line.boards.dropLast().last)
@@ -133,7 +106,7 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
             guard let prior = line.boards.dropLast().last,
                   attack.validExample(history: line, previous: prior,
                                       originalTargets: line.board.newTargets(after: prior), primary: true) else { return false }
-            if puzzle.proof.exact { return attack.tableProof != nil }
+            if puzzle.proof?.exact == true { return attack.tableProof != nil }
             let probe = MaterialProbe(position: line.board, previous: prior).forPreview(revision: attack.detector)
             let check = probe.minimumGain == 2 ? probe : probe.twoPointPreview
             guard let early = answer.witness?.best else { return false }
@@ -151,10 +124,14 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
     }
 
     var valid: Bool {
-        guard puzzle.valid, puzzle.line.supportsEstimate, !skills.isEmpty else { return false }
+        guard puzzle.line.supportsEstimate, !skills.isEmpty else { return false }
+        if puzzle.proof == nil {
+            guard let rating, (1...9999).contains(rating), solution != nil, attack == nil,
+                  Set(skills).count == skills.count, puzzle.validPublishedRoot else { return false }
+        } else if !puzzle.valid { return false }
         if let solution {
             guard fromCSV, solution.count <= 255, !solution.count.isMultiple(of: 2),
-                  solution.first == puzzle.proof.best,
+                  solution.first == puzzle.best,
                   let frames = puzzle.board.replay(solution), frames.count == solution.count,
                   !skills.contains(.mate) || frames.last?.san.hasSuffix("#") == true else { return false }
             var history = puzzle.line
@@ -163,7 +140,10 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
                 history.append(frame.move)
             }
         }
-        let probe = TacticalProbe(puzzle.board, ply: puzzle.line.moves.count, candidate: puzzle.proof.best)
+        // The published tags describe a line, possibly a later turn.
+        // They are filters, never independently verified skill evidence.
+        if puzzle.proof == nil { return true }
+        let probe = TacticalProbe(puzzle.board, ply: puzzle.line.moves.count, candidate: puzzle.best)
         return (probe.options[.mate]?.count ?? 0) < 2 && skills.allSatisfy { Self.matches($0, puzzle, probe, attack) }
     }
 }
@@ -273,7 +253,7 @@ public struct ExampleFocus: Sendable {
             .sorted { losses[$0, default: 0] > losses[$1, default: 0] }
     }
 
-    static let generalReason = "Try a verified idea in a new position."
+    static let generalReason = "Try a new position."
 
     public func reason(for skill: ExampleSkill) -> String? {
         guard ranked.contains(skill), let missed = misses[skill], let total = chances[skill] else { return nil }

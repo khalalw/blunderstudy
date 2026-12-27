@@ -33,7 +33,7 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 - **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
 - **Ungraded** means there wasn’t enough evidence. The board skips the ✓ and ×. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
 
-After the board resets, choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis first and asks local Stockfish only if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
+After the board resets, choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis, short forced mates and forced replies first. Lichess puzzles offer **Show reply** only when those checks find a reply. Otherwise the red × clears and you can try the same turn again. Other puzzles can ask local Stockfish for a reply if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
 
 <details>
 <summary>See an example where two pawns can take the same knight</summary>
@@ -83,7 +83,7 @@ In **Puzzles**, press Return for **Start mix** across your games, Lichess and sc
 
 First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.
 
-In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. Stockfish checks candidates from completed imports before practice. Set **Training → Ready per skill** to control automatic preparation.
+In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. The app checks that the published moves are legal. Import, practice and **Show reply** work offline without Stockfish. Set **Training → Ready per skill** to control automatic preparation.
 
 ## Choose practice
 
@@ -257,7 +257,7 @@ For a source build, install Stockfish with `brew install stockfish`. Open **Sett
 
 Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately.
 
-Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public puzzle scans require separate approval. Select **Use this Mac** to return pending work to local analysis.
+Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public game collection scans require separate approval. Puzzle CSVs stay on your Mac. Select **Use this Mac** to return pending work to local analysis.
 
 ### Maia
 

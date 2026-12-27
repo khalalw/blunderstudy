@@ -22,8 +22,8 @@ struct StarterPuzzleTests {
             #expect(puzzles.insert(origin.label).inserted && games.insert(source).inserted)
             #expect(origin.digest == "aed98374d5c2d043b5044cd4b165a13c67bd95597fafcea59449537235a9e533")
             #expect(puzzle.engine == "Stockfish 19" && puzzle.first == nil && !puzzle.retired)
-            #expect(row.skills.count == 1 && row.solution?.first == puzzle.proof.best)
-            let answer = try #require(puzzle.proof.choices.first)
+            #expect(row.skills.count == 1 && row.solution?.first == puzzle.best)
+            let answer = try #require(puzzle.proof?.choices.first)
             #expect(answer.comparisonBudgets == MixedSearch.budgets)
             if let motif = label.motif, motif.materialTactic {
                 #expect(TacticalOpportunity.confirmed(motif, history: puzzle.line, assessment: answer) != nil)

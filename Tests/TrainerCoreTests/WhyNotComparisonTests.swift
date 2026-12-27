@@ -292,7 +292,7 @@ struct WhyNotComparisonTests {
         for (id, uci) in cases {
             let puzzle = try #require(rows.first { $0.puzzle.origins.first?.label == "Lichess · \(id)" }?.puzzle)
             let board = puzzle.board
-            let best = try #require(board.parse(puzzle.proof.best))
+            let best = try #require(board.parse(puzzle.best))
             let move = try #require(board.parse(uci))
             let result = try await engine.whyNot(puzzle.line, move: move, best: best)
             #expect(result.bestLine.first == best.uci && result.playedLine.first == move.uci)

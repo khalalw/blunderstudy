@@ -182,7 +182,7 @@ struct EngineSettings: View {
                     }
                     .toggleStyle(.switch).disabled(connection.checking)
                     .accessibilityLabel("Public puzzle scans")
-                    .accessibilityHint("\(puzzleStatus). Use the private worker for public Lichess CSV checks when the game queue is empty.")
+                    .accessibilityHint("\(puzzleStatus). Allow the private worker to scan public game collections when the game queue is empty.")
                 }.padding(14).background(Desk.inset, in: RoundedRectangle(cornerRadius: 9))
                 if !connection.publicPuzzles {
                     Text(puzzleConsent).font(.callout).foregroundStyle(Desk.muted)
@@ -224,7 +224,7 @@ struct EngineSettings: View {
     }
 
     private var puzzleConsent: String {
-        "Includes existing and future puzzle CSVs with Lichess game links. Only use public exports. Choose Scan on worker separately for each public collection batch."
+        "Choose Scan on worker separately for each public collection batch. Lichess puzzle CSVs stay on this Mac."
     }
 
     private var workerDetails: some View {

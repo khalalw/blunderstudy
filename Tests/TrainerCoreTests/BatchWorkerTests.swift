@@ -179,46 +179,6 @@ struct BatchWorkerTests {
                   digest: String(repeating: "a", count: 64), row: 1)
     }
 
-    @Test func onlyRecognizePublicPuzzleExportLinks() {
-        #expect(puzzleRow().hasPuzzleGameLink)
-        #expect(puzzleRow("https://lichess.org/abcDE123#13").hasPuzzleGameLink)
-        for url in ["", "https://lichess.org/analysis#1", "https://lichess.org/training#1",
-                    "https://lichess.org/game/abcdefghABCD#1", "https://lichess.org/abcdefgh",
-                    "https://lichess.org/example/abcdefgh#1", "http://lichess.org/abcdefgh#1",
-                    "https://user@lichess.org/abcdefgh#1", "https://lichess.org.example/abcdefgh#1"] {
-            #expect(!puzzleRow(url).hasPuzzleGameLink)
-        }
-    }
-
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func onlyOptedInPuzzleBatchesUseIdleWorker() async throws {
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let engine = try await connected()
-        defer { engine.disconnect() }
-        let batch = try worker(engine)
-        engine.useBatchWorker(batch, plan: plan())
-        let input = ExampleInput.csv(puzzleRow())
-        let local = try await engine.verifyExample(input, background: true)
-        let original = try #require(local)
-        #expect(original.puzzle.engine == engine.name)
-        let epoch = engine.backgroundSession
-        engine.setPublicPuzzles(true)
-        let foreground = try await engine.verifyExample(input)
-        let noLink = try await engine.verifyExample(.csv(puzzleRow("")), background: true)
-        #expect(foreground?.puzzle.engine == engine.name)
-        #expect(noLink?.puzzle.engine == engine.name)
-        #expect(engine.workerPuzzlesReturned == 0)
-        let remote = try await engine.verifyExample(input, background: true)
-        #expect(remote?.puzzle.engine == batch.provenance)
-        #expect(remote?.puzzle.proof == original.puzzle.proof)
-        #expect(remote?.solution == original.solution)
-        #expect(engine.workerPuzzlesReturned == 1 && !engine.workerPuzzleRunning)
-        #expect(engine.workerReturned == 0 && engine.workerVerified == 0)
-        engine.setPublicPuzzles(false)
-        #expect(engine.remoteScreening && engine.backgroundSession == epoch)
-    }
-
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func publicReferenceScanRequiresExplicitPerBatchChoice() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -240,12 +200,12 @@ struct BatchWorkerTests {
         #expect(online?.engine == batch.provenance)
         #expect(online?.proof == local.proof)
         #expect(engine.workerPuzzlesReturned == 1)
-        _ = try await engine.verifyExample(.collection(local), background: true)
+        _ = try await engine.verifyCollection(local)
         #expect(engine.workerPuzzlesReturned == 1)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func failedPuzzleSearchLeavesRowPendingForLocalRestart() async throws {
+    func publishedPuzzleNeverUsesOptedInWorker() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let store = ReferencePuzzleStore(file: dir.appendingPathComponent("proofs"))
@@ -261,15 +221,13 @@ struct BatchWorkerTests {
         engine.useBatchWorker(stub, plan: plan(), publicPuzzles: true)
         func check() async throws -> ExampleBatch {
             try await store.prepareExamples(skill: .mate, source: .lichess, range: 1000...1600,
-                engine: engine, importer: importer, limit: 1, background: true)
+                engine: engine, importer: importer, limit: 1)
         }
-        await #expect(throws: CancellationError.self) { try await check() }
-        #expect(!engine.remoteScreening && !engine.remotePuzzles)
-        #expect(engine.workerPuzzlesReturned == 0)
-        #expect(try await importer.pending(.mate, range: 1000...1600, limit: 1).count == 1)
-        #expect(try await store.exampleSummary().verified.isEmpty)
-        let retried = try await check()
-        #expect(retried.checked == 1 && retried.verified[.mate] == 1)
+        let prepared = try await check()
+        #expect(prepared.checked == 1 && prepared.verified[.mate] == 1)
+        #expect(engine.remoteScreening && engine.remotePuzzles)
+        #expect(engine.workerPuzzlesReturned == 0 && !engine.workerPuzzleRunning)
+        #expect(try await importer.pending(.mate, range: 1000...1600, limit: 1).isEmpty)
         #expect(try await check().checked == 0)
     }
 

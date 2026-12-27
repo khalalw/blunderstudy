@@ -95,7 +95,9 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
     public var id: String { line.key }
     public let line: LabLine
     public var board: Position { line.board }
-    public let proof: MixedProof
+    public let proof: MixedProof?
+    private var publishedMove: String?
+    public var best: String { proof?.choices.first?.best ?? publishedMove ?? "" }
     public let engine: String
     public private(set) var origins: [ReferenceOrigin]
     var gameKeys: Set<String> { Set(origins.flatMap(\.gameKeys)) }
@@ -114,16 +116,17 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
 
     // A selection decision must not invalidate a stored invitation, its
     // first attempt, or the ability to resume a previously issued turn.
-    var eligibleForStudy: Bool { proof.choices.first?.alreadyLostForStudy == false }
+    var eligibleForStudy: Bool { proof?.choices.first?.alreadyLostForStudy == false }
 
     func available(at now: Date) -> Bool {
         !retired && (latest == nil || due.map { $0 <= now } == true)
     }
     var revision = UUID()
 
-    public var solution: Move? { board.parse(proof.best) }
+    public var solution: Move? { board.parse(best) }
 
     public var explanation: String {
+        guard let proof else { return "Follow the published Lichess line." }
         let previous = line.boards.dropLast().last
         let screen = TacticalLine(root: board, previous: previous, previousMove: line.moves.last)
         if let best = proof.choices.first, let earlier = best.witness?.best {
@@ -141,8 +144,26 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
         guard valid else { return nil }
     }
 
+    init(published move: String, line: LabLine, origin: ReferenceOrigin) {
+        self.line = line
+        origins = [origin]
+        engine = "Lichess published line"
+        proof = nil
+        publishedMove = move
+    }
+
+    // Published answers belong only to the CSV store. A collection puzzle
+    // must still pass the independent discovery and uniqueness checks below.
+    var validPublishedRoot: Bool {
+        guard proof == nil, let publishedMove, origins.count == 1, let origin = origins.first,
+              origin.valid, origin.ply == 1, origin.label.hasPrefix("Lichess · "),
+              line.moves.count == 1, let start = line.boards.first, start.reversibleCount < 8,
+              board.legalMoves.count > 1, board.parse(publishedMove)?.uci == publishedMove else { return false }
+        return first == nil && latest == nil && card == nil && !retired
+    }
+
     var valid: Bool {
-        guard !origins.isEmpty, origins.first?.ply == line.moves.count, origins.allSatisfy(\.valid),
+        guard let proof, publishedMove == nil, !origins.isEmpty, origins.first?.ply == line.moves.count, origins.allSatisfy(\.valid),
               Set(origins.map(\.key)).count == origins.count,
               line.ended == nil, !line.claimable, line.clock <= line.moves.count,
               board.legalMoves.count > 1, proof.uniqueness != nil, proof.valid(on: board),
@@ -161,10 +182,10 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
         }
     }
 
-    public func cached(_ move: Move) -> Assessment? { proof.match(move) }
+    public func cached(_ move: Move) -> Assessment? { proof?.match(move) }
 
     func mateAssessment(_ move: Move) -> Assessment? {
-        guard let solution, proof.uniqueness != nil else { return nil }
+        guard let solution, proof?.uniqueness != nil else { return nil }
         return line.mateAssessment(move: move, solution: solution, verified: true)
     }
 
@@ -182,7 +203,7 @@ public struct ReferencePuzzle: Identifiable, Codable, Sendable {
 
     mutating func record(_ move: Move?, result: Assessment?, retry: Bool, blind: Bool, now: Date,
                          schedule: Bool = true, context: TrainingContext? = nil) throws {
-        guard retry ? (!retired && latest?.grade == .miss) : available(at: now) else { throw LabError.invalid }
+        guard let proof, retry ? (!retired && latest?.grade == .miss) : available(at: now) else { throw LabError.invalid }
         if let move {
             guard board.legalMoves.contains(move) else { throw LabError.invalid }
             if let result {

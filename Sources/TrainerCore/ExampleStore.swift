@@ -7,8 +7,8 @@ public struct ExampleInvitation: Sendable, Identifiable {
     public let skill: ExampleSkill
 }
 
-/// First displayed outcome for one unfamiliar puzzle. The engine fields describe
-/// the verified root, even when the published line continued past that move.
+/// First displayed outcome for one unfamiliar puzzle. A missing detector
+/// denotes a published answer with no independent skill verification.
 public struct ExampleFeedback: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let exampleID: String
@@ -20,7 +20,7 @@ public struct ExampleFeedback: Codable, Equatable, Sendable, Identifiable {
     public let hint: Bool
     public let fromCSV: Bool
     let method: Int
-    let detector: Int
+    let detector: Int?
     public let rules: Int
     public let engine: String
     public let profile: AnalysisProfile?
@@ -28,7 +28,7 @@ public struct ExampleFeedback: Codable, Equatable, Sendable, Identifiable {
     public let exact: Bool
     public internal(set) var interactions: [Int: TrainingContext]?
 
-    public var qualifies: Bool { grade != nil && !hint }
+    public var qualifies: Bool { detector != nil && grade != nil && !hint }
 }
 
 public enum ExampleProgress: Equatable, Sendable {
@@ -211,7 +211,7 @@ extension ReferencePuzzleStore {
             } else if source == .lichess || !links.collectionIDs.contains(key) || linked != nil && !connected.contains(key) { return }
             if combinationsOnly && (example.solution?.count ?? 0) < 3 { return }
             for skill in example.skills { summary.verified[skill, default: 0] += 1 }
-            guard example.puzzle.eligibleForStudy, links.fresh(example.puzzle, excluding: history) else { return }
+            guard example.puzzle.proof == nil || example.puzzle.eligibleForStudy, links.fresh(example.puzzle, excluding: history) else { return }
             onReady(example)
             for skill in example.skills { summary.available[skill, default: 0] += 1 }
         }
@@ -468,16 +468,15 @@ extension ReferencePuzzleStore {
                   let attempt = visit.attempt, attempt.blind, attempt.date <= date,
                   example.skills.contains(visit.skill), example.fromCSV == (visit.ply != nil) else { return nil }
             let puzzle = example.puzzle
-            let proof = puzzle.proof.choices.first
-            let detector = visit.skill == .defense ? example.attack?.detector : MaterialReview.version
-            guard let detector else { throw LabError.changed }
+            let proof = puzzle.proof?.choices.first
+            let detector = proof == nil ? nil : (visit.skill == .defense ? example.attack?.detector : MaterialReview.version)
             let event = ExampleFeedback(id: visit.id, exampleID: example.id, board: puzzle.board.practiceKey,
                                         skill: visit.skill, submitted: attempt.date, feedback: date,
                                         grade: attempt.grade, hint: attempt.hint, fromCSV: example.fromCSV,
                                         method: SkillBaseline.method, detector: detector,
                                         rules: ReviewedMove.rulesVersion, engine: puzzle.engine,
                                         profile: proof?.searchProfile, budgets: proof?.comparisonBudgets,
-                                        exact: puzzle.proof.exact, interactions: attempt.interactions)
+                                        exact: puzzle.proof?.exact == true, interactions: attempt.interactions)
             visit.awaitingFeedback = nil
             visit.feedback = event
             try db.run("UPDATE invitations SET record=?2 WHERE id=?1", key: example.id, data: JSONEncoder().encode(visit))
@@ -578,11 +577,9 @@ public extension ReferencePuzzleStore {
         try await importer.remove()
     }
 
-    /// Bounded work. Each finished comparison commits independently. A power
-    /// hold, a new personal queue or cancellation leaves the current row pending.
+    /// Each row commits independently. Only scanned collections need an engine.
     func prepareExamples(skill: ExampleSkill?, source: ExampleSource, range: ClosedRange<Int>,
                          engine: LocalEngine, importer: PuzzleImport = .shared, limit: Int = 15, combinationsOnly: Bool = false,
-                         background: Bool = false,
                          progress: @Sendable (ExampleBatch) -> Void = { _ in }) async throws -> ExampleBatch {
         guard !preparingExamples, !removingExamples, (1...500).contains(limit) else { throw LabError.changed }
         preparingExamples = true
@@ -594,9 +591,9 @@ public extension ReferencePuzzleStore {
             for item in example?.skills ?? [] { batch.verified[item, default: 0] += 1 }
             progress(batch)
         }
-        func verify(_ input: ExampleInput, on store: isolated ReferencePuzzleStore) async throws -> UnfamiliarExample? {
+        func verify(_ input: ReferencePuzzle, on store: isolated ReferencePuzzleStore) async throws -> UnfamiliarExample? {
             let verified: UnfamiliarExample?
-            do { verified = try await engine.verifyExample(input, background: background) }
+            do { verified = try await engine.verifyCollection(input) }
             catch LabError.unavailable {
                 // Missing exact tables cannot authorize an estimated answer or
                 // permanently block the rest of this queue.
@@ -607,10 +604,10 @@ public extension ReferencePuzzleStore {
             try Task.checkCancellation()
             return verified
         }
-        if source != .lichess && !combinationsOnly {
+        if source != .lichess && !combinationsOnly && epoch != nil {
             for puzzle in try unclassified(limit: source == .all ? max(1, limit / 3) : limit) {
                 try Task.checkCancellation()
-                let example = try await verify(.collection(puzzle), on: self)
+                let example = try await verify(puzzle, on: self)
                 try cache(example, collection: puzzle.id)
                 record(example)
             }
@@ -634,7 +631,8 @@ public extension ReferencePuzzleStore {
                     try Task.checkCancellation()
                     let row = queue[index]
                     guard seen.insert(row.id).inserted else { continue }
-                    let example = try await verify(.csv(row), on: self)
+                    let example = try row.publishedExample()
+                    try Task.checkCancellation()
                     try cache(example)
                     try await importer.finish(row)
                     record(example)

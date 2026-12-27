@@ -52,14 +52,6 @@ struct PuzzleRow: Codable, Sendable {
     let digest: String
     let row: Int
 
-    // Require the public puzzle export's game link and ply marker. This is
-    // a format check only. Never follow the URL or transmit the source ID.
-    var hasPuzzleGameLink: Bool {
-        guard let match = url.wholeMatch(of: #/https://lichess\.org/(?:game/)?([A-Za-z0-9]{8})(?:/(?:white|black))?#[0-9]{1,4}/#)
-        else { return false }
-        return match.1 != "analysis" && match.1 != "training"
-    }
-
     var game: String? {
         guard let parsed = URL(string: url), parsed.host == "lichess.org" else { return nil }
         var path = parsed.path.split(separator: "/")[...]
@@ -88,7 +80,7 @@ struct PuzzleRow: Codable, Sendable {
     func solution(for puzzle: ReferencePuzzle) -> [String]? {
         guard let origin = puzzle.origins.first, origin.digest == digest, origin.row == row,
               origin.label == "Lichess · \(id)", moves.count.isMultiple(of: 2),
-              moves.dropFirst().first == puzzle.proof.best, let setup = try? root(),
+              moves.dropFirst().first == puzzle.best, let setup = try? root(),
               setup.boards == puzzle.line.boards, setup.moves == puzzle.line.moves else { return nil }
         return Array(moves.dropFirst())
     }

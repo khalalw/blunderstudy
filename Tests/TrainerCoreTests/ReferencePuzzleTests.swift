@@ -36,9 +36,9 @@ struct ReferencePuzzleTests {
 
     @Test func knownLossIsWithheldWithoutInvalidatingStoredReferenceHistory() throws {
         let (candidate, original) = try fixture()
-        var choices = original.proof.choices
+        var choices = try #require(original.proof).choices
         choices[0].firstMove = Soundness(.estimatedLoss)
-        let proof = MixedProof(kind: .tactic, choices: choices, exact: false, uniqueness: original.proof.uniqueness)
+        let proof = MixedProof(kind: .tactic, choices: choices, exact: false, uniqueness: original.proof?.uniqueness)
         let withheld = try #require(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture"))
         var deck = ReferenceDeck()
         deck.puzzles = [withheld]
@@ -347,7 +347,7 @@ struct ReferencePuzzleTests {
         let position = try #require(candidates.first { $0.origin.ply == 0 })
         let puzzle = try await engine.referencePuzzle(position)
         let saved = try #require(puzzle)
-        #expect(saved.proof.best == "e6g8")
+        #expect(saved.best == "e6g8")
         let alternative = try #require(saved.board.legalMoves.first { saved.cached($0) == nil })
         let checked = try await engine.checkReference(saved, move: alternative)
         #expect(checked?.comparisonBudgets == MixedSearch.budgets && checked?.scores != nil)

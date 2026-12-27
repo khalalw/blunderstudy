@@ -250,7 +250,7 @@ extension ReferencePuzzleStore {
                 retired = turn.puzzle.retired
             }
             let puzzle = turn.puzzle
-            guard let solution = turn.invitation?.example.solution ?? puzzle.proof.choices.first?.bestLine,
+            guard let solution = turn.invitation?.example.solution ?? puzzle.proof?.choices.first?.bestLine,
                   solution.indices.contains(ply), ply.isMultiple(of: 2) else { return nil }
             let played = Array(solution.prefix(ply)) + [original.move].compactMap { $0 }
             guard played.isEmpty || puzzle.board.replay(played) != nil else { return nil }

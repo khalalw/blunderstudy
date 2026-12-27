@@ -61,11 +61,18 @@ struct WhyNotReferenceTests {
         try await press("Analyze from here")
         try await checkThreats(true, waitingFor: "Back to practice")
         try await press("Back to practice")
-        try await checkThreats(false, waitingFor: "Show reply")
-        try await press("Show reply")
-        try await checkThreats(false, waitingFor: "Back to retry")
-        try await press("Back to retry")
         try await checkThreats(false, waitingFor: "Show solution")
+        // The shared store draws a different published position each time.
+        // Only a saved or locally proven reply should be offered on resume.
+        let preview = PracticeMiss(root: puzzle.line, prefix: [], move: miss.uci, expected: line[0],
+                                   assessment: puzzle.cached(miss), published: true)
+        #expect((whyNotControl("Show reply", in: host) != nil) == (preview?.localResponse?.arrow != nil))
+        if preview != nil {
+            try await press("Show reply")
+            try await checkThreats(false, waitingFor: "Back to retry")
+            try await press("Back to retry")
+            try await checkThreats(false, waitingFor: "Show solution")
+        }
         #expect(!accessiblePracticeText(host).contains(expected))
         #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Show solution")

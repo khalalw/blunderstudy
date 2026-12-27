@@ -28,7 +28,6 @@ struct PuzzleRefillTests {
         off.enabled = false
         for config in [
             PuzzleRefill.Configuration(reserves: off, range: 1000...1600, epoch: UUID(), pause: nil),
-            .init(reserves: settings, range: 1000...1600, epoch: nil, pause: nil),
             .init(reserves: settings, range: 1000...1600, epoch: UUID(), pause: AnalysisHold.lowPower.rawValue)
         ] {
             refill.configure(config, library: library, engine: engine)
@@ -44,13 +43,10 @@ struct PuzzleRefillTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func realRefillDefersToManualWorkAndOnlyConsumesOnInvitation() async throws {
+    @Test func offlineRefillDefersToManualWorkAndOnlyConsumesOnInvitation() async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = LocalEngine()
-        try await engine.connect(URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])))
-        defer { engine.disconnect() }
         let library = Library()
         await library.open(file: folder.appendingPathComponent("Library.sqlite"))
         try #require(library.ready && !library.temporary)
@@ -69,17 +65,10 @@ struct PuzzleRefillTests {
         defer { refill.stop() }
         let config = PuzzleRefill.Configuration(reserves: settings, range: 1000...1600,
                                                 epoch: engine.backgroundSession, pause: nil)
-        engine.updatePool(hold: .lowPower, reduced: false)
-        refill.configure(config, library: library, engine: engine)
-        try await waitUntil { refill.canRequest(.mate, source: .lichess, combinationsOnly: true) }
-        #expect(!refill.canRequest(.fork, source: .lichess, combinationsOnly: true))
-        #expect(!refill.canRequest(nil, source: .collection, combinationsOnly: false))
-        refill.request(.mate, source: .lichess, combinationsOnly: true)
-        #expect(refill.requested)
         await refill.pauseForManualWork()
+        refill.configure(config, library: library, engine: engine)
         #expect(!refill.running && !refill.requested)
         #expect(try await store.exampleSummary().available.isEmpty)
-        engine.updatePool(hold: nil, reduced: false)
         refill.resumeAfterManualWork()
         try await waitUntil { !refill.running }
         let summary = try await store.exampleSummary(combinationsOnly: true)
@@ -87,14 +76,15 @@ struct PuzzleRefillTests {
         #expect(summary.results.isEmpty)
         // A targeted request while the ordinary target is full must be
         // cancellable without spending the second example or its novelty.
-        engine.updatePool(hold: .lowPower, reduced: false)
+        #expect(refill.canRequest(.mate, source: .lichess, combinationsOnly: true))
+        #expect(!refill.canRequest(.fork, source: .lichess, combinationsOnly: true))
+        #expect(!refill.canRequest(nil, source: .collection, combinationsOnly: false))
         refill.request(.mate, source: .lichess, combinationsOnly: true)
-        try await waitUntil { refill.status == "Preparing your next puzzle…" }
+        #expect(refill.requested)
         refill.cancelRequest()
         try await waitUntil { !refill.running }
         #expect(!refill.requested)
         #expect(try await store.exampleSummary().available[.mate] == 1)
-        engine.updatePool(hold: nil, reduced: false)
         let exposure = try await store.exposure(games: library.games, practice: library.practice)
         let focus = ExampleFocus(games: library.games, analyses: library.analyses, practice: library.practice)
         let first = try await store.invite(.mate, focus: focus, excluding: exposure, source: .lichess,
