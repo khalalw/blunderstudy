@@ -15,6 +15,8 @@ struct PracticeParts: Codable, Equatable {
     let replies: Int?
     let registrations: Int?
     let skills: Int?
+    let mixedViews: Int?
+    let reveals: Int?
 
     init(_ practice: Practice) {
         let lab = practice.lab
@@ -30,18 +32,22 @@ struct PracticeParts: Codable, Equatable {
         replies = practice.repertoire?.count
         registrations = practice.registrations?.count
         skills = practice.skillBaselines?.count
+        mixedViews = practice.mixedViews?.count
+        reveals = practice.measurements?.reveals.count
     }
 
-    static let ordered = ["lab_runs", "lab_views", "lab_entries", "lab_baselines", "registrations", "skill_baselines"]
+    static let reviewTables = ["mixed_views", "reveals"]
+    static let ordered = ["lab_runs", "lab_views", "lab_entries", "lab_baselines", "registrations", "skill_baselines"] + reviewTables
     static let keyed = ["lab_cards", "repertoire"]
     static let singletons = ["lab_current", "practice_parts"]
     static let tables = ordered + keyed + singletons
     static let failure = StorageError("Saved practice data is missing or damaged. No records were reset.")
 
-    static func create(_ db: Connection) throws {
-        for table in ordered {
+    static func create(_ db: Connection, from version: Int) throws {
+        for table in version == 27 ? reviewTables : ordered {
             try db.run("CREATE TABLE IF NOT EXISTS \(table) (seq INTEGER PRIMARY KEY CHECK(seq > 0), record BLOB NOT NULL)")
         }
+        guard version < 27 else { return }
         for table in keyed {
             try db.run("CREATE TABLE IF NOT EXISTS \(table) (id TEXT PRIMARY KEY NOT NULL, record BLOB NOT NULL)")
         }
@@ -50,13 +56,15 @@ struct PracticeParts: Codable, Equatable {
         }
     }
 
-    static func present(_ db: Connection) throws -> Bool {
-        let query = tables.map { "SELECT 1 FROM \($0)" }.joined(separator: " UNION ALL ")
+    static func present(_ db: Connection, schema27: Bool = false) throws -> Bool {
+        let available = schema27 ? tables.filter { !reviewTables.contains($0) } : tables
+        let query = available.map { "SELECT 1 FROM \($0)" }.joined(separator: " UNION ALL ")
         return try db.number("SELECT EXISTS(\(query))") != 0
     }
 
     static func inline(_ value: Practice) -> Bool {
-        value.labRecord != nil || value.repertoire != nil || value.registrations != nil || value.skillBaselines != nil
+        value.labRecord != nil || value.repertoire != nil || value.registrations != nil || value.skillBaselines != nil ||
+            value.mixedViews != nil || value.measurements?.reveals.isEmpty == false
     }
 
     // Ordered collections have no unique domain key. In particular, old runs
@@ -118,6 +126,8 @@ struct PracticeParts: Codable, Equatable {
         try ordered("skill_baselines", old.skillBaselines ?? [], new.skillBaselines ?? []) {
             $0.source == $1.source && $0.pool == $1.pool && $0.skills == $1.skills
         }
+        try ordered("mixed_views", old.mixedViews ?? [], new.mixedViews ?? [], matching: ==)
+        try ordered("reveals", old.measurements?.reveals ?? [], new.measurements?.reveals ?? [], matching: ==)
         try keyed("lab_cards", a.cards, b.cards) { $0 }
         try keyed("repertoire", old.repertoire ?? [:], new.repertoire ?? [:], key: openingKey)
         if a.current != b.current {
@@ -146,7 +156,10 @@ struct PracticeParts: Codable, Equatable {
 
     /// On export reuse the validated JSON fragments verbatim. Re-encoding sets
     /// can change their order and JSONSerialization can drop leading U+FEFF.
-    static func restore(_ db: Connection, into value: inout Practice, recover: Bool, export: inout [String]?) throws {
+    @discardableResult
+    static func restore(_ db: Connection, into value: inout Practice, recover: Bool, schema27: Bool = false,
+                        exporting: Bool = false) throws -> (head: [String], measurements: [String]) {
+        var export: [String]? = exporting ? [] : nil
         let decoder = JSONDecoder()
         func decode<T: Decodable>(_ data: Data) throws -> T {
             guard let row = try? decoder.decode(T.self, from: data) else { throw failure }
@@ -228,7 +241,15 @@ struct PracticeParts: Codable, Equatable {
         }
         value.registrations = try rows("registrations", parts.registrations, "registrations", into: &export)
         value.skillBaselines = try rows("skill_baselines", parts.skills, "skillBaselines", into: &export)
+        var nested: [String]? = exporting ? [] : nil
+        if !schema27 {
+            value.mixedViews = try rows("mixed_views", parts.mixedViews, "mixedViews", into: &export)
+            // Reveals belong inside measurements, alongside the observation records.
+            let reveals: [ObservationLog.Reveal]? = try rows("reveals", parts.reveals, "reveals", into: &nested)
+            value.measurements?.reveals = reveals ?? []
+        }
         // Recovery counts individual invalid Lab records before isolating them.
         guard PracticeParts(value) == parts, recover || lab.valid else { throw failure }
+        return (export ?? [], nested ?? [])
     }
 }

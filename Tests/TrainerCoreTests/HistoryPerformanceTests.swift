@@ -2,6 +2,51 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
+/// Time the two saves triggered by stepping to an analyzed decision, then
+/// revisit the same moves. Hold the game fixed as exposure history grows.
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MEASURE_HISTORY"] == "1"))
+func syntheticReplayPerformance() async throws {
+    let game = try InsightsTests().game("""
+        1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O 9.h3 Nb8 10.d4 Nbd7
+        11.c4 c6 12.Nc3 Bb7 13.a3 h6 14.Be3 Re8 15.Qc2 Bf8 16.Rad1 Qc7 17.Ba2 Rac8 18.b4 Qb8 19.Qd3 exd4
+        20.Bxd4 c5 21.bxc5
+        """, id: 123)
+    let decisions = game.playerPlies.map { Exercise.game(game.id, $0) }
+    try #require(decisions.count == 21)
+    for count in [0, 1_000, 5_000] {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Replay.sqlite")
+        var practice = Practice(), log = ObservationLog()
+        practice.mixedViews = (0..<count).map { i in
+            let at = game.imported.addingTimeInterval(Double(i))
+            let index = i % decisions.count
+            log.reveal(decisions[index], board: game.game.positions[2 * index], at: at)
+            return MixedView(exercise: decisions[index], session: UUID(), at: at)
+        }
+        practice.measurements = log
+        let store = try LocalStore(file: file)
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(practice), revision: 0)
+        for pass in 1...2 {
+            let library = Library()
+            await library.open(file: file)
+            try #require(library.ready && !library.temporary && library.problem == nil)
+            var times = [Double]()
+            for decision in decisions {
+                let start = ProcessInfo.processInfo.systemUptime
+                library.sawDecision(decision)
+                library.revealedSolution(decision)
+                times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            }
+            let saved = try #require(store.snapshot(recover: true).practice)
+            try #require(saved.mixedViews?.count == count + decisions.count)
+            try #require(saved.measurements?.reveals.count == count + pass * decisions.count)
+            times.sort()
+            print("Synthetic replay · \(count) prior views and reveals · pass \(pass) · ms median \(times[10]) p95 \(times[19])")
+        }
+    }
+}
+
 /// Opt in for a local timing comparison. Never read the player's library.
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MEASURE_HISTORY"] == "1"))
 func syntheticYearPerformance() async throws {

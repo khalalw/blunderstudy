@@ -234,8 +234,16 @@ extension SchedulingTests {
             let submitted = (sourceDate == "finish" ? start : later).addingTimeInterval(Double(seconds))
             var p = Practice()
             if sourceDate == "review" {
+                // Seeing the solution again opens a new 48-hour window, even
+                // after quitting and reopening a game first seen a month ago.
                 p.measurements = ObservationLog()
+                p.measurements?.reveal(exercise, board: board, at: start)
                 p.measurements?.reveal(exercise, board: board, at: later)
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let file = dir.appendingPathComponent("Review.sqlite")
+                try LocalStore(file: file).save(adding: [item.record], practice: JSONEncoder().encode(p), revision: 0)
+                p = try #require(LocalStore(file: file).snapshot(recover: true).practice)
             }
             p.start(items: [exercise], minutes: 5)
             let accepted = p.submit(best, library: [item], analyses: jobs, now: submitted)

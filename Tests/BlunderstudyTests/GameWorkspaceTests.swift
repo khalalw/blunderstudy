@@ -44,27 +44,22 @@ struct GameWorkspaceTests {
         return handled
     }
 
-    // SwiftUI hosts the list rows separately. Ask their native views for the
-    // same accessible controls as the root, without exposing a window onscreen.
     private func controls(_ window: NSWindow) -> [String: AnyObject] {
+        guard let host = window.contentView else { return [:] }
         var result: [String: AnyObject] = [:]
-        func collect(_ view: NSView) {
-            for child in view.accessibilityChildren() ?? [] {
-                let element = child as AnyObject
-                guard let role = element.accessibilityRole?() else { continue }
-                if role == .button || role == .checkBox || role == .unknown,
-                   let label = element.accessibilityLabel?() {
-                    result[label] = element
-                }
+        func collect(_ element: AnyObject) {
+            guard let role = element.accessibilityRole?() else { return }
+            if role == .button || role == .checkBox || role == .unknown,
+               let label = element.accessibilityLabel?() {
+                result[label] = element
             }
         }
-        if let host = window.contentView {
-            collect(host)
-            if let list = input(NSTableView.self, in: host) {
-                for row in 0..<list.numberOfRows {
-                    if let cell = list.view(atColumn: 0, row: row, makeIfNecessary: true) { collect(cell) }
-                }
-            }
+        for child in host.accessibilityChildren() ?? [] { collect(child as AnyObject) }
+        // SwiftUI can omit lazy rows from the root's accessibility children.
+        // Hit-test down the middle of the visible game buttons, clear of the menus.
+        for y in stride(from: CGFloat(10), to: host.bounds.height, by: 20) {
+            let point = window.convertPoint(toScreen: host.convert(CGPoint(x: host.bounds.midX, y: y), to: nil))
+            if let hit = host.accessibilityHitTest(point) { collect(hit as AnyObject) }
         }
         return result
     }
@@ -293,10 +288,20 @@ struct GameWorkspaceTests {
                                                                     best: 1000, played: 1000, agreed: true),
                                         reviewEvidence: evidence)
             let review = ReviewedMove(assessment: assessment, engine: "Fixture", checked: .distantPast)
-            if ply == 0 { try job.record(review, at: ply, in: item) }
-            else { try job.recordReply(review, at: ply, in: item) }
+            if ply == 0 {
+                try job.record(review, at: ply, in: item)
+                library.checkpoint([job])
+            } else {
+                try job.recordReply(review, at: ply, in: item)
+            }
         }
-        library.checkpoint([job])
+        // A reply can add a key moment without changing the analysis generation.
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
+            #expect(controls(window).keys.contains { $0.hasPrefix(item.title) && $0.contains("1 key moment") })
+            library.checkpoint([job])
+            await refresh(window)
+            #expect(controls(window).keys.contains { $0.hasPrefix(item.title) && $0.contains("2 key moments") })
+        }
         try #require(game.quality(at: 0, analysis: job) == nil)
         try #require(game.quality(at: 1, analysis: job) == .blunder)
         try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
@@ -581,6 +586,26 @@ struct GameWorkspaceTests {
             #expect(row(item) == nil && row(second) == nil)
             try await press(window, "Clear filters")
             #expect(row(item) != nil && row(second) != nil)
+        }
+    }
+
+    @Test func searchFindsTheLastGameWithoutScrollingAndTracksLibraryChanges() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = (1...150).map { "[White \"Player\($0)\"]\n\n1.e4 e5 2.Nf3 1-0" }.joined(separator: "\n\n")
+        let games = PGN.parse(Data(raw.utf8)).games.map { LibraryGame(game: $0, side: .white, imported: .distantPast) }
+        library.confirmImport(games)
+        try #require(library.games.count == 150)
+        let last = try #require(library.games.last)
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())), library: library) { window in
+            try await enter(last.name(.white), in: window)
+            #expect(controls(window).keys.contains { $0.hasPrefix(last.title) })
+            library.remove(last)
+            await refresh(window)
+            #expect(controls(window)["Clear filters"] != nil)
+            library.confirmImport([last])
+            await refresh(window)
+            #expect(controls(window).keys.contains { $0.hasPrefix(last.title) })
         }
     }
 

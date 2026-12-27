@@ -22,6 +22,14 @@ public struct MatchedScores: Codable, Equatable, Sendable {
     public var loss: Double { Double(max(0, min(earlyBest - earlyPlayed, best - played))) / 20 }
 }
 
+extension GameAnalysis {
+    /// List rows need the same verdicts for both players, without building the graph.
+    package func keyMomentCount(in item: LibraryGame) -> Int {
+        guard gameID == item.id else { return 0 }
+        return item.game.moves.indices.count { grade(at: $0) == .miss }
+    }
+}
+
 public struct GameReport: Sendable {
     /// One point per board including the start. Nil always breaks the graph.
     public let points: [Double?]

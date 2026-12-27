@@ -205,25 +205,10 @@ struct GamesView: View {
     @State private var selected: LibraryGame?
     @State private var deletion: LibraryGame?
 
-    @ViewBuilder private func openingLabel(_ name: String) -> some View {
-        // Only indexed names have a code and a name. Leave plain PGN tags intact.
-        if let match = name.prefixMatch(of: #/([A-E][0-9]{2}) · /#) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(match.1).font(Desk.caption.monospaced()).fixedSize()
-                    .foregroundStyle(Desk.muted)
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(Desk.inset, in: RoundedRectangle(cornerRadius: 4))
-                Text(name[match.range.upperBound...]).lineLimit(2)
-            }
-            .accessibilityElement(children: .ignore).accessibilityLabel(name)
-            .help(name)
-        } else {
-            Text(name).lineLimit(2).help(name)
-        }
-    }
-
     private func matching(showNames: Bool) -> [LibraryGame] {
         let terms = query.split(whereSeparator: \.isWhitespace)
+        let color = color, filter = filter
+        if terms.isEmpty, color == nil, filter == "All games" { return library.games }
         return library.games.filter { item in
             guard color == nil || item.side == color else { return false }
             if filter != "All games" && !item.source(showBoardInput: chessnutEnabled).hasPrefix(filter) { return false }
@@ -299,51 +284,16 @@ struct GamesView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 22)
                     }
-                    List(matching) { item in
-                        HStack {
-                            Button {
-                                selected = item
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack {
-                                        Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                                        Spacer()
-                                        Text(item.result).monospacedDigit()
-                                    }
-                                    if showNames, let name = item.game.openingName {
-                                        openingLabel(name)
-                                    }
-                                    let details: [String?] = [
-                                        item.date, item.source(showBoardInput: chessnutEnabled), item.timeControl,
-                                        item.side.rawValue.capitalized, item.sparringFinish
-                                    ]
-                                    Text(details.compactMap { $0 }.joined(separator: "  ·  "))
-                                        .foregroundStyle(.secondary).lineLimit(1)
-                                    if let job = library.analyses[item.id] {
-                                        let moments = showNames ? GameReport(item: item, analysis: job).turningPoints.count : 0
-                                        if moments > 0 {
-                                            Text(Desk.count(moments, "key moment") + job.queueStatus)
-                                                .font(Desk.caption).foregroundStyle(Desk.muted)
-                                        } else if !job.results.isEmpty || job.state != .idle {
-                                            Text(job.progress(in: item)).font(.caption).foregroundStyle(Desk.muted)
-                                        }
-                                    }
-                                }
-                                .padding(.vertical, 9).padding(.horizontal, 6).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Menu {
-                                GameAnalysisActions(item: item, library: library)
-                                Button("Delete game…", role: .destructive) { deletion = item }
-                            } label: {
-                                Image(systemName: "ellipsis.circle").foregroundStyle(Desk.muted)
-                                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(matching) { item in
+                                GameListRow(item: item, library: library, showNames: showNames,
+                                            selected: $selected, deletion: $deletion)
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .tint(Desk.muted)
-                            .accessibilityLabel("Game options")
                         }
+                        .padding(.horizontal, 8)
                     }
-                    .listStyle(.plain).scrollContentBackground(.hidden).background(Desk.surface)
+                    .background(Desk.surface)
                     .overlay {
                         if matching.isEmpty {
                             EmptyPane("No matching games", systemImage: "magnifyingglass") {
@@ -367,6 +317,78 @@ struct GamesView: View {
         } message: { item in
             let affected = library.practice.attempts.filter { $0.exercise.gameID == item.id }.count
             Text("Remove \(item.title), its analysis, and \(affected) related attempts from this Mac? Any session containing the game will end. The original file is unaffected.")
+        }
+    }
+}
+
+private struct GameListRow: View {
+    let item: LibraryGame
+    let library: Library
+    let showNames: Bool
+    @Binding var selected: LibraryGame?
+    @Binding var deletion: LibraryGame?
+    @Environment(\.chessnutEnabled) private var chessnutEnabled
+
+    var body: some View {
+        HStack {
+            Button {
+                selected = item
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        Spacer()
+                        Text(item.result).monospacedDigit()
+                    }
+                    if showNames, let name = item.game.openingName {
+                        openingLabel(name)
+                    }
+                    let details: [String?] = [
+                        item.date, item.source(showBoardInput: chessnutEnabled), item.timeControl,
+                        item.side.rawValue.capitalized, item.sparringFinish
+                    ]
+                    Text(details.compactMap { $0 }.joined(separator: "  ·  "))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                    if let job = library.analyses[item.id] {
+                        let moments = showNames ? job.keyMomentCount(in: item) : 0
+                        if moments > 0 {
+                            Text(Desk.count(moments, "key moment") + job.queueStatus)
+                                .font(Desk.caption).foregroundStyle(Desk.muted)
+                        } else if !job.results.isEmpty || job.state != .idle {
+                            Text(job.progress(in: item)).font(.caption).foregroundStyle(Desk.muted)
+                        }
+                    }
+                }
+                .padding(.vertical, 13).padding(.horizontal, 6).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Menu {
+                GameAnalysisActions(item: item, library: library)
+                Button("Delete game…", role: .destructive) { deletion = item }
+            } label: {
+                Image(systemName: "ellipsis.circle").foregroundStyle(Desk.muted)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .tint(Desk.muted)
+            .accessibilityLabel("Game options")
+        }
+        .overlay(alignment: .bottom) { Divider().padding(.leading, 6) }
+    }
+
+    @ViewBuilder private func openingLabel(_ name: String) -> some View {
+        // Only indexed names have a code and a name. Leave plain PGN tags intact.
+        if let match = name.prefixMatch(of: #/([A-E][0-9]{2}) · /#) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(match.1).font(Desk.caption.monospaced()).fixedSize()
+                    .foregroundStyle(Desk.muted)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Desk.inset, in: RoundedRectangle(cornerRadius: 4))
+                Text(name[match.range.upperBound...]).lineLimit(2)
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(name)
+            .help(name)
+        } else {
+            Text(name).lineLimit(2).help(name)
         }
     }
 }
