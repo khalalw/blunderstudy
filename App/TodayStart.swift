@@ -30,7 +30,7 @@ struct TodayStart: View {
     var store = ReferencePuzzleStore.shared
     var linkedCollections: @MainActor () async -> Set<String> = { await ReferenceShelf.linkedCollections() }
     @State private var plan: TodayPlan?
-    @State private var preparingPreview = false
+    @State private var preparingPreview: Request?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.openLab) private var openLab
     @State private var launch: Launch?
@@ -58,8 +58,10 @@ struct TodayStart: View {
     var body: some View {
         // Return queues a start behind the current preview. Both have the same
         // view lifetime, so leaving Today still cancels the only owner.
-        let waiting = launch == .daily && preparingPreview
-        let request = (waiting ? nil : launch).map(Request.start)
+        // Freeze just the preview trigger while Return waits. Sync batches
+        // must not keep restarting it. The start rechecks the live revision.
+        let waiting = launch == .daily ? preparingPreview : nil
+        let request = waiting ?? launch.map(Request.start)
             ?? .preview(now, games: library.games.count, reviewRevision: badge.previewRevision)
         // Stockfish can finish connecting before the very first badge arrives.
         let inputs = Inputs(request: request,
@@ -129,12 +131,12 @@ struct TodayStart: View {
         // Return while loading must resolve the saved preference before choosing a pool.
         .task(id: inputs) {
             if case .start(.review(let activity)) = request {
-                preparingPreview = false
+                preparingPreview = nil
                 await startReview(activity)
                 if !Task.isCancelled { launch = nil }
                 return
             }
-            if case .preview = request { preparingPreview = true }
+            if case .preview = request { preparingPreview = request }
             let linked = await linkedCollections()
             guard !Task.isCancelled else { return }
             let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
@@ -144,7 +146,7 @@ struct TodayStart: View {
                                                     includeEndgames: options.includeEndgames, includeStudies: options.includeStudies,
                                                     previous: plan)
             guard !Task.isCancelled else { return }
-            preparingPreview = false
+            preparingPreview = nil
             plan = selection
             if request == .start(.daily) {
                 if enabled, launch == .daily, let selection, await library.beginToday(selection), !Task.isCancelled {

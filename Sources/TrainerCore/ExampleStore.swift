@@ -172,10 +172,11 @@ extension ReferencePuzzleStore {
 
     private func selectExamples(_ db: Connection?, excluding history: ReferenceExposure?, source: ExampleSource,
                                 range: ClosedRange<Int>, combinationsOnly: Bool, includeStats: Bool = false, supplyOnly: Bool = false,
+                                starterLinks: ReferenceLinks? = nil,
                                 linked: Set<String>? = nil, onPuzzle: (ReferencePuzzle, Set<String>) -> Void = { _, _ in },
                                 onReady: (UnfamiliarExample) -> Void = { _ in }) throws -> ExampleSummary {
         var summary = ExampleSummary()
-        var puzzleLinks = try db.map(ReferenceLinks.init) ?? ReferenceLinks()
+        var puzzleLinks = try starterLinks ?? db.map(ReferenceLinks.init) ?? ReferenceLinks()
         if includeStats, let db { try addResults(db, summary: &summary) }
         // The optional import worker maintains its own target even when the
         // starter set is full. Join aliases before checking any source.
@@ -254,23 +255,38 @@ extension ReferencePuzzleStore {
                                         combinationsOnly: combinationsOnly, includeStats: true) }
     }
 
+    // Bundled reservations (csv=2) use the immutable catalog. Only the exposure
+    // links affect their availability. Check and read them in one transaction.
+    private func starterLinks(_ db: Connection) throws -> ReferenceLinks? {
+        let external = "SELECT EXISTS(SELECT 1 FROM puzzles) OR EXISTS(SELECT 1 FROM examples WHERE csv<>2)"
+        guard try db.number(external) == 0 else { return nil }
+        return try ReferenceLinks(db)
+    }
+
+    func matchesStarterLinks(_ prior: ReferenceLinks) -> Bool {
+        guard hasStorage else { return prior == ReferenceLinks() }
+        return (try? access { try starterLinks($0) == prior }) == true
+    }
+
     func dailyChoices(excluding history: ReferenceExposure, range: ClosedRange<Int>, linked: Set<String>,
-                      now: Date) throws -> (due: [ReferencePuzzle], ready: [ExampleSkill: Int], sources: [String: Set<String>]) {
+                      now: Date) throws
+        -> (due: [ReferencePuzzle], ready: [ExampleSkill: Int], sources: [String: Set<String>], starterLinks: ReferenceLinks?) {
         if !hasStorage {
             let summary = try selectExamples(nil, excluding: history, source: .all, range: range, combinationsOnly: false)
-            return ([], summary.available, [:])
+            return ([], summary.available, [:], ReferenceLinks())
         }
         return try access { db in
             var due = [ReferencePuzzle]()
             var sources = [String: Set<String>]()
+            let links = linked.isEmpty ? try starterLinks(db) : nil
             let summary = try selectExamples(db, excluding: history, source: .all, range: range,
-                                             combinationsOnly: false, linked: linked, onPuzzle: { puzzle, keys in
+                                             combinationsOnly: false, starterLinks: links, linked: linked, onPuzzle: { puzzle, keys in
                 if let date = puzzle.due, date <= now, puzzle.valid, puzzle.eligibleForStudy {
                     due.append(puzzle)
                     sources[puzzle.id] = keys
                 }
             })
-            return (due.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }, summary.available, sources)
+            return (due.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }, summary.available, sources, links)
         }
     }
 

@@ -144,9 +144,46 @@ struct TodayPlanReuseTests {
         #expect(linked.daily?.resources.linked == ["collection"])
         _ = try await store.load()
         let stored = try await plan(first)
-        #expect(stored.daily?.seed != first.daily?.seed)
-        let refreshed = try await plan(stored)
-        #expect(refreshed.daily?.seed != stored.daily?.seed)
-        #expect(refreshed.revision == first.revision)
+        #expect(stored.daily?.seed == first.daily?.seed)
+        #expect(stored.revision == first.revision)
+    }
+
+    @Test func bundledPuzzleReuseTracksVisitsAndImportedExamplesAcrossWindows() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("puzzles")
+        let bundled = ReferencePuzzleStore(file: file, includeStarters: true)
+        func draw(_ previous: TodayPlan? = nil, after seconds: Double = 0) async throws -> TodayPlan {
+            try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
+                engineAvailable: false, range: 1000...1600, store: bundled,
+                now: now.addingTimeInterval(seconds), previous: previous))
+        }
+        let original = try await draw()
+        #expect(original.daily?.first.slot.kind == .reference)
+        #expect(await !bundled.hasStorage)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let visit = try #require(try await bundled.invite(nil, focus: nil, excluding: history,
+            source: .lichess, range: 1000...1600))
+        try #require(try await bundled.playExample(visit, at: 0, move: nil, now: now) == .missed)
+        let returning = try await draw(original)
+        let seed = try #require(returning.daily?.seed)
+        #expect(seed != original.daily?.seed)
+        let full = try await bundled.exampleSummary(excluding: history)
+        let snapshot = try await bundled.dailyChoices(excluding: history, range: 1000...1600, linked: [], now: now)
+        #expect(full.available == snapshot.ready && snapshot.due.isEmpty)
+        let tick = try await draw(returning, after: 60)
+        let start = try await draw(tick, after: 61)
+        #expect(tick.daily?.seed == seed && start.daily?.seed == seed)
+
+        // A separate connection can spend novelty without changing the library.
+        let rows = try await bundled.starterPuzzles()
+        let row = try #require(rows.values.first { $0.id != visit.example.id })
+        try #require(try await store.expose(row.puzzle.board))
+        let changed = try await draw(start, after: 62)
+        #expect(changed.daily?.seed != seed && changed.revision == original.revision)
+        try await store.cache(row)
+        let imported = try await draw(changed, after: 63)
+        #expect(imported.daily?.seed != changed.daily?.seed)
+        let refreshed = try await draw(imported, after: 64)
+        #expect(refreshed.daily?.seed != imported.daily?.seed)
     }
 }

@@ -19,6 +19,7 @@ public struct TodayPlan: Sendable {
     let set: PracticeSet?
     var daily: DailyPreview?
     fileprivate var evidence: Evidence?
+    fileprivate var starterLinks: ReferenceLinks?
 
     // A reload can replace a snapshot at the same database revision. Maia
     // also publishes ranks independently of the analysis that requested them.
@@ -81,7 +82,10 @@ public extension Library {
                    now: Date = .now, includeEndgames: Bool = false, includeStudies: Bool = false,
                    previous: TodayPlan? = nil) async -> TodayPlan? {
         guard !Task.isCancelled, (1...180).contains(minutes) else { return nil }
-        let stored = samples ? false : await store.hasStorage
+        var referencesMatch = samples
+        if !samples, let prior = previous?.starterLinks {
+            referencesMatch = await store.matchesStarterLinks(prior)
+        }
         guard ready, practice.active == nil, practice.daily == nil, lab.current == nil,
               !Task.isCancelled else { return nil }
         let revision = changeNumber
@@ -89,7 +93,7 @@ public extension Library {
                                           scores: availableMaiaScores)
         // Only the caller's last completed draw can be reused. Recheck all
         // inputs even on a minute tick and renew the short commit window.
-        if !stored, var plan = previous, let prior = plan.daily?.resources,
+        if referencesMatch, var plan = previous, let prior = plan.daily?.resources,
            plan.library == ObjectIdentifier(self), plan.revision == revision, plan.evidence == evidence,
            plan.prepared <= now, now < plan.nextChange, plan.minutes == minutes,
            plan.unlimited == unlimited, plan.samples == samples, prior.store === store,
@@ -103,9 +107,10 @@ public extension Library {
         let session = DailySession(minutes: unlimited ? 0 : minutes, count: 1, samples: samples, seed: .random(in: .min ... .max))
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
                                    now: now, session: session, maia: evidence.scores, reports: DailyReports(self))
-        let choices = await planner.choices()
+        var starterLinks: ReferenceLinks?
+        let choices = await planner.choices(starterLinks: &starterLinks)
         guard !Task.isCancelled else { return nil }
-        let validity = await planner.previewValidity(stored: stored)
+        let validity = await planner.previewValidity()
         guard !Task.isCancelled, practice.active == nil, practice.daily == nil, lab.current == nil else { return nil }
         let daily = choices.first.map { DailyPreview(resources: resources, seed: session.seed, first: $0) }
         let measured = choices.allSatisfy { (planner.practice.dailyCosts?[$0.slot.kind]?.count ?? 0) >= 3 }
@@ -115,18 +120,18 @@ public extension Library {
                          due: choices.filter(\.slot.due).count, minutes: minutes, unlimited: unlimited,
                          estimatedMinutes: estimate, library: ObjectIdentifier(self), revision: revision, prepared: now,
                          nextChange: validity.next, samples: samples, set: nil, daily: daily,
-                         evidence: validity.reusable ? evidence : nil)
+                         evidence: validity.reusable ? evidence : nil, starterLinks: validity.reusable ? starterLinks : nil)
     }
 }
 
 private extension ReferencePuzzleStore {
-    var hasStableTodayExamples: Bool { !hasStorage && (!includeStarters || starters != nil) }
+    var hasStableTodayExamples: Bool { !includeStarters || starters != nil }
 }
 
 private extension DailyPlanner {
     // Scan the immutable snapshot off the main actor. A family hold may
     // expire without moving a reminder or changing the total review count.
-    func previewValidity(stored: Bool) async -> (next: Date, reusable: Bool) {
+    func previewValidity() async -> (next: Date, reusable: Bool) {
         var next = Date.distantFuture
         func consider(_ date: Date) {
             if date > now { next = min(next, date) }
@@ -147,9 +152,9 @@ private extension DailyPlanner {
                 if let path = card.path, path.stage == .defense { consider(path.available) }
             }
         }
-        // Reference writes and table availability have independent lifetimes.
-        // A failed starter read must be retried, too.
-        guard !stored, resources.linked.isEmpty, !resources.includeEndgames,
+        // Table availability has an independent lifetime. A failed starter
+        // read must be retried, too.
+        guard resources.linked.isEmpty, !resources.includeEndgames,
               !analyses.values.contains(where: { $0.endings?.isEmpty == false }) else { return (next, false) }
         return (next, await resources.store.hasStableTodayExamples)
     }

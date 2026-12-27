@@ -11,7 +11,7 @@ extension LabExercise {
 
 /// Join all origins by board, including transpositions discovered after a
 /// first visit. Only unfamiliar selection consults this view, never FSRS.
-struct ReferenceLinks: Sendable {
+struct ReferenceLinks: Equatable, Sendable {
     var seen = Set<String>()
     var related = Set<String>()
     var sources = [String: Set<String>]()

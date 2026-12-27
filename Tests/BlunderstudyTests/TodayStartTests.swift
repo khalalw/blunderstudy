@@ -80,6 +80,55 @@ struct TodayStartTests {
         #expect(calls == 2)
     }
 
+    @Test func queuedReturnSurvivesSuccessiveImportsAndStartsFromCurrentGames() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var gate: CheckedContinuation<Void, Never>?
+        var calls = 0, starts = 0
+        var cancelled = false
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()),
+                              options: TodayOptions(minutes: 10, unlimited: false, samples: false), now: .now,
+                              training: Binding(get: { false }, set: { if $0 { starts += 1 } }),
+                              store: ReferencePuzzleStore(file: file)) {
+            calls += 1
+            if calls == 1 {
+                await withCheckedContinuation { gate = $0 }
+                cancelled = Task.isCancelled
+            } else if calls == 2 {
+                await withCheckedContinuation { gate = $0 }
+            }
+            return []
+        }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { gate?.resume(); window.contentView = nil }
+        window.contentView = NSHostingView(rootView: view)
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await waitFor { gate != nil }
+        try #require(try sendReturn(window))
+        for moves in ["1.e4 e5 2.Nf3 Nc6", "1.d4 d5 2.c4 e6", "1.c4 e5 2.Nc3 Nf6"] {
+            let game = try #require(PGN.parse(Data("[Result \"1-0\"]\n\n\(moves) 1-0".utf8)).games.first)
+            library.confirmImport([LibraryGame(game: game, side: .white, imported: .distantPast)])
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(calls == 1 && starts == 0)
+        }
+        try #require(library.games.count == 3)
+        gate?.resume()
+        gate = nil
+        try await waitFor { calls == 2 && gate != nil }
+        let due = Exercise.game(library.games[1].id, 2)
+        try #require(library.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
+        gate?.resume()
+        gate = nil
+        try await waitFor { starts == 1 }
+        #expect(!cancelled && calls == 2)
+        #expect(library.practice.active?.current == due)
+        #expect(library.practice.daily?.slot?.due == true)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func connectingDuringFirstPreviewReplacesTheOfflineRequest() async throws {
         _ = NSApplication.shared

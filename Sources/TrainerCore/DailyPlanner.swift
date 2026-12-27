@@ -55,6 +55,12 @@ struct DailyPlanner: Sendable {
     /// Only the next turn is committed. At each boundary, rebuild from live
     /// eligibility, actual elapsed time, and what the player has already seen.
     func choices() async -> [DailyChoice] {
+        var links: ReferenceLinks?
+        return await choices(starterLinks: &links)
+    }
+
+    func choices(starterLinks: inout ReferenceLinks?) async -> [DailyChoice] {
+        starterLinks = nil
         let seed = session.seed &+ UInt64(session.results.count)
         var random = DailyRandom(state: seed)
         let minutes = session.unlimited ? 45 : max(10, session.minutes)
@@ -205,10 +211,12 @@ struct DailyPlanner: Sendable {
                 add(item, kind: .decision)
             }
             guard !Task.isCancelled else { return [] }
-            if !session.referencesUnavailable, await resources.store.hasExamples,
-               let history = try? await referenceHistory(sources: sources),
-               let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
-                                                                 linked: resources.linked, now: now) {
+            if await !resources.store.hasExamples {
+                starterLinks = ReferenceLinks()
+            } else if !session.referencesUnavailable, let history = try? await referenceHistory(sources: sources),
+                      let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
+                                                                        linked: resources.linked, now: now) {
+                starterLinks = refs.starterLinks
                 let cost = pace(.reference)
                 for puzzle in refs.due where !used.contains(puzzle.board.practiceKey) && !families.contains(puzzle.board.labFamily) {
                     let origins = refs.sources[puzzle.id] ?? puzzle.gameKeys
