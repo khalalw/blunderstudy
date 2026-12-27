@@ -28,6 +28,8 @@ struct SessionView: View {
     @State private var matching = false
     @State private var refillFailed = false
     @State private var confirming = false
+    @State private var flash: PracticeFlash?
+    @State private var forecasting = false
 
     private func checkpoint(advance: Bool = false) -> Bool {
         let now = uptime
@@ -79,6 +81,7 @@ struct SessionView: View {
                     if let prompt = library.practice.confidencePrompt {
                         ConfidenceView(library: library, prompt: prompt, root: decision.position,
                                        inspectorWidth: TrainingInspector.practice, close: close)
+                            .onAppear { forecasting = true }
                     } else if session.mixed != nil, session.submitted == nil,
                        !library.practice.mixedAvailable(exercise, games: library.gamesByID, analyses: library.analyses) {
                         ProgressView("Updating session…").task(id: exercise) {
@@ -87,14 +90,16 @@ struct SessionView: View {
                         }
                     } else if let retry = session.retry, let answer = library.practice.answer {
                         PuzzlePlayer(library: library, exercise: exercise, decision: decision, run: retry.run,
-                                     retrying: answer.id, next: next)
+                                     retrying: answer.id, next: next, flash: flash)
                     } else if library.practice.usesPuzzle(exercise), library.practice.answer == nil,
                               session.pair != nil || exercise.isPunishment || session.puzzleSet != nil || session.run != nil ||
                                 library.practice.plan(for: exercise, library: library.gamesByID, analyses: library.analyses) != nil {
                         if let plan = library.practice.plan(for: exercise, library: library.gamesByID, analyses: library.analyses),
                            session.run == nil || session.run?.line == plan.line,
                            session.combinationsOnly != true || plan.line.count > 1 {
-                            PuzzlePlayer(library: library, exercise: exercise, decision: decision, run: session.run ?? PuzzleRun(plan: plan), next: next)
+                            PuzzlePlayer(library: library, exercise: exercise, decision: decision,
+                                         run: session.run ?? PuzzleRun(plan: plan), next: next,
+                                         awaitingReply: forecasting && session.run?.ply == 2)
                         } else {
                             ProgressView("Updating set…").task(id: exercise) {
                                 if library.practice.daily != nil { next() }
@@ -103,7 +108,7 @@ struct SessionView: View {
                         }
                     } else {
                         DecisionView(library: library, decision: decision, exercise: exercise, answer: library.practice.answer, next: next,
-                                     decisionSeconds: { started.map { max(0, uptime - $0) } ?? 0 })
+                                     decisionSeconds: { started.map { max(0, uptime - $0) } ?? 0 }, flash: flash)
                     }
                 }
                 .id(exercise)
@@ -191,13 +196,19 @@ struct SessionView: View {
         .background(Desk.base)
         .confirmSessionEnd(isPresented: $confirming, finish: finish)
         .analysisHost("Back to practice", enabled: library.practice.daily == nil)
+        .onChange(of: PersonalVerdict(library.practice)) { old, new in
+            flash = new?.newMark(after: old).map { PracticeFlash(mark: $0) }
+        }
         .onChange(of: phase, initial: true) { _, value in
             if value == .active && library.practice.confidencePrompt == nil { started = uptime }
             else if started != nil { _ = checkpoint() }
         }
         .onChange(of: library.practice.confidencePrompt?.id) { _, id in
             if id != nil { _ = checkpoint() }
-            else if phase == .active { started = uptime }
+            else {
+                forecasting = false
+                if phase == .active { started = uptime }
+            }
         }
     }
 }
@@ -231,6 +242,7 @@ struct DecisionView: View {
     var next: () -> Void = {}
     var history = false
     var decisionSeconds: () -> Double = { 0 }
+    var flash: PracticeFlash?
     @Environment(LocalEngine.self) private var engine
 
     @Environment(\.blindMix) private var blindMix
@@ -447,11 +459,15 @@ struct DecisionView: View {
                 if let replyTree { explore($0, tree: replyTree, answer: answer, replay: replay) }
             } : nil
             ChessBoard(position: replay.position, side: position.turn, highlight: replay.highlight,
-                       replayPly: replay.current, quality: feedbackMark(replay.current),
+                       replayPly: replay.current, quality: history || solutionRevealed ? feedbackMark(replay.current) : nil,
                        lessonMoves: solutionRevealed && replay.current == 0 && playback == nil &&
                            line == answer.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
                        inspectPieces: true, play: play)
                 .environment(\.playingSolution, playback != nil)
+                .practiceFlash(!solutionRevealed && playback == nil && replay.current == answer.moves.count ? flash : nil) {
+                    guard library.practice.answer?.id == answer.id, library.practice.active?.retry == nil else { return }
+                    library.edit { $0.retryNow(answer.id, library: library.gamesByID, automatic: true) }
+                }
         } else {
             ChessBoard(position: before ? decision.previous ?? position : position, side: position.turn,
                        highlight: before ? nil : decision.previousMove, replayPly: before ? -1 : 0,

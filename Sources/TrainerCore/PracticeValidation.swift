@@ -39,7 +39,11 @@ public extension Practice {
             guard active?.run == nil, let answer, answer.exercise == active?.current,
                   let root = Decision(answer.exercise, library: library)?.position,
                   let start = answer.retryStart, retry.run.line == start.line, retry.run.ply >= start.ply,
-                  retry.run.position(from: root) != nil else { return false }
+                  let board = retry.run.position(from: root) else { return false }
+            if let missed = retry.missedMove {
+                guard retry.outcome == nil, retry.run.pending == nil, missed != retry.run.line[retry.run.ply],
+                      board.parse(missed)?.uci == missed else { return false }
+            }
         }
         if let set = active, set.mixed != nil {
             guard set.puzzleSet == nil, set.run == nil, set.items.allSatisfy({ $0.gameID != nil }),

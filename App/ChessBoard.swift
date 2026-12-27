@@ -53,6 +53,7 @@ struct ChessBoard: View {
     let highlight: Move?
     let warning: KingWarning?
     private let quality: MoveQuality?
+    @Environment(\.practiceMark) private var practiceMark
     private var lessonMoves: [Move] = []
     private var lessonInk: BoardAnnotations.Ink?
     private let hintSquare: Int?
@@ -195,15 +196,22 @@ struct ChessBoard: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
-                // A king move can uncover mate. Give its crown priority over the move badge.
-                if let quality, let highlight, highlight.to != warning?.winner {
+                if let practiceMark, let highlight {
+                    let diameter = min(size * 0.48, max(16, size * 0.41))
+                    practiceMark.badge(diameter: diameter)
+                        .position(badgeCenter(square: highlight.to, side: side, size: size, diameter: diameter))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else if let quality, let highlight, highlight.to != warning?.winner {
                     let diameter = min(size * 0.48, max(16, size * 0.38))
                     QualityMark(quality: quality, diameter: diameter, onBoard: true)
                         .position(badgeCenter(square: highlight.to, side: side, size: size, diameter: diameter))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                warning?.badges(side: side, size: size)
+                if practiceMark == nil || highlight?.to != warning?.winner {
+                    warning?.badges(side: side, size: size)
+                }
                 if let lift, let drag, let position {
                     let origin = side.cell(for: lift)
                     pieces.figure(position.pieces[lift], on: theme)
@@ -476,7 +484,7 @@ struct ChessBoard: View {
         let square = side.square(at: index)
         let piece = position?.pieces[square] ?? " "
         let check = warning?.square == square ? warning : nil
-        let mark = highlight?.to == square ? quality : nil
+        let mark = highlight?.to == square ? (practiceMark?.label ?? quality?.rawValue) : nil
         let label = side.label(at: index)
         let color = piece == " " ? "" : (piece.isUppercase ? "White " : "Black ")
         let hint = target == .capture ? ", legal capture" : (target == .quiet ? ", legal move" : "")
@@ -506,7 +514,7 @@ struct ChessBoard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(color)\(pieceName(piece))\(source == square ? ", selected" : "")\(hint)\(hintSquare == square ? ", hinted piece" : "")\(warning?.label(at: square) ?? "")\(mark.map { ", " + $0.rawValue } ?? "")\(extra)")
+        .accessibilityLabel("\(label), \(color)\(pieceName(piece))\(source == square ? ", selected" : "")\(hint)\(hintSquare == square ? ", hinted piece" : "")\(warning?.label(at: square) ?? "")\(mark.map { ", " + $0 } ?? "")\(extra)")
         .accessibilityActions {
             if interactive, let threats, piece != " " {
                 Button("Inspect \(label)") { threats.inspect(square) }

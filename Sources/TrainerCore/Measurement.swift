@@ -264,10 +264,11 @@ extension Practice {
                     measurements?.records[i].record(context, ply: previous.run?.ply ?? 0)
                 }
             }
-            // A wrong first move can leave the board on its missed position.
-            // The retry starts only when the player actually takes it back.
-            if let retry = set.retry, retry.outcome == nil,
-               old.active?.retry == nil || old.active?.retry?.outcome == .missed {
+            // A timed takeback alone isn't a retry. Count the player's next move.
+            let previous = old.active?.retry
+            if let retry = set.retry, retry.awaitingRetryInput != true,
+               previous?.awaitingRetryInput == true ||
+                (retry.outcome == nil && (previous == nil || previous?.outcome == .missed)) {
                 measurements?.mark(i, .retry, at: now)
             }
         }

@@ -12,8 +12,7 @@ struct PuzzlePlayer: View {
     let next: () -> Void
     @Environment(\.blindMix) private var blindMix
     @Environment(LocalEngine.self) private var engine
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("replaySpeed") private var speed = ReplaySpeed.normal
+    var flash: PracticeFlash?
     @Environment(\.linkedAnalysis) private var destination
     var opening = DecisionOpening()
     @State private var failedReply = false
@@ -23,11 +22,13 @@ struct PuzzlePlayer: View {
     @Environment(\.puzzleRecall) private var recall
     private var uptime: TimeInterval { recall?.uptime() ?? ProcessInfo.processInfo.systemUptime }
     @State private var started: TimeInterval?
-    @State private var awaitingReply = false
+    @State var awaitingReply = false
     @State private var error: String?
     @State private var retry = 0
     @State private var rewind = PuzzleRewind()
     @State private var whyNot: WhyNotQuestion?
+    @State private var retryCheck: Assessment?
+    @State private var inspecting: PracticeMiss?
     @State private var revealing = false
     @State private var solutionStep = 0
     @State private var playback: UUID?
@@ -88,6 +89,11 @@ struct PuzzlePlayer: View {
                            hintSquare: enabled ? practiceBoard?.hintSquare(from: decision.position) : nil,
                            inspectPieces: final != nil && !previous,
                            play: play)
+                    .transformEnvironment(\.practiceMark) { if awaitingReply { $0 = .correct } }
+                    .practiceFlash(!previous && final != nil ? flash : nil) {
+                        guard let retrying, practiceBoard?.outcome == .missed, practiceBoard?.run == run else { return }
+                        restart(retrying, automatic: true)
+                    }
             }
         } inspector: {
             VStack(alignment: .leading, spacing: blindMix ? 14 : 12) {
@@ -201,6 +207,10 @@ struct PuzzlePlayer: View {
                                     .disabled(practiceBoard?.showingHint == true)
                                 revealButton(retrying)
                             }.buttonStyle(DeskButton(wide: true)).disabled(previous)
+                            if enabled, let missedMove = practiceBoard?.missedMove {
+                                Button("Show reply") { showReply(missedMove) }
+                                    .buttonStyle(DeskButton(wide: true))
+                            }
                             if practiceBoard?.showingHint == true {
                                 Text("Move the highlighted piece.").foregroundStyle(Desk.accent).opacity(previous ? 0 : 1)
                             }
@@ -238,6 +248,7 @@ struct PuzzlePlayer: View {
         .threatReview(visible, previous: solution == nil ? history.prior : solution?.previous ?? decision.previous,
                       access: access, settled: solved || solution != nil)
         .whyNot($whyNot, physical: physical, threatAccess: access)
+        .practiceReply($inspecting, physical: physical)
         .onChange(of: retrying) { whyNot = nil }
         .task {
             if started == nil { started = uptime }
@@ -262,7 +273,8 @@ struct PuzzlePlayer: View {
         }
         .task(id: awaitingReply) {
             guard awaitingReply else { return }
-            do { try await Task.sleep(for: .milliseconds(reduceMotion || speed == .off ? 0 : 130)) }
+            AccessibilityNotification.Announcement(PracticeMark.correct.label).post()
+            do { try await Task.sleep(for: PracticeMark.correct.duration) }
             catch { return }
             awaitingReply = false
             started = uptime
@@ -389,12 +401,22 @@ struct PuzzlePlayer: View {
             if skip && !checkingDailyRetry {
                 Spacer()
                 Button(library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Skip retry", action: next)
+                    .practiceKey("n", action: next)
             }
         }.buttonStyle(.plain).foregroundStyle(Desk.muted)
     }
 
-    private func restart(_ id: UUID) {
-        guard library.edit({ $0.retryNow(id, library: library.gamesByID) }) else { return }
+    private func showReply(_ move: String) {
+        guard let root = try? decision.replayLine(), practiceBoard?.run == run,
+              let miss = PracticeMiss(root: root, prefix: run.prefix, move: move, expected: run.line[run.ply],
+                                      assessment: library.practice.answer?.assessment, turnCheck: retryCheck)
+        else { error = "Couldn’t replay this move."; return }
+        inspecting = miss
+    }
+
+    private func restart(_ id: UUID, automatic: Bool = false) {
+        var restarted = false
+        guard library.edit({ restarted = $0.retryNow(id, library: library.gamesByID, automatic: automatic) }), restarted else { return }
         turnID = UUID()
         playback = nil
         revealing = false
@@ -435,6 +457,7 @@ struct PuzzlePlayer: View {
                                      library: library.gamesByID, analyses: library.analyses)
         }
         guard saved && accepted else { error = "Couldn’t save this move. Try again."; return }
+        retryCheck = nil
         error = nil
         awaitingReply = (practiceBoard?.run.ply ?? library.practice.active?.run?.ply) == ply + 2
     }
@@ -445,6 +468,7 @@ struct PuzzlePlayer: View {
             var accepted = false
             let saved = library.edit { accepted = $0.resolveRetry(id, check: check, library: library.gamesByID) }
             if !saved || !accepted { error = "Couldn’t verify this move." }
+            else { retryCheck = check }
             return
         }
         guard library.practice.active?.run?.requestID == id else { return }
