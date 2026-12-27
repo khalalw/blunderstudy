@@ -73,7 +73,7 @@ brew install rustup
 From the repository root, run
 
 ```sh
-bash run-mac.sh
+bash run-mac.sh --release
 ```
 
 The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#stockfish) separately for analysis and [Maia](docs/guide.md#maia) for sparring on Apple silicon.

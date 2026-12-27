@@ -50,7 +50,7 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 (cd ChessCore && cargo fmt --check && cargo test --release --locked)
 bash Scripts/build-core.sh
 CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --enable-code-coverage
-BLUNDERSTUDY_SIGNING_IDENTITY=- bash run-mac.sh --build-only
+BLUNDERSTUDY_SIGNING_IDENTITY=- bash run-mac.sh --release --build-only
 codesign --verify --strict .build/Blunderstudy.app
 git diff --exit-code -- Package.resolved ChessCore/Cargo.lock
 ```
@@ -66,7 +66,7 @@ xcodebuild -list
 xcodebuild -scheme Blunderstudy -configuration Release -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$PWD/.build/Derived" build
 (cd ChessCore && cargo clippy --locked --all-targets -- -D warnings)
-bash run-mac.sh
+bash run-mac.sh --release
 ```
 
 Quit the app before testing. These checks use synthetic data. The 100 cancellation cycles use a simulated engine. Sensor reports exercise board logic without sending Bluetooth commands.

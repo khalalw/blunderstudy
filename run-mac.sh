@@ -2,6 +2,25 @@
 # Build from this checkout. SwiftPM fetches the pinned FSRS package on first build.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+configuration=debug
+build_only=0
+for arg in "$@"; do
+    case "$arg" in
+        --release) configuration=release ;;
+        --build-only) build_only=1 ;;
+        *) echo "Usage: bash run-mac.sh [--release] [--build-only]" >&2; exit 2 ;;
+    esac
+done
+public="${BLUNDERSTUDY_PUBLIC_BUILD:-0}"
+if [[ "$public" = 1 ]]; then
+    if [[ "$build_only" != 1 ]]; then
+        echo "Public builds require --build-only." >&2
+        exit 1
+    fi
+    configuration=release
+fi
+
 if [[ "$(uname -s)" != Darwin ]]; then
     echo "Blunderstudy requires macOS 15 or later. On Linux, run bash Scripts/build-core.sh before swift test." >&2
     exit 1
@@ -12,17 +31,12 @@ if ! xcrun --find swift >/dev/null 2>&1; then
 fi
 name="$(plutil -extract CFBundleName raw Packaging/Info.plist)"
 executable="$(plutil -extract CFBundleExecutable raw Packaging/Info.plist)"
-echo "Building $name for $(sw_vers -productVersion) on $(uname -m)"
+echo "Building $name ($configuration) for $(sw_vers -productVersion) on $(uname -m)"
 xcrun swift --version
-public="${BLUNDERSTUDY_PUBLIC_BUILD:-0}"
-build=(xcrun swift build -c release)
+build=(xcrun swift build -c "$configuration")
 output="$PWD/.build"
 identity="${BLUNDERSTUDY_SIGNING_IDENTITY:--}"
 if [[ "$public" = 1 ]]; then
-    if [[ "${1:-}" != --build-only ]]; then
-        echo "Public builds require --build-only." >&2
-        exit 1
-    fi
     # SwiftPM writes its scratch path into resource accessors, and Rust
     # includes crate paths in panic messages. Keep home directories out.
     scratch="$(mktemp -d /private/tmp/blunderstudy.XXXXXXXX)"
@@ -102,7 +116,7 @@ codesign --force --sign "$identity" "$app"
 codesign --verify --strict "$app"
 # An incremental rebuild otherwise leaves the outer bundle's modification date unchanged.
 touch "$app"
-if [[ "${1:-}" = "--build-only" ]]; then
+if [[ "$build_only" = 1 ]]; then
     echo "Built $app"
     exit 0
 fi
