@@ -1031,7 +1031,25 @@ func syntheticStartupPerformance() async throws {
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: folder) }
     let export = env["STARTUP_EXPORT"].map { URL(fileURLWithPath: $0) }
-    if let export { try files.createDirectory(at: export, withIntermediateDirectories: false) }
+    // Let the launch probe catch a stale, swapped or overwritten export before starting the app.
+    func copyFixture(_ file: URL, to export: URL) throws {
+        let destination = export.appendingPathComponent(file.lastPathComponent)
+        try files.copyItem(at: file, to: destination)
+        let bytes = try Data(contentsOf: destination, options: .mappedIfSafe)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        try digest.write(to: destination.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
+    }
+    if let export {
+        try files.createDirectory(at: export, withIntermediateDirectories: false)
+        // Reuse exactly the same exposure and first answer for both builds.
+        let file = folder.appendingPathComponent("starter.sqlite")
+        let store = ReferencePuzzleStore(file: file, includeStarters: true)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let visit = try #require(try await store.invite(nil, focus: nil, excluding: history,
+            source: .lichess, range: 1000...1600))
+        try #require(try await store.playExample(visit, at: 0, move: nil) == .missed)
+        try copyFixture(file, to: export)
+    }
     for spec in selected {
         try Task.checkCancellation()
         let file = folder.appendingPathComponent(spec.label + ".sqlite")
@@ -1044,14 +1062,7 @@ func syntheticStartupPerformance() async throws {
         } else {
             try spec.write(file)
         }
-        if let export {
-            // Let the launch probe catch a stale, swapped or overwritten export before starting the app.
-            let destination = export.appendingPathComponent(file.lastPathComponent)
-            try files.copyItem(at: file, to: destination)
-            let bytes = try Data(contentsOf: destination, options: .mappedIfSafe)
-            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-            try digest.write(to: destination.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
-        }
+        if let export { try copyFixture(file, to: export) }
         if requested == "probes" {
             try StartupDecoding.run(file: file, label: spec.label)
         } else {

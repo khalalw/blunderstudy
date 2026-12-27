@@ -8,6 +8,7 @@ python3 Scripts/validation/startup.py --practice > .build/investigation/app.json
 The JSON lines use milliseconds since before process creation, bytes and counts.
 Use --practice for the first interactive drill (includes normal puzzle lead-in).
 Use --early-practice to press Return at first board display, before Today is ready.
+Use --after-starter to include the reference database from one bundled puzzle visit.
 Set STARTUP_BASELINE to a trusted local commit for paired, alternating launches with HEAD.
 The original CPU/RSS/maxGap fields stop before Return. practice.* and throughGap extend
 through the first interactive drill. Planning timers sum all calls and nest, including
@@ -117,7 +118,7 @@ def build(folder):
 
 def fixture(name):
     source = RESULTS / "fixtures" / (name + ".sqlite")
-    if name not in NAMES or source.resolve() != source or not source.is_file():
+    if name not in (*NAMES, "starter") or source.resolve() != source or not source.is_file():
         raise RuntimeError("Missing or linked synthetic fixture")
     return source
 
@@ -132,13 +133,17 @@ def verify_export(name):
         raise RuntimeError(f"Regenerate the synthetic export for {name}")
 
 
-def launch(binary, name, practice=False, capture=None, early=False, idle=False):
+def launch(binary, name, practice=False, capture=None, early=False, idle=False, after_starter=False):
     clock = ctypes.CDLL(None).clock_gettime_nsec_np
     clock.restype = ctypes.c_uint64
     with tempfile.TemporaryDirectory(prefix="startup-home-") as home:
         support = Path(home) / "Library/Application Support/Blunderstudy"
         support.mkdir(parents=True)
         shutil.copyfile(fixture(name), support / "Library.sqlite")
+        if after_starter:
+            references = support / "References"
+            references.mkdir()
+            shutil.copyfile(fixture("starter"), references / "puzzles-v1.sqlite")
         env = dict(HOME=home, CFFIXED_USER_HOME=home, PATH="/usr/bin:/bin")
         if practice or early:
             env["PROBE_PRACTICE"] = "1"
@@ -152,6 +157,8 @@ def launch(binary, name, practice=False, capture=None, early=False, idle=False):
         env["PROBE_START"] = str(clock(8))  # Darwin CLOCK_UPTIME_RAW, shared across processes.
         data = subprocess.check_output(command, env=env, timeout=240)
         row = json.loads(data)
+        if after_starter:
+            row["afterStarter"] = True
         if (practice or early) and "button" not in row:
             raise RuntimeError("Return did not activate Start practice")
         return row
@@ -173,8 +180,11 @@ def main():
     mode.add_argument("--early-practice", action="store_true")
     mode.add_argument("--idle", action="store_true", help="One 125 s trace per build after settling for 2 s")
     parser.add_argument("--capture", action="store_true", help="Inspect light and dark windows outside timing")
+    parser.add_argument("--after-starter", action="store_true", help="Include a saved bundled puzzle visit")
     parser.add_argument("--workloads", nargs="+", choices=NAMES, default=SIZES)
     args = parser.parse_args()
+    if args.after_starter:
+        verify_export("starter")
     for name in args.workloads:
         verify_export(name)
     with tempfile.TemporaryDirectory(prefix="startup-build-") as build_dir:
@@ -188,16 +198,18 @@ def main():
         for name in args.workloads:
             if args.capture:
                 for appearance in ("Light", "Dark"):
-                    print(name, appearance, launch(binaries["candidate"], name, True, appearance), file=sys.stderr)
+                    print(name, appearance, launch(binaries["candidate"], name, True, appearance,
+                                                   after_starter=args.after_starter), file=sys.stderr)
             if args.idle:
                 for label, binary in binaries.items():
-                    row = launch(binary, name, idle=True)
+                    row = launch(binary, name, idle=True, after_starter=args.after_starter)
                     print(json.dumps(dict(row, build=label, name=name)), flush=True)
                 continue
             for index in range(22):
                 order = list(binaries) if index % 2 else list(reversed(binaries))
                 for label in order:
-                    row = launch(binaries[label], name, args.practice, early=args.early_practice)
+                    row = launch(binaries[label], name, args.practice, early=args.early_practice,
+                                 after_starter=args.after_starter)
                     if index:  # Discard one warm-up process per build and workload.
                         print(json.dumps(dict(row, build=label, name=name, sample=index)), flush=True)
 
