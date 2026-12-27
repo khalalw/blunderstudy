@@ -23,9 +23,12 @@ struct RustBoard: Sendable {
 
     init(_ state: STBoard) { self.state = state }
 
-    var fen: String {
+    var fen: String { text(st_fen) }
+    var practiceKey: String { text(st_practice_key) }
+
+    private func text(_ write: (STBoard, UnsafeMutablePointer<UInt8>?, Int) -> Int) -> String {
         var buffer = [UInt8](repeating: 0, count: 256)
-        let n = buffer.withUnsafeMutableBufferPointer { st_fen(state, $0.baseAddress, $0.count) }
+        let n = buffer.withUnsafeMutableBufferPointer { write(state, $0.baseAddress, $0.count) }
         precondition((1...buffer.count).contains(n), "Invalid chess core position")
         return String(decoding: buffer.prefix(n), as: UTF8.self)
     }

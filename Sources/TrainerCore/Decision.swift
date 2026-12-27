@@ -83,9 +83,13 @@ public enum Exercise: Codable, Hashable, Sendable {
     }
 
     func practiceKey(in games: some GameLookup) -> String? {
+        practicePosition(in: games)?.practiceKey
+    }
+
+    func practicePosition(in games: some GameLookup) -> Position? {
         guard let id = gameID, let ply = sourcePly, let game = games.game(withID: id)?.game,
               game.moves.indices.contains(ply) else { return nil }
-        return game.positions[ply + (isPunishment ? 1 : 0)].practiceKey
+        return game.positions[ply + (isPunishment ? 1 : 0)]
     }
 
     var sibling: Exercise? {

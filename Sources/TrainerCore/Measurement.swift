@@ -319,7 +319,9 @@ extension Practice {
         let earlier = measurements?.records ?? []
         func matches(_ item: Exercise) -> Bool {
             if case .exercise(item) = record.origin { return true }
-            return item.practiceKey(in: index) == record.board
+            guard let past = item.practicePosition(in: index),
+                  past.turn == position.turn, past.pieces == position.pieces else { return false }
+            return past.practiceKey == record.board
         }
         let key = position.referenceKey.base64EncodedString()
         let revealed = measurements?.reveals.contains { $0.board == record.board } == true

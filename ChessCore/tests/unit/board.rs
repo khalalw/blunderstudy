@@ -162,3 +162,20 @@ fn castle_uses_standard_destination_and_bounded_caller_buffers() {
     assert_eq!(&out[..size], expected);
     assert_eq!(out[size], 0xff);
 }
+
+#[test]
+fn practice_key_requires_space_for_all_four_fields() {
+    let board = position("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 2");
+    let expected = b"k3r3/8/8/3pP3/8/8/8/4K3 w - -";
+    let mut out = [0; 128];
+    let size = expected.len();
+    assert_eq!(
+        unsafe { st_practice_key(board, out.as_mut_ptr(), size - 1) },
+        0
+    );
+    assert_eq!(
+        unsafe { st_practice_key(board, out.as_mut_ptr(), size) },
+        size
+    );
+    assert_eq!(&out[..size], expected);
+}
