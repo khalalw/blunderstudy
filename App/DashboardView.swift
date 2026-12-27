@@ -69,11 +69,12 @@ struct DashboardView: View {
                     cards(report)
                     HStack {
                         if focus == .defense, !report.protected.isEmpty, !report.exposed.isEmpty {
-                            Picker("Attacked pieces", selection: $showDefended) {
-                                Text("Left exposed (\(report.exposed.count))").tag(false)
-                                Text("Defended (\(report.protected.count))").tag(true)
-                            }
-                            .labelsHidden().deskSegments().fixedSize()
+                            SegmentedChoice(title: "Attacked pieces", selection: $showDefended,
+                                            options: [
+                                                ("Left exposed (\(report.exposed.count))", false),
+                                                ("Defended (\(report.protected.count))", true)
+                                            ])
+                                .fixedSize()
                         } else if focus == .defense, report.resolved > 0 {
                             Text(report.exposed.isEmpty ? "Defended" : "Left exposed").font(.headline)
                         } else {

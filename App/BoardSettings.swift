@@ -42,27 +42,26 @@ struct BoardSettings: View {
             HStack {
                 Text("Coordinates")
                 Spacer()
-                Picker("Coordinates", selection: $inside) {
-                    Text("Outside").tag(false)
-                    Text("Inside").tag(true)
-                }.labelsHidden().deskSegments().fixedSize()
+                SegmentedChoice(title: "Coordinates", selection: $inside,
+                                options: [("Outside", false), ("Inside", true)])
+                    .fixedSize()
             }
             .settingsTarget(.coordinates)
             Divider()
             HStack {
                 Text("Appearance")
                 Spacer()
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0) }
-                }.labelsHidden().deskSegments().fixedSize()
+                SegmentedChoice(title: "Appearance", selection: $appearance,
+                                options: ["System", "Light", "Dark"].map { ($0, $0) })
+                    .fixedSize()
             }
             .settingsTarget(.appearance)
             HStack {
                 Text("Replay speed")
                 Spacer()
-                Picker("Replay speed", selection: $replaySpeed) {
-                    ForEach(ReplaySpeed.allCases, id: \.self) { Text($0.rawValue) }
-                }.labelsHidden().deskSegments().fixedSize()
+                SegmentedChoice(title: "Replay speed", selection: $replaySpeed,
+                                options: ReplaySpeed.allCases.map { ($0.rawValue, $0) })
+                    .fixedSize()
             }
             .disabled(reduceMotion)
             .settingsTarget(.replay)

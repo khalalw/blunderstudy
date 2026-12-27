@@ -174,9 +174,8 @@ struct PatternBrowser: View {
                         DecisionPattern.recurrenceRule)
                     .foregroundStyle(.secondary)
             }.font(.callout).monospacedDigit().deskPanel(12)
-            Picker("Examples", selection: $filter) {
-                ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.deskSegments().labelsHidden()
+            SegmentedChoice(title: "Examples", selection: $filter,
+                            options: Filter.allCases.map { ($0.rawValue, $0) })
             if rows.isEmpty {
                 Text("No decisions match this filter.").foregroundStyle(.secondary)
                 Spacer()

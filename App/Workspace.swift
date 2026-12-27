@@ -23,11 +23,14 @@ enum Desk {
     static let rule = color(0xDBD9E9, 0x474A5F)
     static let muted = color(0x5C5C73, 0xB9BDD5)
 
-    // Reserve lavender for the current page and the primary action.
+    // Reserve solid lavender for the current page and the primary action.
     static let accent = color(0x424452, 0xD9DBE4)
     static let actionFill = color(0x474958, 0xD0D2DD)
     static let primaryFill = color(0x7042AF, 0xBD93F9)
     static let segmentFill = color(0x545665, 0x626574)
+    static let segmentActive = color(0xE7DDFC, 0x3E3752)
+    static let segmentEdge = color(0x8E70BB, 0xA48ACD)
+    static let segmentText = color(0x61369F, 0xEADFFF)
     static let actionLabel = color(0xFFFFFF, 0x1B1B27)
     static let cyan = color(0x006577, 0x8BE9FD)
     static let rose = color(0x9D2F65, 0xFF95C6)
@@ -79,12 +82,75 @@ struct EmptyPane<Actions: View>: View {
     }
 }
 
-extension View {
-    // macOS draws the selected segment label in white, even in dark mode.
-    func deskSegments() -> some View {
-        pickerStyle(.segmented).tint(Desk.segmentFill)
+/// One keyboard stop and one accessible picker for each row of choices.
+struct SegmentedChoice<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [(String, Value)]
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.isEnabled) private var enabled
+
+    var labeled: some View {
+        HStack {
+            Text(title).accessibilityHidden(true)
+            self
+        }
     }
 
+    var body: some View {
+        let track = RoundedRectangle(cornerRadius: 7)
+        HStack(spacing: 0) {
+            ForEach(options, id: \.1) { label, value in
+                Button { selection = value } label: {
+                    Text(label).lineLimit(1).minimumScaleFactor(0.85)
+                }
+                .buttonStyle(SegmentButton(selected: selection == value))
+                .focusable(false)
+            }
+        }
+        .padding(2)
+        .background(Desk.base, in: track)
+        .contentShape(.focusEffect, track)
+        .opacity(enabled ? 1 : 0.5)
+        .focusable(enabled)
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            guard enabled, let index = options.firstIndex(where: { $0.1 == selection }) else { return .ignored }
+            let forward = (press.key == .rightArrow) == (direction == .leftToRight)
+            let next = index + (forward ? 1 : -1)
+            if options.indices.contains(next) { selection = options[next].1 }
+            return .handled
+        }
+        .accessibilityRepresentation {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.1) { label, value in Text(label).tag(value) }
+            }.labelsHidden().pickerStyle(.segmented)
+        }
+    }
+}
+
+struct SegmentButton: ButtonStyle {
+    let selected: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        configuration.label
+            .font(.system(size: 13, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Desk.segmentText : Desk.muted)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 36, maxWidth: .infinity, minHeight: 24)
+            .background(selected ? Desk.segmentActive : .clear, in: shape)
+            .overlay {
+                if selected {
+                    shape.strokeBorder(Desk.segmentEdge, lineWidth: contrast == .increased ? 2 : 1)
+                }
+            }
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+extension View {
     func deskPanel(_ padding: CGFloat = 18) -> some View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
             .background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))

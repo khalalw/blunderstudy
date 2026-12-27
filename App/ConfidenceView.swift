@@ -130,12 +130,9 @@ private struct RatePicker: View {
             Text(mode.rawValue).fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
-            Picker(mode.rawValue, selection: $rate) {
-                ForEach([0, 10, 25, 50, 75, 100], id: \.self) { n in
-                    Text(n == 0 ? "Off" : "\(n)%").tag(n)
-                }
-            }.labelsHidden().deskSegments().fixedSize()
-                .accessibilityLabel(mode.rawValue)
+            let rates = [0, 10, 25, 50, 75, 100].map { ($0 == 0 ? "Off" : "\($0)%", $0) }
+            SegmentedChoice(title: mode.rawValue, selection: $rate, options: rates)
+                .fixedSize()
         }
     }
 }

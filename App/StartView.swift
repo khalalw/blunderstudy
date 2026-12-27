@@ -303,10 +303,9 @@ struct StartView: View {
             }
             lengthOptions()
             Divider()
-            Picker("Positions", selection: $samples) {
-                Text("Automatic").tag(false)
-                Text("Samples only").tag(true)
-            }.deskSegments()
+            SegmentedChoice(title: "Positions", selection: $samples,
+                            options: [("Automatic", false), ("Samples only", true)])
+                .labeled
             if !samples {
                 Text("Due reviews come first, with room for new positions.")
                     .font(.callout).foregroundStyle(Desk.muted)
@@ -320,10 +319,9 @@ struct StartView: View {
     }
 
     @ViewBuilder private func lengthOptions(samplesOnly: Bool? = nil) -> some View {
-        Picker("Length", selection: $unlimited) {
-            Text("Timed").tag(false)
-            Text("Unlimited").tag(true)
-        }.deskSegments()
+        SegmentedChoice(title: "Length", selection: $unlimited,
+                        options: [("Timed", false), ("Unlimited", true)])
+            .labeled
         if unlimited {
             Text("Finish whenever you like. Repeats are unscored.").font(.callout).foregroundStyle(Desk.muted)
         } else {
@@ -341,23 +339,18 @@ struct StartView: View {
                     Text("Up to \(Desk.count(count, "position"))").monospacedDigit()
                 }
             }.font(.callout).foregroundStyle(Desk.muted)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 ForEach(TodayOptions.presets + [0], id: \.self) { value in
                     Button { preset = value } label: {
-                        Group {
-                            if value == 0 { Image(systemName: "slider.horizontal.3") }
-                            else { Text("\(value)") }
-                        }
-                        .fontWeight(preset == value ? .semibold : .regular)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .background(preset == value ? Desk.surface : .clear, in: RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                        if value == 0 { Image(systemName: "slider.horizontal.3") }
+                        else { Text("\(value)") }
+                    }
+                    .buttonStyle(SegmentButton(selected: preset == value))
                     .accessibilityLabel(value == 0 ? "Custom duration" : "\(value) minutes")
                     .accessibilityAddTraits(preset == value ? .isSelected : [])
                     .help(value == 0 ? "Custom duration" : "\(value) minutes")
                 }
-            }.padding(3).background(Desk.inset, in: RoundedRectangle(cornerRadius: 6))
+            }.padding(2).background(Desk.base, in: RoundedRectangle(cornerRadius: 7))
         }
         if preset == 0 {
             Stepper(Desk.count(customMinutes, "minute"), value: $customMinutes, in: 1...180)
@@ -379,10 +372,8 @@ struct StartView: View {
                 }
             }
             if !reviews.isEmpty {
-                Picker("Length", selection: $unlimited) {
-                    Text("\(minutes) min").tag(false)
-                    Text("Unlimited").tag(true)
-                }.deskSegments().labelsHidden().fixedSize()
+                SegmentedChoice(title: "Length", selection: $unlimited,
+                                options: [("\(minutes) min", false), ("Unlimited", true)])
                 Button("Review saved decisions") {
                     if unlimited {
                         Task { if await library.beginUnlimited(.saved) { training = true } }

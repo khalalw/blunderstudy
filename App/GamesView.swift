@@ -33,11 +33,8 @@ struct ImportView: View {
                     Text("This local Chess.com archive is unverified. Confirm your username before importing.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Picker("Match by", selection: $fixed) {
-                        Text("Username").tag(false)
-                        Text("Same color in every game").tag(true)
-                    }
-                    .labelsHidden().deskSegments()
+                    SegmentedChoice(title: "Match by", selection: $fixed,
+                                    options: [("Username", false), ("Same color in every game", true)])
                 }
                 if fixed {
                     Picker("I played", selection: $side) {

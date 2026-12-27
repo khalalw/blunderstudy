@@ -78,10 +78,8 @@ struct RepertoireView: View {
                         description: Text(prepared ? "Select a gap and play your response." : "Try another side or a wider period."))
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Coverage", selection: $prepared) {
-                        Text("Gaps \(entries.count - count)").tag(false)
-                        Text("Prepared \(count)").tag(true)
-                    }.labelsHidden().deskSegments()
+                    SegmentedChoice(title: "Coverage", selection: $prepared,
+                                    options: [("Gaps \(entries.count - count)", false), ("Prepared \(count)", true)])
                         .onChange(of: prepared) { selected = nil; note = nil }
                     if let current, current.prepared != nil, current.drill != nil {
                         PreparationLink(library: library, target: .response(current.id), side: side, pool: scope.pool)

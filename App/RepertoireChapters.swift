@@ -19,10 +19,9 @@ struct RepertoireChapters: View {
         }
         VStack(spacing: 22) {
             HStack(spacing: 14) {
-                Picker("My side", selection: $side) {
-                    Text("White").tag(BoardPerspective.white)
-                    Text("Black").tag(BoardPerspective.black)
-                }.deskSegments().labelsHidden().fixedSize()
+                SegmentedChoice(title: "My side", selection: $side,
+                                options: [("White", .white), ("Black", .black)])
+                    .fixedSize()
                 TextField("Find a chapter", text: $search).textFieldStyle(.roundedBorder)
                 Button("New opening", systemImage: "plus", action: add)
                     .buttonStyle(DeskButton(primary: true))

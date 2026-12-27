@@ -32,24 +32,8 @@ struct CoordinateOptions: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Coordinates", systemImage: "square.grid.3x3").font(.trainingTitle)
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 2) {
-                    ForEach(CoordinateMode.allCases, id: \.self) { drill in
-                        let selected = mode == drill
-                        Button {
-                            mode = drill
-                        } label: {
-                            Text(drill.rawValue).fontWeight(.medium)
-                                .foregroundStyle(selected ? Desk.actionLabel : Color.primary)
-                                .frame(maxWidth: .infinity, minHeight: 27)
-                                .background(selected ? Desk.actionFill : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(3).background(Desk.inset, in: RoundedRectangle(cornerRadius: 7))
-                .accessibilityElement(children: .contain).accessibilityLabel("Drill")
+                SegmentedChoice(title: "Drill", selection: $mode,
+                                options: CoordinateMode.allCases.map { ($0.rawValue, $0) })
                 Text(detail).foregroundStyle(Desk.muted)
             }
             HStack(alignment: .top, spacing: 12) {

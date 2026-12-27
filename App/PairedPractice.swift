@@ -49,9 +49,9 @@ struct PairLaunch: View {
             }
             if count > 0 {
                 Spacer(minLength: 0)
-                Picker("Up to", selection: $size) {
-                    ForEach([1, 3, 5], id: \.self) { Text("\($0)").tag($0) }
-                }.deskSegments()
+                SegmentedChoice(title: "Up to", selection: $size,
+                                options: [1, 3, 5].map { (String($0), $0) })
+                    .labeled
                 Button("Practice \(count) \(count == 1 ? "mistake" : "mistakes")") {
                     if library.edit({ $0.startPairs(mode, count: count, delay: delay,
                         games: library.games, analyses: library.analyses) }), library.practice.active != nil {

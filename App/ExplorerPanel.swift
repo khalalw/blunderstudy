@@ -90,10 +90,9 @@ struct ExplorerPanel: View {
         if source == .player {
             HStack {
                 TextField("Lichess username", text: $player)
-                Picker("Player color", selection: $color) {
-                    Text("White").tag(BoardPerspective.white)
-                    Text("Black").tag(BoardPerspective.black)
-                }.labelsHidden().deskSegments().frame(width: 128)
+                SegmentedChoice(title: "Player color", selection: $color,
+                                options: [("White", .white), ("Black", .black)])
+                    .frame(width: 128)
             }
             if !player.isEmpty && LichessSync.username(player) == nil {
                 Text("Enter one Lichess username.").font(.callout).foregroundStyle(.secondary)
@@ -124,11 +123,8 @@ struct ExplorerPanel: View {
                 }
             }
         } else if source == .player {
-            Picker("Game type", selection: $mode) {
-                Text("All games").tag(nil as String?)
-                Text("Rated").tag(Optional("rated"))
-                Text("Casual").tag(Optional("casual"))
-            }.deskSegments().labelsHidden()
+            SegmentedChoice(title: "Game type", selection: $mode,
+                            options: [("All games", nil), ("Rated", "rated"), ("Casual", "casual")])
         }
     }
 

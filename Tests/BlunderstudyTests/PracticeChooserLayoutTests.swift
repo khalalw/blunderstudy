@@ -58,5 +58,9 @@ struct PracticeChooserLayoutTests {
             #expect(abs(action.maxX - detail.maxX) <= 3)
             if activity == "Calculation" { #expect(abs(action.minX - detail.minX) <= 1) }
         }
+        try await choose("Coordinates")
+        try host.pressSegment("Squares")
+        try await host.waitForUI { defaults.string(forKey: "coordinateMode") == "Squares" }
+        #expect(try frame("Back to Today") == header)
     }
 }

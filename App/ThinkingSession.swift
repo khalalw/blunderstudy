@@ -5,13 +5,10 @@ private struct ThinkingDisplayPicker: View {
     @Binding var display: ThinkingDisplay
 
     var body: some View {
-        Picker("Board display", selection: Binding(
+        SegmentedChoice(title: "Board display", selection: Binding(
             get: { display == .board ? ThinkingDisplay.board : .visualize },
             set: { if $0 == .board || display == .board { display = $0 } }
-        )) {
-            Text("Board").tag(ThinkingDisplay.board)
-            Text("Visualize").tag(ThinkingDisplay.visualize)
-        }.labelsHidden().deskSegments()
+        ), options: [("Board", .board), ("Visualize", .visualize)])
         if display != .board {
             Toggle("Hide the board", isOn: Binding(
                 get: { display == .blind },

@@ -50,11 +50,12 @@ struct MomentView: View {
                     detail(ply - 1, report: report)
                 }
             } else {
-                Picker("Decisions", selection: $filter) {
-                    Text("All").tag(Filter.all)
-                    Text("Narrow \(report.narrow.count)").tag(Filter.narrow)
-                    Text("Center \(report.centers.count)").tag(Filter.center)
-                }.labelsHidden().deskSegments()
+                SegmentedChoice(title: "Decisions", selection: $filter,
+                                options: [
+                                    ("All", .all),
+                                    ("Narrow \(report.narrow.count)", .narrow),
+                                    ("Center \(report.centers.count)", .center)
+                                ])
                 Text(filter == .center ? "Compare plans while the pawns are in contact. Several moves may work." :
                     "Narrow means every other move checked was costly, even if you played well. See Key moments for swings in the game.")
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)

@@ -20,9 +20,8 @@ struct MixedLaunch: View {
                 Spacer()
                 Text("\(deck.items.count) ready").foregroundStyle(Desk.accent).monospacedDigit()
             }
-            Picker("Decision training", selection: $mode) {
-                ForEach(DecisionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.deskSegments().labelsHidden()
+            SegmentedChoice(title: "Decision training", selection: $mode,
+                            options: DecisionMode.allCases.map { ($0.rawValue, $0) })
             Text(mode == .practical ? "Play as you would in a game. Several moves may work." :
                     "Find the one clearly superior move in each position.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -61,9 +60,9 @@ struct MixedLaunch: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if size > 0 {
-                Picker("Up to", selection: $count) {
-                    ForEach([3, 5, 10], id: \.self) { Text("\($0)").tag($0) }
-                }.deskSegments()
+                SegmentedChoice(title: "Up to", selection: $count,
+                                options: [3, 5, 10].map { (String($0), $0) })
+                    .labeled
                 Button(size == 1 ? "Play 1 decision" : "Play \(size) decisions") {
                     let current = MixedDeck(games: library.games, analyses: library.analyses, practice: library.practice, mode: mode)
                     if library.edit({ $0.startMixed(current, count: count) }), library.practice.active?.mixed != nil {
@@ -142,9 +141,9 @@ struct MixedResults: View {
             if let pool = selection ?? pools.first {
                 let report = MixedReport(games: library.games, analyses: library.analyses, practice: library.practice,
                                          pool: pool, mode: mode)
-                Picker("Training", selection: $mode) {
-                    ForEach(DecisionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.deskSegments()
+                SegmentedChoice(title: "Training", selection: $mode,
+                                options: DecisionMode.allCases.map { ($0.rawValue, $0) })
+                    .labeled
                 Picker("Game pool", selection: Binding(get: { pool }, set: { selection = $0 })) {
                     ForEach(pools, id: \.self) { Text($0.label).tag($0) }
                 }

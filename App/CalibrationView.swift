@@ -26,9 +26,9 @@ struct CalibrationView: View {
         ReportScroll {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Move confidence").font(.displayTitle)
-                Picker("Practice history", selection: $group) {
-                    ForEach(ForecastGroup.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.deskSegments().labelsHidden().onChange(of: group) { level = nil }
+                SegmentedChoice(title: "Practice history", selection: $group,
+                                options: ForecastGroup.allCases.map { ($0.rawValue, $0) })
+                    .onChange(of: group) { level = nil }
                 if !options.isEmpty {
                     Picker("Decisions", selection: Binding(get: { key }, set: { selected = $0; level = nil })) {
                         ForEach(options, id: \.self) { Text($0).tag($0) }
@@ -181,10 +181,9 @@ private struct ForecastBoard: View {
                     Text(row.probability.map { "\($0)% · \(row.status)" } ?? row.status).font(.title2.bold())
                     Text(row.cohort).foregroundStyle(Desk.muted)
                     if let comparison {
-                        Picker("Line", selection: $alternative) {
-                            Text("Played").tag(false)
-                            Text("Alternative").tag(true)
-                        }.deskSegments().onChange(of: alternative) { step = 1 }
+                        SegmentedChoice(title: "Line", selection: $alternative,
+                                        options: [("Played", false), ("Alternative", true)])
+                            .labeled.onChange(of: alternative) { step = 1 }
                         Text(comparison.detail)
                     }
                     replay.controls($step)

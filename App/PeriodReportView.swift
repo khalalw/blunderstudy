@@ -37,10 +37,9 @@ private struct ConfidenceReport: View {
                 WorkspaceBackButton("Reports", action: dismiss)
                 Spacer()
                 if period != nil {
-                    Picker("Confidence scope", selection: $allHistory) {
-                        Text("Selected group and period").tag(false)
-                        Text("All history").tag(true)
-                    }.deskSegments().labelsHidden().fixedSize()
+                    SegmentedChoice(title: "Confidence scope", selection: $allHistory,
+                                    options: [("Selected group and period", false), ("All history", true)])
+                        .fixedSize()
                 }
             }.padding(.horizontal, 22).padding(.top, 14)
             let filter = allHistory ? nil : period
@@ -67,9 +66,9 @@ struct PeriodReportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Picker("Period", selection: $period) {
-                    ForEach(ReportPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.deskSegments().labelsHidden().frame(width: 192)
+                SegmentedChoice(title: "Period", selection: $period,
+                                options: ReportPeriod.allCases.map { ($0.rawValue, $0) })
+                    .frame(width: 192)
                 Spacer()
                 if window.end <= .now { Button("Today") { date = .now } }
                 Button("Previous period", systemImage: "chevron.left") { step(-1) }.labelStyle(.iconOnly)

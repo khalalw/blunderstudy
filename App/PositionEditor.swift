@@ -102,10 +102,8 @@ struct PositionEditor: View {
                     }
                     Spacer()
                     if chessnutEnabled {
-                        Picker("Position source", selection: $selectedSource) {
-                            Text("Manual").tag(Source.manual)
-                            Text("Chessnut").tag(Source.chessnut)
-                        }.labelsHidden().deskSegments()
+                        SegmentedChoice(title: "Position source", selection: $selectedSource,
+                                        options: [("Manual", .manual), ("Chessnut", .chessnut)])
                     }
                 }
                 controls(canCopy: position != nil)
@@ -415,10 +413,8 @@ struct PositionEditor: View {
     }
 
     private func colors(_ title: String, _ selection: Binding<BoardPerspective>) -> some View {
-        Picker(title, selection: selection) {
-            Text("White").tag(BoardPerspective.white)
-            Text("Black").tag(BoardPerspective.black)
-        }.labelsHidden().deskSegments()
+        SegmentedChoice(title: title, selection: selection,
+                        options: [("White", .white), ("Black", .black)])
     }
 
     private func castling(_ key: Character, _ label: String) -> some View {

@@ -25,9 +25,8 @@ struct PlayView: View {
                 finish(game)
             } else {
                 Text("Play").font(.displayTitle).accessibilityAddTraits(.isHeader)
-                Picker("Play mode", selection: $destination) {
-                    ForEach(Destination.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().deskSegments()
+                SegmentedChoice(title: "Play mode", selection: $destination,
+                                options: Destination.allCases.map { ($0.rawValue, $0) })
                 Divider()
                 switch destination {
                 case .lichess: lobby
@@ -78,10 +77,8 @@ struct PlayView: View {
         if let message = play.notice { Text(message).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true) }
         Divider()
         RapidPicker(play: play)
-        Picker("Game", selection: $play.rated) {
-            Text("Casual").tag(false)
-            Text("Rated").tag(true)
-        }.deskSegments()
+        SegmentedChoice(title: "Game", selection: $play.rated, options: [("Casual", false), ("Rated", true)])
+            .labeled
         if chessnutEnabled { OnlineBoardInput(play: play) }
         if play.account != nil {
             Button("Find \(play.rated ? "rated" : "casual") game · \(play.clock.label)", systemImage: "magnifyingglass") {
@@ -137,14 +134,10 @@ private struct RapidPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Rapid", selection: $play.preset) {
-                ForEach([LichessRapid.ten, .tenFive, .fifteen], id: \.self) { clock in
-                    Text(clock.label).tag(Optional(clock))
-                }
-                Text("Custom").tag(LichessRapid?.none)
-            }
-            .deskSegments()
-            .help("Starting minutes + seconds added after each move")
+            let presets = [LichessRapid.ten, .tenFive, .fifteen].map { ($0.label, Optional($0)) }
+            SegmentedChoice(title: "Rapid", selection: $play.preset, options: presets + [("Custom", nil)])
+                .labeled
+                .help("Starting minutes + seconds added after each move")
             if play.preset == nil {
                 let base = play.customBase
                 HStack(spacing: 12) {

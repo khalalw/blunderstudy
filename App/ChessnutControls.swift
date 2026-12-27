@@ -52,12 +52,10 @@ struct ChessnutCapture: View {
             Text("Arrange your pieces, then check the preview. Copying replaces this draft.").foregroundStyle(Desk.muted)
             ChessnutControls(board: board, orientation: diagram?.layout, showsSound: false, primaryConnect: true)
             if let diagram {
-                Picker("Sensor layout", selection: $manual) {
-                    Text("Auto").tag(nil as BoardPerspective?)
-                    Text("Standard").tag(BoardPerspective.white)
-                    Text("Rotated").tag(BoardPerspective.black)
-                }.deskSegments()
-                .onChange(of: manual) { if let manual { reversed = manual == .black } }
+                SegmentedChoice(title: "Sensor layout", selection: $manual,
+                                options: [("Auto", nil), ("Standard", .white), ("Rotated", .black)])
+                    .labeled
+                    .onChange(of: manual) { if let manual { reversed = manual == .black } }
                 Text(diagram.explanation)
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 if let kings = diagram.kings { Text(kings).font(.headline) }

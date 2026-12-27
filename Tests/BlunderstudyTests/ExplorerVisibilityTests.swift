@@ -8,17 +8,6 @@ import TrainerCore
 // disposable home from the documented test command to keep that write isolated.
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil))
 struct ExplorerVisibilityTests {
-    private func picker(_ label: String, in view: NSView) -> NSSegmentedControl? {
-        if let control = view as? NSSegmentedControl,
-           (0..<control.segmentCount).contains(where: { control.label(forSegment: $0) == label }) {
-            return control
-        }
-        for child in view.subviews {
-            if let found = picker(label, in: child) { return found }
-        }
-        return nil
-    }
-
     enum Origin: CaseIterable { case game, localStudy, localGame, localOpening, missingGame }
 
     @Test(arguments: Origin.allCases)
@@ -63,20 +52,18 @@ struct ExplorerVisibilityTests {
         }
         await refresh()
         #expect(play.locked == (origin == .game))
-        #expect(picker("Masters", in: host) == nil)
-        #expect(picker("Rated", in: host) == nil)
+        #expect(host.segments(containing: "Masters") == nil)
+        #expect(host.segments(containing: "Rated") == nil)
         #expect(!openingHidden())
         if origin == .game {
             play.confirmPreviousGameEnded()
             await refresh()
-            let database = try #require(picker("Masters", in: host))
-            #expect((0..<database.segmentCount).compactMap { database.label(forSegment: $0) }
-                    == ["Local", "Masters", "Lichess", "Player"])
-            #expect(database.selectedSegment == 0)
-            database.selectedSegment = 3
-            try #require(database.sendAction(database.action, to: database.target))
+            let database = try #require(host.segments(containing: "Masters"))
+            #expect(database.compactMap { $0.accessibilityLabel?() } == ["Local", "Masters", "Lichess", "Player"])
+            #expect(database.first?.isAccessibilitySelected?() == true)
+            try host.pressSegment("Player")
             await refresh()
-            #expect(picker("Rated", in: host) != nil)
+            #expect(host.segments(containing: "Rated") != nil)
             #expect(!session.connected && session.work == nil)
         }
 
@@ -84,14 +71,15 @@ struct ExplorerVisibilityTests {
         await refresh()
         #expect(!library.showsOpeningNames)
         #expect(openingHidden() == (origin == .game))
-        #expect(picker("Masters", in: host) == nil)
-        #expect(picker("Rated", in: host) == nil)
+        #expect(host.segments(containing: "Masters") == nil)
+        #expect(host.segments(containing: "Rated") == nil)
         #expect(!session.connected && session.work == nil)
 
         try #require(library.finishPracticeSet())
         await refresh()
         #expect(!openingHidden())
-        #expect(picker("Masters", in: host)?.selectedSegment == (origin == .game ? 0 : nil))
-        #expect(picker("Rated", in: host) == nil)
+        let restored = host.segments(containing: "Masters")
+        #expect(restored?.first?.isAccessibilitySelected?() == (origin == .game ? true : nil))
+        #expect(host.segments(containing: "Rated") == nil)
     }
 }

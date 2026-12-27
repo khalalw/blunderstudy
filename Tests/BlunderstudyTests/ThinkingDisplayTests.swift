@@ -96,18 +96,10 @@ struct ThinkingDisplayTests {
         await Task.yield()
         window.contentView?.layoutSubtreeIfNeeded()
         #expect(library.practice.active?.thinking?.draft.studying == false)
-        func displayControl(_ view: NSView) -> NSSegmentedControl? {
-            if let control = view as? NSSegmentedControl, control.segmentCount == 2,
-               control.label(forSegment: 0) == "Board" { return control }
-            for child in view.subviews {
-                if let control = displayControl(child) { return control }
-            }
-            return nil
-        }
         let host = try #require(window.contentView)
-        let picker = try #require(displayControl(host))
-        picker.selectedSegment = 0
-        try #require(picker.sendAction(picker.action, to: picker.target))
+        let choices = try #require(host.segments(containing: "Board"))
+        #expect(choices.compactMap { $0.accessibilityLabel?() } == ["Board", "Visualize"])
+        try host.pressSegment("Board")
         await Task.yield()
         let peek = try #require(library.practice.active?.thinking?.draft)
         #expect(peek.peeked == true && peek.recordedDisplay == .blind && peek.display == .board)
