@@ -271,17 +271,24 @@ struct PracticePartsTests {
     }
 
     @MainActor @Test(arguments: ["DELETE FROM reveals", "UPDATE mixed_views SET record=X'ff'",
-                                 "CREATE TABLE reminders (id TEXT PRIMARY KEY, record BLOB NOT NULL)"])
-    func inconsistentTablesBlockReminderMigration(_ damage: String) async throws {
+                                 "CREATE TABLE reminders (id TEXT PRIMARY KEY, record BLOB NOT NULL)"], [false, true])
+    func inconsistentTablesBlockReminderMigration(damage: String, legacySchedule: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game()
-        _ = try legacy(populated(game), game: game, version: 28)
+        var practice = try populated(game)
+        if legacySchedule { practice.reminders = nil }
+        _ = try legacy(practice, game: game, version: 28)
         try Connection.transaction(path: file.path) { try $0.run(damage) }
         let bytes = try Data(contentsOf: file)
         let library = Library()
         await library.open(file: file)
         #expect(library.ready && library.temporary && library.problem != nil)
+        #expect(library.games.map(\.id) == [game.id])
+        let notice = library.problem
+        library.remove(game)
+        #expect(library.games.isEmpty && library.problem == notice)
         #expect(try Data(contentsOf: file) == bytes)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [file.lastPathComponent])
     }
 
     @MainActor @Test func mismatchedReminderKeyProtectsTheOriginal() async throws {

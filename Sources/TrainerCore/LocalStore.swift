@@ -213,6 +213,9 @@ public struct LocalStore: Sendable {
         result.damagedAnalyses = damaged
 
         do {
+            // A skipped migration can still look like a valid empty schedule.
+            // Protect recovery sessions while allowing read-only inspection of backups.
+            if recover, try db.number("PRAGMA user_version") != schemaVersion { throw PracticeParts.failure }
             if let data = try db.practiceData() {
                 if let head = try? decoder.decode(Practice.self, from: data) {
                     if !recover { result.rawPractice = data }
