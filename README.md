@@ -76,7 +76,7 @@ From the repository root, run
 bash run-mac.sh
 ```
 
-The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#optional-stockfish) separately for analysis and [Maia](docs/guide.md#install-maia-once) for sparring on Apple silicon.
+The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#stockfish) separately for analysis and [Maia](docs/guide.md#maia) for sparring on Apple silicon.
 
 ## Links
 

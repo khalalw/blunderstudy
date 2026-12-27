@@ -31,7 +31,7 @@ enum SettingsPane: Int, CaseIterable {
         case .board: "Choose how pieces, squares and moves look across the app."
         case .analysis: "Manage Stockfish on this Mac and optional background analysis."
         case .training: "Customize puzzle preparation, difficulty and feedback."
-        case .resources: "Set up optional tools and collections on this Mac."
+        case .resources: "Check local engines and manage optional downloads."
         case .storage: "Review local file sizes, compact history and manage automatic backups."
         }
     }

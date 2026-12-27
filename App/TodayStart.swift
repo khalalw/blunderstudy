@@ -23,6 +23,7 @@ struct TodayStart: View {
     let now: Date
     @Binding var training: Bool
     @Environment(\.startToday) private var startToday
+    @Environment(EngineConnection.self) private var connection: EngineConnection?
     @Environment(\.analysisHold) private var hold
     @Environment(\.reviewBadge) private var badge
     var resources = TodayResources()
@@ -85,9 +86,9 @@ struct TodayStart: View {
             } else if !options.samples && !library.games.isEmpty && !library.games.contains(where: \.automaticPractice) {
                 Text("Synced games enter automatic practice at rated rapid or blitz. Review all your games in Games.")
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-            } else if !options.samples && !library.games.isEmpty && !resources.engineAvailable {
+            } else if !options.samples && !library.games.isEmpty && !resources.engineAvailable && connection?.checking != true {
                 AnalysisSettingsLink {
-                    Label("Set up Stockfish to check new moves", systemImage: "cpu")
+                    Label("Connect Stockfish to check new moves", systemImage: "cpu")
                         .font(.callout)
                 }.buttonStyle(QuietButton()).disabled(starting)
             }

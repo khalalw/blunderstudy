@@ -67,6 +67,7 @@ struct BlunderstudyApp: App {
                         .modifier(BackgroundAnalysis(library: library, ranks: ranks,
                                                      canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
                         .environment(connection.engine)
+                        .environment(connection)
                         .environment(online)
                         .environment(explorer)
                         .environment(\.trainingBoard, trainingBoard)

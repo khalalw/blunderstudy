@@ -83,8 +83,8 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
             ["edit rates frequency ask predicted reply calculation"] + TrainingMode.allCases.map(\.rawValue)
         case .storage: ["library disk space history cleanup compact delete backups files caches indexes references endgame tables tools other"]
         case .updates: ["check for new versions once a day daily automatic GitHub releases"]
-        case .installStockfish: ["install setup engine Homebrew terminal copy"]
-        case .maia: ["maia3 install test model sparring opponent human moves Core ML download repair"]
+        case .installStockfish: [AppPaths.includesEngines ? "included engine manage" : "install setup engine Homebrew terminal copy"]
+        case .maia: ["maia3 test model sparring opponent human moves Core ML repair", AppPaths.includesEngines ? "included" : "install download"]
         case .syzygy: ["tablebases tables endings download install verify local folder"]
         case .referenceGames: ["open import PGN download collections database"]
         case .puzzles: ["open import resume CSV .csv.zst compressed download database"]

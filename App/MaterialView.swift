@@ -171,7 +171,7 @@ struct MaterialView: View {
             }.listStyle(.inset)
         } else if history.screened == 0 && other.isEmpty {
             EmptyPane("Analysis pending", systemImage: "cpu",
-                description: Text("Connect Stockfish in Settings and queue your games. Pause or resume analysis in Games."))
+                description: Text("Queue, pause or resume analysis in Games."))
         } else if rows.isEmpty && other.isEmpty {
             EmptyPane("No new attacks found", systemImage: "shield",
                 description: Text("The moves checked so far have no newly attacked queens, rooks, bishops or knights."))

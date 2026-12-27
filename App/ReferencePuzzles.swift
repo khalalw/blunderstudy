@@ -154,7 +154,7 @@ struct ReferencePuzzles: View {
                 Text("Stockfish checks up to 12 candidates per batch and saves up to 5 with one verified move. Each completed check is saved automatically.")
                     .foregroundStyle(Desk.muted)
                 if engine.url == nil {
-                    AnalysisSettingsLink { Text("Set up Stockfish to generate puzzles") }
+                    AnalysisSettingsLink { Text("Connect Stockfish to generate puzzles") }
                 } else {
                     HStack {
                         Button("Scan \(fromGame ? "game" : "page")", systemImage: "magnifyingglass") { scan(source) }

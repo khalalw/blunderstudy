@@ -90,17 +90,9 @@ package actor MaiaModel {
     static let bundledURL = bundledModel(in: Bundle.main.bundleURL)
     static let location = bundledURL ?? AppPaths.tool("Maia.mlmodelc")
 
-    // The packaged Stockfish executable also identifies a distribution with
-    // a missing model. Never substitute a separate source-build installation.
     static func bundledModel(in bundle: URL) -> URL? {
-        guard bundle.pathExtension == "app" else { return nil }
-        let contents = bundle.appendingPathComponent("Contents")
-        let model = contents.appendingPathComponent("Resources/Maia.mlmodelc", isDirectory: true)
-        let files = FileManager.default
-        guard files.fileExists(atPath: contents.appendingPathComponent("Helpers/stockfish").path)
-                || files.fileExists(atPath: contents.appendingPathComponent("Resources/Stockfish").path)
-                || files.fileExists(atPath: model.path) else { return nil }
-        return model
+        guard AppPaths.includesEngines(in: bundle) else { return nil }
+        return bundle.appendingPathComponent("Contents/Resources/Maia.mlmodelc", isDirectory: true)
     }
 
     typealias Prediction = @Sendable (MaiaInput) async throws -> MaiaPolicy

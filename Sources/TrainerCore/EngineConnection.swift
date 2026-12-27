@@ -37,7 +37,8 @@ public final class EngineConnection {
     public private(set) var checking = false
     public private(set) var message: String?
     public private(set) var remembered: Bool
-    public private(set) var usingIncluded = false
+    private var selectedIncluded = false
+    public var usingIncluded: Bool { selectedIncluded && engine.url != nil }
     private let preferences: UserDefaults
     private let missCacheDirectory: URL?
     private let key = "trustedStockfishV1"
@@ -277,12 +278,12 @@ public final class EngineConnection {
     }
 
     public func restore() async {
-        await restore(included: IncludedStockfish.url) {
+        await restore(included: IncludedStockfish.url, packaged: AppPaths.includesEngines) {
             try await IncludedStockfish.verify(in: Bundle.main.bundleURL)
         }
     }
 
-    func restore(included: URL?, verifyBundle: () async throws -> Void) async {
+    func restore(included: URL?, packaged: Bool = false, verifyBundle: () async throws -> Void) async {
         guard !attempted, !Task.isCancelled else { return }
         attempted = true
         checking = true
@@ -298,27 +299,57 @@ public final class EngineConnection {
                     }
                 }
                 engine.misses = PracticeMissCache(directory: missCacheDirectory, digest: receipt.digest)
-            } else if let included, !preferences.bool(forKey: optOut) {
-                // Never pin the path to an app version. Verify the current
-                // package on each launch and use its digest only for caching.
-                var digest: Data?
-                try await engine.connectResolved(included) {
-                    try await verifyBundle()
-                    digest = try await Receipt.fingerprint(included)
-                }
-                engine.misses = PracticeMissCache(directory: missCacheDirectory, digest: digest)
-                usingIncluded = true
+            } else if (packaged || included != nil), !preferences.bool(forKey: optOut) {
+                try await connectIncluded(included, verifyBundle: verifyBundle)
             }
         } catch {
             if !Task.isCancelled {
                 message = remembered
                     ? "Couldn’t verify the saved copy of Stockfish. Choose it again to reconnect."
-                    : "Couldn’t verify the included Stockfish. Reinstall the app or choose another copy."
+                    : Self.includedFailure
             }
         }
         checking = false
         if workerRemembered, engine.url != nil, !Task.isCancelled { await usePersistentWorker() }
         if Task.isCancelled { attempted = false }
+    }
+
+    private static let includedFailure = "Couldn’t verify the included Stockfish. Reinstall Blunderstudy or choose another copy."
+
+    // Switching back to the packaged default follows app updates. Only an
+    // explicitly trusted executable should pin a path and enable worker consent.
+    package func useIncluded() async {
+        await useIncluded(IncludedStockfish.url) {
+            try await IncludedStockfish.verify(in: Bundle.main.bundleURL)
+        }
+    }
+
+    func useIncluded(_ file: URL?, verifyBundle: () async throws -> Void) async {
+        guard !checking else { return }
+        attempted = true
+        checking = true
+        defer { checking = false }
+        do {
+            try await connectIncluded(file, verifyBundle: verifyBundle)
+            if workerRemembered { disableWorker() }
+            preferences.removeObject(forKey: key)
+            preferences.removeObject(forKey: optOut)
+            remembered = false
+            message = nil
+        } catch {
+            if !Task.isCancelled { message = Self.includedFailure }
+        }
+    }
+
+    private func connectIncluded(_ file: URL?, verifyBundle: () async throws -> Void) async throws {
+        guard let file else { throw EngineProbe.Failure.invalidFile }
+        var digest: Data?
+        try await engine.connectResolved(file) {
+            try await verifyBundle()
+            digest = try await Receipt.fingerprint(file)
+        }
+        engine.misses = PracticeMissCache(directory: missCacheDirectory, digest: digest)
+        selectedIncluded = true
     }
 
     public func approve(_ selection: URL, resolved file: URL, remember: Bool) async {
@@ -342,7 +373,7 @@ public final class EngineConnection {
             }
             preferences.set(try receipt.map { try JSONEncoder().encode($0) }, forKey: key)
             remembered = remember
-            usingIncluded = false
+            selectedIncluded = false
             if remember { preferences.removeObject(forKey: optOut) }
         } catch {
             message = Task.isCancelled ? "Check canceled." : error.localizedDescription
@@ -356,7 +387,7 @@ public final class EngineConnection {
         preferences.removeObject(forKey: workerKey)
         preferences.set(true, forKey: optOut)
         preferences.removeObject(forKey: key)
-        usingIncluded = false
+        selectedIncluded = false
         remembered = false
         message = nil
     }

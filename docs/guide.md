@@ -29,7 +29,7 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 
 ### Read the feedback
 
-- **Good alternative** earns credit. In personal exercises, saved checks work offline. [Stockfish](#optional-stockfish) can verify a new move. A sound alternative can end a combination early.
+- **Good alternative** earns credit. In personal exercises, saved checks work offline. [Stockfish](#stockfish) can verify a new move. A sound alternative can end a combination early.
 - **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
 - **Ungraded** means there wasn’t enough evidence. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
 
@@ -210,7 +210,7 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 
 ### Sparring
 
-Choose **Play → Sparring** for an offline game against [Maia](#install-maia-once) or Stockfish. Select strength, color and clock. Use **Set position…** for a diagram or **Play this out** in game review. Untimed games allow takebacks and optional Stockfish feedback.
+Choose **Play → Sparring** for an offline game against [Maia](#maia) or Stockfish. Select strength, color and clock. Use **Set position…** for a diagram or **Play this out** in game review. Untimed games allow takebacks and optional Stockfish feedback.
 
 For timed games press **Start clock** when ready. Switching apps keeps the clock running. Sleep pauses both local clocks. Takebacks, coaching and analysis are unavailable during timed play. **Resign and save** keeps a result. Discarding or quitting an unfinished game leaves nothing to resume. Find completed games in **Games → Source → Sparring**.
 
@@ -234,17 +234,21 @@ For [hardware check alerts](architecture.md#chessnut-sound) in local Sparring, c
 
 Open **Settings → Resources** to check installed tools. Choose **Refresh** after installing one.
 
-### Optional Stockfish
+### Stockfish
+
+The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
+
+Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 
 For a source build, install Stockfish with `brew install stockfish`. Open **Settings → Resources**, click **Refresh**, expand **Stockfish** and choose **Use Homebrew copy…**. For another trusted installation use **Settings → Analysis → Choose Stockfish…** (under **Manage** if already connected).
 
-Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately. A packaged build with included Stockfish connects it automatically unless you saved another choice or disconnected.
+Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately.
 
 Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public puzzle scans require separate approval. Select **Use this Mac** to return pending work to local analysis.
 
-### Install Maia once
+### Maia
 
-The packaged Apple silicon app includes Maia-3 5M. If **Settings → Resources** shows **Needs repair**, reinstall the app. **Couldn’t load** means the files passed verification but Core ML could not open the model. Try **Refresh** or restart the app.
+The downloaded app includes Maia-3 5M for offline sparring. Expand **Maia-3 5M** in **Settings → Resources** to run **Test Maia**. If it shows **Needs repair**, reinstall the app. **Couldn’t load** means the files passed verification but Core ML could not open the model. Try **Refresh** or restart the app.
 
 For a source build, run this command in Terminal from the project folder. It downloads the compiled Core ML model and checks its SHA-256 before installing it.
 

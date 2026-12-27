@@ -8,7 +8,9 @@ public actor MaiaOpponent {
 
         public var errorDescription: String? {
             switch self {
-            case .unavailable: "Install or repair the local Maia player to start sparring."
+            case .unavailable:
+                MaiaOpponent.included ? "Reinstall Blunderstudy to restore the included Maia player." :
+                    "Install or repair the local Maia player to start sparring."
             case .loadFailed: "Core ML couldn’t load the verified Maia model. Try again or restart Blunderstudy."
             case .invalidRequest: "Choose an unfinished position and a Maia level from 600 to 2400."
             case .invalidResponse: "Maia did not return a legal move. Try again."
