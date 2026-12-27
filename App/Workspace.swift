@@ -82,7 +82,7 @@ struct EmptyPane<Actions: View>: View {
     }
 }
 
-/// One keyboard stop and one accessible picker for each row of choices.
+/// One keyboard stop and one accessible group for each row of choices.
 struct SegmentedChoice<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
@@ -106,6 +106,7 @@ struct SegmentedChoice<Value: Hashable>: View {
                 }
                 .buttonStyle(SegmentButton(selected: selection == value))
                 .focusable(false)
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
             }
         }
         .padding(2)
@@ -120,11 +121,10 @@ struct SegmentedChoice<Value: Hashable>: View {
             if options.indices.contains(next) { selection = options[next].1 }
             return .handled
         }
-        .accessibilityRepresentation {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.1) { label, value in Text(label).tag(value) }
-            }.labelsHidden().pickerStyle(.segmented)
-        }
+        // Expose the buttons themselves so each accessible frame matches its visible target.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isTabBar)
     }
 }
 

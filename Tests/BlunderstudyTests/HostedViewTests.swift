@@ -19,18 +19,29 @@ extension NSView {
             let options = (group.accessibilityChildren?() ?? []).map { $0 as AnyObject }
             if options.contains(where: { $0.accessibilityLabel?() == label }) { return options }
         }
-        // Scroll areas may omit SwiftUI controls from their children in an offscreen window.
-        guard let window else { return nil }
-        for y in stride(from: CGFloat(10), to: bounds.height, by: 20) {
+        for hit in visibleControls(named: label) {
+            guard let parent = hit.accessibilityParent?() as AnyObject?,
+                  parent.accessibilityRole?() == .tabGroup else { continue }
+            return (parent.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+        }
+        return nil
+    }
+
+    // Scroll areas may omit SwiftUI controls from their children in an offscreen window.
+    // Hit-test the visible rows even when several controls share one native subview.
+    func visibleControls(named label: String) -> [AnyObject] {
+        guard let window else { return [] }
+        var matches: [AnyObject] = []
+        var frames: Set<NSRect> = []
+        for y in stride(from: CGFloat(8), to: bounds.height, by: 16) {
             for x in stride(from: CGFloat(20), to: bounds.width, by: 50) {
                 let point = window.convertPoint(toScreen: convert(CGPoint(x: x, y: y), to: nil))
                 guard let hit = accessibilityHitTest(point) as AnyObject?, hit.accessibilityLabel?() == label,
-                      let parent = hit.accessibilityParent?() as AnyObject?,
-                      parent.accessibilityRole?() == .tabGroup else { continue }
-                return (parent.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+                      let frame = hit.accessibilityFrame?(), frames.insert(frame).inserted else { continue }
+                matches.append(hit)
             }
         }
-        return nil
+        return matches
     }
 
     func pressSegment(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) throws {

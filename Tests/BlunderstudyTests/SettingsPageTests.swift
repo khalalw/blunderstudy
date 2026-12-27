@@ -131,6 +131,11 @@ struct SettingsPageTests {
             let frame = host.convert(window.convertFromScreen(screen), from: nil)
             #expect(abs(frame.maxX - CGFloat(width)) <= 2)
             #expect(frame.minX >= 150)
+            let options = (picker.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            #expect(options.filter { $0.isAccessibilitySelected?() == true }.count == 1)
+            // A proxy picker can report the full row but pack every option into its left edge.
+            let last = try #require(options.last?.accessibilityFrame?())
+            #expect(abs(last.maxX - screen.maxX) <= 3)
         }
     }
 

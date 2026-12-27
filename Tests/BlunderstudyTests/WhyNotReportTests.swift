@@ -141,7 +141,7 @@ func whyNotControl(_ label: String, in host: NSView) -> AnyObject? {
         }
         return nil
     }
-    return find(label, in: host)
+    return find(label, in: host) ?? host.visibleControls(named: label).first
 }
 
 // The scroll area's accessibility children omit SwiftUI text. Ask AppKit
