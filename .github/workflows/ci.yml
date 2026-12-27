@@ -132,7 +132,7 @@ jobs:
           retention-days: 14
       - name: Package and verify the ad hoc signed release
         run: |
-          bash run-mac.sh --build-only
+          bash run-mac.sh --release --build-only
           cmp Packaging/Info.plist .build/Blunderstudy.app/Contents/Info.plist
           resources=.build/Blunderstudy.app/Contents/Resources
           cmp Sources/TrainerCore/OpeningNames.txt "$resources/OpeningNames.txt"

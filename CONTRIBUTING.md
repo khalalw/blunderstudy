@@ -26,7 +26,9 @@ The app targets macOS 15 and later. For builds, use Xcode 26 with Swift 6 and Ru
 )
 ```
 
-The launcher rebuilds the Rust core. Repeat the build after changing Rust. For a focused Swift run, append `--filter PracticeTests` to the Swift command and substitute the suite you need.
+The launcher builds Swift in debug mode by default for faster incremental builds. Use `bash run-mac.sh --release` for everyday use, performance measurements or release checks. Add `--build-only` to either build to skip launching the app. Both configurations use the release build of the Rust core. Rerun the launcher after changing Rust.
+
+For a focused Swift run, append `--filter PracticeTests` to the Swift command and substitute the suite you need.
 
 For a manual check, use a disposable macOS account with a clean checkout to keep the app away from your library, preferences and Keychain. Run `bash run-mac.sh` there. Open **Today** and press Return to try the included positions without an engine or sign-in. A temporary test home alone does not isolate the Keychain.
 
