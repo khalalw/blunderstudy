@@ -102,8 +102,7 @@ private struct PracticeSelection {
         for entry in deck.items {
             guard let id = entry.gameID, !usedGames.contains(id),
                   !practice.droppedGameReview(entry, in: byID, analyses: analyses, prior: assessed),
-                  practice.assignment(entry, mode: .mixed, fromDaily: true, guided: false, delay: nil,
-                                      games: library, analyses: analyses, now: now) != nil,
+                  practice.eligiblePair(entry, fromDaily: true, games: byID, analyses: analyses) != nil,
                   let position = Decision(entry, library: byID)?.position,
                   !keys.contains(position.practiceKey) else { continue }
             append(entry, key: position.practiceKey)

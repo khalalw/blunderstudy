@@ -149,19 +149,30 @@ public extension Practice {
         return held
     }
 
-    internal func assignment(_ exercise: Exercise, mode: PairMode, fromDaily: Bool = false, guided: Bool, delay: Int?,
-                             games: [LibraryGame], analyses: [String: GameAnalysis], now: Date) -> PairAssignment? {
-        guard let id = exercise.gameID, let ply = exercise.sourcePly, let other = exercise.sibling,
-              let item = games.first(where: { $0.id == id }),
+    // Planning only needs eligibility. Exposure affects the assignment's
+    // history labels, never whether a pair enters the draw.
+    internal func eligiblePair(_ exercise: Exercise, fromDaily: Bool, games: [String: LibraryGame],
+                               analyses: [String: GameAnalysis]) -> MistakeEpisode? {
+        guard let id = exercise.gameID, let ply = exercise.sourcePly, let item = games[id],
               let episode = analyses[id]?.episode(at: ply), !pairDisputed(exercise),
               item.automaticPractice || schedule[episode.prevent]?.manual == true || schedule[exercise]?.manual == true,
               !ambiguousPuzzles.contains(exercise),
               (exercise.isPunishment ? episode.punishment : episode.prevention).trainable else { return nil }
-        let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
-        func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
-        let exposed = Set(attempts.compactMap { key($0.exercise) } + (mixedViews ?? []).compactMap { key($0.exercise) })
         if fromDaily, schedule[exercise] == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true,
            GameMoment(item: item, ply: ply).grade(in: analyses) != .miss { return nil }
+        return episode
+    }
+
+    internal func assignment(_ exercise: Exercise, mode: PairMode, fromDaily: Bool = false, guided: Bool, delay: Int?,
+                             games: [String: LibraryGame], analyses: [String: GameAnalysis],
+                             exposure: inout Set<String>?, now: Date) -> PairAssignment? {
+        guard let other = exercise.sibling,
+              let episode = eligiblePair(exercise, fromDaily: fromDaily, games: games, analyses: analyses) else { return nil }
+        func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: games) }
+        if exposure == nil {
+            exposure = Set(attempts.compactMap { key($0.exercise) } + (mixedViews ?? []).compactMap { key($0.exercise) })
+        }
+        let exposed = exposure ?? []
         let prior = schedule[exercise] != nil || key(exercise).map(exposed.contains) == true
         let related = guided || key(other).map(exposed.contains) == true
         return PairAssignment(episode: episode, mode: mode, fromDaily: fromDaily, guided: guided,
@@ -173,14 +184,16 @@ public extension Practice {
         guard active == nil, (1...10).contains(count), (1...30).contains(delay) else { return }
         let deck = PairDeck(games: games, analyses: analyses, practice: self, mode: mode, now: now)
         var prompts = [Exercise: PairAssignment](), items = [Exercise]()
+        let index = games.indexed
+        var exposure: Set<String>?
         for first in deck.items.prefix(count) {
             guard let task = assignment(first, mode: mode, guided: false, delay: mode == .later ? delay : nil,
-                                        games: games, analyses: analyses, now: now) else { continue }
+                                        games: index, analyses: analyses, exposure: &exposure, now: now) else { continue }
             prompts[first] = task
             items.append(first)
             if mode.together, let second = first.sibling,
                let follow = assignment(second, mode: mode, guided: true, delay: nil,
-                                       games: games, analyses: analyses, now: now) {
+                                       games: index, analyses: analyses, exposure: &exposure, now: now) {
                 prompts[second] = follow
                 items.append(second)
             }

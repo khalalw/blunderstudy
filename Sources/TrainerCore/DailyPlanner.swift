@@ -169,9 +169,7 @@ struct DailyPlanner: Sendable {
             // when its root also qualified as a standalone puzzle.
             var offered = Set<Exercise>()
             for item in pool {
-                guard let id = item.gameID, let ply = item.sourcePly, analyses[id]?.episode(at: ply) != nil,
-                      practice.assignment(item, mode: .mixed, fromDaily: true, guided: false, delay: nil,
-                                          games: games, analyses: analyses, now: now) != nil else { continue }
+                guard practice.eligiblePair(item, fromDaily: true, games: index, analyses: analyses) != nil else { continue }
                 offered.insert(item)
                 add(item, kind: .decision)
             }

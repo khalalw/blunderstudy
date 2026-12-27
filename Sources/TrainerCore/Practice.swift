@@ -131,12 +131,14 @@ public struct Practice: Codable, Sendable, Equatable {
                                analyses: [String: GameAnalysis] = [:], now: Date = .now) {
         guard active == nil, !items.isEmpty else { return }
         var pairs = [Exercise: PairAssignment]()
+        let index = games.indexed
+        var exposure: Set<String>?
         var selected = [Exercise]()
         let holds = familyHolds(at: now)
         for item in items where !holds.contains(item) && !selected.contains(item) {
             if let sibling = item.sibling, selected.contains(sibling) { continue }
             if let task = assignment(item, mode: .mixed, fromDaily: true, guided: false, delay: nil,
-                                     games: games, analyses: analyses, now: now) {
+                                     games: index, analyses: analyses, exposure: &exposure, now: now) {
                 pairs[item] = task
             } else if item.isPunishment { continue }
             selected.append(item)
@@ -242,8 +244,9 @@ public struct Practice: Codable, Sendable, Equatable {
             return !keys.contains(next.position.practiceKey)
         }) else { return false }
         if replacement.isPunishment {
+            var exposure: Set<String>?
             guard let task = assignment(replacement, mode: .mixed, fromDaily: true, guided: false, delay: nil,
-                                        games: library, analyses: analyses, now: now) else { return false }
+                                        games: byID, analyses: analyses, exposure: &exposure, now: now) else { return false }
             if set.pairs == nil { set.pairs = [:] }
             set.pairs?[replacement] = task
         }
