@@ -33,7 +33,7 @@ struct PracticeHistory {
         if try PracticeParts.present(db) {
             // Never overwrite a partially populated split or merge it with inline data.
             var restored = practice, fields: [String]?
-            try PracticeParts.restore(db, into: &restored, export: &fields)
+            try PracticeParts.restore(db, into: &restored, recover: true, export: &fields)
             return
         }
         let history = PracticeHistory(old: Practice(), new: practice)
@@ -190,7 +190,7 @@ struct PracticeHistory {
         }
         var result = head
         var fields: [String]? = export == nil ? nil : []
-        try PracticeParts.restore(db, into: &result, export: &fields)
+        try PracticeParts.restore(db, into: &result, recover: recover, export: &fields)
         result.historyLengths = nil
         result.attempts = try read(.attempts, count: lengths[0])
         result.measurements?.records = try read(.observations, count: lengths[1])

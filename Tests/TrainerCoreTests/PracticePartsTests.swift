@@ -442,10 +442,82 @@ extension PracticePartsTests {
         await library.open(file: file)
         try #require(library.ready && !library.temporary && library.problem != nil)
         let saved = try #require(store.snapshot().practice)
-        #expect(saved.lab.history.isEmpty && saved.lab.current == nil && saved.repertoire?.isEmpty == true)
+        #expect(saved.lab.history.isEmpty && saved.lab.current == nil)
+        #expect(saved.repertoire == before.repertoire)
         #expect(saved.registrations?.isEmpty == true && saved.skillBaselines?.isEmpty == true)
         let backup = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .first { $0.lastPathComponent.hasPrefix("Before-recovery-") })
         #expect(try LocalStore(file: backup).snapshot().practice == before)
+    }
+}
+
+extension PracticePartsTests {
+    @MainActor @Test(arguments: [26, 27], ["run", "card", "key", "entry", "reply"])
+    func recoverableRowsKeepOtherPracticeEditable(version: Int, damage: String) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game()
+        var expected = try populated(game)
+        let card = try #require(expected.lab.cards.values.first)
+        let invalid = LabExercise(source: .study("Invalid"), line: card.exercise.line, goal: .loss, evidence: "Synthetic")
+        let opening = try #require(openings(game, expected).first)
+        if damage == "reply" { expected.repertoire?[opening.id] = Preparation(move: "a1a8") }
+        var original = expected
+        switch damage {
+        case "run":
+            original.labRecord?.history.append(LabRun(seed: invalid, selection: .chosen, now: date))
+        case "card":
+            original.labRecord?.cards[invalid.key] = LabCard(exercise: invalid, card: card.card)
+        case "key":
+            original.labRecord?.cards["wrong"] = card
+        case "entry":
+            original.labRecord?.catalog?.add(invalid)
+        default: break
+        }
+        if version == 26 {
+            _ = try legacy(original, game: game, version: version)
+        } else {
+            try LocalStore(file: file).save(adding: [game.record], practice: JSONEncoder().encode(original), revision: 0)
+        }
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.ready && !library.temporary)
+        #expect(library.practice == expected)
+        let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Before-recovery-") }
+        if damage == "reply" {
+            #expect(library.problem == nil && backups.isEmpty)
+            let entries = openings(game, library.practice)
+            #expect(entries.first?.prepared == nil && entries.last?.prepared != nil)
+        } else {
+            #expect(library.problem != nil && backups.count == 1)
+            let backup = try LocalStore(file: #require(backups.first))
+            #expect(try backup.snapshot(recover: true).practice == original)
+        }
+        try #require(library.edit { $0.labRecord?.current?.seconds += 1 })
+        expected.labRecord?.current?.seconds += 1
+        let reopened = Library()
+        await reopened.open(file: file)
+        #expect(reopened.ready && !reopened.temporary && reopened.problem == nil)
+        #expect(reopened.practice == expected)
+    }
+
+    @MainActor @Test(arguments: [5, 6])
+    func invalidRunsRespectIsolationLimit(_ count: Int) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game(), store = try LocalStore(file: file)
+        let expected = try populated(game)
+        var original = expected
+        let seed = try #require(expected.lab.current?.seed)
+        for _ in 0..<count {
+            var run = LabRun(seed: seed, selection: .chosen, now: date)
+            run.pending = "a1a8"
+            original.labRecord?.history.append(run)
+        }
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(original), revision: 0)
+        let library = Library()
+        await library.open(file: file)
+        #expect(library.ready && library.temporary == (count > 5) && library.problem != nil)
+        #expect(library.practice == expected)
+        #expect(try store.snapshot(recover: true).practice == (count > 5 ? original : expected))
     }
 }

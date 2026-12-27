@@ -146,7 +146,7 @@ struct PracticeParts: Codable, Equatable {
 
     /// On export reuse the validated JSON fragments verbatim. Re-encoding sets
     /// can change their order and JSONSerialization can drop leading U+FEFF.
-    static func restore(_ db: Connection, into value: inout Practice, export: inout [String]?) throws {
+    static func restore(_ db: Connection, into value: inout Practice, recover: Bool, export: inout [String]?) throws {
         let decoder = JSONDecoder()
         func decode<T: Decodable>(_ data: Data) throws -> T {
             guard let row = try? decoder.decode(T.self, from: data) else { throw failure }
@@ -198,7 +198,7 @@ struct PracticeParts: Codable, Equatable {
         var cards = [String]()
         try db.records("SELECT id, record FROM lab_cards ORDER BY id") { key, data in
             let card: LabCard = try decode(data)
-            guard card.exercise.key == key, lab.cards.updateValue(card, forKey: key) == nil else { throw failure }
+            guard lab.cards.updateValue(card, forKey: key) == nil else { throw failure }
             if export != nil { cards.append(try json(key) + ":" + String(decoding: data, as: UTF8.self)) }
         }
         if parts.hasLab {
@@ -212,8 +212,13 @@ struct PracticeParts: Codable, Equatable {
         try db.records("SELECT id, record FROM repertoire ORDER BY id") { key, data in
             let id: OpeningID = try decode(Data(key.utf8))
             let reply: Preparation = try decode(data)
-            guard try openingKey(id) == key, let board = try? Position(fen: id.key + " 0 1"),
-                  board.parse(reply.move)?.uci == reply.move, replies.updateValue(reply, forKey: id) == nil else { throw failure }
+            guard try openingKey(id) == key, replies.updateValue(reply, forKey: id) == nil else { throw failure }
+            // Opening coverage ignores an illegal reply. Preserve it for the
+            // player to replace without making unrelated practice read-only.
+            if !recover {
+                guard let board = try? Position(fen: id.key + " 0 1"),
+                      board.parse(reply.move)?.uci == reply.move else { throw failure }
+            }
             if export != nil { raw.append(key + "," + String(decoding: data, as: UTF8.self)) }
         }
         guard replies.count == (parts.replies ?? 0), lab.cards.count == parts.cards else { throw failure }
@@ -223,6 +228,7 @@ struct PracticeParts: Codable, Equatable {
         }
         value.registrations = try rows("registrations", parts.registrations, "registrations", into: &export)
         value.skillBaselines = try rows("skill_baselines", parts.skills, "skillBaselines", into: &export)
-        guard PracticeParts(value) == parts, lab.valid else { throw failure }
+        // Recovery counts individual invalid Lab records before isolating them.
+        guard PracticeParts(value) == parts, recover || lab.valid else { throw failure }
     }
 }
