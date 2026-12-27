@@ -382,6 +382,8 @@ struct RootView: View {
                         if !showingExamples && !boardFocused { WorkspaceStatus(library: library) }
                     }
                 }
+                // Fractional page widths can shift centered sidebar labels by a pixel.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .background(Desk.base)
                 .navigationTitle("Blunderstudy")
                 .toolbar {
