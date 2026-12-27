@@ -80,6 +80,16 @@ struct DailyPlanner: Sendable {
         var focus = [Exercise: DecisionContext]()
         var candidates = [DailyChoice]()
 
+        // Estimating pace can scan the entire attempt history. All candidates
+        // in this pass see the same practice snapshot, even across awaits.
+        var paces = [DailyKind: Double]()
+        func pace(_ kind: DailyKind) -> Double {
+            if let seconds = paces[kind] { return seconds }
+            let seconds = practice.dailyPace(kind)
+            paces[kind] = seconds
+            return seconds
+        }
+
         if !session.samples && (resources.includeStudies || session.studiesOnly == true) {
             for card in practice.studyDue(games: index, at: now) {
                 let board = card.position
@@ -93,7 +103,7 @@ struct DailyPlanner: Sendable {
                 use.sources = origins
                 let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
                                      use: use, study: StudyReturn(cardID: card.id))
-                candidates.append(DailyChoice(slot: slot, due: card.due, seconds: practice.dailyPace(.study)))
+                candidates.append(DailyChoice(slot: slot, due: card.due, seconds: pace(.study)))
             }
         }
         if session.studiesOnly == true { return select(candidates, using: &random) }
@@ -127,7 +137,7 @@ struct DailyPlanner: Sendable {
                                board: board.practiceKey, sibling: item.sibling?.practiceKey(in: index),
                                family: board.needsTables ? board.labFamily : nil, focus: emphasis)
             let slot = DailySlot(kind: kind, due: due != nil, reason: reason, use: use)
-            var choice = DailyChoice(slot: slot, due: due, seconds: practice.dailyPace(kind), exercise: item)
+            var choice = DailyChoice(slot: slot, due: due, seconds: pace(kind), exercise: item)
             if due == nil, let id = item.gameID, let game = index[id], let ply = item.sourcePly {
                 let moment = GameMoment(item: game, ply: ply)
                 choice.original = moment.grade(in: analyses)
@@ -196,7 +206,7 @@ struct DailyPlanner: Sendable {
                let history = try? await referenceHistory(sources: sources),
                let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
                                                                  linked: resources.linked, now: now) {
-                let cost = practice.dailyPace(.reference)
+                let cost = pace(.reference)
                 for puzzle in refs.due where !used.contains(puzzle.board.practiceKey) && !families.contains(puzzle.board.labFamily) {
                     let origins = refs.sources[puzzle.id] ?? puzzle.gameKeys
                     guard origins.isDisjoint(with: sources), !reserved.contains(puzzle.board.practiceKey) else { continue }
@@ -207,11 +217,11 @@ struct DailyPlanner: Sendable {
                     candidates.append(DailyChoice(slot: slot, due: puzzle.due, seconds: cost))
                 }
                 if !refs.ready.isEmpty {
-                    candidates += examples(refs.ready, focus: weaknesses)
+                    candidates += examples(refs.ready, focus: weaknesses, seconds: cost)
                 }
             }
 
-            let endingCost = practice.dailyPace(.ending)
+            let endingCost = pace(.ending)
             // This preference applies only to full Lab runs. Endgame positions
             // in ordinary decisions and puzzles keep their own eligibility.
             if resources.includeEndgames, session.remaining >= endingCost {
@@ -274,7 +284,7 @@ struct DailyPlanner: Sendable {
                   let board = Decision(item, library: index)?.position else { return }
             let use = DailyUse(game: item.gameID, board: board.practiceKey)
             let slot = DailySlot(kind: kind, due: false, reason: DailyResult.replayReason, use: use, replay: true)
-            candidates.append(DailyChoice(slot: slot, due: nil, seconds: practice.dailyPace(kind), exercise: item))
+            candidates.append(DailyChoice(slot: slot, due: nil, seconds: pace(kind), exercise: item))
         }
         if !session.samples { await more(.personal) }
         if session.samples || (candidates.isEmpty && session.results.allSatisfy { $0.kind == .sample }) {
@@ -298,15 +308,16 @@ struct DailyPlanner: Sendable {
 }
 
 extension DailyPlanner {
-    func examples(_ ready: [ExampleSkill: Int], focus: ExampleFocus) -> [DailyChoice] {
+    func examples(_ ready: [ExampleSkill: Int], focus: ExampleFocus, seconds: Double? = nil) -> [DailyChoice] {
         let top = focus.targets
+        let cost = seconds ?? practice.dailyPace(.reference)
         return ExampleSkill.allCases.compactMap { skill in
             guard let count = ready[skill], count > 0 else { return nil }
             let targeted = top.contains(skill)
             let reason = targeted ? focus.reason(for: skill) : nil
             let slot = DailySlot(kind: .reference, due: false, reason: reason ?? ExampleFocus.generalReason,
                                  use: DailyUse(skill: skill), skill: skill)
-            return DailyChoice(slot: slot, due: nil, seconds: practice.dailyPace(.reference),
+            return DailyChoice(slot: slot, due: nil, seconds: cost,
                                available: count, targeted: targeted)
         }
     }
