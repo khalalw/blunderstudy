@@ -264,6 +264,7 @@ enum MixedSearch {
             : last.assessment(earlier: first, training: true)
         assessment.searchProfile = .init(.standard)
         assessment.comparisonBudgets = budgets
+        if reference == nil || reference?.uci == assessment.best { assessment.retainReply(from: first) }
         return assessment
     }
 

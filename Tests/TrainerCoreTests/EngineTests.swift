@@ -456,6 +456,44 @@ struct EngineTests {
         #expect(try searches().count == 18)
     }
 
+    @Test(arguments: [false, true])
+    func puzzleReplyUsesBothBudgetsAtTheMissedTurn(split: Bool) async throws {
+        let file = try fixture("""
+            case "$line" in
+                *d2f3) root=d2f3; pv="g7g6"; score="cp 0 wdl 0 1000 0" ;;
+                *) root=a2a3; pv="d8d2 h2h3 g7g6 f1e1 f8g7 e1f1 f7f6"
+                   if [ "\(split)" = true ]; then
+                       case "$line" in *200000*) pv="a7a6" ;; esac
+                   fi
+                   score="cp -380 wdl 0 0 1000" ;;
+            esac
+            echo "info depth 15 score $score pv $root $pv"
+            echo "bestmove $root"
+        """)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let fen = "3r2k1/p4ppp/8/8/8/8/P2N3P/6K1 w - - 0 1"
+        let prefix = ["g1f1", "g8f8"]
+        let root = try Position(fen: fen)
+        let line = try LabLine(initialFEN: fen, prefix: prefix)
+        let move = try #require(line.board.parse("a3"))
+        let reply = try #require(line.board.playing(move).parse("Rxd2"))
+        let check = try await EngineAnalysis.check(executable: file, initialFEN: fen, prefix: prefix,
+                                                   move: move.uci, puzzleSolution: "d2f3")
+        #expect(check.stable && check.grade == .miss && check.witness == nil)
+        let expected: PracticeReplyEvidence? = split ? nil : .capture(reply)
+        #expect(check.practiceReply(at: line, prefix: [], move: move) == expected)
+        let moves = prefix + ["d2f3"]
+        let plan = try #require(PuzzlePlan(root: root, best: moves, earlier: moves))
+        var run = PuzzleRun(line: moves, ply: 2)
+        _ = run.accept(move)
+        let result = PuzzleResult(run: run, plan: plan, root: root, retry: false)
+        let saved = try #require(result.assessment(check, root: root))
+        let restored = try JSONDecoder().decode(Assessment.self, from: JSONEncoder().encode(saved))
+        #expect(restored.practiceReply(at: line, prefix: prefix, move: move) == expected)
+        #expect(restored.practiceReply(at: line, prefix: [], move: move) == nil)
+        #expect(restored.witness == nil)
+    }
+
     @Test func illegalEarlyPuzzleLineCannotSeedAnotherComparison() async throws {
         let file = try fixture("""
             root=${line##* }

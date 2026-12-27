@@ -47,11 +47,14 @@ public struct Assessment: Sendable, Codable, Equatable {
         case best, bestLine, playedLine, verdict, detail, stable, grade, material
         case legacyAttackPreview = "attackPreview"
         case revisedAttackPreview, exchangePreview, recapturePreview, defensePreview, focusedPreview, departurePreview, witnessPreview, liveDeparture
-        case mateOpportunity, witness, tacticalTrace, searchProfile
+        case mateOpportunity, witness, tacticalTrace, searchProfile, replyLine
         case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback
     }
     /// Only from unrestricted root discovery, before the played move is scored.
     public internal(set) var mateOpportunity: [String]? = nil
+    // The earlier search of a submitted move can support a reply without
+    // establishing independent discovery of the best move at the puzzle root.
+    var replyLine: [String]? = nil
     /// Agreed unrestricted candidate and the earlier matched-budget evidence.
     /// Older analyses have no witness and cannot generate a personal puzzle.
     public internal(set) var witness: SearchWitness?
@@ -449,7 +452,9 @@ public enum EngineAnalysis {
         var assessment = last.assessment(earlier: first, training: training)
         assessment.searchProfile = profile
         assessment.comparisonBudgets = budgets
-        if key.puzzleSolution == nil {
+        if puzzle != nil {
+            assessment.retainReply(from: first)
+        } else {
             assessment.scores = MatchedScores(earlyBest: first.best.expected, earlyPlayed: first.played.expected,
                 best: last.best.expected, played: last.played.expected,
                 agreed: first.best.root == last.best.root && first.best.agrees(with: last.best)

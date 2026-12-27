@@ -196,6 +196,10 @@ public struct Decision: Sendable {
         func legal(_ line: [String]) -> Bool {
             line == best || line == played || position.hasLegalLine(line)
         }
+        if let earlier = assessment.replyLine {
+            guard assessment.stable, assessment.grade == .miss, earlier.count >= 2,
+                  played.starts(with: earlier.prefix(2)), legal(earlier) else { return false }
+        }
         if let trace = assessment.tacticalTrace, trace.count > 7 || !legal(trace) { return false }
         return assessment.witness?.valid(move: move, best: assessment.best, legal: legal) ?? true
     }
