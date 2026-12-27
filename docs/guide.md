@@ -35,6 +35,17 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 
 After the board resets, choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis first and asks local Stockfish only if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
 
+<details>
+<summary>See an example where two pawns can take the same knight</summary>
+
+| 1. A red × marks cxd5 | 2. The pawn and knight return |
+| --- | --- |
+| ![The white pawn from c4 has a red × on d5.](images/practice-miss.png) | ![The pawn is back on c4, the knight is on d5 and Show reply is available.](images/practice-retry.png) |
+| **3. Show reply explains the danger** | **4. A green ✓ marks exd5** |
+| ![Moving the c-pawn lets the rook take the knight on c1 with checkmate.](images/practice-reply.png) | ![Taking with the e-pawn instead keeps the c-file blocked.](images/practice-correct.png) |
+
+</details>
+
 After solving or choosing **Show solution**, step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
