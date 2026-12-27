@@ -730,6 +730,7 @@ struct GameWorkspaceTests {
             // and hit testing on multiple subviews. Count distinct on-screen frames.
             @MainActor func names(_ view: NSView, seen: inout [String: Set<NSRect>]) -> [String] {
                 var elements = view.accessibilityChildren() ?? []
+                if view === host { elements += host.visibleControls(named: "Opening hidden") }
                 if view.enclosingScrollView != nil {
                     let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
                     let point = window.convertPoint(toScreen: view.convert(center, to: nil))
