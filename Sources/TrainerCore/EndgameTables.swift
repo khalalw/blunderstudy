@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import CBlunderstudy
 
 /// Optimal play from this position, expressed for the side to move.
@@ -36,6 +37,17 @@ extension Position {
 /// replay supplies history. No inferred repetition state for partial studies.
 public actor EndgameTables {
     public static let shared = EndgameTables()
+
+    /// The selection outlives Settings. Only a verified switch of CURRENT
+    /// invalidates scans, even if Settings closes immediately afterwards.
+    @MainActor @Observable fileprivate final class Installation {
+        nonisolated init() {}
+        var generation = 0
+        func published() { generation += 1 }
+    }
+    private nonisolated let installation = Installation()
+    @MainActor public var installationGeneration: Int { installation.generation }
+
     static let catalog = "c2cef5fb96fa674312773a2ff575a5df20f327be33bc3969f162c423bfaa5a18"
     let directory: URL
     private var installing = false
@@ -66,12 +78,18 @@ public actor EndgameTables {
     /// Only an explicit download or folder selection can start installation.
     /// Probes continue using the previous release until the pointer changes.
     public func install(from folder: URL?, progress: @Sendable (Int) async -> Void) async throws {
+        try await install(from: folder, progress: progress, release: TableRelease.standard, verify: Self.check)
+    }
+
+    func install(from folder: URL?, progress: @Sendable (Int) async -> Void,
+                 release: @Sendable () throws -> TableRelease, verify: @Sendable (String) -> Bool) async throws {
         guard !installing else { throw StorageError("A tablebase installation is already running.") }
         installing = true
         defer { installing = false }
         if verified() { return }
         try Task.checkCancellation()
-        try await TableRelease.standard().install(in: directory, from: folder, progress: progress, verify: Self.check)
+        try await release().install(in: directory, from: folder, progress: progress, verify: verify)
+        await installation.published()
     }
     #endif
 

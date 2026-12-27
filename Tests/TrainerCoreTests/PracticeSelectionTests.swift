@@ -105,3 +105,88 @@ struct PracticeSelectionTests {
         #expect(rng.state == state(after: 16))
     }
 }
+
+extension PracticeSelectionTests {
+    @MainActor @Test func dailyReportsFollowEvidenceAndCorrections() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = try fixture.game("1.e4 e5 2.Nf3", id: 1)
+        let other = try fixture.game("1.d4 d5 2.Nf3", id: 2)
+        library.games = [item, other]
+        let job = try miss(item, paired: true)
+        let pair = try #require(job.episode(at: 2))
+        library.checkpoint([job, GameAnalysis(other)])
+        let snapshot = DailyReports(library)
+        library.checkpoint([try miss(other)])
+        // An old plan finishing after a checkpoint must use its original versions.
+        #expect(snapshot.report(items: library.games, confirmedEndings: [])?.checked == 1)
+        func report() throws -> SkillReport {
+            try #require(DailyReports(library).report(items: library.games, confirmedEndings: []))
+        }
+        #expect(try report().checked == 2)
+        library.remove(other)
+        #expect(try report().total == 2)
+        #expect(try report().patterns.first?.examples.first?.reply == .absent)
+        try #require(library.edit { $0.togglePairDispute(pair) })
+        #expect(try report().patterns.first?.examples.first?.reply == nil)
+        try #require(library.edit { $0.toggleFinding(.skill(.opening), at: pair.prevent) })
+        #expect(try report().groups.first?.misses == 0)
+        #expect(try report().patterns.first?.disputed == 1)
+    }
+
+    @MainActor @Test func dailyReportsFollowMixedDisputesAndConfirmedEndings() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let mixed = MixedDecisionTests()
+        let game = try mixed.fixture(mixed.spanish)
+        library.games = [game]
+        library.checkpoint([try mixed.prepared(game)])
+        func sampled() -> Bool {
+            let report = DailyReports(library).report(items: [game], confirmedEndings: [])
+            return report?.patterns.contains { $0.id == .sampled(.improvement) } == true
+        }
+        #expect(sampled())
+        try #require(library.edit { $0.mixedDisputes = [.game(game.id, 4): mixed.now] })
+        #expect(!sampled())
+
+        let ending = try mixed.fixture("[SetUp \"1\"]\n[FEN \"1k6/8/8/K7/4P3/8/8/8 w - - 0 1\"]\n\n1.Kb4 Ka7 1-0")
+        let move = GameReportTests().move(played: "a5b4", best: "a5b6", before: 2000, after: 1000)
+        var job = GameAnalysis(ending)
+        try job.record(move, at: 0, in: ending)
+        job.add(EndingReview(rules: 1, catalog: EndgameTables.catalog, reviewed: move.checked,
+                             checked: mixed.now, before: .win, best: nil, played: .draw), at: 0)
+        library.games.append(ending)
+        library.checkpoint([job])
+        let reports = DailyReports(library)
+        func conversions(_ confirmed: Set<Exercise>) -> Int? {
+            reports.report(items: [ending], confirmedEndings: confirmed)?.patterns.first { $0.id == .conversion }?.misses
+        }
+        #expect(conversions([]) == nil)
+        #expect(conversions([.game(ending.id, 0)]) == 1)
+    }
+
+    @MainActor @Test func partialReportsAndPreviousLibrariesCannotSupplyToday() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = try fixture.game("1.e4 e5 2.Nf3", id: 1)
+        let library = Library()
+        library.games = [item]
+        library.analyses = [item.id: try miss(item)]
+        let previous = DailyReports(library)
+        let cancelled = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return previous.report(items: [item], confirmedEndings: [])
+        }
+        #expect(await cancelled.value == nil)
+        #expect(previous.report(items: [item], confirmedEndings: [])?.checked == 1)
+        let file = folder.appendingPathComponent("different.sqlite")
+        try LocalStore(file: file).save(adding: [item.record], practice: JSONEncoder().encode(Practice()),
+                                        revision: 0, analyses: [GameAnalysis(item)])
+        await library.open(file: file)
+        try #require(library.ready && library.analysisVersion(for: item.id) == 0)
+        #expect(DailyReports(library).report(items: library.games, confirmedEndings: [])?.checked == 0)
+        let cache = library.dailyReportCache
+        _ = try await library.compactHistory()
+        #expect(cache !== library.dailyReportCache)
+    }
+}

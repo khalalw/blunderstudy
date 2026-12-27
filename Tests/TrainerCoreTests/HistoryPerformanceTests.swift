@@ -314,3 +314,122 @@ func syntheticYearPerformance() async throws {
     await again.open(file: file)
     #expect(again.ready && again.problem == nil && again.practice.attempts == retained)
 }
+
+/// Legal, completed games with synthetic verdicts. Persist and reload them so
+/// the benchmark exercises the same validation and ordering as a real library.
+@MainActor
+private func saveAnalyzedYear(to file: URL, now: Date) async throws {
+    let library = Library()
+    await library.open(file: file)
+    var random = DailyRandom(state: 42)
+    var games = [LibraryGame](), jobs = [GameAnalysis]()
+    var distinct = Set<String>()
+    let clocks = ["600", "600+5", "900+10"]
+    while games.count < 3000 {
+        var board = Position(), moves = [String]()
+        for ply in 0..<24 {
+            guard let move = board.legalMoves.randomElement(using: &random) else { break }
+            let prefix = ply.isMultiple(of: 2) ? "\(ply / 2 + 1)." : ""
+            moves.append(prefix + board.san(move))
+            board = board.playing(move)
+        }
+        guard moves.count == 24, !board.legalMoves.isEmpty else { continue }
+        let i = games.count
+        let item = try InsightsTests().game(moves.joined(separator: " "), id: 10_000_000_000 + i,
+            clock: clocks[i % clocks.count], end: now.addingTimeInterval(Double(i - 3000) * 10512))
+        var job = GameAnalysis(item)
+        for ply in item.playerPlies {
+            let root = item.game.positions[ply]
+            distinct.insert(root.practiceKey)
+            let played = item.game.moves[ply]
+            let other = root.legalMoves.first { $0 != played }
+            let miss = ply > 0 && (i + ply).isMultiple(of: 5) && other != nil
+            let best = (miss ? other ?? played : played).uci
+            let targets = ply == 0 ? [] : root.newTargets(after: item.game.positions[ply - 1])
+            let result = Assessment(best: best, bestLine: [best], playedLine: [played.uci], verdict: "Synthetic",
+                detail: "", stable: true, grade: miss ? .miss : .sound,
+                material: .init(targets, targets.isEmpty ? .clear : .uncertain, "Synthetic"))
+            try job.record(.init(assessment: result, engine: "Synthetic", checked: now), at: ply, in: item)
+            if miss, ply == 10, let reply = item.game.positions[ply + 1].legalMoves.first(where: { $0 != item.game.moves[ply + 1] }) {
+                func role(_ move: String, _ runner: String) -> EpisodeLine {
+                    EpisodeLine(moves: [move], earlier: [move], proof: .unique([.engine(gap: 400, runner: [runner])]))
+                }
+                let pair = MistakeEpisode(id: UUID(), gameID: item.id, ply: ply, prevention: role(best, played.uci),
+                    punishment: role(reply.uci, item.game.moves[ply + 1].uci), effect: .missed, consequence: "Synthetic",
+                    exact: false, checked: now, engine: "Synthetic", sourceDate: now)
+                try job.recordEpisode(EpisodeCheck(episode: pair), at: ply, in: item)
+            }
+        }
+        games.append(item)
+        jobs.append(job)
+    }
+    try #require(distinct.count > 28000)
+    print("Analyzed year · \(distinct.count) distinct player positions")
+    try library.merge(games, fromSync: true, analyze: false, state: library.syncState)
+    var practice = Practice()
+    for i in 0..<5000 {
+        let item = games[i % games.count], ply = i < games.count ? 6 : 8
+        let move = item.game.moves[ply]
+        practice.attempts.append(Attempt(id: UUID(), exercise: .game(item.id, ply), submitted: now,
+            uci: move.uci, san: item.game.positions[ply].san(move)))
+    }
+    try #require(library.save(practice, jobs: jobs))
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MEASURE_HISTORY"] == "1"))
+func syntheticAnalyzedYearPerformance() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("Year.sqlite")
+    let now = Date(timeIntervalSince1970: 1_780_000_000)
+    try await saveAnalyzedYear(to: file, now: now)
+    // Select the scan path. No position can have six or fewer pieces in 24 plies.
+    try "set-synthetic".write(to: folder.appendingPathComponent("CURRENT"), atomically: true, encoding: .utf8)
+    let tables = EndgameTables(directory: folder)
+    let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+    var samples = [String: [Double]]()
+    func clock() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
+    for _ in 1...21 {
+        let library = Library()
+        let start = clock()
+        await library.open(file: file)
+        samples["open", default: []].append(clock() - start)
+        try #require(library.ready && !library.temporary && library.problem == nil)
+        try #require(library.games.count == 3000 && library.analyses.count == 3000 && library.practice.attempts.count == 5000)
+        let original = library.practice
+        let session = DailySession(minutes: 10, count: 10, samples: false, seed: 42)
+        try #require(library.edit { $0.daily = session })
+        var picks = [Exercise]()
+        for label in ["first", "next"] {
+            let daily = try #require(library.practice.daily)
+            let before = clock()
+            let chosen = try await library.nextToday(daily, linked: [], engineAvailable: false, range: 1000...1600,
+                                                       store: store, now: now)
+            samples[label, default: []].append(clock() - before)
+            try #require(chosen)
+            picks.append(try #require(library.practice.active?.current))
+            let live = try #require(library.practice.daily)
+            try #require(library.advanceToday(live, seconds: 20, completed: false, now: now))
+        }
+        try #require(library.edit { $0 = original })
+        let scan = clock()
+        let scanned = await library.refreshEndings(using: tables)
+        samples["scan", default: []].append(clock() - scan)
+        try #require(scanned != nil)
+        let groups = Dictionary(grouping: library.games, by: MaterialPool.init)
+        let before = clock()
+        let reports = groups.values.map { SkillReport(items: $0, analyses: library.analyses, practice: original) }
+        samples["skills", default: []].append(clock() - before)
+        let counts = Skill.allCases.map { skill in
+            reports.flatMap(\.groups).filter { $0.id == skill }.reduce(0) { $0 + $1.resolved }
+        }
+        try #require(reports.count == 3 && reports.reduce(0) { $0 + $1.checked } == 36000)
+        // Seed 42 on the uncached planner, in Skill.allCases order.
+        #expect(picks == [.game("chesscom-live-10000001802", 18), .punish("chesscom-live-10000000000", 10)])
+        #expect(counts == [29973, 5992, 0, 402, 0, 0, 0, 163])
+    }
+    for (label, values) in samples.sorted(by: { $0.key < $1.key }) {
+        let times = values.sorted()
+        print("Analyzed year · \(label) ms median \(times[10]) p95 \(times[19])")
+    }
+}

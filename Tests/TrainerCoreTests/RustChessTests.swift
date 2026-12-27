@@ -236,7 +236,8 @@ struct RustChessTests {
         await reopened.open(file: scratch)
         try #require(reopened.ready)
         let again = await reopened.refreshEndings()
-        #expect(again == scanned)
+        #expect(again == reopened.analysisChangeNumber)
+        #expect(reopened.changeNumber == rust.changeNumber)
         let checked = try LocalStore(file: scratch).read()
         let unchanged = right.practice == checked.practice && right.sync == checked.sync &&
             right.games == checked.games

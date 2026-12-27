@@ -86,10 +86,22 @@ public final class Library {
     }
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
-    public internal(set) var analyses: [String: GameAnalysis] = [:]
+    public internal(set) var analyses: [String: GameAnalysis] = [:] {
+        didSet { analysisChangeNumber += 1 }
+    }
+    /// Ending scans depend on published analyses, independent of practice saves.
+    public private(set) var analysisChangeNumber = 0
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     private var analysisRevisions = [String: Int]()
+    @ObservationIgnored private(set) var dailyReportCache = DailyReports.Cache()
+
+    private func resetAnalysisVersions() {
+        analysisRevisions.removeAll()
+        // An older planner may still finish after a reload. Retire its cache too.
+        dailyReportCache = DailyReports.Cache()
+    }
+
     public func analysisVersion(for id: String) -> Int? {
         analyses[id] == nil ? nil : analysisRevisions[id, default: 0]
     }
@@ -128,6 +140,7 @@ public final class Library {
             try Task.checkCancellation()
             self.accounts = sync
             self.analyses = analyses
+            resetAnalysisVersions()
             #if os(macOS)
             if !analyses.isEmpty { maiaRevision += 1 }
             #endif
@@ -187,7 +200,7 @@ public final class Library {
         practice = state.practice
         accounts = state.accounts
         analyses = state.analyses
-        analysisRevisions.removeAll()
+        resetAnalysisVersions()
         revision = state.report.revision
         store = storage
         ready = true
@@ -409,7 +422,7 @@ public final class Library {
             #if os(macOS)
             updateMaia(id, replacing: analyses[id], with: nil)
             #endif
-            analyses[id] = nil
+            if analyses[id] != nil { analyses[id] = nil }
             analysisRevisions[id] = nil
         }
         waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }

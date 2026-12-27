@@ -78,7 +78,7 @@ struct BackgroundAnalysis: ViewModifier {
 
     @State private var summary = QueueSummary()
     @State private var pool = AnalysisPool()
-    @State private var scannedRevision: Int?
+    @State private var scannedRevision: EndingScan?
     private struct Schedule: Equatable {
         let epoch: UUID?
         let revision, completions: Int
@@ -95,14 +95,36 @@ struct BackgroundAnalysis: ViewModifier {
     @AppStorage("puzzles.paused") private var puzzlesPaused = false
     @State private var now = Date.now
 
-    private var needsEndings: Bool {
-        library.ready && library.busy == nil && !library.temporary && summary.queued.isEmpty &&
-            library.analysisProblem == nil && library.reportingGames.isEmpty && !engine.interactiveAnalysisActive && scannedRevision != library.changeNumber
+    struct EndingScan: Equatable {
+        let analysis: Int
+        let installation: Int
+
+        func permitted(hold: AnalysisHold?) -> Self? { hold == nil ? self : nil }
+
+        // A scan can publish analyses of its own, but it cannot cover a
+        // table selection that arrived while it was running.
+        func completed(at revision: Int) -> Self {
+            Self(analysis: revision, installation: installation)
+        }
+    }
+
+    static func pendingEndingScan(_ library: Library, after scanned: EndingScan?,
+                                  using tables: EndgameTables = .shared) -> EndingScan? {
+        guard library.ready, library.busy == nil, !library.temporary, library.analysisProblem == nil,
+              library.reportingGames.isEmpty else { return nil }
+        let current = EndingScan(analysis: library.analysisChangeNumber, installation: tables.installationGeneration)
+        return current == scanned ? nil : current
+    }
+
+    private var pendingEndings: EndingScan? {
+        guard summary.queued.isEmpty, !engine.interactiveAnalysisActive else { return nil }
+        return Self.pendingEndingScan(library, after: scannedRevision)
     }
 
     func body(content: Content) -> some View {
         let rankable = maiaAvailable && library.ready && !library.temporary && library.maiaRevision > 0 && !library.analyses.isEmpty
-        let monitoring = engine.url != nil || needsEndings || rankable
+        let pending = pendingEndings
+        let monitoring = engine.url != nil || pending != nil || rankable
         let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.maiaRevision : nil
         let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
             completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
@@ -110,7 +132,7 @@ struct BackgroundAnalysis: ViewModifier {
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
         let workspace = NSWorkspace.shared.notificationCenter
-        let endingRevision = needsEndings && hold == nil ? library.changeNumber : nil
+        let endingRevision = pending?.permitted(hold: hold)
         content
             .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
             .environment(\.analysisHold, hold)
@@ -178,11 +200,12 @@ struct BackgroundAnalysis: ViewModifier {
             }
             .task(id: endingRevision, priority: .utility) {
                 guard let endingRevision else { return }
-                while !Task.isCancelled && endingRevision == library.changeNumber {
+                while !Task.isCancelled {
                     refresh()
-                    guard hold == nil, needsEndings else { return }
+                    guard pendingEndings?.permitted(hold: hold) == endingRevision else { return }
                     if let revision = await library.refreshEndings() {
-                        scannedRevision = revision
+                        guard !Task.isCancelled else { return }
+                        scannedRevision = endingRevision.completed(at: revision)
                         return
                     }
                     // Retry transient disk problems without a busy loop.

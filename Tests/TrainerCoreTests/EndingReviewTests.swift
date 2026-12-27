@@ -127,6 +127,29 @@ struct EndingReviewTests {
         }
     }
 
+    @Test func endingScanStaysCurrentAcrossPracticeSavesOnly() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("test.sqlite"))
+        let tables = EndgameTables(directory: folder)
+        let item = try fixture("1.e4 e5 1-0")
+        library.confirmImport([item], analyze: false)
+        let scanned = try #require(await library.refreshEndings(using: tables))
+        try #require(library.edit { $0.scheduleReview(.game(item.id, 0), days: 1) })
+        #expect(library.analysisChangeNumber == scanned)
+        #expect(await library.refreshEndings(using: tables) == scanned)
+
+        var job = GameAnalysis(item)
+        try job.record(review(item, ply: 0), at: 0, in: item)
+        library.checkpoint([job])
+        #expect(library.analysisChangeNumber != scanned)
+        let latest = try #require(await library.refreshEndings(using: tables))
+        #expect(latest == library.analysisChangeNumber)
+        library.remove(item)
+        #expect(library.analysisChangeNumber != latest)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
     func automaticRecheckIsScopedAndDurable() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -153,7 +176,7 @@ struct EndingReviewTests {
         #expect(library.nextAnalysis(session: UUID())?.gameID == pending.id)
         library.setAnalysis(.paused, for: [pending])
         let missing = EndgameTables(directory: folder)
-        let revision = library.changeNumber
+        let revision = library.analysisChangeNumber
         #expect(await library.refreshEndings(using: missing) == revision)
         let cancelled = Task { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
@@ -171,7 +194,7 @@ struct EndingReviewTests {
         #expect(library.analyses[pending.id]?.state == .paused)
         let reopened = Library()
         await reopened.open(file: file)
-        #expect(await reopened.refreshEndings() == revision+1)
+        #expect(await reopened.refreshEndings() == reopened.analysisChangeNumber)
         #expect(reopened.analyses[ending.id]?.endings?[0]?.count == 1)
         #expect(reopened.practice.dueDate(exercise) == practice.dueDate(exercise))
         #expect(try store.read().practice == practiceBefore)

@@ -26,4 +26,25 @@ struct SkillEvidenceTests {
             #expect(report.patterns.contains { $0.id == .skill(.mate) } == verified)
         }
     }
+
+    @Test func candidateProbeKeepsAllMatesAndOnlyMatchingMotifs() throws {
+        let positions = try [
+            Position(),
+            Position(fen: "4k3/8/8/3N4/8/8/8/4K2r w - - 0 1"),
+            Position(fen: "2r4k/8/8/3N4/8/8/8/4K3 w - - 0 1"),
+            Position(fen: "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1")
+        ]
+        for board in positions {
+            let all = TacticalProbe(board, ply: 8).options
+            for candidate in board.legalMoves.map(\.uci) + ["invalid"] {
+                var expected = all
+                for (skill, moves) in all where skill != .mate && !moves.isEmpty {
+                    let matches = moves.filter { $0.uci == candidate }
+                    expected[skill] = matches.isEmpty ? nil : matches
+                }
+                #expect(TacticalProbe(board, ply: 8, candidate: candidate).options == expected)
+            }
+        }
+        #expect((TacticalProbe(positions[3], ply: 8).options[.mate]?.count ?? 0) > 1)
+    }
 }
