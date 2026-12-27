@@ -387,15 +387,9 @@ func syntheticYearPerformance() async throws {
     #expect(again.ready && again.problem == nil && again.practice.attempts == retained)
 }
 
-/// Legal, completed games with synthetic verdicts. Persist and reload them so
-/// the benchmark exercises the same validation and ordering as a real library.
-@MainActor
-private func saveAnalyzedYear(to file: URL, now: Date) async throws {
-    let library = Library()
-    await library.open(file: file)
+private func syntheticGames(now: Date) throws -> [LibraryGame] {
     var random = DailyRandom(state: 42)
-    var games = [LibraryGame](), jobs = [GameAnalysis]()
-    var distinct = Set<String>()
+    var games = [LibraryGame]()
     let clocks = ["600", "600+5", "900+10"]
     while games.count < 3000 {
         var board = Position(), moves = [String]()
@@ -409,6 +403,21 @@ private func saveAnalyzedYear(to file: URL, now: Date) async throws {
         let i = games.count
         let item = try InsightsTests().game(moves.joined(separator: " "), id: 10_000_000_000 + i,
             clock: clocks[i % clocks.count], end: now.addingTimeInterval(Double(i - 3000) * 10512))
+        games.append(item)
+    }
+    return games
+}
+
+/// Legal, completed games with synthetic verdicts. Persist and reload them so
+/// the benchmark exercises the same validation and ordering as a real library.
+@MainActor
+private func saveAnalyzedYear(to file: URL, now: Date) async throws {
+    let library = Library()
+    await library.open(file: file)
+    let games = try syntheticGames(now: now)
+    var jobs = [GameAnalysis]()
+    var distinct = Set<String>()
+    for (i, item) in games.enumerated() {
         var job = GameAnalysis(item)
         for ply in item.playerPlies {
             let root = item.game.positions[ply]
@@ -432,7 +441,6 @@ private func saveAnalyzedYear(to file: URL, now: Date) async throws {
                 try job.recordEpisode(EpisodeCheck(episode: pair), at: ply, in: item)
             }
         }
-        games.append(item)
         jobs.append(job)
     }
     try #require(distinct.count > 28000)
@@ -533,3 +541,350 @@ func syntheticAnalyzedYearPerformance() async throws {
         print("Analyzed year · \(label) ms median \(times[10]) p95 \(times[19])")
     }
 }
+
+#if os(macOS)
+import Darwin
+import Synchronization
+
+// MEASURE_REMINDERS=1 swift test -c release --disable-automatic-resolution --no-parallel --filter syntheticReminderPerformance
+// Use MEASURE_REMINDERS=reveal to run only the Games solution reveal at each size.
+private struct ReminderFixture {
+    static let now = Date(timeIntervalSince1970: 1_790_000_000)
+    let cards: [(Exercise, Practice.Reminder)]
+    let fresh: Exercise
+    let games: [LibraryGame]
+    let jobs: [GameAnalysis]
+    let history: Practice
+
+    init() throws {
+        let games = try syntheticGames(now: Self.now.addingTimeInterval(-90 * 86400))
+        self.games = games
+        let index = games.indexed
+        var seen = Set<String>(), items = [Exercise]()
+        var jobs = [GameAnalysis]()
+        for game in games {
+            var job = GameAnalysis(game)
+            for ply in game.playerPlies where ply >= 4 {
+                let board = game.game.positions[ply], played = game.game.moves[ply]
+                guard let best = board.legalMoves.first(where: { $0 != played }),
+                      seen.insert(board.practiceKey).inserted else { continue }
+                let exercise = Exercise.game(game.id, ply)
+                // Both measured answers match an undisputed saved solution.
+                if items.count < 2 {
+                    guard board.newTargets(after: game.game.positions[ply - 1]).isEmpty else { continue }
+                    let proof = SearchWitness(discovery: best.uci, best: [best.uci], played: [played.uci])
+                    let result = Assessment(best: best.uci, bestLine: [best.uci], playedLine: [played.uci],
+                        verdict: "Synthetic", detail: "", stable: true, grade: .miss,
+                        material: .init([], .clear, "Synthetic"), witness: proof)
+                    try job.record(.init(assessment: result, engine: "Synthetic", checked: Self.now), at: ply, in: game)
+                    if items.count == 1 {
+                        try job.recordPuzzle(.unique([.engine(gap: 350, runner: [played.uci])]), at: ply, in: game)
+                    }
+                } else if job.results.isEmpty {
+                    let review = GameReportTests().move(played: played.uci, best: played.uci, before: 1000, after: 1000)
+                    try job.record(review, at: ply, in: game)
+                }
+                items.append(exercise)
+            }
+            jobs.append(job)
+        }
+        self.jobs = jobs
+        try #require(items.count > 25_000)
+        fresh = items.remove(at: 1)
+
+        // Generate once. Five cards consume ten attempts. Revisit at the actual FSRS
+        // due date, including occasional lapses. Keep the full journals even when
+        // only a prefix of these reminders is still scheduled.
+        var graded = Practice()
+        var cards = [(Exercise, Practice.Reminder)]()
+        for (i, item) in items.prefix(25_000).enumerated() {
+            let decision = try #require(Decision(item, library: index))
+            let better = try #require(decision.position.legalMoves.first { $0 != decision.example })
+            let reps = [1, 2, 1, 4, 2][i % 5]
+            let age = [1, 2, 3, 24, 4][i % 5]
+            var date = Self.now.addingTimeInterval(-Double(age * 86400 + i * 7919 % 86400))
+            for rep in 0..<reps {
+                let miss = rep == 0 || (rep == 2 && i.isMultiple(of: 3))
+                let move = miss ? decision.example : better
+                let attempt = Attempt(id: UUID(), exercise: item, submitted: date, uci: move.uci,
+                    san: decision.position.san(move))
+                graded.attempts.append(attempt)
+                graded.grade(attempt, result: miss ? .miss : .sound, library: index, analyses: [:])
+                graded.attempts[graded.attempts.count - 1].revisit = true
+                let reminder = try #require(graded.schedule[item])
+                try #require(reminder.card?.reps == rep + 1)
+                try #require(date <= Self.now)
+                date = reminder.due
+            }
+            cards.append((item, try #require(graded.schedule[item])))
+        }
+        self.cards = cards
+        var log = ObservationLog()
+        var history = Practice()
+        history.attempts = graded.attempts.sorted { $0.submitted < $1.submitted }
+        for (n, answer) in history.attempts.enumerated() {
+            let board = try #require(Decision(answer.exercise, library: index)?.position)
+            let date = answer.submitted
+            log.select(.exercise(answer.exercise), session: UUID(), mode: .daily, position: board,
+                       family: board.practiceKey, pool: answer.exercise.gameID.flatMap { index[$0] }.map(MaterialPool.init),
+                       guided: false, retry: false, now: date)
+            log.records[n].priorFamily = answer.wasDueReview == true
+            log.records[n].priorBoard = answer.wasDueReview == true
+            log.records[n].answer = answer.id
+            log.records[n].move = answer.uci
+            for kind in [TrainingObservation.Event.Kind.displayed, .committed, .feedback, .closed] {
+                log.mark(n, kind, at: date)
+            }
+        }
+        history.measurements = log
+        self.history = history
+    }
+
+    func practice(_ count: Int) -> Practice {
+        // Initialize the explicit schedule before attaching the legacy-compatible attempts.
+        var practice = Practice()
+        for (item, reminder) in cards.prefix(count) { practice.updateReminder(for: item) { _ in reminder } }
+        practice.attempts = history.attempts
+        practice.measurements = history.measurements
+        return practice
+    }
+}
+
+private func milliseconds(_ clock: clockid_t = CLOCK_MONOTONIC) -> Double {
+    Double(clock_gettime_nsec_np(clock)) / 1e6
+}
+
+private func liveBytes() -> Int {
+    var stats = malloc_statistics_t()
+    malloc_zone_statistics(nil, &stats)
+    return stats.size_in_use
+}
+
+private struct ReminderSample {
+    var wall = 0.0, mainCPU = 0.0, transaction = 0.0, codec = 0.0, compare = 0.0, copy = 0.0
+    var bytes = 0, peak = 0, retained = 0
+
+    // Deltas in live process heap with the immutable starting snapshot held.
+    // Sample between endpoints as well, so temporary encoder buffers count.
+    @MainActor
+    mutating func measure(_ operation: @MainActor () async -> Void) async {
+        let high = Mutex(0)
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(2))
+        timer.setEventHandler { @Sendable in
+            let bytes = liveBytes()
+            high.withLock { $0 = max($0, bytes) }
+        }
+        timer.resume()
+        let baseline = liveBytes()
+        let cpu = milliseconds(CLOCK_THREAD_CPUTIME_ID), start = milliseconds()
+        await operation()
+        wall = milliseconds() - start
+        mainCPU = milliseconds(CLOCK_THREAD_CPUTIME_ID) - cpu
+        retained = liveBytes() - baseline
+        timer.cancel()
+        peak = max(0, retained, high.withLock { $0 } - baseline)
+    }
+
+    static func report(_ count: Int, _ name: String, _ rows: [Self]) throws {
+        try #require(rows.count == 21)
+        func median<T: Comparable>(_ key: KeyPath<Self, T>) -> T { rows.map { $0[keyPath: key] }.sorted()[10] }
+        let p95 = rows.map(\.wall).sorted()[19]
+        print("FSRS \(count) \(name) n=21 ms median=\(median(\.wall)) p95=\(p95) mainCPU=\(median(\.mainCPU)) " +
+              "transaction=\(median(\.transaction)) codec=\(median(\.codec)) compare=\(median(\.compare)) copy=\(median(\.copy)) " +
+              "bytes=\(median(\.bytes)) peak=\(median(\.peak)) retained=\(median(\.retained))")
+    }
+}
+
+// Replay probes separately from the user action. The store transaction includes
+// comparison and JSON work. These measurements overlap and must not be added.
+private extension ReminderSample {
+    mutating func probeWrite(_ store: LocalStore, revision: Int, before: Practice, after: Practice,
+                             changed: Exercise?, attempt: Int?, answer: Bool) throws {
+        let history = PracticeHistory(old: before, new: after)
+        let start = milliseconds()
+        try store.save(adding: [], removing: [], revision: revision, analyses: [], updating: [], sync: nil,
+                       history: history.write)
+        transaction = milliseconds() - start
+        bytes = try Connection.transaction(path: store.file.path) { try $0.number("SELECT length(record) FROM practice") }
+
+        let encoding = milliseconds()
+        let size = try JSONEncoder().encode(after.schedule).count
+        codec = milliseconds() - encoding
+        try #require(size < bytes)
+
+        // Repeat just the copy-on-write mutations, without grading or searching.
+        let copying = milliseconds()
+        var value = before
+        if let changed { value.updateReminder(for: changed) { _ in after.schedule[changed] } }
+        if answer {
+            value.attempts.append(after.attempts[before.attempts.count])
+            if let i = before.currentObservation, let record = after.measurements?.records[i] {
+                value.measurements?.records[i] = record
+            }
+        } else if let attempt {
+            value.attempts[attempt] = after.attempts[attempt]
+        } else if let reveal = after.measurements?.reveals.last {
+            value.measurements?.reveals.append(reveal)
+        }
+        copy = milliseconds() - copying
+        try #require(value.schedule == after.schedule && value.attempts.count == after.attempts.count)
+
+        // Same buffer shortcut and slot comparisons as PracticeHistory.changed.
+        func differences<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
+            if a.count == b.count && a.withUnsafeBufferPointer({ x in
+                b.withUnsafeBufferPointer { x.baseAddress == $0.baseAddress }
+            }) { return 0 }
+            var count = 0
+            for i in b.indices where i >= a.count || a[i] != b[i] { count += 1 }
+            return count
+        }
+        func head(_ p: Practice) -> Practice {
+            var h = p
+            h.historyLengths = [p.attempts.count, p.measurements?.records.count ?? 0, 0, 0]
+            h.attempts = []
+            h.measurements?.records = []
+            h.mixedViews = nil
+            h.measurements?.reveals = []
+            return h
+        }
+        let comparing = milliseconds()
+        let slots = differences(before.attempts, after.attempts) +
+            differences(before.measurements?.records ?? [], after.measurements?.records ?? [])
+        let headChanged = head(before) != head(after)
+        compare = milliseconds() - comparing
+        try #require(headChanged && slots == (answer ? 2 : attempt == nil ? 0 : 1))
+    }
+
+    mutating func probeOpen(_ file: URL, practice: Practice, games: [String: LibraryGame]) throws {
+        let start = milliseconds()
+        let store = try LocalStore(file: file)
+        let snapshot = try store.snapshot(recover: true)
+        transaction = milliseconds() - start
+        try #require(snapshot.revision > 0 && snapshot.practice?.schedule == practice.schedule)
+        let data = try Connection.transaction(path: file.path) { try $0.practiceData() }
+        bytes = try #require(data).count
+        let encoded = try JSONEncoder().encode(practice.schedule)
+        let decoding = milliseconds()
+        let decoded = try JSONDecoder().decode([Exercise: Practice.Reminder].self, from: encoded)
+        codec = milliseconds() - decoding
+        try #require(decoded == practice.schedule)
+        // Open validates rather than diffing. Time the actual isolation pass
+        // (including any copies made while checking the two journals).
+        var copy = practice, skipped = [String: Int]()
+        let validating = milliseconds()
+        copy.isolateInvalid(in: games, skipped: &skipped)
+        compare = milliseconds() - validating
+        try #require(skipped.isEmpty)
+    }
+}
+
+@MainActor @Test(.enabled(if: ["1", "reveal"].contains(ProcessInfo.processInfo.environment["MEASURE_REMINDERS"] ?? "")))
+func syntheticReminderPerformance() async throws {
+    let revealOnly = ProcessInfo.processInfo.environment["MEASURE_REMINDERS"] == "reveal"
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("Reminders.sqlite")
+    let replay = folder.appendingPathComponent("Replay.sqlite")
+    let fixture = try ReminderFixture()
+    let now = ReminderFixture.now
+    let library = Library()
+    await library.open(file: file)
+    try library.merge(fixture.games, fromSync: true, analyze: false, state: library.syncState)
+    try #require(library.save(fixture.practice(1), jobs: fixture.jobs))
+    let due = fixture.cards[0].0, fresh = fixture.fresh
+    let games = library.gamesByID, jobs = library.analyses
+    let removal = try #require(fixture.history.attempts.lastIndex { $0.exercise == due })
+
+    // One card is a lower-cost control for writes. Keep openings free of
+    // inactive journal rows from the repeated answers.
+    for count in [500, 1000, 2000, 5000, 10000, 25000] where !revealOnly {
+        let initial = fixture.practice(count)
+        try #require(library.save(initial))
+        var rows = [ReminderSample]()
+        for pass in 0...21 {
+            try Task.checkCancellation()
+            let reopened = Library()
+            var row = ReminderSample()
+            await row.measure { await reopened.open(file: file) }
+            try #require(reopened.ready && !reopened.temporary && reopened.problem == nil)
+            try #require(reopened.games.count == 3000 && reopened.analyses.count == 3000)
+            try #require(reopened.practice.attempts.count == 50_000 && reopened.practice.measurements?.records.count == 50_000)
+            try #require(reopened.practice.schedule == initial.schedule && initial.schedule.count == count)
+            try row.probeOpen(file, practice: reopened.practice, games: reopened.gamesByID)
+            if pass > 0 { rows.append(row) }
+        }
+        try ReminderSample.report(count, "open", rows)
+    }
+
+    for count in [1, 500, 1000, 2000, 5000, 10000, 25000] {
+        let initial = fixture.practice(count)
+        try #require(initial.dueDate(due) ?? .distantFuture <= now && initial.dueDate(fresh) == nil)
+
+        func run(_ name: String, answering item: Exercise? = nil, changed: Exercise? = nil,
+                 attempt: Int? = nil, operation: @MainActor () -> Void) async throws {
+            try #require(library.save(initial))
+            if let item {
+                if item == fresh {
+                    let deck = PersonalPuzzles(games: library.games, analyses: jobs, practice: initial, now: now)
+                    try #require(deck.items == [fresh])
+                    try #require(library.edit { $0.startPuzzles(deck, count: 1) })
+                } else {
+                    try #require(library.edit { $0.start(items: [item], minutes: 5, now: now) })
+                }
+                library.displayExercise(item, now: now, rate: 0, draw: 42)
+                try #require(library.practice.currentObservation != nil && !library.practice.awaitingFirstDisplay)
+            }
+            let before = library.practice
+            var rows = [ReminderSample]()
+            for pass in 0...21 {
+                try Task.checkCancellation()
+                if pass > 0 { try #require(library.save(before)) }
+                let revision = library.changeNumber
+                // No connection stays open across saves. Clone only this synthetic
+                // pre-edit file so the second transaction sees the same revision.
+                try FileManager.default.copyItem(at: file, to: replay)
+                defer { try? FileManager.default.removeItem(at: replay) }
+                let store = try LocalStore(file: replay)
+                var row = ReminderSample()
+                await row.measure { operation() }
+                try #require(library.changeNumber == revision + 1 && library.problem == nil)
+                let after = library.practice
+                if let item {
+                    try #require(after.answer?.exercise == item && after.answer?.score == .sound)
+                    try #require((after.answer?.wasDueReview == true) == (item == due))
+                    try #require((after.answer?.puzzleSet != nil) == (item == fresh))
+                }
+                try row.probeWrite(store, revision: revision, before: before, after: after,
+                                   changed: changed, attempt: attempt, answer: item != nil)
+                if pass > 0 { rows.append(row) }
+            }
+            try ReminderSample.report(count, name, rows)
+        }
+
+        // Games reveals the solution outside a practice session. All historical
+        // observations are closed, so this changes disclosure history and order only.
+        try await run("reveal") { library.revealedSolution(due) }
+        let log = try #require(library.practice.measurements)
+        try #require(log.reveals.map(\.exercise) == [due] && log.reveals.first?.order == log.order)
+        let saved = try #require(try LocalStore(file: file).snapshot(recover: true).practice)
+        try #require(saved.measurements?.reveals == log.reveals && saved.measurements?.order == log.order)
+        try #require(saved.schedule == initial.schedule && saved.attempts.count == initial.attempts.count)
+        if revealOnly { continue }
+
+        for item in [due, fresh] {
+            let decision = try #require(Decision(item, library: games))
+            let best = try #require(decision.savedReview(in: jobs)?.best)
+            let move = try #require(decision.position.parse(best))
+            try await run(item == due ? "review" : "new", answering: item, changed: item == due ? item : nil) {
+                library.edit { _ = $0.submit(move, library: games, analyses: jobs, now: now) }
+            }
+        }
+        try await run("add", changed: fresh) { library.edit { $0.scheduleReview(fresh, days: 3, now: now) } }
+        try await run("remove", changed: due, attempt: removal) { library.edit { $0.scheduleReview(due, days: nil, now: now) } }
+        try await run("unrelated") {
+            library.edit { $0.daily = DailySession(minutes: 10, count: 10, samples: false, seed: 42) }
+        }
+    }
+}
+#endif
