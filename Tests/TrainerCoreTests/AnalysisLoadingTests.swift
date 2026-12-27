@@ -33,9 +33,19 @@ struct AnalysisLoadingTests {
         let ids = try populate(file, failures: failures)
         let before = try Data(contentsOf: file)
         let store = try LocalStore(file: file)
-        let snapshot = try store.snapshot(recover: true)
-        #expect(snapshot.damagedAnalyses == Set(ids.suffix(failures)))
-        #expect(snapshot.analyses.map(\.gameID) == Array(ids.dropLast(failures)))
+        let damaged = Set(ids.suffix(failures))
+        try Connection.transaction(path: file.path) { db in
+            // Compare the same query on the same connection. SQLite need not
+            // return unordered rows in insertion order.
+            try db.run("PRAGMA reverse_unordered_selects = ON")
+            var serialIDs = [String]()
+            try db.records("SELECT id, record FROM game_analysis") { id, _ in
+                if !damaged.contains(id) { serialIDs.append(id) }
+            }
+            let snapshot = try LocalStore.snapshot(db, recover: true)
+            #expect(snapshot.damagedAnalyses == damaged)
+            #expect(snapshot.analyses.map(\.gameID) == serialIDs)
+        }
         let library = Library()
         await library.open(file: file)
         try #require(library.ready && library.games.count == ids.count)
@@ -46,8 +56,10 @@ struct AnalysisLoadingTests {
             #expect(!library.temporary && library.problem?.contains("1 analyses") == true)
             try #require(backups.count == 1)
             let backup = try LocalStore(file: backups[0]).snapshot(recover: true)
-            #expect(backup.damagedAnalyses == snapshot.damagedAnalyses)
-            #expect(try store.read().analyses.map(\.gameID) == Array(ids.dropLast()))
+            #expect(backup.damagedAnalyses == damaged)
+            let recovered = try store.read().analyses
+            #expect(recovered.count == ids.count - failures)
+            #expect(Set(recovered.map(\.gameID)) == Set(ids).subtracting(damaged))
         } else {
             #expect(library.temporary && library.problem?.contains("6 records") == true)
             #expect(backups.isEmpty)
