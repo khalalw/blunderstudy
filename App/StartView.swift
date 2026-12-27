@@ -30,9 +30,10 @@ struct StartView: View {
     @State private var review: LibraryGame?
 
     var body: some View {
+        // Window geometry can be proposed repeatedly for the same games.
+        let latest = manual ? nil : recent
         GeometryReader { bounds in
             let width = min(460, max(344, bounds.size.width * 0.36))
-            let latest = manual ? nil : recent
             let choosing = manual && library.practice.active == nil && library.practice.daily == nil
             HStack(spacing: 0) {
                 if !manual {

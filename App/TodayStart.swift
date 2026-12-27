@@ -28,7 +28,9 @@ struct TodayStart: View {
     @Environment(\.reviewBadge) private var badge
     var resources = TodayResources()
     var store = ReferencePuzzleStore.shared
+    var linkedCollections: @MainActor () async -> Set<String> = { await ReferenceShelf.linkedCollections() }
     @State private var plan: TodayPlan?
+    @State private var preparingPreview = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.openLab) private var openLab
     @State private var launch: Launch?
@@ -46,11 +48,23 @@ struct TodayStart: View {
         case start(Launch)
     }
 
+    private struct Inputs: Equatable {
+        let request: Request
+        let engineAvailable: Bool
+        let range: ClosedRange<Int>
+        let settings: LabSettings
+    }
+
     var body: some View {
-        // Let the first preview finish populating DailyReports. Publishing the
-        // initial badge must not cancel it and start the same report again.
-        let request = launch.map(Request.start) ?? .preview(now, games: library.games.count,
-                                                           reviewRevision: badge.previewRevision)
+        // Return queues a start behind the current preview. Both have the same
+        // view lifetime, so leaving Today still cancels the only owner.
+        let waiting = launch == .daily && preparingPreview
+        let request = (waiting ? nil : launch).map(Request.start)
+            ?? .preview(now, games: library.games.count, reviewRevision: badge.previewRevision)
+        // Stockfish can finish connecting before the very first badge arrives.
+        let inputs = Inputs(request: request,
+                            engineAvailable: !options.samples && options.includeEndgames && resources.engineAvailable,
+                            range: resources.range, settings: resources.lab.settings)
         VStack(alignment: .leading, spacing: 13) {
             TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…") {
                 notice = nil
@@ -95,7 +109,7 @@ struct TodayStart: View {
                         .font(.callout)
                 }.buttonStyle(QuietButton()).disabled(starting)
             }
-            if library.hasQueuedAnalysis, resources.engineAvailable, hold == nil, library.analysisProblem == nil {
+            if resources.engineAvailable, hold == nil, library.analysisProblem == nil, library.hasQueuedAnalysis {
                 Text("Stockfish is still checking your games. Practice positions will appear here as they’re ready.")
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             }
@@ -113,26 +127,29 @@ struct TodayStart: View {
         .workspaceDestination(item: $round) { DuePuzzlePlayer(round: $0) }
         // Refresh periodically without starving the request on every analysis write.
         // Return while loading must resolve the saved preference before choosing a pool.
-        .task(id: request) {
+        .task(id: inputs) {
             if case .start(.review(let activity)) = request {
+                preparingPreview = false
                 await startReview(activity)
                 if !Task.isCancelled { launch = nil }
                 return
             }
-            // A collection, the engine or the rating range can change in Settings.
-            // Refresh at Start even when the preview count itself has not expired.
-            resources.shelf.load()
-            let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
-                                                    samples: options.samples, linked: resources.linked,
-                                                    engineAvailable: resources.engineAvailable, range: resources.range,
-                                                    settings: resources.lab.settings, store: store,
-                                                    includeEndgames: options.includeEndgames, includeStudies: options.includeStudies)
+            if case .preview = request { preparingPreview = true }
+            let linked = await linkedCollections()
             guard !Task.isCancelled else { return }
+            let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
+                                                    samples: options.samples, linked: linked,
+                                                    engineAvailable: inputs.engineAvailable, range: inputs.range,
+                                                    settings: inputs.settings, store: store,
+                                                    includeEndgames: options.includeEndgames, includeStudies: options.includeStudies,
+                                                    previous: plan)
+            guard !Task.isCancelled else { return }
+            preparingPreview = false
             plan = selection
             if request == .start(.daily) {
-                if let selection, await library.beginToday(selection), !Task.isCancelled {
+                if enabled, launch == .daily, let selection, await library.beginToday(selection), !Task.isCancelled {
                     training = true
-                } else {
+                } else if !Task.isCancelled {
                     launch = nil
                 }
             }
