@@ -24,8 +24,8 @@ import uuid
 
 RESULTS = Path(".build/investigation").resolve()
 SIZES = ("empty", "small", "medium", "large", "many", "stress")
-NAMES = SIZES + ("legacy", "base", "games", "length", "sparse", "half", "dense", "timed", "untimed", "attempts", "observations",
-                 "views", "reveals", "notebook", "lab", "thinking", "repertoire", "journal", "cards",
+NAMES = SIZES + ("legacy", "repeat", "varied", "base", "games", "length", "sparse", "half", "dense", "timed", "untimed",
+                 "attempts", "observations", "views", "reveals", "notebook", "lab", "thinking", "repertoire", "journal", "cards",
                  "superseded", "fragmented", "compacted")
 
 

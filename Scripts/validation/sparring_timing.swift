@@ -43,7 +43,7 @@ private func games() throws -> [LibraryGame] {
         guard game.id == row.id || game.legacyFingerprint == row.id else { throw Check.invalid }
         try row.archive?.validate(game, now: row.imported)
         game.archive = row.archive
-        try row.sync?.validate(game)
+        try row.sync?.validate(game, primary: report)
         game.sync = row.sync
         items.append(LibraryGame(game: game, side: row.side, imported: row.imported))
     }

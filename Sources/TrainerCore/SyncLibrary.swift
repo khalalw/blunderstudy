@@ -37,8 +37,10 @@ struct SyncLink: Codable, Equatable, Sendable {
         do { try archive.validate(game, now: received) } catch { throw SyncFailure.conflict }
     }
 
-    func validate(_ game: Game) throws {
-        let report = PGN.parse(raw)
+    func validate(_ game: Game, primary: PGNReport) throws {
+        // Use the original single-game parse, before applying a legacy key or
+        // archive metadata. A merged file can have the same moves but different bytes.
+        let report = primary.games.first?.raw == raw ? primary : PGN.parse(raw)
         guard report.errors.isEmpty, report.games.count == 1, let source = report.games.first,
               hasFile || (game.raw == raw && game.archive == archive) else { throw SyncFailure.conflict }
         if let lichess {

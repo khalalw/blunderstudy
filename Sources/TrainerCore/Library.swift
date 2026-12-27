@@ -311,7 +311,7 @@ public final class Library {
             try entry.archive?.validate(game, now: entry.imported)
             game.archive = entry.archive
             if let link = entry.sync {
-                try link.validate(game)
+                try link.validate(game, primary: result)
                 if let export = link.lichess {
                     guard let name = link.username ?? defaultUsername,
                           try export.side(for: name) == entry.side else {

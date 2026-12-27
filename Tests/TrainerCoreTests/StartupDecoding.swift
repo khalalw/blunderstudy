@@ -82,8 +82,8 @@ struct StartupDecoding {
         let records = try measure("games.json", bytes: blobs.reduce(0) { $0 + $1.count }) {
             try decode(blobs, StoredGame.self)
         }
-        // One PGN parse only. Library.validated separately checks the archive
-        // and SyncLink.validate parses the source PGN again even on equal bytes.
+        // Primary PGN only. Use the replay stage in Library.validated to include
+        // provider checks and the independent parse of any differing sync PGN.
         let games = try measure("games.replay") {
             let parsed = try Library.validationMap(records, workers: Library.validationWorkers) { record -> LibraryGame? in
                 let result = PGN.parse(record.raw)

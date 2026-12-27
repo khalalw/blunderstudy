@@ -71,9 +71,9 @@ public struct SearchWitness: Sendable, Codable, Equatable {
     let best: [String]
     let played: [String]
 
-    func valid(on position: Position, move: Move, best root: String) -> Bool {
+    func valid(move: Move, best root: String, legal: ([String]) -> Bool) -> Bool {
         discovery == root && best.first == root && played.first == move.uci &&
-        position.replay(best) != nil && position.replay(played) != nil
+        legal(best) && (played == best || legal(played))
     }
 }
 
@@ -212,7 +212,7 @@ public enum EngineAnalysis {
             result.material = probe.score(frozen, played: played)
         }
         if let witness = reviewWitness(played) {
-            guard witness.valid(on: decision.position, move: decision.example, best: result.best) else {
+            guard witness.valid(move: decision.example, best: result.best, legal: decision.position.hasLegalLine) else {
                 throw Failure.invalidResponse
             }
             result.witness = witness
