@@ -90,7 +90,7 @@ extension Library {
                                        settings: settings, store: store, includeEndgames: includeEndgames, includeStudies: includeStudies)
         if live.slot == nil {
             let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
-                                       now: now, session: live, maia: availableMaiaScores)
+                                       now: now, session: live, maia: availableMaiaScores, reports: DailyReports(self))
             busy = "Choosing a position…"
             let choices = await planner.choices()
             busy = nil

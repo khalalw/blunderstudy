@@ -90,6 +90,14 @@ public final class Library {
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     private var analysisRevisions = [String: Int]()
+    @ObservationIgnored private(set) var dailyReportCache = DailyReports.Cache()
+
+    private func resetAnalysisVersions() {
+        analysisRevisions.removeAll()
+        // An older planner may still finish after a reload. Retire its cache too.
+        dailyReportCache = DailyReports.Cache()
+    }
+
     public func analysisVersion(for id: String) -> Int? {
         analyses[id] == nil ? nil : analysisRevisions[id, default: 0]
     }
@@ -128,6 +136,7 @@ public final class Library {
             try Task.checkCancellation()
             self.accounts = sync
             self.analyses = analyses
+            resetAnalysisVersions()
             #if os(macOS)
             if !analyses.isEmpty { maiaRevision += 1 }
             #endif
@@ -187,7 +196,7 @@ public final class Library {
         practice = state.practice
         accounts = state.accounts
         analyses = state.analyses
-        analysisRevisions.removeAll()
+        resetAnalysisVersions()
         revision = state.report.revision
         store = storage
         ready = true

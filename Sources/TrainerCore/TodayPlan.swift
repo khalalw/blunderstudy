@@ -76,7 +76,7 @@ public extension Library {
                                        settings: settings, store: store, includeEndgames: includeEndgames, includeStudies: includeStudies)
         let session = DailySession(minutes: unlimited ? 0 : minutes, count: 1, samples: samples, seed: .random(in: .min ... .max))
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
-                                   now: now, session: session, maia: availableMaiaScores)
+                                   now: now, session: session, maia: availableMaiaScores, reports: DailyReports(self))
         let choices = await planner.choices()
         guard !Task.isCancelled, practice.active == nil, practice.daily == nil, lab.current == nil else { return nil }
         let daily = choices.first.map { DailyPreview(resources: resources, seed: session.seed, first: $0) }

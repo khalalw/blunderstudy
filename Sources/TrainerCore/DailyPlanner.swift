@@ -49,6 +49,7 @@ struct DailyPlanner: Sendable {
     let now: Date
     let session: DailySession
     var maia: [Exercise: MaiaScore] = [:]
+    var reports: DailyReports?
 
     /// Estimate a mix without drawing an invitation or claiming a card.
     /// Only the next turn is committed. At each boundary, rebuild from live
@@ -150,7 +151,8 @@ struct DailyPlanner: Sendable {
             let eligible = games.filter(\.automaticPractice)
             let exact = await EndgameTables.shared.confirmedChoices(items: eligible, analyses: analyses)
             var pool = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
-                                      confirmedEndings: exact, prior: assessed, dueReviews: due, using: &random) { patterns in
+                                      confirmedEndings: exact, prior: assessed, dueReviews: due, reports: reports,
+                                      using: &random) { patterns in
                 for pattern in patterns where pattern.eligibleForFocus {
                     for row in pattern.examples where !row.disputed && row.grade == .miss && focus[row.id] == nil {
                         focus[row.id] = pattern.id

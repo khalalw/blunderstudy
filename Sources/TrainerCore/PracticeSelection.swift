@@ -13,7 +13,8 @@ extension Practice {
     func queue<R: RandomNumberGenerator>(personal: Bool, library: [LibraryGame], minutes: Int, now: Date,
                                          analyses: [String: GameAnalysis], recommend: Bool = true,
                                          confirmedEndings: Set<Exercise> = [], prior: StudyAttempts? = nil,
-                                         dueReviews: [Exercise]? = nil, using rng: inout R,
+                                         dueReviews: [Exercise]? = nil, reports: DailyReports? = nil,
+                                         using rng: inout R,
                                          onPatterns: ([DecisionPattern]) -> Void = { _ in }) -> [Exercise] {
         guard !Task.isCancelled else { return [] }
         let limit = capacity(minutes: minutes, personal: personal)
@@ -42,7 +43,7 @@ extension Practice {
         selection.addAttackedPieces(from: groups, pastKeys: pastKeys, using: &rng)
         if recommend {
             guard selection.addRecentMisses(from: groups, seen: seen, pastKeys: pastKeys,
-                                            confirmedEndings: confirmedEndings, using: &rng,
+                                            confirmedEndings: confirmedEndings, reports: reports, using: &rng,
                                             onPatterns: onPatterns) else { return [] }
         }
         selection.fill(from: ready, pastKeys: pastKeys, using: &rng)
@@ -159,15 +160,21 @@ private struct PracticeSelection {
 
     /// Return false if the caller canceled while collecting patterns.
     mutating func addRecentMisses(from groups: [[LibraryGame]], seen: Set<Exercise>, pastKeys: Set<String>,
-                                  confirmedEndings: Set<Exercise>, using rng: inout some RandomNumberGenerator,
+                                  confirmedEndings: Set<Exercise>, reports: DailyReports?,
+                                  using rng: inout some RandomNumberGenerator,
                                   onPatterns: ([DecisionPattern]) -> Void) -> Bool {
         // Mix in untouched, graded misses. Repeated contexts can earn priority
         // within their own pool. Leave room for neutral decisions and successes.
         var recommendations = [(rank: Int, moment: GameMoment)]()
         for group in groups {
             guard !Task.isCancelled else { return false }
-            let profile = SkillReport(items: group, analyses: analyses, practice: practice,
-                                      confirmedEndings: confirmedEndings)
+            let profile: SkillReport
+            if let reports {
+                guard let report = reports.report(items: group, confirmedEndings: confirmedEndings) else { return false }
+                profile = report
+            } else {
+                profile = SkillReport(items: group, analyses: analyses, practice: practice, confirmedEndings: confirmedEndings)
+            }
             onPatterns(profile.patterns)
             let pattern = profile.patterns.first(where: \.eligibleForFocus)
             let focus = Set(pattern?.examples.filter { !$0.disputed && $0.grade == .miss }.map(\.id) ?? [])
