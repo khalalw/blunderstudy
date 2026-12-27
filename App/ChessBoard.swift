@@ -196,6 +196,24 @@ struct ChessBoard: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
+                // Badges can straddle several squares. Keep the entire badge above the ink.
+                BoardAnnotationLayer(side: side, position: position, feedback: feedback, pieces: pieces,
+                                     protectLabels: inside && labels && (reduceTransparency || contrast == .increased),
+                                     ink: arrowInk, arrows: arrows) { origin in
+                    guard promotion == nil, input?.owns(origin) == true else { return false }
+                    cancelledDrag = true
+                    selected = nil
+                    return true
+                }
+                .frame(width: size * 8, height: size * 8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                if let target = feedback?.target {
+                    correction(square: target, target: true, size: size)
+                }
+                if let attempted = feedback?.attempted, attempted != feedback?.target {
+                    correction(square: attempted, target: false, size: size)
+                }
                 if let practiceMark, let highlight {
                     let diameter = min(size * 0.48, max(16, size * 0.41))
                     practiceMark.badge(diameter: diameter)
@@ -249,17 +267,6 @@ struct ChessBoard: View {
                 if let threats {
                     ThreatOverlay(display: threats, side: side, size: size)
                 }
-                BoardAnnotationLayer(side: side, position: position, feedback: feedback, pieces: pieces,
-                                     protectLabels: inside && labels && (reduceTransparency || contrast == .increased),
-                                     ink: arrowInk, arrows: arrows) { origin in
-                    guard promotion == nil, input?.owns(origin) == true else { return false }
-                    cancelledDrag = true
-                    selected = nil
-                    return true
-                }
-                .frame(width: size * 8, height: size * 8)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
             .overlay(alignment: .topLeading) {
                 if let promotion, let position {
@@ -465,18 +472,22 @@ struct ChessBoard: View {
         LegalMoveMarker(target: target).fill(tint.opacity(opacity), style: FillStyle(eoFill: true))
     }
 
-    private func correction(label: String, target: Bool, size: CGFloat) -> some View {
+    private func correction(square: Int, target: Bool, size: CGFloat) -> some View {
+        let cell = side.cell(for: square)
         let tint = target ? Color(red: 0.02, green: 0.32, blue: 0.22) : Color(red: 0.58, green: 0.12, blue: 0.04)
         return Rectangle().strokeBorder(tint, lineWidth: 3)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 2) {
-                    Text(label)
+                    Text(side.label(at: cell))
                     Image(systemName: target ? "checkmark" : "xmark")
                 }
                 .font(.system(size: max(10, size * 0.17), weight: .bold))
                 .padding(3).foregroundStyle(.white).background(tint)
             }
+            .frame(width: size, height: size)
+            .offset(x: CGFloat(cell % 8) * size, y: CGFloat(cell / 8) * size)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func cell(_ index: Int, size: CGFloat, lifted: Int?, source: Int?,
@@ -508,11 +519,6 @@ struct ChessBoard: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay {
-            if feedback?.target == square || feedback?.attempted == square {
-                correction(label: label, target: feedback?.target == square, size: size)
-            }
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label), \(color)\(pieceName(piece))\(source == square ? ", selected" : "")\(hint)\(hintSquare == square ? ", hinted piece" : "")\(warning?.label(at: square) ?? "")\(mark.map { ", " + $0 } ?? "")\(extra)")
         .accessibilityActions {

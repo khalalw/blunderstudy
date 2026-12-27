@@ -11,6 +11,46 @@ final class BoardEventHost<Content: View>: NSHostingView<Content> {
 }
 
 struct BoardAnnotationPathTests {
+    @MainActor @Test(.serialized, arguments: [ColorScheme.light, .dark], [PracticeMark.correct, .miss, nil])
+    func squareHighlightsLeaveMoveBadgesUntinted(scheme: ColorScheme, mark: PracticeMark?) throws {
+        _ = NSApplication.shared
+        let start = Position()
+        let move = try #require(start.parse("b3"))
+        let board = ChessBoard(position: start.playing(move), side: .white, highlight: move,
+                               quality: mark == nil ? .brilliant : nil, coordinateInset: 0)
+            .environment(\.practiceMark, mark)
+            .environment(\.colorScheme, scheme)
+        let host = BoardEventHost(rootView: board)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 560, height: 560),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.contentView = host
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        host.refreshHost()
+
+        func colors() throws -> (square: NSColor, badge: NSColor) {
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            // Sample the two upper corners of b3. Only the right one has a badge.
+            let unit = CGFloat(image.pixelsWide) / 8
+            let y = Int(5.1 * unit)
+            return (try #require(image.colorAt(x: Int(1.1 * unit), y: y)),
+                    try #require(image.colorAt(x: Int(1.9 * unit), y: y)))
+        }
+        let before = try colors()
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 105, y: 175), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+        let after = try colors()
+        #expect(before.square != after.square)
+        #expect(before.badge == after.badge)
+    }
+
     @MainActor @Test(.serialized, arguments: [true, false])
     func secondaryClickCancelsThePieceWithoutDrawing(releaseLeftFirst: Bool) async throws {
         _ = NSApplication.shared
