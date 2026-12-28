@@ -4,8 +4,11 @@ import Testing
 @testable import TrainerCore
 
 struct MaiaMistakeTests {
-    func game(white: String = "1200", black: String = "1987", side: BoardPerspective = .white) throws -> LibraryGame {
+    func game(white: String = "1200", black: String = "1987", side: BoardPerspective = .white,
+              link: String = "?", control: String = "?", speed: String? = nil) throws -> LibraryGame {
         let pgn = """
+        [Link "\(link)"]
+        [TimeControl "\(control)"]
         [White "Alpha"]
         [Black "Beta"]
         [WhiteElo "\(white)"]
@@ -14,7 +17,12 @@ struct MaiaMistakeTests {
 
         1.f3 e5 2.g4 Qh4# 0-1
         """
-        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        var game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        if let speed {
+            game.archive = ChessArchiveRecord(url: link, uuid: nil, white: .init(username: "Alpha", result: "checkmated"),
+                black: .init(username: "Beta", result: "win"), rules: "chess", time_control: control, rated: true,
+                time_class: speed, end_time: 1000, start_time: nil, fen: nil, status: nil, game_status: nil)
+        }
         return LibraryGame(game: game, side: side, imported: .distantPast)
     }
 
@@ -145,6 +153,38 @@ struct MaiaMistakeTests {
         #expect(level(try game(white: "500")) == 600)
         #expect(level(try game(black: "2550", side: .black)) == 2400)
         #expect(level(try game(white: "?")) == 1500)
+    }
+
+    @Test func chessComLevelsUseTheReportedSpeedBeforeClamping() throws {
+        let link = "https://www.chess.com/game/live/12345"
+        let blitz = try game(link: link, control: "600", speed: "blitz")
+        let rapid = try game(side: .black, link: link, control: "300", speed: "rapid")
+        #expect(MaiaMistake.level(for: blitz) == 1556)
+        #expect(MaiaMistake.level(for: rapid) == 2157)
+        #expect(blitz.game.tags["WhiteElo"] == "1200")
+        #expect(rapid.game.tags["BlackElo"] == "1987")
+
+        #expect(try MaiaMistake.level(for: game(white: "500", link: link, speed: "blitz")) == 1098)
+        #expect(try MaiaMistake.level(for: game(white: "2450", link: link, speed: "blitz")) == 2375)
+        #expect(try MaiaMistake.level(for: game(white: "500", link: link, speed: "bullet")) == 600)
+        #expect(try MaiaMistake.level(for: game(white: "2350", link: link, speed: "rapid")) == 2400)
+        #expect(try MaiaMistake.level(for: game(white: "?", link: link, speed: "rapid")) == 1500)
+        #expect(try MaiaMistake.level(for: game(link: link, control: "600", speed: "bullet")) == 1200)
+    }
+
+    @Test func onlyChessComInfersMissingSpeedFromFortyMoves() throws {
+        func level(_ control: String) throws -> Int {
+            let item = try game(link: "https://www.chess.com/game/live/12345", control: control)
+            return MaiaMistake.level(for: item)
+        }
+        #expect(try level("179") == 1200)
+        #expect(try level("180") == 1556)
+        #expect(try level("599") == 1556)
+        #expect(try level("120+12") == 1575)
+        #expect(try level("1/86400") == 1200)
+        #expect(try level("600+?") == 1200)
+        #expect(try MaiaMistake.level(for: game(link: "https://lichess.org/AbCd1234", control: "600+0")) == 1200)
+        #expect(try MaiaMistake.level(for: game(control: "300")) == 1200)
     }
 }
 #endif

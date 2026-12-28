@@ -19,9 +19,7 @@ struct MaiaMistake: Sendable {
     var level: Int { Self.level(for: moment.item) }
 
     static func level(for item: LibraryGame) -> Int {
-        let key = item.side == .white ? "WhiteElo" : "BlackElo"
-        guard let raw = item.game.tags[key], let value = Int(raw), value > 0 else { return 1500 }
-        return min(2400, max(600, value))
+        min(2400, max(600, item.lichessRating() ?? 1500))
     }
 
     // Maia sees eight boards. Never send the played move or continuation.

@@ -65,15 +65,20 @@ public struct TimeUse: Sendable {
     }
 
     static func control(_ game: Game) -> (base: Int, increment: Int)? {
-        guard game.positions.first == Position(), let raw = game.tags["TimeControl"],
+        guard game.positions.first == Position(), let control = controlSeconds(game),
               !game.tags.keys.contains(where: {
                   let key = $0.lowercased()
                   return key.contains("delay") || key.contains("berserk") || key.contains("odds")
               }) else { return nil }
+        return (control.base * 100, control.increment * 100)
+    }
+
+    static func controlSeconds(_ game: Game) -> (base: Int, increment: Int)? {
+        guard let raw = game.tags["TimeControl"] else { return nil }
         let parts = raw.split(separator: "+", omittingEmptySubsequences: false)
         guard (1...2).contains(parts.count), let base = number(parts[0]), (1...86400).contains(base),
               let increment = parts.count == 2 ? number(parts[1]) : 0, increment <= 3600 else { return nil }
-        return (base * 100, increment * 100)
+        return (base, increment)
     }
 
     private static func number(_ part: Substring) -> Int? {

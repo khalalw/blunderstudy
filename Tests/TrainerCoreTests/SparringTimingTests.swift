@@ -35,6 +35,45 @@ struct SparringTimingTests {
         }
     }
 
+    @Test func publicTimingUsesTheOpponentsLichessRatingBand() throws {
+        func blitz(_ link: String, opponent: Int = 1200) throws -> LibraryGame {
+            let pgn = """
+            [Link "\(link)"]
+            [TimeControl "300+0"]
+            [WhiteElo "2100"]
+            [BlackElo "\(opponent)"]
+
+            1. e4 e5 {[%clk 0:05:00]} 2. Nf3 Nc6 {[%clk 0:04:58]} 1-0
+            """
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            return LibraryGame(game: game, side: .white, imported: .distantPast)
+        }
+        let link = "https://www.chess.com/game/live/12345"
+        let chessCom = try blitz(link)
+        let lichess = try blitz("https://lichess.org/AbCd1234")
+        #expect(SparringTiming.opponent(chessCom)?.2 == 1556)
+        #expect(SparringTiming.opponent(lichess)?.2 == 1200)
+
+        // One game forces the public fallback. Replay identical draws for each band.
+        let control = try #require(SparringTimeControl(base: 300, increment: 0))
+        let context = TimingContext(board: Position(), previous: nil, last: nil)
+        func draws(_ games: [LibraryGame], rating: Int = 2100) -> [Double] {
+            let timing = SparringTiming(games: games)
+            var rng = DailyRandom(state: 42)
+            return (0..<32).map { _ in
+                timing.sample(context, control: control, remaining: 300, rating: rating, using: &rng)
+            }
+        }
+        let middle = draws([], rating: 1500)
+        let lower = draws([], rating: 1200)
+        #expect(middle != lower)
+        #expect(draws([chessCom]) == middle)
+        #expect(draws([lichess]) == lower)
+        for invalid in [0, 99, 4001] {
+            #expect(try draws([blitz(link, opponent: invalid)], rating: 1500) == middle)
+        }
+    }
+
     @Test func empiricalDrawsUseSeedAndScaleWithoutChangingTheBoard() throws {
         let games = try (1...5).map { try recorded($0) }
         let model = SparringTiming(games: games)
