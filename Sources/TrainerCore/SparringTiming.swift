@@ -101,8 +101,7 @@ public struct SparringTiming: Sendable {
         let other = LibraryGame(game: item.game, side: item.side == .white ? .black : .white, imported: item.imported)
         let rows = TimeUse(other, includeForced: true).readings.filter { $0.charged != nil }
         guard !rows.isEmpty else { return nil }
-        let rating = Int(tags[other.side == .white ? "WhiteElo" : "BlackElo"] ?? "")
-        return (control, rows, rating)
+        return (control, rows, other.lichessRating(validPGNRange: 100...4000))
     }
 
     public init(games: [LibraryGame]) {
@@ -110,7 +109,7 @@ public struct SparringTiming: Sendable {
         for (index, item) in games.enumerated() {
             if Task.isCancelled { return }
             guard let (control, rows, rating) = Self.opponent(item) else { continue }
-            if let rating, (100...4000).contains(rating) { ratings.append(rating) }
+            if let rating { ratings.append(rating) }
             for row in rows {
                 guard let charge = row.charged, let before = row.before else { continue }
                 let context = TimingContext(item.game, ply: row.id)

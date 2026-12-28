@@ -1,7 +1,16 @@
 import Foundation
 
+extension LibraryGame {
+    /// Check the original PGN rating before conversion so invalid values cannot become usable.
+    func lichessRating(validPGNRange: ClosedRange<Int> = 1...Int.max) -> Int? {
+        let key = side == .white ? "WhiteElo" : "BlackElo"
+        guard let rating = game.tags[key].flatMap(Int.init), validPGNRange.contains(rating) else { return nil }
+        return game.lichessEquivalent(of: rating)
+    }
+}
+
 extension Game {
-    /// Approximate the Lichess scale for prediction only. Keep the original Elo for display.
+    /// Approximate the Lichess scale for ranking and sparring timing. Keep the original Elo for display.
     func lichessEquivalent(of rating: Int) -> Int {
         guard id.hasPrefix("chesscom-live-") else { return rating }
         let speed = self.speed ?? TimeUse.controlSeconds(self).map { clock in

@@ -114,7 +114,7 @@ Ordinary builds from source use a separately installed local engine. The optiona
 
 The [release downloads](https://github.com/khalalw/blunderstudy/releases) include Maia3-source.tar.gz, maia3-5m.pt, MODEL.md, the conversion scripts in Blunderstudy-source.tar.gz (Scripts/validation/maia_coreml), and Maia3-conversion-sources-v1.tar.gz with dependency sources. See docs/release.md in the source archive for instructions.
 
-Blunderstudy estimates a Lichess rating for Maia using linear approximations of the Chess.com blitz and rapid comparisons from [ChessGoals](https://chessgoals.com/rating-comparison/) and [Chessiro](https://chessiro.com/chess-rating-converter). The conversion runs locally.
+Blunderstudy estimates Lichess ratings for Maia and timed sparring using linear approximations of the Chess.com blitz and rapid comparisons from [ChessGoals](https://chessgoals.com/rating-comparison/) and [Chessiro](https://chessiro.com/chess-rating-converter). The conversion runs locally.
 
 ## Optional software, data and services
 
