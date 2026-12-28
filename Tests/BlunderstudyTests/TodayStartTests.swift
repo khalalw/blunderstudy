@@ -214,13 +214,12 @@ struct TodayStartTests {
                 .environment(\.reviewBadge, ReviewBadge(decisions: 1, endings: 1, puzzles: 1))
             let window = try pressReturn(session)
             defer { window.contentView = nil }
-            let deadline = ContinuousClock.now + .seconds(3)
-            while !started, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            // The queued start needs another layout after the preview finishes.
+            let host = try #require(window.contentView)
+            try await host.waitForUI { started }
             let current = try #require(library.practice.active)
             let daily = try #require(library.practice.daily)
-            #expect(started && daily.unlimited == samples)
+            #expect(daily.unlimited == samples)
             #expect(daily.minutes == (samples ? 0 : 7))
             #expect(current.minutes == 0)
             #expect(current.current?.gameID == (samples ? nil : item.id))
