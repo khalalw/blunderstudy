@@ -181,6 +181,18 @@ Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), 
 
 ### Murphy verification
 
+Murphy watch mode is off by default and only for development. The app reads the local `murphy.watch` preference at launch. Quit Blunderstudy, run the command below and reopen the app. If you use `.local-bundle-id`, substitute that identifier in both commands.
+
+```sh
+defaults write io.github.khalalw.blunderstudy murphy.watch -bool true
+```
+
+To turn watch mode off, quit the app and remove the preference before reopening it. Existing scores stay in `Library.murphy.sqlite` for the next time you enable it.
+
+```sh
+defaults delete io.github.khalalw.blunderstudy murphy.watch
+```
+
 On Apple silicon with Stockfish 19 on PATH, prepare the [pinned January 2025 Lichess prefix](architecture.md#public-timing-table). Copy it as `.build/murphy/lichess-prefix.zst` and follow the commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to generate local inputs. Keep all generated data out of Git. With the [release cache](#rehearse-offline) available, run these commands from the repository root.
 
 ```sh

@@ -86,7 +86,7 @@ The first build downloads dependencies, signs locally and opens `.build/Blunders
 
 Copyright © 2026 Blunderstudy contributors. The original code is [GPL version 3 or later](LICENSE), distributed without warranty. Dependencies, data and artwork retain their [own terms](THIRD_PARTY_NOTICES.md).
 
-The included Maia-3 model is licensed under [AGPLv3](THIRD_PARTY_NOTICES.md#maia-in-the-packaged-mac-app).
+The included [Maia-3](THIRD_PARTY_NOTICES.md#maia-in-the-packaged-mac-app) and [Murphy 1](THIRD_PARTY_NOTICES.md#code-in-the-native-app) models are both licensed under [AGPLv3](Licenses/AGPL-3.0.txt).
 
 ## Thanks
 

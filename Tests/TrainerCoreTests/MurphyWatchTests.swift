@@ -164,6 +164,54 @@ struct MurphyWatchTests {
         #expect(stats.failed.isEmpty)
     }
 
+    @MainActor private func makeLibrary(watching: Bool? = nil) throws -> Library {
+        let suite = UUID().uuidString
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        if let watching { preferences.set(watching, forKey: "murphy.watch") }
+        return Library(preferences: preferences)
+    }
+
+    @MainActor @Test func disabledWatchNeverStartsAnEngineOrTouchesTheCache() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let file = folder.appendingPathComponent("Library.sqlite")
+        let cacheFile = MurphyCache.location(for: file)
+        let executable = try MurphyEngineTests().fixture(onLaunch: #"touch "$0.launched""#, go: """
+            echo "info depth 8 score mate 5 pv e2e3"
+            echo "bestmove e2e3"
+            """)
+        let marker = executable.appendingPathExtension("launched")
+        defer { for url in [folder, executable, marker] { try? FileManager.default.removeItem(at: url) } }
+        let engine = LocalEngine()
+        try await engine.connect(executable)
+        try FileManager.default.removeItem(at: marker) // Exclude the normal connection probe.
+
+        let library = try makeLibrary()
+        await library.open(file: file)
+        library.confirmImport([try game()])
+        try #require(!library.games.isEmpty)
+        await library.refreshMurphy(using: engine)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(!FileManager.default.fileExists(atPath: cacheFile.path))
+
+        var cache = try MurphyCache(file: cacheFile)
+        try cache.save(.init(date: .distantPast, before: 50, forecast: 0.6), for: "saved")
+        let original = try Data(contentsOf: cacheFile)
+        let disabled = try makeLibrary(watching: false)
+        await disabled.open(file: file)
+        await disabled.refreshMurphy(using: engine)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(try Data(contentsOf: cacheFile) == original)
+
+        let enabled = try makeLibrary(watching: true)
+        await enabled.open(file: file)
+        await enabled.refreshMurphy(using: engine)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        let reopened = try MurphyCache(file: cacheFile)
+        #expect(reopened.scores["saved"]?.forecast == 0.6)
+        #expect(reopened.scores.count == 2)
+    }
+
     @MainActor @Test func deepAnswerChecksAreSeparateAndNeverRetroactive() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let executable = try MurphyEngineTests().fixture(go: """
@@ -177,7 +225,7 @@ struct MurphyWatchTests {
             echo "bestmove $move"
             """)
         defer { for url in [folder, executable] { try? FileManager.default.removeItem(at: url) } }
-        let library = Library()
+        let library = try makeLibrary(watching: true)
         let file = folder.appendingPathComponent("Library.sqlite")
         let cacheFile = folder.appendingPathComponent("Library.murphy.sqlite")
         await library.open(file: file)
@@ -260,7 +308,7 @@ struct MurphyWatchTests {
         let engine = LocalEngine()
         let executable = try #require(ProcessInfo.processInfo.environment["VERIFY_STOCKFISH"])
         try await engine.connect(URL(fileURLWithPath: executable))
-        let library = Library()
+        let library = try makeLibrary(watching: true)
         let file = folder.appendingPathComponent("Library.sqlite")
         await library.open(file: file)
         let item = try game(black: 1500)
