@@ -215,6 +215,46 @@ struct PracticeFeedbackTests {
         #expect(library.practice.dueDate(exercise) == due)
     }
 
+    @Test(arguments: [false, true])
+    func revealShortcutFollowsTheRetryControlsWhenCheckingIsBlocked(ending: Bool) async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample(ending ? "sample-11" : "sample-03")
+        let decision = try #require(Decision(exercise, library: []))
+        let move = try #require(decision.position.parse(ending ? "c7c8q" : "d5b4"))
+        try #require(library.edit {
+            $0.start(items: [exercise], minutes: 0)
+            $0.requestHint(for: exercise, expectedPly: 0, library: [], analyses: [:])
+        })
+        let id = try #require(library.practice.answer?.id)
+        try #require(library.edit { $0.playRetry(move, attempt: id, expectedPly: 0, library: []) })
+        let request = try #require(library.practice.active?.retry?.run.requestID)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1100, height: 800),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: Session(library: library)
+            .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        if ending {
+            // Before yielding to the table probe, the check is still active.
+            #expect(accessiblePracticeText(host).contains("Checking your move"))
+            #expect(!window.performKeyEquivalent(with: key))
+            // Installed tables can resolve this move without an error.
+            if await EndgameTables.shared.hasSelection { return }
+        }
+        try await host.waitForUI { whyNotControl("Show solution", in: host) != nil }
+        #expect(whyNotControl(ending ? "Retry check" : "Connect Stockfish", in: host) != nil)
+        #expect(whyNotControl("Show threats", in: host) == nil)
+        try #require(window.performKeyEquivalent(with: key))
+        try await host.waitForUI { accessiblePracticeText(host).contains("Solution") }
+        #expect(library.practice.active?.retry?.run.requestID == request)
+        #expect(library.practice.answer?.id == id && library.practice.answer?.score == .miss)
+    }
+
     @Test func coveringTheBoardForSettingsResumesTakebackOnlyOnce() async throws {
         _ = NSApplication.shared
         let root = Position()

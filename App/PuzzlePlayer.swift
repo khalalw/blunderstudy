@@ -53,6 +53,7 @@ struct PuzzlePlayer: View {
         let frame = played.last
         let board = frame?.position ?? decision.position
         let canCheck = engine.url != nil || run.position(from: decision.position)?.smallEnding == true
+        let checkBlocked = !canCheck || error != nil
         let starting = retrying == nil && run.ply == 0 && final == nil
         let before = starting && opening.before(decision, in: library)
         let leading = starting && opening.active
@@ -72,10 +73,13 @@ struct PuzzlePlayer: View {
         // The saved line can already contain the opponent reply while only
         // the player's move is visible. Never send that next edge early.
         let feedback = revealing || practiceBoard?.outcome != nil
+        // A stalled retry shows feedback controls, but the unchecked move
+        // still grants no access to threats or the solution until reveal.
+        let feedbackControls = feedback || (retrying != nil && run.requestID != nil && checkBlocked)
         let access: ThreatAccess = feedback && !enabled &&
             !previous && !awaitingReply && library.lab.current == nil ? .feedback : .hidden
         let physical = TrainingTurn(id: "\(turnID)-\(run.ply)", position: visible,
-                                    phase: enabled ? .answer : feedback ? .feedback : awaitingReply ? .reply :
+                                    phase: enabled ? .answer : feedbackControls ? .feedback : awaitingReply ? .reply :
                                         leading || previous ? .leadIn : .checking,
                                     previous: enabled ? history.prior : nil,
                                     lastMove: enabled ? displayed.lastMove : nil,
@@ -162,7 +166,7 @@ struct PuzzlePlayer: View {
                     retryActions(retrying)
                 } else if let id = run.requestID, !takingBack {
                     if retrying == nil && !unscored { Text("Move saved").font(.system(size: 19, weight: .semibold)) }
-                    if !canCheck || error != nil {
+                    if checkBlocked {
                         Text(error ?? (retrying == nil && !unscored ? "Connect Stockfish to compare your move, or check it later in Practice history." : "Connect Stockfish to check this alternative."))
                         if !canCheck {
                             AnalysisSettingsLink { Text("Connect Stockfish") }
@@ -259,7 +263,7 @@ struct PuzzlePlayer: View {
             }
             // Keep V mounted when Try again moves Show solution from the
             // feedback controls to the prompt. A miss has its own shortcuts.
-            .practiceKey("v", when: retrying != nil && !revealing && promptRetry?.outcome != .missed && (enabled || feedback)) {
+            .practiceKey("v", when: retrying != nil && !revealing && promptRetry?.outcome != .missed && (enabled || feedbackControls)) {
                 if let retrying { reveal(retrying) }
             }
             .buttonStyle(DeskButton()).disabled(takingBack)
