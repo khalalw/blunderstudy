@@ -79,7 +79,9 @@ extension MoveComment {
            attack.count + plan.count < 114 {
             return String(attack.dropLast()) + " and " + plan.dropFirst(san.count + 1)
         }
-        return attack ?? plan
+        if let idea = attack ?? plan { return idea }
+        guard let entry = knightEntry else { return nil }
+        return activity ?? entry
     }
 }
 

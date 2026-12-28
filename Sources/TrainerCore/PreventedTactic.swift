@@ -1,39 +1,39 @@
 extension MoveComment {
-    /// Replay the same entry before and after the push. Prefer a concrete
-    /// pin or fork over a knight foothold on either of the pawn's diagonals.
-    var prevention: String? {
+    /// Only consider empty squares the opponent can reach before the push.
+    private var pawnGuards: (prior: Position, squares: [Int])? {
         guard !Task.isCancelled, "Pp".contains(piece), move.promotion == nil,
               !before.captures(move), !after.inCheck, let prior = before.afterPass else { return nil }
         let front = move.to + (before.turn == .white ? 8 : -8)
-        var knightEntry: String?
+        let squares = [front - 1, front + 1].filter {
+            abs($0 % 8 - move.to % 8) == 1 && before.pieces.indices.contains($0) &&
+                before.pieces[$0] == " " && before.attacked($0, by: after.turn)
+        }
+        return squares.isEmpty ? nil : (prior, squares)
+    }
+
+    private func pawnReply(to threat: Move) -> (Position, Move)? {
+        guard after.legalMoves.contains(threat) else { return nil }
+        let challenged = after.playing(threat)
+        let answer = Move(move.to, threat.to)
+        guard challenged.legalMoves.contains(answer), challenged.winsExchange(answer, minimum: 1) else { return nil }
+        return (challenged, answer)
+    }
+
+    /// Prefer an immediate pin or king fork to a pin after development.
+    var prevention: String? {
+        guard let (prior, squares) = pawnGuards else { return nil }
         var futurePin: String?
-        for square in [front - 1, front + 1] where abs(square % 8 - move.to % 8) == 1 {
-            guard before.pieces.indices.contains(square), before.pieces[square] == " ",
-                  before.attacked(square, by: after.turn) else { continue }
+        for square in squares {
             for threat in prior.legalMoves where threat.to == square && "BbNn".contains(before.pieces[threat.from]) {
-                guard after.legalMoves.contains(threat) else { continue }
-                let challenged = after.playing(threat)
-                let answer = Move(move.to, square)
-                guard challenged.legalMoves.contains(answer), challenged.winsExchange(answer, minimum: 1) else { continue }
                 let free = prior.playing(threat)
-                let captures = free.legalMoves.filter { $0.to == square }
-                if "Nn".contains(free.pieces[square]), !free.inCheck {
-                    // A queen may already cover the square but lose to a recapture.
-                    // An even trade or an incomplete exchange rules out the claim.
-                    guard knightEntry == nil, square / 8 == (before.turn == .white ? 3 : 4),
-                          captures.allSatisfy({ free.exchangeResult($0, minimum: 0) == .disproved }),
-                          challenged.playing(answer).native.firstMate == nil else { continue }
-                    let side = before.turn == .white ? "White" : "Black"
-                    knightEntry = "\(san) keeps \(name(threat.from)) from settling on \(squareName(square)). " +
-                        "\(side) can now answer \(after.san(threat)) with \(challenged.san(answer))."
-                    continue
-                }
+                let bishop = "Bb".contains(free.pieces[square])
+                guard bishop || free.inCheck, let (challenged, answer) = pawnReply(to: threat) else { continue }
                 // Developing the knight can block a defender that covers the
                 // square now, so check the future pin before rejecting it.
-                if futurePin == nil, "Bb".contains(free.pieces[square]) {
+                if futurePin == nil, bishop {
                     futurePin = pinAfterDevelopment(by: threat, answer: answer)
                 }
-                guard captures.isEmpty else { continue }
+                guard !free.legalMoves.contains(where: { $0.to == square }) else { continue }
                 let shapes = TacticalShape.candidates(on: after, move: threat, after: challenged)
                 for shape in TacticalShape.candidates(on: prior, move: threat, after: free)
                     where shape.attacker == square && shapes.contains(shape) {
@@ -56,7 +56,31 @@ extension MoveComment {
                 }
             }
         }
-        return futurePin ?? knightEntry
+        return futurePin
+    }
+
+    /// A direct pawn attack takes precedence even when the caller is
+    /// suppressing attack text. Only describe an otherwise quiet move.
+    var knightEntry: String? {
+        guard move.to / 8 == (before.turn == .white ? 2 : 5),
+              let (prior, squares) = pawnGuards, let next = after.afterPass,
+              !next.legalMoves.contains(where: { $0.from == move.to && next.captures($0) }) else { return nil }
+        for threat in prior.legalMoves where squares.contains(threat.to) && "Nn".contains(before.pieces[threat.from]) {
+            let free = prior.playing(threat)
+            guard !free.inCheck, safeFromTrade(threat.to, in: free),
+                  let (challenged, answer) = pawnReply(to: threat),
+                  challenged.playing(answer).native.firstMate == nil else { continue }
+            let side = before.turn == .white ? "White" : "Black"
+            return "\(san) keeps \(name(threat.from)) from settling on \(squareName(threat.to)). " +
+                "\(side) can now answer \(after.san(threat)) with \(challenged.san(answer))."
+        }
+        return nil
+    }
+
+    /// A queen may cover the knight but lose to a recapture. An even trade
+    /// or an unresolved exchange makes the knight's stay too uncertain.
+    private func safeFromTrade(_ square: Int, in board: Position) -> Bool {
+        !board.legalMoves.contains { $0.to == square && board.exchangeResult($0, minimum: 0) != .disproved }
     }
 
     /// Compare developing immediately with the same setup after the pawn
@@ -82,7 +106,7 @@ extension MoveComment {
 
             guard let guarded = ready.replay(line + [answer.uci]) else { continue }
             let developed = guarded[0].position, challenged = guarded[1].position
-            guard !developed.canTakeAttacker(knight.to), developed.native.firstMate == nil,
+            guard safeFromTrade(knight.to, in: developed), developed.native.firstMate == nil,
                   TacticalShape.candidates(on: developed, move: bishop, after: challenged).contains(pin),
                   challenged.winsExchange(answer, minimum: 1),
                   guarded[2].position.native.firstMate == nil else { continue }
