@@ -135,6 +135,8 @@ After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the 
 
 Capture notes name the piece taken before explaining a follow-up. Quiet moves can guard a fork square, add a defender, free a bishop or bring the rooks together. An attack names a target. A gain needs a line that shows what happens after the reply.
 
+In practice and game review, a note can explain what a quiet pawn move prevents. For example, **h3** can prepare **Nf3** when White could answer a pin by **…Bg4** with **hxg4**. If there’s no more specific explanation, the note can show how **h3** keeps a knight from settling on g4.
+
 A pawn move can leave neighboring pawns isolated, open a line near the king or give the king an escape square. The note describes the change separately from the grade. When both saved lines show a check through a vacated pawn square, the note can show how the better move keeps that line closed.
 
 In the opening, a note can explain why a piece comes out, how the queen can be chased or which pieces are still at home. The same position and move can bring up the same plan through a different move order. “This leaves the openings the app knows” describes the limits of the local collection. The move can still be good. Opening names stay hidden during practice.
