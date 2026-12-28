@@ -22,6 +22,7 @@ struct BoardAnnotationLayer: NSViewRepresentable {
     let protectLabels: Bool
     let ink: BoardAnnotations.Ink
     let arrows: Arrows?
+    let targets: [ThreatMap.Threat]
     let cancelPiecePress: (Int) -> Bool
 
     func makeNSView(context: Context) -> Surface { Surface(frame: .zero) }
@@ -31,6 +32,7 @@ struct BoardAnnotationLayer: NSViewRepresentable {
         view.acceptsEvents = context.environment.isEnabled
         view.ink = ink
         view.arrows = arrows
+        view.targets = targets
         view.pieces = pieces
         view.protectLabels = protectLabels
         view.configure(side: side, position: position, feedback: feedback)
@@ -48,6 +50,9 @@ struct BoardAnnotationLayer: NSViewRepresentable {
         private(set) var annotations = BoardAnnotations()
         var arrows: Arrows? {
             didSet { if arrows != oldValue { needsDisplay = true } }
+        }
+        var targets = [ThreatMap.Threat]() {
+            didSet { if targets != oldValue { needsDisplay = true } }
         }
         // Decide here so drawing or clearing an arrow takes effect in the
         // same redraw. A single-square highlight leaves threat arrows alone.
@@ -182,8 +187,11 @@ struct BoardAnnotationLayer: NSViewRepresentable {
                 }
             case .threats(let threats):
                 for threat in threats.reversed() {
-                    let mark = arrow(threat.move, ink: threat.isNew ? .red : .honey)
-                    mark?.draw(in: context, side: side, unit: unit, opacity: 0.85)
+                    guard let mark = arrow(threat.move, ink: threat.ink) else { continue }
+                    let path = mark.threatPath(side: side, unit: unit, target: threat.target,
+                                               fromRing: targets.contains { $0.target == mark.from })
+                    let color = mark.ink.color.withAlphaComponent(max(0.88, markOpacity))
+                    stroke(path, in: context, color: color, width: unit * 0.07, unit: unit)
                 }
             case nil: break
             }
@@ -206,8 +214,47 @@ struct BoardAnnotationLayer: NSViewRepresentable {
             for mark in annotations.marks where mark.from != mark.to {
                 mark.draw(in: context, side: side, unit: unit, opacity: markOpacity)
             }
+            // Outline every victim once, even when other arrows take priority.
+            // Mate and en passant target a different square from the arrow tip.
+            var marked = Set<Int>()
+            for threat in targets where marked.insert(threat.target).inserted {
+                let cell = side.cell(for: threat.target)
+                let rect = CGRect(x: (CGFloat(cell % 8) + 0.05) * unit, y: (CGFloat(cell / 8) + 0.05) * unit,
+                                  width: unit * 0.9, height: unit * 0.9)
+                let color = threat.ink.color
+                let width = max(1.5, unit * (threat.isNew ? 0.039 : 0.027))
+                stroke(CGPath(ellipseIn: rect, transform: nil), in: context, color: color, width: width, unit: unit)
+                if threat.isNew {
+                    // The dot also distinguishes new threats without relying on color.
+                    let dot = CGRect(x: rect.midX + 0.25 * unit, y: rect.midY - 0.39 * unit,
+                                     width: 0.14 * unit, height: 0.14 * unit)
+                    context.setStrokeColor(NSColor.black.withAlphaComponent(0.58).cgColor)
+                    context.setLineWidth(max(1.5, unit * 0.022))
+                    context.strokeEllipse(in: dot)
+                    context.setFillColor(color.cgColor)
+                    context.fillEllipse(in: dot)
+                }
+            }
+        }
+
+        // A fine dark edge separates the ink from pale squares and other arrows.
+        private func stroke(_ path: CGPath, in context: CGContext, color: NSColor, width: CGFloat, unit: CGFloat) {
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.setLineWidth(width + max(1.5, unit * 0.022))
+            context.setStrokeColor(NSColor.black.withAlphaComponent(0.58).cgColor)
+            context.addPath(path)
+            context.strokePath()
+            context.setLineWidth(width)
+            context.setStrokeColor(color.cgColor)
+            context.addPath(path)
+            context.strokePath()
         }
     }
+}
+
+private extension ThreatMap.Threat {
+    var ink: BoardAnnotations.Ink { isNew ? .rose : .honey }
 }
 
 extension BoardAnnotations.Ink {
@@ -243,7 +290,37 @@ extension BoardAnnotations.Ink {
     }
 }
 
+private extension BoardPerspective {
+    func center(of square: Int, unit: CGFloat) -> CGPoint {
+        let cell = cell(for: square)
+        return CGPoint(x: (CGFloat(cell % 8) + 0.5) * unit, y: (CGFloat(cell / 8) + 0.5) * unit)
+    }
+}
+
 extension BoardAnnotations.Mark {
+    /// Short arrows between orthogonally adjacent pieces need the space inside
+    /// the ring. Mate and en passant point to the actual landing square.
+    func threatPath(side: BoardPerspective, unit: CGFloat, target: Int, fromRing: Bool) -> CGPath {
+        let start = side.center(of: from, unit: unit), end = side.center(of: to, unit: unit)
+        let corner = bend.map { side.center(of: $0, unit: unit) }
+        let first = corner ?? end, last = corner ?? start
+        let adjacent = abs(from % 8 - to % 8) + abs(from / 8 - to / 8) == 1
+        let inset: CGFloat = target != to ? 0 : adjacent ? 0.12 : 0.61
+        let tail = (fromRing && !adjacent ? 0.61 : 0.4) * unit / hypot(first.x - start.x, first.y - start.y)
+        let scale = unit / hypot(end.x - last.x, end.y - last.y)
+        let dx = (end.x - last.x) * scale, dy = (end.y - last.y) * scale
+        let tip = CGPoint(x: end.x - dx * inset, y: end.y - dy * inset)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: start.x + (first.x - start.x) * tail, y: start.y + (first.y - start.y) * tail))
+        if let corner { path.addArc(tangent1End: corner, tangent2End: tip, radius: unit * 0.17) }
+        path.addLine(to: tip)
+        let base = CGPoint(x: tip.x - dx * 0.135, y: tip.y - dy * 0.135)
+        path.move(to: CGPoint(x: base.x + dy * 0.135, y: base.y - dx * 0.135))
+        path.addLine(to: tip)
+        path.addLine(to: CGPoint(x: base.x - dy * 0.135, y: base.y + dx * 0.135))
+        return path
+    }
+
     func draw(in context: CGContext, side: BoardPerspective, unit: CGFloat, opacity: CGFloat, after previous: Self? = nil) {
         let path = path(side: side, unit: unit, after: previous)
         if ink.needsEdge && from != to {
@@ -259,10 +336,7 @@ extension BoardAnnotations.Mark {
     }
 
     func path(side: BoardPerspective, unit: CGFloat, after previous: Self? = nil, protectLabels: Bool = false) -> CGPath {
-        func center(_ square: Int) -> CGPoint {
-            let cell = side.cell(for: square)
-            return CGPoint(x: (CGFloat(cell % 8) + 0.5) * unit, y: (CGFloat(cell / 8) + 0.5) * unit)
-        }
+        func center(_ square: Int) -> CGPoint { side.center(of: square, unit: unit) }
         let start = center(from), tip = center(to)
         if from == to {
             let rect = CGRect(x: start.x - unit / 2, y: start.y - unit / 2, width: unit, height: unit)

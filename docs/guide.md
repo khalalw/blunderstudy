@@ -159,11 +159,13 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 **Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears below the explanation when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
 
+Arrows and rings appear together once the pieces settle. A rose ring with a dot marks a new threat. A plain gold ring marks an existing one. For en passant, the ring marks the pawn that can be taken and the arrow points to the empty landing square.
+
 The list shows up to three threats. **Checkmate** comes first, even when the move takes nothing. The arrow points to the mating square and the ring marks the king. If a side can mate in one, its material gains stay hidden. A note tells you when a threat assumes it’s the other side’s turn. If the player to move is in check, only their legal replies count.
 
 ![After 1.e4 e5 2.Qh5 Nc6 3.Bc4, White threatens Qxf7#. The arrow points from h5 to f7 and a ring marks Black’s king on e8.](images/scholars-mate.png)
 
-Mate in one appears immediately, even offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
+The app can spot mate in one offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
 
 Click a piece to inspect attackers, defenders and pins. Orange and mint badges also mark pieces that can join the exchange from behind a friendly attacker or defender. The sidebar names the piece in front. If a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 

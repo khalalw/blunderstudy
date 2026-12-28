@@ -88,22 +88,7 @@ struct BoardAnnotationPathTests {
         }
         // Render the annotation surface alone so an unrelated redraw mid-drag
         // cannot leak a preview or dim a mark that's about to be toggled.
-        func pixels() throws -> Data {
-            let width = Int(layer.bounds.width)
-            let bitmap = try #require(CGContext(data: nil, width: width, height: width,
-                                                bitsPerComponent: 8, bytesPerRow: width * 4,
-                                                space: CGColorSpaceCreateDeviceRGB(),
-                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            bitmap.clear(layer.bounds)
-            // Match the flipped annotation view so row 0 in the buffer is rank 8.
-            bitmap.translateBy(x: 0, y: layer.bounds.height)
-            bitmap.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
-            layer.draw(layer.bounds)
-            return Data(bytes: try #require(bitmap.data), count: width * width * 4)
-        }
+        func pixels() throws -> Data { try self.pixels(of: layer) }
         let source = NSPoint(x: 290, y: 110), destination = NSPoint(x: 290, y: 230)
         try await send(.leftMouseDown, source)
         try await send(.leftMouseDragged, destination)
@@ -184,6 +169,56 @@ struct BoardAnnotationPathTests {
         try await send(.rightMouseDown, destination)
         try await send(.rightMouseUp, destination)
         #expect(layer.annotations.marks.map(\.ink) == [.seafoam, .lilac, .red])
+    }
+
+    @MainActor private func pixels(of layer: BoardAnnotationLayer.Surface) throws -> Data {
+        let width = Int(layer.bounds.width)
+        let bitmap = try #require(CGContext(data: nil, width: width, height: width,
+                                            bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        bitmap.clear(layer.bounds)
+        // Match the flipped annotation view so row 0 in the buffer is rank 8.
+        bitmap.translateBy(x: 0, y: layer.bounds.height)
+        bitmap.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
+        layer.draw(layer.bounds)
+        return Data(bytes: try #require(bitmap.data), count: width * width * 4)
+    }
+
+    @MainActor @Test(arguments: BoardPerspective.allCases)
+    func diagonalThreatClearsTheRingAndTheRingCoversOtherArrows(side: BoardPerspective) throws {
+        _ = NSApplication.shared
+        let start = try Position(fen: "k3r3/8/8/3p4/8/2R5/4N3/4K3 b - - 0 1")
+        let end = start.playing(try #require(start.parse("d4")))
+        let layer = BoardAnnotationLayer.Surface(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
+        layer.configure(side: side, position: end, feedback: nil)
+        for previous in [nil, start] {
+            let map = ThreatMap(end, previous: previous)
+            let threat = try #require(map.threats.first { $0.move.uci == "d4c3" })
+            layer.arrows = .threats([threat][...])
+            layer.targets = [threat]
+            let image = try pixels(of: layer)
+            let cell = side.cell(for: threat.target)
+            // Sample toward d4 from the center of c3, with 100 pixels per square.
+            func pixel(_ dx: Int, _ dy: Int) -> Int {
+                let x = cell % 8 * 100 + 50 + (side == .white ? dx : -dx - 1)
+                let y = cell / 8 * 100 + 50 + (side == .white ? -dy - 1 : dy)
+                return (y * 800 + x) * 4
+            }
+            #expect(image[pixel(43, 43) + 3] > 200) // arrow tip
+            #expect(image[pixel(38, 38) + 3] == 0) // gap, even beside the New dot
+            #expect(image[pixel(18, 18) + 3] == 0) // leave the piece visible
+            let ring = pixel(31, 31)
+            #expect(image[ring] > 200 && image[ring + 3] > 240)
+            // A lesson can cross the ring even when automatic arrows are suppressed.
+            layer.arrows = .lesson([threat.move], .blue)
+            let lesson = try pixels(of: layer)
+            #expect(lesson[ring] > 200 && lesson[ring + 3] > 240)
+            #expect(lesson[pixel(38, 38) + 2] > 100)
+        }
     }
 
     @Test func secondaryPressColors() {
