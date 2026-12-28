@@ -203,6 +203,13 @@ struct PracticeFeedbackTests {
         try await Task.sleep(for: .seconds(1))
         #expect(whyNotControl("e4, White Pawn, Correct move", in: host) != nil)
         #expect(library.practice.active?.retry?.outcome == .matched)
+        for (letter, code, label) in [("r", UInt16(15), "Show reply"), ("v", UInt16(9), "Solution")] {
+            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+            try #require(window.performKeyEquivalent(with: key), "Missing shortcut \(letter)")
+            try await host.waitForUI { accessiblePracticeText(host).contains(label) }
+        }
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
         #expect(library.practice.answer?.score == .miss)
         #expect(library.practice.dueDate(exercise) == due)

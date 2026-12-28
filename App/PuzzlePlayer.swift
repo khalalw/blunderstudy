@@ -256,7 +256,13 @@ struct PuzzlePlayer: View {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
-            }.buttonStyle(DeskButton()).disabled(takingBack)
+            }
+            // Keep V mounted when Try again moves Show solution from the
+            // feedback controls to the prompt. A miss has its own shortcuts.
+            .practiceKey("v", when: retrying != nil && !revealing && promptRetry?.outcome != .missed && (enabled || feedback)) {
+                if let retrying { reveal(retrying) }
+            }
+            .buttonStyle(DeskButton()).disabled(takingBack)
         }
         .threatReview(visible, previous: solution == nil ? history.prior : solution?.previous ?? decision.previous,
                       access: access, settled: solved || solution != nil)
@@ -350,8 +356,7 @@ struct PuzzlePlayer: View {
     }
 
     private func revealButton(_ id: UUID) -> some View {
-        Button("Show solution") { reveal(id) }
-            .practiceKey("v") { reveal(id) }.help("Show solution (V)")
+        Button("Show solution") { reveal(id) }.help("Show solution (V)")
     }
 
     private func reveal(_ id: UUID) {
