@@ -15,8 +15,9 @@ package struct MaiaInput: Sendable {
     package let opponent: Int
 
     package init(line: LabLine, mover: Int, opponent: Int) throws {
-        guard (600...2400).contains(mover), (600...2400).contains(opponent), line.ended == nil
-        else { throw MaiaOpponent.Failure.invalidRequest }
+        // Sparring and ranking apply their own 600–2400 limits. Murphy
+        // passes both actual ratings through the model's 0–5000 clamp.
+        guard mover > 0, opponent > 0, line.ended == nil else { throw MaiaOpponent.Failure.invalidRequest }
         self.mover = mover
         self.opponent = opponent
         // Left-pad with the earliest available frame. The final (ponder
@@ -55,20 +56,53 @@ package struct MaiaPolicy: Sendable {
     let ranked: [String]
     private let first: Move
 
-    init(input: MaiaInput, logits: [Float]) throws {
+    private static func legalLogits(input: MaiaInput, logits: [Float], prefer: (Move, Move) -> Bool) throws
+        -> [(move: Move, logit: Float)] {
         guard logits.count == 4352, logits.allSatisfy(\.isFinite) else { throw MaiaOpponent.Failure.invalidResponse }
         // T=TopP=1. Gathering legal logits before softmax gives illegal
         // moves zero mass. Fix reduction and tie order independently of RNG.
         var moves: [(move: Move, logit: Float)] = input.indices.map { ($0.key, logits[$0.value]) }
         moves.sort {
-            $0.logit == $1.logit ? $0.move.uci < $1.move.uci : $0.logit > $1.logit
+            $0.logit == $1.logit ? prefer($0.move, $1.move) : $0.logit > $1.logit
         }
+        return moves
+    }
+
+    init(input: MaiaInput, logits: [Float]) throws {
+        let moves = try Self.legalLogits(input: input, logits: logits) { $0.uci < $1.uci }
         guard let best = moves.first else { throw MaiaOpponent.Failure.invalidResponse }
         first = best.move
         let weights = moves.map { exp($0.logit - best.logit) }
         let total = weights.reduce(0, +)
         probabilities = Dictionary(uniqueKeysWithValues: zip(moves, weights).map { ($0.move, Double($1 / total)) })
         ranked = moves.prefix(20).map { $0.move.uci }
+    }
+
+    /// Murphy's policy.py promotes legal logits to float64 before softmax.
+    /// Its stable shortlist keeps python-chess move order for exact ties.
+    static func murphy(input: MaiaInput, board: Position, logits: [Float]) throws
+        -> [(move: Move, probability: Double)] {
+        func order(_ move: Move) -> (Int, Int, Int, Int) {
+            let piece = board.pieces[move.from]
+            let distance = abs(move.to - move.from)
+            let group: Int
+            if piece == "P" || piece == "p" {
+                if board.pieces[move.to] != " " { group = 3 } // capture
+                else if distance == 8 { group = 4 }
+                else if distance == 16 { group = 5 }
+                else { group = 6 } // en passant
+            } else if piece == "K" || piece == "k" {
+                group = board.inCheck ? 0 : (distance == 2 ? 2 : 1)
+            } else { group = 1 }
+            let promotion = move.promotion.flatMap { Array("qrbn").firstIndex(of: $0) } ?? 0
+            return (group, -move.from, -move.to, promotion)
+        }
+        let moves = try legalLogits(input: input, logits: logits) { order($0) < order($1) }
+        guard moves.count >= 2 else { throw MaiaOpponent.Failure.invalidRequest }
+        let peak = Double(moves[0].logit)
+        let weights = moves.map { exp(Double($0.logit) - peak) }
+        let total = weights.reduce(0, +)
+        return zip(moves, weights).map { ($0.move, $1 / total) }
     }
 
     package func sample() -> Move {
@@ -191,13 +225,23 @@ package actor MaiaModel {
     }
 
     package func predict(_ input: MaiaInput) throws -> MaiaPolicy {
+        try MaiaPolicy(input: input, logits: logits(input))
+    }
+
+    func murphyPolicy(line: LabLine, mover: Int, opponent: Int) throws -> [(move: Move, probability: Double)] {
+        try Task.checkCancellation()
+        let input = try MaiaInput(line: line, mover: mover, opponent: opponent)
+        return try MaiaPolicy.murphy(input: input, board: line.board, logits: logits(input))
+    }
+
+    private func logits(_ input: MaiaInput) throws -> [Float] {
         try load()
         guard let model else { throw MaiaOpponent.Failure.loadFailed }
         try Task.checkCancellation()
         let features: [String: MLMultiArray] = [
             "tokens": MLMultiArray(MLShapedArray(scalars: input.tokens, shape: [1, 64, 97])),
-            "mover": MLMultiArray(MLShapedArray(scalars: [Int32(input.mover)], shape: [1])),
-            "opponent": MLMultiArray(MLShapedArray(scalars: [Int32(input.opponent)], shape: [1]))
+            "mover": MLMultiArray(MLShapedArray(scalars: [Int32(clamping: input.mover)], shape: [1])),
+            "opponent": MLMultiArray(MLShapedArray(scalars: [Int32(clamping: input.opponent)], shape: [1]))
         ]
         guard let request = try? MLDictionaryFeatureProvider(dictionary: features),
               let output = try? model.prediction(from: request),
@@ -205,7 +249,7 @@ package actor MaiaModel {
               policy.dataType == .float32, policy.shape == [1, 4352]
         else { throw MaiaOpponent.Failure.invalidResponse }
         try Task.checkCancellation()
-        return try MaiaPolicy(input: input, logits: MLShapedArray<Float>(policy).scalars)
+        return MLShapedArray<Float>(policy).scalars
     }
 }
 #endif

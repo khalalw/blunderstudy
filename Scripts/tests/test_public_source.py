@@ -154,6 +154,15 @@ class SourceCheckTests(unittest.TestCase):
         self.write("App/MoveSounds/capture.wav", b"changed")
         self.assertIn(b"Review changes to media", self.scan("--staged").stderr)
 
+    def test_only_the_pinned_murphy_model_is_allowed(self):
+        path = "Sources/TrainerCore/murphy-1.json"
+        self.write(path, b"{}")
+        self.assertNotEqual(self.scan("--staged").returncode, 0)
+        self.write("Scripts/public-assets.sha256", f"{hashlib.sha256(b'{}').hexdigest()}  {path}\n".encode())
+        self.assertEqual(self.scan("--staged").returncode, 0)
+        self.write("Sources/TrainerCore/other.json", b"{}")
+        self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
+
     def test_changed_assets_and_pgn_require_review(self):
         path = "Tests/TrainerCoreTests/Fixtures/reference.pgn"
         content = b"1.f3 e5 2.g4 Qh4# 0-1"

@@ -390,6 +390,15 @@ private struct GameListRow: View {
     }
 }
 
+// The Games page can replace its report with an unscored retry or
+// Compare without opening a workspace or starting a practice session.
+struct ReportPracticeKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = nextValue() || value
+    }
+}
+
 struct GameReview: View {
     let item: LibraryGame
     let library: Library
@@ -439,9 +448,11 @@ struct GameReview: View {
                              close: { blind.removeAll() })
                 .id("\(item.id)-\(index)-\(result.best)")
                 .onAppear { library.sawDecision(.game(item.id, index)) }
+                .preference(key: ReportPracticeKey.self, value: true)
         } else {
             reviewWorkspace
                 .whyNot($whyNot)
+                .preference(key: ReportPracticeKey.self, value: whyNot != nil)
                 .onChange(of: line) { _, value in
                     if value != nil, !reportMode, let index = decisionIndex {
                         library.revealedSolution(.game(item.id, index))

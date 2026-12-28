@@ -12,6 +12,7 @@ import tarfile
 
 
 MANIFEST = "Scripts/public-assets.sha256"
+MURPHY_MODEL = "Sources/TrainerCore/murphy-1.json"
 REQUIRED = (MANIFEST, "LICENSE", "THIRD_PARTY_NOTICES.md", ".githooks/commit-msg",
             "CONTRIBUTING.md", "SECURITY.md")
 ROOTS = {"App", "ChessCore", "Packaging", "Scripts", "Sources", "Tests", "docs", "Licenses"}
@@ -37,7 +38,7 @@ PRIVATE = re.compile(
 
 
 def permitted(name):
-    if name in SPECIAL:
+    if name in SPECIAL or name == MURPHY_MODEL:
         return True
     path = PurePosixPath(name)
     if not re.fullmatch(r"[A-Za-z0-9_./+-]+", name) or str(path) != name:
@@ -94,7 +95,7 @@ def validate(files):
         # A manifest hash verifies the bytes, not the privacy of embedded metadata.
         if PRIVATE.search(data):
             raise ValueError("Review possible private content in " + name)
-        if PurePosixPath(name).suffix in ASSET:
+        if PurePosixPath(name).suffix in ASSET or name == MURPHY_MODEL:
             assets.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
         else:
             try:
@@ -104,7 +105,7 @@ def validate(files):
             if b"\0" in data:
                 raise ValueError("Review possible private content in " + name)
     if "".join(assets).encode() != files[MANIFEST][1]:
-        raise ValueError("Review changes to media or the synthetic PGN and update " + MANIFEST)
+        raise ValueError("Review changes to media, the model or the synthetic PGN and update " + MANIFEST)
 
 
 def export(files, destination):

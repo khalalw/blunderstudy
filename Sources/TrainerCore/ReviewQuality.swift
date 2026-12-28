@@ -26,7 +26,7 @@ struct ReviewEvaluation: Codable, Equatable, Sendable {
 
     // Published Win% formula from https://lichess.org/page/accuracy.
     // This population estimate is independent of the player's rating.
-    private static func winPercent(_ cp: Int) -> Double {
+    static func winPercent(_ cp: Int) -> Double {
         100 / (1 + exp(-0.00368208 * Double(cp)))
     }
 

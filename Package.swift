@@ -9,7 +9,7 @@ var targets: [Target] = [
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
     .systemLibrary(name: "CBlunderstudy"),
     .target(name: "TrainerCore", dependencies: ["CSQLite", "CBlunderstudy", .product(name: "FSRS", package: "swift-fsrs")],
-            resources: [.copy("OpeningNames.txt"), .copy("StarterPuzzles.txt")],
+            resources: [.copy("OpeningNames.txt"), .copy("StarterPuzzles.txt"), .copy("murphy-1.json")],
             linkerSettings: [.unsafeFlags(["-L", corePath])]),
     .testTarget(name: "TrainerCoreTests", dependencies: ["TrainerCore", "CSQLite", "CBlunderstudy"], resources: [.copy("Fixtures")])
 ]

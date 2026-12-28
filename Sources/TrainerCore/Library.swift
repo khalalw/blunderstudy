@@ -78,11 +78,28 @@ public final class Library {
     public internal(set) var syncProgress: String?
     var accounts = SyncAccounts()
     public internal(set) var games: [LibraryGame] = [] {
-        didSet { gamesByID = games.indexed }
+        didSet {
+            gamesByID = games.indexed
+            #if os(macOS)
+            murphyScannedEngine = nil
+            murphyInputs += 1
+            #endif
+        }
     }
     public private(set) var gamesByID: [String: LibraryGame] = [:]
     public private(set) var practice = Practice() {
-        didSet { practiceChangeNumber += 1 }
+        didSet {
+            practiceChangeNumber += 1
+            #if os(macOS)
+            if let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
+                let file = MurphyCache.location(for: store.file)
+                retryWrite = Task.detached(priority: .background) { [previous = retryWrite] in
+                    await previous?.value
+                    try? MurphyCache.enqueue(retry, file: file)
+                }
+            }
+            #endif
+        }
     }
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
@@ -121,6 +138,33 @@ public final class Library {
     public private(set) var maiaRevision = 0
     @ObservationIgnored var maiaCache: MaiaScoreCache?
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
+    private var murphyInputs = 0
+    @ObservationIgnored private var retryWrite: Task<Void, Never>?
+    @ObservationIgnored private var murphyScannedEngine: String?
+    @ObservationIgnored private var observedPlies = [String: Set<Int>]()
+    public var murphyRevision: Int { murphyInputs + practiceChangeNumber }
+
+    public func refreshMurphy(using engine: LocalEngine) async {
+        guard ready, !temporary, let store, !games.isEmpty, !Task.isCancelled else { return }
+        let file = MurphyCache.location(for: store.file)
+        let revision = murphyRevision
+        do {
+            await retryWrite?.value
+            try Task.checkCancellation()
+            let worker = try await engine.murphyEngine()
+            guard revision == murphyRevision else { return }
+            let stats = try await MurphyWatch.run(games: games, engine: worker, file: file,
+                practice: practice, analyses: analyses, scan: worker.digest != murphyScannedEngine) { plies in
+                guard !Task.isCancelled, revision == self.murphyRevision else { return }
+                self.observedPlies = plies
+            }
+            if !Task.isCancelled, revision == murphyRevision, stats.failed.isEmpty {
+                murphyScannedEngine = worker.digest
+            }
+        } catch {
+            // Optional observation must never surface a failure or pause analysis.
+        }
+    }
     #endif
     @ObservationIgnored private var store: LocalStore?
     private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
@@ -805,6 +849,9 @@ extension Library {
     private func publishAnalyses(_ changes: [GameAnalysis]) {
         for job in changes {
             #if os(macOS)
+            if observedPlies[job.gameID]?.contains(where: {
+                analyses[job.gameID]?.grade(at: $0) != job.grade(at: $0)
+            }) == true { murphyInputs += 1 }
             updateMaia(job.gameID, replacing: analyses[job.gameID], with: job)
             #endif
             analyses[job.gameID] = job
