@@ -31,8 +31,9 @@ struct WhyNotReferenceTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "showThreats")
+        var advances = 0
         let view = ReferenceTurn(seed: puzzle, sources: [], remaining: 1, directed: false, reason: nil,
-                                 leave: {}, next: { _ in }, invitation: invitation, daily: turn, turnID: id)
+                                 leave: {}, next: { _ in advances += 1 }, invitation: invitation, daily: turn, turnID: id)
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1380, height: 1060),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let host = NSHostingView(rootView: view.analysisHost("Back to practice").defaultAppStorage(defaults)
@@ -53,6 +54,17 @@ struct WhyNotReferenceTests {
             #expect((whyNotControl("Inspect a piece", in: host) != nil) == available)
         }
         try await checkThreats(false, waitingFor: "Analyze from here")
+        let hint = try #require(whyNotControl("Hint", in: host)?.accessibilityFrame?())
+        let reveal = try #require(whyNotControl("Show solution", in: host)?.accessibilityFrame?())
+        #expect(hint.size == reveal.size && hint.height >= 40)
+        #expect(hint.maxX < reveal.minX && hint.midY == reveal.midY)
+        for (key, code) in [("s", UInt16(1)), ("n", UInt16(45))] {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+            try #require(window.performKeyEquivalent(with: event))
+        }
+        #expect(advances == 2)
         let line = try #require(invitation.example.solution)
         let expected = try #require(PracticeLesson.revealedMiss(for: puzzle, published: line, at: 0,
                                                                move: miss, checked: nil))

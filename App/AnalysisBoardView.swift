@@ -83,7 +83,8 @@ struct AnalysisLink: View {
     var library: Library?
     var gameID: String?
     var reference = false
-    var inline = false
+    enum Style { case standard, inline, inherited }
+    var style: Style = .standard
     var begin: () throws -> AnalysisBoard = { try AnalysisBoard() }
     @Environment(\.linkedAnalysis) private var destination
     @Environment(\.linkedThreatAccess) private var threatAccess
@@ -101,8 +102,11 @@ struct AnalysisLink: View {
 
     var body: some View {
         Group {
-            if inline { launch.buttonStyle(QuietButton()) }
-            else { launch.buttonStyle(DeskButton()) }
+            switch style {
+            case .standard: launch.buttonStyle(DeskButton())
+            case .inline: launch.buttonStyle(QuietButton())
+            case .inherited: launch
+            }
         }
         .alert("Couldn’t replay this position", isPresented: $failed) {
             Button("OK", role: .cancel) {}

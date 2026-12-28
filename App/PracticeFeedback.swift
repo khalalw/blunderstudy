@@ -63,8 +63,71 @@ struct PracticeFlash: Identifiable {
     let mark: PracticeMark
 }
 
+/// Keep navigation in place while stepping through the moves already shown.
+/// Each practice mode supplies only the actions available for this attempt.
+struct RetryPrompt<Actions: View>: View {
+    let turn: BoardPerspective
+    let status: String
+    let rewind: PuzzleRewind
+    let count: Int
+    var moves: [String] = []
+    let hinted: Bool
+    let hint: () -> Void
+    let reveal: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 5) {
+                if rewind.locked {
+                    PuzzleHistoryHeading(rewind: rewind, count: count)
+                    Text("Return to your turn to play.").foregroundStyle(Desk.muted)
+                } else {
+                    TurnHeading(turn: turn).accessibilityAddTraits(.isHeader)
+                    Text(status).foregroundStyle(Desk.muted)
+                }
+                if !moves.isEmpty {
+                    Text(moves.joined(separator: "   ")).font(.body.monospaced().bold())
+                        .opacity(rewind.locked ? 0.55 : 1).padding(.top, 4)
+                }
+            }
+
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    HintButton(scored: false, action: hint).disabled(hinted)
+                    Button("Show solution", systemImage: "eye", action: reveal)
+                        .help("Show solution (V)")
+                }
+                .buttonStyle(DeskButton(wide: true, inset: 6))
+                .disabled(rewind.locked)
+                if count > 0 { PuzzleMoveControls(rewind: rewind, count: count) }
+            }
+            if hinted {
+                Text("Move the highlighted piece.").foregroundStyle(Desk.accent)
+                    .opacity(rewind.locked ? 0 : 1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                actions()
+            }
+            .labelStyle(ActionLabel())
+            .buttonStyle(PuzzleControlStyle())
+            .disabled(rewind.locked)
+        }
+    }
+
+    private struct ActionLabel: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 9) {
+                configuration.icon.frame(width: 18).foregroundStyle(Desk.muted)
+                configuration.title
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+}
+
 extension View {
-    func practiceFlash(_ flash: PracticeFlash?, retry: @escaping () -> Void) -> some View {
+    func practiceFlash(_ flash: PracticeFlash?, retry: @escaping @MainActor () async throws -> Void) -> some View {
         modifier(FlashFeedback(flash: flash, retry: retry))
     }
 }
@@ -75,7 +138,7 @@ extension EnvironmentValues {
 
 private struct FlashFeedback: ViewModifier {
     let flash: PracticeFlash?
-    let retry: () -> Void
+    let retry: @MainActor () async throws -> Void
     @Environment(\.isEnabled) private var enabled
     @State private var completed: UUID?
 
@@ -91,13 +154,14 @@ private struct FlashFeedback: ViewModifier {
                     completed = flash.id
                     return
                 }
-                do { try await Task.sleep(for: PracticeMark.feedbackDelay) }
-                catch { return }
-                guard !Task.isCancelled else { return }
                 // A covered board cancels the delay. Finish it only after the
                 // player has returned and the same feedback is still current.
-                completed = flash.id
-                retry()
+                do {
+                    try await Task.sleep(for: PracticeMark.feedbackDelay)
+                    try Task.checkCancellation()
+                    try await retry()
+                    completed = flash.id
+                } catch { return }
             }
     }
 }

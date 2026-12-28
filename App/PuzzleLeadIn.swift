@@ -3,6 +3,11 @@ import Foundation
 import Observation
 import TrainerCore
 
+extension ReplaySpeed {
+    // ChessBoard starts its slide on the next view update.
+    var settlingDelay: Duration { self == .off ? .zero : .seconds(duration + 0.05) }
+}
+
 /// Hold input until the opponent's recorded move has arrived on the board.
 /// The presenting view owns the task and keeps the solver's orientation fixed.
 @MainActor @Observable
@@ -36,8 +41,7 @@ final class PuzzleLeadIn {
             try await Task.sleep(for: .milliseconds(400))
             guard request == id, !Task.isCancelled else { return }
             before = false
-            // ChessBoard starts its ordinary replay motion on the next view update.
-            try await Task.sleep(for: .seconds(speed.duration + 0.05))
+            try await Task.sleep(for: speed.settlingDelay)
         } catch { return }
     }
 }
@@ -130,7 +134,7 @@ final class PuzzleRewind {
                 if previous {
                     try await Task.sleep(for: .milliseconds(500))
                 } else if !reduceMotion && speed != .off {
-                    try await Task.sleep(for: .seconds(speed.duration + 0.05))
+                    try await Task.sleep(for: speed.settlingDelay)
                 }
             }
         } catch { return }
@@ -163,41 +167,78 @@ struct PuzzleMoveControls: View {
         let multi = count > 1
         let line = rewind.distance > 1
         let pausing = playback != nil && multi && rewind.previous
-        HStack(spacing: multi ? 6 : 8) {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        HStack(spacing: 0) {
             if multi {
                 Button("Start of puzzle", systemImage: "backward.end.fill") { rewind.start(limit: count) }
+                    .frame(width: 34)
                     .keyboardShortcut(.leftArrow, modifiers: .command)
                     .disabled(rewind.distance >= count || playback != nil)
                     .help("Start of puzzle (⌘←)")
             }
             Button("Back", systemImage: "chevron.left") { rewind.back(limit: count) }
+                .frame(width: multi ? 34 : 42)
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(rewind.distance >= count || playback != nil)
                 .help("Previous move (←)")
+            Divider().frame(height: 18)
             Button {
                 if pausing { rewind.pause() } else { rewind.play() }
             } label: {
                 Label(pausing ? "Pause replay" : line ? "Replay line" : "Replay move",
                       systemImage: pausing ? "pause.fill" : "arrow.counterclockwise")
                     .labelStyle(.titleAndIcon)
-                    .frame(maxWidth: .infinity)
             }
             .disabled(playback != nil && !pausing)
+            Divider().frame(height: 18)
             Button("Forward", systemImage: "chevron.right", action: rewind.forward)
+                .frame(width: multi ? 34 : 42)
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(!rewind.previous || playback != nil)
                 .help("Next move (→)")
             if multi {
                 Button("Return to your turn", systemImage: "forward.end.fill", action: rewind.resume)
+                    .frame(width: 34)
                     .keyboardShortcut(.rightArrow, modifiers: .command)
                     .disabled(!rewind.previous || playback != nil)
                     .help("Return to your turn (⌘→)")
             }
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(DeskButton(inset: multi ? 9 : 12))
+        .buttonStyle(PuzzleControlStyle(alignment: .center))
+        .padding(2)
+        .background(Desk.base, in: shape)
+        .overlay { shape.strokeBorder(Desk.rule) }
         .task(id: playback) {
             if let playback { await rewind.animate(id: playback, speed: speed, reduceMotion: reduceMotion) }
+        }
+    }
+}
+
+/// Each control keeps its own hit area and focus inside the shared strip or list.
+struct PuzzleControlStyle: ButtonStyle {
+    var alignment: Alignment = .leading
+
+    func makeBody(configuration: Configuration) -> some View {
+        Control(configuration: configuration, alignment: alignment)
+    }
+
+    private struct Control: View {
+        let configuration: Configuration
+        let alignment: Alignment
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Desk.accent)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: alignment)
+                .contentShape(Rectangle())
+                .background(Desk.accent.opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0),
+                            in: RoundedRectangle(cornerRadius: 5))
+                .opacity(enabled ? 1 : 0.38)
+                .onHover { hovered = $0 }
         }
     }
 }

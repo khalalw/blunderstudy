@@ -459,7 +459,7 @@ struct LabSession: View {
         }
         .labelStyle(.iconOnly).buttonStyle(DeskButton())
         AnalysisLink(title: "Analyze from here", side: run.side, library: library,
-                     gameID: run.seed.source.gameID, reference: run.seed.source.pool == "reference", inline: true) {
+                     gameID: run.seed.source.gameID, reference: run.seed.source.pool == "reference", style: .inline) {
             try AnalysisBoard(reviewing: run, through: index, alternative: comparing ? lesson?.alternative?.move : nil)
         }
     }

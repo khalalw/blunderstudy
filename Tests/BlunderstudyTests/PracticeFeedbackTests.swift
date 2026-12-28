@@ -158,9 +158,13 @@ struct PracticeFeedbackTests {
         library.confirmImport([item])
         try #require(library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) })
         library.displayExercise(exercise, rate: 0)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: Session(library: library)
+        let host = NSHostingView(rootView: Session(library: library).defaultAppStorage(defaults)
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
         window.contentView = host
         defer { window.contentView = nil }
@@ -169,6 +173,10 @@ struct PracticeFeedbackTests {
             let button = try #require(whyNotControl(title, in: host))
             try #require(button.accessibilityPerformPress?() == true)
             await Task.yield()
+        }
+        func board(in view: NSView) -> BoardAnnotationLayer.Surface? {
+            if let surface = view as? BoardAnnotationLayer.Surface { return surface }
+            return view.subviews.lazy.compactMap { board(in: $0) }.first
         }
         try await host.waitForUI { accessiblePracticeText(host).contains("Hint") }
         let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
@@ -180,10 +188,16 @@ struct PracticeFeedbackTests {
         let id = try #require(library.practice.answer?.id)
         let due = try #require(library.practice.dueDate(exercise))
         try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
+        let submittedBoard = try #require(board(in: host))
         let firstMiss = accessiblePracticeText(host)
         #expect(firstMiss.contains("White to move") && firstMiss.contains("Hint"))
         #expect(!firstMiss.contains("Qh4") && !firstMiss.contains("Try again"))
         #expect(whyNotControl("Show solution", in: host) == nil)
+        // The board needs both frames to animate the pawn back from g4.
+        try await host.waitForUI { whyNotControl("g2, White Pawn", in: host) != nil }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(board(in: host) === submittedBoard)
+        }
         try await press("Show reply")
         try await host.waitForUI { accessiblePracticeText(host).contains("Qh4#") }
         let text = accessiblePracticeText(host).replacingOccurrences(of: "e4, Empty", with: "")

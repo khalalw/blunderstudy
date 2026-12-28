@@ -117,7 +117,7 @@ struct LocalGameView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !game.needsReply && !showingAlternative {
-                AnalysisLink(title: "Analyze from here", side: game.side, library: library, inline: true) {
+                AnalysisLink(title: "Analyze from here", side: game.side, library: library, style: .inline) {
                     try AnalysisBoard(line: tree.history)
                 }
             }
