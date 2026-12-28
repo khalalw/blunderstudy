@@ -4,10 +4,11 @@ import Testing
 @testable import TrainerCore
 
 struct MurphyEngineTests {
-    func fixture(name: String = "Stockfish 19", go: String) throws -> URL {
+    func fixture(name: String = "Stockfish 19", onLaunch: String = "", go: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let script = """
         #!/bin/sh
+        \(onLaunch)
         while IFS= read -r line; do
             case "$line" in
                 uci)

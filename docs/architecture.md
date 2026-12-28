@@ -76,7 +76,9 @@ Rank qualifying themes by total win chance lost on misses using the smaller loss
 
 ### Watch-only Murphy forecasts
 
-[Murphy 1](https://github.com/khalalw/murphy-chess/releases/tag/v1.0) runs locally in a separate idle queue with the Maia power, heat and sleep holds. Play, training and in-report drills cancel it. The planner, grader, library database and UI never read its results. A missing resource, an untrusted executable or any UCI name other than `Stockfish 19` leaves scoring off.
+Watch mode is [opt-in](release.md#murphy-verification) and only for development. By default it scores no positions, starts no engine and leaves `Library.murphy.sqlite` untouched.
+
+When enabled, [Murphy 1](https://github.com/khalalw/murphy-chess/releases/tag/v1.0) runs locally in a separate idle queue with the Maia power, heat and sleep holds. Play, training and in-report drills cancel it. The planner, grader, library database and UI never read its results. A missing resource, an untrusted executable or any UCI name other than `Stockfish 19` leaves scoring off.
 
 Use the player's turns in completed personal blitz and rapid games with both ratings, excluding sparring and identified programs. Prefer the recorded speed. Only if absent, use the [v1.0 clock range](https://github.com/khalalw/murphy-chess/blob/e779dc59abe0146a5b84497fca30f4ea84040fcb/config.toml) of 180 to under 1,500 seconds for base time plus 40 increments. Skip daily games and unknown speeds.
 

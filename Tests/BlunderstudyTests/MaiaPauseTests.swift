@@ -19,10 +19,17 @@ struct MaiaPauseTests {
         #expect(!allowed(.train, atRoot: false))
     }
 
-    @Test func murphyRequiresIdlePowerAndAConnectedStockfish19() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let library = Library()
+    @Test(arguments: [false, true])
+    func murphyRequiresOptInIdlePowerAndAConnectedStockfish19(optIn: Bool) async throws {
+        let suite = UUID().uuidString
+        let preferences = try #require(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            preferences.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        if optIn { preferences.set(true, forKey: "murphy.watch") }
+        let library = Library(preferences: preferences)
         let session = UUID()
         func pending(_ hold: AnalysisHold? = nil, enabled: Bool = true, reportPractice: Bool = false,
                      name: String = "Stockfish 19", connected: Bool = true) -> BackgroundAnalysis.MurphyPass? {
@@ -35,6 +42,10 @@ struct MaiaPauseTests {
         let game = try #require(PGN.parse(Data("1.e4 e5 1-0".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .now)
         library.confirmImport([item])
+        if !optIn {
+            #expect(pending() == nil)
+            return
+        }
         let pass = try #require(pending())
         #expect(pass.session == session)
         #expect(pending(connected: false) == nil)
@@ -55,7 +66,7 @@ struct MaiaPauseTests {
         let reimport = try #require(pending())
         #expect(reimport.revision != pass.revision)
 
-        let temporary = Library()
+        let temporary = Library(preferences: preferences)
         temporary.useTemporaryLibrary()
         temporary.confirmImport([item])
         #expect(BackgroundAnalysis.pendingMurphy(temporary, enabled: true, reportPractice: false, hold: nil,

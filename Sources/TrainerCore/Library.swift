@@ -81,8 +81,10 @@ public final class Library {
         didSet {
             gamesByID = games.indexed
             #if os(macOS)
-            murphyScannedEngine = nil
-            murphyInputs += 1
+            if murphyWatchEnabled {
+                murphyScannedEngine = nil
+                murphyInputs += 1
+            }
             #endif
         }
     }
@@ -91,7 +93,7 @@ public final class Library {
         didSet {
             practiceChangeNumber += 1
             #if os(macOS)
-            if let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
+            if murphyWatchEnabled, let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
                 let file = MurphyCache.location(for: store.file)
                 retryWrite = Task.detached(priority: .background) { [previous = retryWrite] in
                     await previous?.value
@@ -138,6 +140,7 @@ public final class Library {
     public private(set) var maiaRevision = 0
     @ObservationIgnored var maiaCache: MaiaScoreCache?
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
+    public let murphyWatchEnabled: Bool
     private var murphyInputs = 0
     @ObservationIgnored private var retryWrite: Task<Void, Never>?
     @ObservationIgnored private var murphyScannedEngine: String?
@@ -145,7 +148,7 @@ public final class Library {
     public var murphyRevision: Int { murphyInputs + practiceChangeNumber }
 
     public func refreshMurphy(using engine: LocalEngine) async {
-        guard ready, !temporary, let store, !games.isEmpty, !Task.isCancelled else { return }
+        guard murphyWatchEnabled, ready, !temporary, let store, !games.isEmpty, !Task.isCancelled else { return }
         let file = MurphyCache.location(for: store.file)
         let revision = murphyRevision
         do {
@@ -173,7 +176,11 @@ public final class Library {
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
 
-    public init() {}
+    public init(preferences: UserDefaults = .standard) {
+        #if os(macOS)
+        murphyWatchEnabled = preferences.bool(forKey: "murphy.watch")
+        #endif
+    }
 
     public func open(file: URL) async {
         guard !ready, busy == nil else { return }
@@ -849,7 +856,7 @@ extension Library {
     private func publishAnalyses(_ changes: [GameAnalysis]) {
         for job in changes {
             #if os(macOS)
-            if observedPlies[job.gameID]?.contains(where: {
+            if murphyWatchEnabled, observedPlies[job.gameID]?.contains(where: {
                 analyses[job.gameID]?.grade(at: $0) != job.grade(at: $0)
             }) == true { murphyInputs += 1 }
             updateMaia(job.gameID, replacing: analyses[job.gameID], with: job)

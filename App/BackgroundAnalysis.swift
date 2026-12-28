@@ -145,7 +145,7 @@ struct BackgroundAnalysis: ViewModifier {
 
     static func pendingMurphy(_ library: Library, enabled: Bool, reportPractice: Bool, hold: AnalysisHold?,
                               engine: String?, session: UUID?) -> MurphyPass? {
-        guard enabled, !reportPractice, hold == nil, engine == "Stockfish 19", let session,
+        guard library.murphyWatchEnabled, enabled, !reportPractice, hold == nil, engine == "Stockfish 19", let session,
               library.ready, !library.temporary, !library.games.isEmpty else { return nil }
         return MurphyPass(revision: library.murphyRevision, session: session)
     }
