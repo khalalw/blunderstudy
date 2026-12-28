@@ -27,7 +27,6 @@ struct MurphyRatings: Sendable, Equatable {
 }
 
 extension MurphyRatings {
-
     init?(_ item: LibraryGame) {
         let other = LibraryGame(game: item.game, side: item.side == .white ? .black : .white, imported: item.imported)
         guard let own = item.lichessRating(), let theirs = other.lichessRating() else { return nil }

@@ -17,7 +17,8 @@ struct BlunderstudyApp: App {
     @State private var trainingBoard = TrainingBoard()
     @State private var online = OnlinePlay()
     @State private var updates = AppUpdates()
-    @State private var ranks = MaiaRankQueue()
+    @State private var ranks = IdleAnalysisQueue()
+    @State private var murphy = IdleAnalysisQueue(priority: .background)
     @State private var explorer = ExplorerSession()
     @State private var workspace = WorkspaceNavigation()
     @State private var analysis = try? AnalysisSession(AnalysisBoard())
@@ -64,7 +65,7 @@ struct BlunderstudyApp: App {
                              workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
                              navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
                         .modifier(ReviewBadges(library: library))
-                        .modifier(BackgroundAnalysis(library: library, ranks: ranks,
+                        .modifier(BackgroundAnalysis(library: library, ranks: ranks, murphy: murphy,
                                                      canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
                         .environment(connection.engine)
                         .environment(connection)
@@ -115,6 +116,7 @@ struct BlunderstudyApp: App {
                 .onChange(of: online.locked, initial: true) {
                     if online.locked {
                         ranks.stop()
+                        murphy.stop()
                         MoveSoundPlayer.shared.stop()
                         imports.task?.cancel()
                         explorer.cancel()

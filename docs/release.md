@@ -179,6 +179,26 @@ Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), 
 - `Stockfish-sf_19.tar.gz`, `nn-1a298aa575a0.nnue`, `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the engine sources, network, weights and model card.
 - `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside the ZIP.
 
+### Murphy verification
+
+On Apple silicon with Stockfish 19 on PATH, prepare the [pinned January 2025 Lichess prefix](architecture.md#public-timing-table). Copy it as `.build/murphy/lichess-prefix.zst` and follow the commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to generate local inputs. Keep all generated data out of Git. With the [release cache](#rehearse-offline) available, run these commands from the repository root.
+
+```sh
+export VERIFY_MURPHY="$PWD/.build/murphy" VERIFY_STOCKFISH="$(command -v stockfish)"
+bash Scripts/package-maia.sh "$HOME/Library/Caches/Blunderstudy-release" "$VERIFY_MURPHY/Maia.mlmodelc"
+bash Scripts/build-core.sh
+swift test --disable-automatic-resolution --no-parallel --filter 'Murphy|MaiaPauseTests'
+MEASURE_MURPHY=1 swift test --disable-automatic-resolution --no-parallel --filter MurphyTimingTests
+```
+
+Check all three Elephant Trap forecasts and 200 full-history positions from 100 games against v1.0. Require exact Stockfish roots and scores, maximum legal probability error of 0.00002 and at least 198 of 200 forecasts within one percentage point. The timing test measures both cold and warm passes for one player in each game. It includes engine startup, inference and cache writes and excludes PGN import.
+
+To compare local forecasts with actual misses by forecast band, run the read-only report below. It prints aggregate first-try counts only. The Murphy column uses its own win-chance loss rule. The app column counts graded first moves separately.
+
+```sh
+python3 Scripts/validation/murphy_report.py "$(bash Scripts/support-path.sh library)/Library.murphy.sqlite"
+```
+
 ### Reproduce the Maia model
 
 The compiled archive lets every source build use the tested graph without requiring a conversion toolchain. For a new model release use an Apple silicon Mac, Xcode 27.3 and [uv](https://docs.astral.sh/uv/). The [developer script](../Scripts/validation/maia_coreml/run.sh) checks all upstream hashes before conversion. It isolates CPython 3.12.16 and PyTorch 2.11.0 with NumPy 2.5.5 for the original reference and NumPy 2.3.5 for coremltools 9.0. Validation uses [python-chess 1.11.2](https://pypi.org/project/chess/1.11.2/) by Niklas Fiekas and contributors, GPL-3.0-or-later.

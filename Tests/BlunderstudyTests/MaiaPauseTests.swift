@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import TrainerCore
 @testable import Blunderstudy
@@ -10,6 +11,7 @@ struct MaiaPauseTests {
                           atRoot: atRoot, canImport: false).allowsIdleAnalysis(on: page)
         }
         #expect(allowed(.today))
+        #expect(allowed(.games))
         #expect(!allowed(.today, locked: true))
         #expect(!allowed(.play))
         #expect(!allowed(.games, atRoot: false))
@@ -17,10 +19,90 @@ struct MaiaPauseTests {
         #expect(!allowed(.train, atRoot: false))
     }
 
+    @Test func murphyRequiresIdlePowerAndAConnectedStockfish19() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        let session = UUID()
+        func pending(_ hold: AnalysisHold? = nil, enabled: Bool = true, reportPractice: Bool = false,
+                     name: String = "Stockfish 19", connected: Bool = true) -> BackgroundAnalysis.MurphyPass? {
+            BackgroundAnalysis.pendingMurphy(library, enabled: enabled, reportPractice: reportPractice, hold: hold,
+                                             engine: name, session: connected ? session : nil)
+        }
+        #expect(pending() == nil)
+        await library.open(file: folder.appendingPathComponent("test.sqlite"))
+        #expect(pending() == nil)
+        let game = try #require(PGN.parse(Data("1.e4 e5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        library.confirmImport([item])
+        let pass = try #require(pending())
+        #expect(pass.session == session)
+        #expect(pending(connected: false) == nil)
+        #expect(pending(enabled: false) == nil)
+        #expect(pending(reportPractice: true) == nil)
+        #expect(pending(name: "Stockfish 19.1") == nil)
+        for hold in [AnalysisHold.lowPower, .hot, .sleeping, .unknown] {
+            #expect(pending(hold) == nil)
+        }
+        library.setAnalysis(.queued, for: [item])
+        #expect(library.hasQueuedAnalysis)
+        #expect(pending() == pass)
+        library.setAnalysis(.idle, for: [item])
+        #expect(pending() == pass)
+        library.remove(item)
+        #expect(pending() == nil)
+        library.confirmImport([item])
+        let reimport = try #require(pending())
+        #expect(reimport.revision != pass.revision)
+
+        let temporary = Library()
+        temporary.useTemporaryLibrary()
+        temporary.confirmImport([item])
+        #expect(BackgroundAnalysis.pendingMurphy(temporary, enabled: true, reportPractice: false, hold: nil,
+                                                 engine: "Stockfish 19", session: session) == nil)
+    }
+
+    @Test func changedGameSnapshotCancelsTheCurrentMurphyPass() async {
+        let murphy = IdleAnalysisQueue(priority: .background)
+        let session = UUID()
+        var order = [String]()
+        murphy.update(1, session: session) {
+            murphy.update(2, session: session) { order.append("resumed") }
+            #expect(Task.isCancelled)
+            await Task.yield()
+            order.append("closed")
+        }
+        await murphy.task?.value
+        await murphy.task?.value
+        #expect(order == ["closed", "resumed"])
+    }
+
+    @Test func engineReplacementDrainsMurphyButDoesNotDelayMaiaRanking() async {
+        let murphy = IdleAnalysisQueue(priority: .background)
+        let ranks = IdleAnalysisQueue()
+        let replacement = UUID()
+        var order = [String]()
+        murphy.update(1, session: UUID()) {
+            order.append("started")
+            ranks.update(1) { order.append("ranked") }
+            await ranks.task?.value
+            murphy.update(1, session: replacement) { order.append("replaced") }
+            #expect(Task.isCancelled)
+            await Task.yield()
+            order.append("closed")
+        }
+        await murphy.task?.value
+        await murphy.task?.value
+        murphy.update(1, session: replacement) { Issue.record("Repeated completed revision") }
+        murphy.update(1, session: UUID()) { order.append("reconnected") }
+        await murphy.task?.value
+        #expect(order == ["started", "ranked", "closed", "replaced", "reconnected"])
+    }
+
     @Test func unrelatedSavesDoNotScheduleAnotherPass() async {
         let library = Library()
         library.useTemporaryLibrary()
-        let queue = MaiaRankQueue()
+        let queue = IdleAnalysisQueue()
         var passes = 0
         queue.update(library.maiaRevision) { passes += 1 }
         await queue.task?.value
@@ -33,7 +115,7 @@ struct MaiaPauseTests {
     }
 
     @Test func debouncesCheckpointsAndCancelsAPendingPass() async throws {
-        let queue = MaiaRankQueue()
+        let queue = IdleAnalysisQueue()
         var passes = 0
         queue.update(1, debounce: .seconds(5)) { Issue.record("Started during debounce") }
         await Task.yield()
@@ -49,7 +131,7 @@ struct MaiaPauseTests {
     }
 
     @Test func newCheckpointsCoalesceWithoutCancellingACurrentPosition() async {
-        let queue = MaiaRankQueue()
+        let queue = IdleAnalysisQueue()
         var passes = 0
         queue.update(1) {
             passes += 1
@@ -67,7 +149,7 @@ struct MaiaPauseTests {
     }
 
     @Test func pauseAndResumeWaitForTheOldProcessToTearDown() async {
-        let queue = MaiaRankQueue()
+        let queue = IdleAnalysisQueue()
         var order = [String]()
         queue.update(1) {
             order.append("started")

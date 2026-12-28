@@ -23,11 +23,15 @@ extension CommandAccess {
 /// The owner outlives the training hierarchy so a rapid exit from online
 /// play cannot restart inference until the canceled prediction returns.
 @MainActor
-final class MaiaRankQueue {
+final class IdleAnalysisQueue {
+    private let priority: TaskPriority
+    private var session: UUID?
     private var latest: Int?
     private var completed: Int?
     private var notBefore = ContinuousClock.now
     private(set) var task: Task<Void, Never>?
+
+    init(priority: TaskPriority = .utility) { self.priority = priority }
 
     func stop() {
         latest = nil
@@ -39,12 +43,23 @@ final class MaiaRankQueue {
         completed = nil
     }
 
-    func update(_ revision: Int?, debounce: Duration = .zero, run: @escaping @MainActor () async -> Void) {
+    func update(_ revision: Int?, session: UUID? = nil, debounce: Duration = .zero,
+                run: @escaping @MainActor () async -> Void) {
         guard let revision else { stop(); return }
+        // A hold can resume the same snapshot. A replacement engine must
+        // drain the old process and reconsider even a completed snapshot.
+        if self.session != session {
+            unavailable()
+            self.session = session
+        } else if session != nil, latest != revision {
+            // A Murphy snapshot can contain a game that has been removed.
+            // Ordinary analysis checkpoints only change the rank revision.
+            stop()
+        }
         latest = revision
         notBefore = .now + debounce
         guard revision != completed, task == nil || task?.isCancelled == true else { return }
-        task = Task(priority: .utility) { [previous = task] in
+        task = Task(priority: priority) { [previous = task] in
             await previous?.value
             while !Task.isCancelled, latest != completed {
                 // Wait for a quiet spell, but make progress even during a long import.
@@ -66,9 +81,11 @@ final class MaiaRankQueue {
 /// Lives at the window root so changing pages does not abandon queued work.
 struct BackgroundAnalysis: ViewModifier {
     let library: Library
-    let ranks: MaiaRankQueue
+    let ranks: IdleAnalysisQueue
+    let murphy: IdleAnalysisQueue
     let canRunIdleAnalysis: Bool
     @State private var maiaAvailable = false
+    @State private var reportPractice = false
     @State private var installationCheck = 0
     @Environment(LocalEngine.self) private var engine
     @State private var hold: AnalysisHold? = .unknown
@@ -121,11 +138,26 @@ struct BackgroundAnalysis: ViewModifier {
         return Self.pendingEndingScan(library, after: scannedRevision)
     }
 
+    struct MurphyPass: Equatable {
+        let revision: Int
+        let session: UUID
+    }
+
+    static func pendingMurphy(_ library: Library, enabled: Bool, reportPractice: Bool, hold: AnalysisHold?,
+                              engine: String?, session: UUID?) -> MurphyPass? {
+        guard enabled, !reportPractice, hold == nil, engine == "Stockfish 19", let session,
+              library.ready, !library.temporary, !library.games.isEmpty else { return nil }
+        return MurphyPass(revision: library.murphyRevision, session: session)
+    }
+
     func body(content: Content) -> some View {
         let rankable = maiaAvailable && library.ready && !library.temporary && library.maiaRevision > 0 && !library.analyses.isEmpty
         let pending = pendingEndings
         let monitoring = engine.url != nil || pending != nil || rankable
         let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.maiaRevision : nil
+        let watch = Self.pendingMurphy(library, enabled: maiaAvailable && canRunIdleAnalysis,
+                                       reportPractice: reportPractice, hold: hold,
+                                       engine: engine.name, session: engine.interactiveSession)
         let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
             completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
             paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
@@ -151,6 +183,7 @@ struct BackgroundAnalysis: ViewModifier {
                 maiaAvailable = available
                 if !available {
                     ranks.unavailable()
+                    murphy.unavailable()
                     library.clearMaiaRanks()
                 }
             }
@@ -163,11 +196,20 @@ struct BackgroundAnalysis: ViewModifier {
                     if !available && !Task.isCancelled {
                         maiaAvailable = false
                         ranks.unavailable()
+                        murphy.unavailable()
                     }
+                }
+            }
+            .onPreferenceChange(ReportPracticeKey.self) { reportPractice = $0 }
+            .onChange(of: watch, initial: true) { _, pass in
+                murphy.update(pass?.revision, session: pass?.session,
+                              debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                    await library.refreshMurphy(using: engine)
                 }
             }
             .onReceive(workspace.publisher(for: NSWorkspace.willSleepNotification)) { _ in
                 ranks.stop()
+                murphy.stop()
                 pool.stop()
                 sleeping = true
                 hold = .sleeping
@@ -196,6 +238,7 @@ struct BackgroundAnalysis: ViewModifier {
             }
             .onDisappear {
                 ranks.stop()
+                murphy.stop()
                 pool.stop()
             }
             .task(id: endingRevision, priority: .utility) {

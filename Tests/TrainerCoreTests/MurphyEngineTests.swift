@@ -4,7 +4,7 @@ import Testing
 @testable import TrainerCore
 
 struct MurphyEngineTests {
-    private func fixture(name: String = "Stockfish 19", go: String) throws -> URL {
+    func fixture(name: String = "Stockfish 19", go: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let script = """
         #!/bin/sh
