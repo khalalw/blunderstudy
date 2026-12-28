@@ -5,8 +5,10 @@ import Testing
 @testable import TrainerCore
 
 struct MaiaScoreCacheTests {
-    private func query(_ level: Int) throws -> MaiaMistake {
+    private func query(_ level: Int, link: String = "?") throws -> MaiaMistake {
         let pgn = """
+        [Link "\(link)"]
+        [TimeControl "300"]
         [SetUp "1"]
         [FEN "k7/8/2K5/8/8/8/8/7R b - - 0 1"]
         [BlackElo "\(level)"]
@@ -39,7 +41,7 @@ struct MaiaScoreCacheTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         var cache = MaiaScoreCache(file: file)
-        let rows = try (1200...1209).map(query)
+        let rows = try (1200...1209).map { try query($0) }
         let score = MaiaScore(best: "a8b8", first: "a8b8", rank: 1)
         cache.insert(score, for: rows[0])
         cache.insert(score, for: rows[9])
@@ -66,7 +68,7 @@ struct MaiaScoreCacheTests {
         let predictions = Predictions()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        let rows = try (1200...1202).map(query)
+        let rows = try (1200...1202).map { try query($0) }
         let ranker = MaiaRanker { try await predictions.predict($0, pause: 1201) }
         let task = Task {
             var cache = MaiaScoreCache(file: file)
@@ -84,6 +86,31 @@ struct MaiaScoreCacheTests {
         let saved = MaiaScoreCache(file: file)
         #expect(saved.lookup(rows[0])?.rank == 1)
         #expect(saved.lookup(rows[1]) == nil)
+    }
+
+    @Test func convertedLevelRescoresOnceAndKeepsTheRawLevelCached() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // The same history and solution at the raw rating reproduce the pre-conversion key.
+        let raw = try query(1200)
+        let converted = try query(1200, link: "https://www.chess.com/game/live/12345")
+        let previous = MaiaScore(best: raw.best, first: "a8a7", rank: 2)
+        var cache = MaiaScoreCache(file: file)
+        cache.insert(previous, for: raw)
+        cache.flush()
+
+        let predictions = Predictions()
+        let ranker = MaiaRanker { try await predictions.predict($0) }
+        var loaded = MaiaScoreCache(file: file)
+        #expect(loaded.lookup(raw) == previous)
+        #expect(loaded.lookup(converted) == nil)
+        await loaded.collect([raw, converted], ranker: ranker) { _ in }
+        var reopened = MaiaScoreCache(file: file)
+        await reopened.collect([raw, converted], ranker: ranker) { _ in }
+        #expect(await predictions.attempts == [1556])
+        #expect(reopened.lookup(raw) == previous)
+        #expect(reopened.lookup(converted)?.first == "a8b8")
+        #expect(try reopened.lookup(query(1556)) == reopened.lookup(converted))
     }
 
     @Test func oldLauncherCacheMissesAndCanBeRepopulated() throws {

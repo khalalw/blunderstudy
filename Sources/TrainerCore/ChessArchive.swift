@@ -1,5 +1,23 @@
 import Foundation
 
+extension Game {
+    /// Approximate the Lichess scale for prediction only. Keep the original Elo for display.
+    func lichessEquivalent(of rating: Int) -> Int {
+        guard id.hasPrefix("chesscom-live-") else { return rating }
+        let speed = self.speed ?? TimeUse.controlSeconds(self).map { clock in
+            // Chess.com estimates the time available to each player over 40 moves.
+            let seconds = clock.base + 40 * clock.increment
+            if seconds < 180 { return "bullet" }
+            return seconds < 600 ? "blitz" : "rapid"
+        }
+        switch speed {
+        case "blitz": return Int((0.655 * Double(rating) + 770).rounded())
+        case "rapid": return Int((0.74 * Double(rating) + 687).rounded())
+        default: return rating
+        }
+    }
+}
+
 /// Metadata from a user-supplied monthly file. Never treat a file as authenticated.
 /// Preserve the PGN separately so it goes through the same replay path on reopen.
 struct ChessArchiveRecord: Codable, Equatable, Sendable {
