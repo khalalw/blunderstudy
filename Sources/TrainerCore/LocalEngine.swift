@@ -203,7 +203,7 @@ public final class LocalEngine {
     }
 
     /// Lightweight replacement check for each search within a connection.
-    private struct Signature: Equatable {
+    struct Signature: Equatable {
         let inode: UInt64?
         let modified: Date?
         let size: UInt64?
@@ -214,6 +214,19 @@ public final class LocalEngine {
             size = info[.size] as? UInt64
         }
     }
+
+    #if os(macOS)
+    // A watch pass may only fork the currently trusted engine. A failed
+    // background check must never change the user's connection.
+    func murphyEngine() async throws -> MurphyEngine {
+        guard name == "Stockfish 19", let url, let signature else { throw EngineProbe.Failure.wrongEngine }
+        let started = session
+        let engine = try await MurphyEngine(executable: url, trusted: signature)
+        try Task.checkCancellation()
+        guard session == started else { throw CancellationError() }
+        return engine
+    }
+    #endif
 
     public func connect(_ selection: URL) async throws {
         try await connectResolved(selection.resolvingSymlinksInPath()) {}

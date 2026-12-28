@@ -65,6 +65,42 @@ struct MaiaParityTests {
         }
     }
 
+    @Test func murphyPreservesBothRatingsAndUsesLegalDoublePrecisionSoftmax() throws {
+        let line = try LabLine(start: Position())
+        let encoded = try MaiaInput(line: line, mover: 570, opponent: 2560)
+        #expect(encoded.mover == 570 && encoded.opponent == 2560)
+        #expect(throws: MaiaOpponent.Failure.invalidRequest) {
+            try MaiaInput(line: line, mover: 1000, opponent: 0)
+        }
+        var logits = [Float](repeating: 0, count: 4352)
+        logits[0] = 99 // Illegal a1a1.
+        let top = try #require(encoded.indices.first { $0.key.uci == "e2e4" })
+        logits[top.value] = 1
+        let policy = try MaiaPolicy.murphy(input: encoded, board: line.board, logits: logits)
+        #expect(policy.count == 20)
+        #expect(policy.prefix(5).map { $0.move.uci } == ["e2e4", "g1h3", "g1f3", "b1c3", "b1a3"])
+        #expect(abs(policy[0].probability - 1 / (1 + 19 * exp(-1.0))) < 1e-14)
+        #expect(abs(policy.reduce(0) { $0 + $1.probability } - 1) < 1e-14)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
+    func murphyPolicyUsesTheRealPrefixAndOpponentRating() async throws {
+        let model = MaiaModel(url: MaiaModel.location)
+        var line = try LabLine(start: Position())
+        for uci in "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 b8d7 c4d5 e6d5".split(separator: " ") {
+            line.append(try #require(line.board.legalMoves.first { $0.uci == uci }))
+        }
+        // P(6.Nxd5) from Murphy v1.0 policy.infer on CPU, before Stockfish.
+        let bare = try LabLine(start: line.board)
+        for (history, opponent, expected) in [(line, 1500, 0.6803731001446987),
+                                               (line, 2650, 0.38045502188023905),
+                                               (bare, 1500, 0.31193262440740205)] {
+            let policy = try await model.murphyPolicy(line: history, mover: 1500, opponent: opponent)
+            let choice = try #require(policy.first { $0.move.uci == "c3d5" })
+            #expect(abs(choice.probability - expected) <= 0.00002)
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func verifiedModelLoadFailureIsDistinctAndRetryable() async throws {
         let model = MaiaModel(url: MaiaModel.location)

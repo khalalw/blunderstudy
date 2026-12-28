@@ -67,6 +67,7 @@ mv -f "$contents/MacOS/$executable.next" "$contents/MacOS/$executable"
 # Ship the same legal notices in clean and incremental builds, independent
 # of which SwiftPM scratch directory holds the dependency checkout.
 install -m 644 Sources/TrainerCore/{OpeningNames,StarterPuzzles}.txt "$contents/Resources/"
+install -m 644 Sources/TrainerCore/murphy-1.json "$contents/Resources/"
 install -m 644 LICENSE THIRD_PARTY_NOTICES.md "$contents/Resources/"
 mkdir -p "$contents/Resources/Licenses"
 /usr/bin/rsync -a --delete Licenses/ "$contents/Resources/Licenses/"
