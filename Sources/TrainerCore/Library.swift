@@ -153,12 +153,14 @@ public final class Library {
             try Task.checkCancellation()
             let worker = try await engine.murphyEngine()
             guard revision == murphyRevision else { return }
-            try await MurphyWatch.run(games: games, engine: worker, file: file,
-                                      practice: practice, analyses: analyses, scan: worker.digest != murphyScannedEngine) { plies in
+            let stats = try await MurphyWatch.run(games: games, engine: worker, file: file,
+                practice: practice, analyses: analyses, scan: worker.digest != murphyScannedEngine) { plies in
                 guard !Task.isCancelled, revision == self.murphyRevision else { return }
                 self.observedPlies = plies
             }
-            if !Task.isCancelled, revision == murphyRevision { murphyScannedEngine = worker.digest }
+            if !Task.isCancelled, revision == murphyRevision, stats.failed.isEmpty {
+                murphyScannedEngine = worker.digest
+            }
         } catch {
             // Optional observation must never surface a failure or pause analysis.
         }

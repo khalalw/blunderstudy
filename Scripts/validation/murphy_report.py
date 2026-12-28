@@ -14,6 +14,8 @@ class Group:
     misses: int = 0
     app_misses: int = 0
     app_graded: int = 0
+    move_misses: int = 0
+    move_graded: int = 0
 
 
 def groups(path):
@@ -26,7 +28,8 @@ def groups(path):
             if not isinstance(answer, dict):
                 raise ValueError("Invalid answer")
             original = answer.get("original")
-            if answer.get("first") is not True or original not in bins or answer.get("disputed"):
+            if (answer.get("nodes") != 200_000 or answer.get("first") is not True
+                    or original not in bins or answer.get("disputed")):
                 continue
             forecast, miss = answer.get("forecast"), answer.get("miss")
             if type(forecast) not in (int, float) or not 0 <= forecast <= 1 or not isinstance(miss, bool):
@@ -37,26 +40,30 @@ def groups(path):
             group.forecast_sum += forecast
             group.misses += miss
             # The exercise grade can include mistakes on later moves.
-            grade = answer.get("firstMoveGrade")
+            grade = answer.get("appGrade")
             group.app_misses += grade == "miss"
             group.app_graded += grade in ("sound", "miss")
+            move = answer.get("firstMoveGrade")
+            group.move_misses += move == "miss"
+            group.move_graded += move in ("sound", "miss")
     return bins
 
 
 def report(path):
     bins = groups(path)
-    lines = ["Murphy 1 · First tries only · A Murphy miss loses at least 10 percentage points of win chance."]
+    lines = ["Murphy 1 · First tries only · 200,000 nodes per position · A miss loses at least 10 points of win chance."]
     for original, title in (("sound", "Good game moves"), ("miss", "Past mistakes")):
         lines.extend(["", title])
         if not bins[original]:
             lines.append("No first tries.")
             continue
-        lines.append("Forecast band   Count   Mean forecast   Murphy misses   Miss rate   App first-move misses/graded")
+        lines.append("Forecast band   Count   Mean forecast   Murphy misses   Miss rate   "
+                     "App misses/graded   App first-move misses/graded")
         for decile, group in sorted(bins[original].items()):
             band = f"[{decile * 10}%, {decile * 10 + 10}%" + ("]" if decile == 9 else ")")
             lines.append(f"{band:<14} {group.count:>6} {group.forecast_sum / group.count:>15.2%} "
                          f"{group.misses:>15} {group.misses / group.count:>11.2%}   "
-                         f"{group.app_misses}/{group.app_graded}")
+                         f"{group.app_misses}/{group.app_graded:<16} {group.move_misses}/{group.move_graded}")
     return "\n".join(lines)
 
 

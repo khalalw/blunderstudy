@@ -24,9 +24,9 @@ class MurphyReportTests(unittest.TestCase):
                            [(f"private-key-{i}", json.dumps(row).encode()) for i, row in enumerate(records)])
 
     def test_first_answer_deciles_and_separate_grades(self):
-        base = dict(first=True, forecast=0.1, original="sound", miss=True, appGrade="miss",
+        base = dict(first=True, nodes=200_000, forecast=0.1, original="sound", miss=True, appGrade="miss",
                     firstMoveGrade="sound", source="private-field")
-        self.save(base, dict(base, forecast=0.18, miss=False, firstMoveGrade=None),
+        self.save(base, dict(base, forecast=0.18, miss=False, appGrade="sound", firstMoveGrade=None),
                   dict(base, original="miss", firstMoveGrade="miss", miss=False),
                   dict(base, first=False), dict(base, original=None), dict(base, disputed=True))
         before = self.path.read_bytes()
@@ -34,11 +34,18 @@ class MurphyReportTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertNotIn("private", result)
         good, mistakes = result.split("Past mistakes")
-        self.assertIn("[10%, 20%) 2 14.00% 1 50.00% 0/1", " ".join(good.split()))
-        self.assertIn("[10%, 20%) 1 10.00% 0 0.00% 1/1", " ".join(mistakes.split()))
+        self.assertIn("[10%, 20%) 2 14.00% 1 50.00% 1/2 0/1", " ".join(good.split()))
+        self.assertIn("[10%, 20%) 1 10.00% 0 0.00% 1/1 1/1", " ".join(mistakes.split()))
+
+    def test_shallow_or_unversioned_labels_stay_out_of_the_report(self):
+        old = dict(first=True, forecast=0.75, original="miss", miss=True, appGrade="miss")
+        self.save(old, dict(old, nodes=5000), dict(old, nodes=200_000, miss=False))
+        result = murphy_report.report(self.path)
+        self.assertIn("200,000 nodes", result)
+        self.assertIn("[70%, 80%) 1 75.00% 0 0.00% 1/1 0/0", " ".join(result.split()))
 
     def test_endpoints_and_empty_groups(self):
-        first = dict(first=True, original="miss", miss=True)
+        first = dict(first=True, nodes=200_000, original="miss", miss=True)
         self.save(dict(first, forecast=0), dict(first, forecast=1), dict(first, forecast=0.9))
         result = murphy_report.report(self.path)
         self.assertIn("Good game moves\nNo first tries.", result)
@@ -49,7 +56,7 @@ class MurphyReportTests(unittest.TestCase):
         command = [sys.executable, "-B", murphy_report.__file__, str(self.path)]
         for missing in (True, False):
             if not missing:
-                self.save(dict(first=True, original="sound", forecast=2, miss=True))
+                self.save(dict(first=True, nodes=200_000, original="sound", forecast=2, miss=True))
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")

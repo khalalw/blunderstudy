@@ -11,6 +11,7 @@ struct MurphyWatchTests {
         [Black "Beta"]
         [WhiteElo "1500"]
         [BlackElo "\(black)"]
+        [TimeControl "300+0"]
         [Result "0-1"]
         \(extra)
         \(start) 3.Nc3 Nf6 4.Bg5 Nbd7 5.cxd5 exd5 6.\(move) 0-1
@@ -83,16 +84,97 @@ struct MurphyWatchTests {
         #expect(warm.reused == 1 && warm.skipped == 0)
     }
 
-    @MainActor @Test func postMoveObservationIsSeparateAndNeverRetroactive() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    @Test func failedPositionsWaitForNextPassAndOnlyFreshSuccessResetsTheStreak() async throws {
+        // Persist the search count across process restarts. Fail twice,
+        // successfully screen a position, then fail three times running.
         let executable = try MurphyEngineTests().fixture(go: """
             [ "$line" = "go nodes 5000" ] || exit 1
+            printf x >> "$0.attempts"
+            case "$(cat "$0.attempts")" in
+                x) echo "bestmove (none)"; continue ;;
+                xx|xxxx|xxxxx|xxxxxx) exit 1 ;;
+            esac
+            echo "info depth 8 score mate 5 pv e2e3"
+            echo "bestmove e2e3"
+            """)
+        let attempts = executable.appendingPathExtension("attempts")
+        let file = executable.appendingPathExtension("sqlite")
+        defer { for url in [file, executable, attempts] { try? FileManager.default.removeItem(at: url) } }
+        let engine = try await MurphyEngine(executable: executable)
+        let items = try (1600...1606).map { try game(black: $0) }
+        let order = [0, 0, 1, 2, 3, 2, 4, 5, 6].map { items[$0] }
+        let first = try await MurphyWatch.run(games: order, engine: engine, file: file)
+        #expect(first.stopped && first.failed.count == 5 && first.skipped == 1 && first.reused == 1)
+        #expect(try Data(contentsOf: attempts).count == 6)
+        let saved = try MurphyCache(file: file)
+        let key = try #require(MurphyPosition(items[2])).key(at: 10, engine: engine.digest)
+        #expect(saved.scores.count == 1 && saved.scores[key] != nil)
+
+        let second = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        #expect(!second.stopped && second.failed.isEmpty && second.skipped == 6 && second.reused == 1)
+        #expect(try MurphyCache(file: file).scores.count == 7)
+    }
+
+    @Test func failedDeepCheckKeepsTheRetryAndContinuesToTheNextPosition() async throws {
+        let executable = try MurphyEngineTests().fixture(go: """
+            [ "$line" = "go nodes 200000" ] || exit 1
             case "$position" in
-                *" b KQkq "*) ;;
+                *" w KQkq "*) move=e2e3 ;;
+                *" b KQkq "*)
+                    if [ ! -f "$0.failed" ]; then touch "$0.failed"; exit 1; fi
+                    move=f8b4 ;;
                 *) exit 1 ;;
             esac
-            echo "info depth 8 score cp 0 pv f8b4"
-            echo "bestmove f8b4"
+            echo "info depth 8 score cp 0 pv $move"
+            echo "bestmove $move"
+            """)
+        let marker = executable.appendingPathExtension("failed")
+        let file = executable.appendingPathExtension("sqlite")
+        defer { for url in [file, executable, marker] { try? FileManager.default.removeItem(at: url) } }
+        let engine = try await MurphyEngine(executable: executable)
+        let items = try [game(), game(start: "1.c4 e6 2.d4 d5")]
+        var cache = try MurphyCache(file: file)
+        for item in items {
+            let key = try #require(MurphyPosition(item)).key(at: 10, engine: engine.digest)
+            try cache.save(.init(date: .distantPast, before: 75, forecast: 0.6), for: key)
+            let retry = MurphySubmission(id: UUID(), exercise: .game(item.id, 10), move: "c3d5",
+                committed: .now, first: false, appGrade: .miss, firstMoveGrade: .miss)
+            try MurphyCache.enqueue(retry, file: file)
+        }
+        let first = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        #expect(first.failed.count == 1 && !first.stopped)
+        #expect(try cache.answers().count == 1)
+        let second = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        #expect(second.failed.isEmpty)
+        let answers = try cache.answers()
+        #expect(answers.count == 2)
+        #expect(answers.values.allSatisfy { !$0.miss && !$0.first && $0.appGrade == .miss })
+    }
+
+    @Test func cancellationAndLostEngineTrustStopImmediately() async throws {
+        var stats = MurphyWatch.Stats()
+        await #expect(throws: CancellationError.self) {
+            _ = try await stats.evaluate("one") { throw CancellationError() }
+        }
+        for failure in [EngineProbe.Failure.invalidFile, .wrongEngine] {
+            await #expect(throws: failure) {
+                _ = try await stats.evaluate("two") { throw failure }
+            }
+        }
+        #expect(stats.failed.isEmpty)
+    }
+
+    @MainActor @Test func deepAnswerChecksAreSeparateAndNeverRetroactive() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let executable = try MurphyEngineTests().fixture(go: """
+            [ "$line" = "go nodes 200000" ] || exit 1
+            case "$position" in
+                *" w KQkq "*) move=e2e3; cp=0 ;;
+                *" b KQkq "*) move=f8b4; cp=130 ;;
+                *) exit 1 ;;
+            esac
+            echo "info depth 8 score cp $cp pv $move"
+            echo "bestmove $move"
             """)
         defer { for url in [folder, executable] { try? FileManager.default.removeItem(at: url) } }
         let library = Library()
@@ -123,10 +205,20 @@ struct MurphyWatchTests {
 
         // This earlier forecast existed before the attempted move. A late
         // app verdict updates this single observation without relabeling it.
-        try cache.save(.init(date: .distantPast, before: 60, forecast: 0.6), for: key)
+        // The 5,000-node screen gives 40%. Only the deeper 50% → 38%
+        // comparison crosses the ten-point threshold.
+        try cache.save(.init(date: .distantPast, before: 40, forecast: 0.6), for: key)
+        let observation = try #require(library.practice.measurements?.records.first { $0.answer == id })
+        let old = MurphyAnswer(key: key, nodes: 5000, forecast: 0.6, appGrade: nil, firstMoveGrade: nil,
+                               miss: false, first: true, original: .miss)
+        try Connection.transaction(path: cacheFile.path) { db in
+            try db.run("INSERT INTO answers VALUES (?,?)", key: observation.id.uuidString, data: JSONEncoder().encode(old))
+        }
+        #expect(try cache.answers().isEmpty)
         await library.refreshMurphy(using: engine)
         let pending = try #require(cache.answers().values.first)
         #expect(pending.forecast == 0.6 && pending.first && pending.miss)
+        #expect(pending.nodes == 200_000)
         #expect(pending.appGrade == nil && pending.original == .miss)
         #expect(library.edit { $0.record(miss, for: id, library: [item]) })
         let snapshot = library.practice
@@ -138,10 +230,6 @@ struct MurphyWatchTests {
         #expect(try Data(contentsOf: file) == original)
         #expect(library.practice == snapshot && library.changeNumber == revision && library.problem == nil)
         #expect(library.maiaScores.isEmpty)
-        let worker = try await engine.murphyEngine()
-        let after = try LabLine(start: Position(), moves: item.game.moves)
-        #expect(try await !MurphyAnswer.missed(before: 59.999, after: after, engine: worker))
-
         let solution = try #require(item.game.positions[10].parse("e2e3"))
         #expect(library.edit { _ = $0.retryNow(id, library: [item]) })
         #expect(library.edit { _ = $0.playRetry(solution, attempt: id, expectedPly: 0, library: [item]) })
@@ -150,6 +238,7 @@ struct MurphyWatchTests {
         #expect(retried.count == 2)
         #expect(retried.values.filter(\.first).count == 1)
         #expect(retried.values.first { !$0.first }?.appGrade == .sound)
+        #expect(retried.values.first { !$0.first }?.miss == true)
         #expect(library.practice.answer?.score == .miss)
 
         let prior = library.murphyRevision
@@ -191,7 +280,7 @@ struct MurphyWatchTests {
         let unchanged = library.practice
         await library.refreshMurphy(using: engine)
         let answer = try #require(cache.answers().values.first)
-        #expect(answer.forecast == risk && answer.miss && answer.first)
+        #expect(answer.forecast == risk && answer.miss && answer.first && answer.nodes == 200_000)
         #expect(library.practice == unchanged && library.problem == nil)
     }
 }

@@ -9,6 +9,7 @@ struct MurphyTimingTests {
         let white, black: Int
         let player: BoardPerspective
         let result: String
+        let timeControl: String
 
         func imported() throws -> LibraryGame {
             let line = try LabLine(initialFEN: Position().fen, prefix: moves)
@@ -21,6 +22,7 @@ struct MurphyTimingTests {
             [Black "Beta"]
             [WhiteElo "\(white)"]
             [BlackElo "\(black)"]
+            [TimeControl "\(timeControl)"]
             [Result "\(result)"]
 
             \(text) \(result)
@@ -42,6 +44,7 @@ struct MurphyTimingTests {
         try #require(rows.count == 100)
         let games = try rows.map { try JSONDecoder().decode(Sample.self, from: $0).imported() }
         try #require(Set(games.map(\.id)).count == 100)
+        try #require(games.allSatisfy { MurphyPosition($0) != nil })
         let candidates = games.reduce(0) { count, item in
             count + item.playerPlies.count { $0 >= 10 && item.game.positions[$0].legalMoves.count > 1 }
         }

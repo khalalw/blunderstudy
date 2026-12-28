@@ -63,10 +63,16 @@ struct MurphySearch: Sendable, Equatable {
 /// A serial, local-only process for the lifetime of one watch pass. Never
 /// reconfigure a grading worker or borrow the user's remote worker.
 actor MurphyEngine {
+    enum Budget: Int {
+        case forecast = 5_000
+        case answer = 200_000
+    }
+
     private var session: UCISession?
     private let file: URL
     private let signature: LocalEngine.Signature
     private var busy = false
+    private var cancelled = false
     nonisolated let digest: String
 
     init(executable: URL, trusted: LocalEngine.Signature? = nil) async throws {
@@ -80,33 +86,40 @@ actor MurphyEngine {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         digest = try handle.importSHA256()
-        guard try LocalEngine.Signature(file) == signature else { throw EngineProbe.Failure.invalidFile }
+        self.session = try await Self.connect(file, signature: signature)
+    }
 
+    private static func connect(_ file: URL, signature: LocalEngine.Signature) async throws -> UCISession {
+        guard try LocalEngine.Signature(file) == signature else { throw EngineProbe.Failure.invalidFile }
         let session = try UCISession(executable: file, timeout: .seconds(10), quality: .utility)
         guard try await session.identify() == "Stockfish 19",
               session.options.isSuperset(of: ["Threads", "Hash"]) else { throw EngineProbe.Failure.wrongEngine }
         try await session.send("setoption name Threads value 1\nsetoption name Hash value 1")
         try await session.ready()
         guard try LocalEngine.Signature(file) == signature else { throw EngineProbe.Failure.invalidFile }
-        self.session = session
+        return session
     }
 
-    func search(_ line: LabLine, only move: String? = nil) async throws -> MurphySearch {
+    func search(_ line: LabLine, only move: String? = nil, budget: Budget = .forecast) async throws -> MurphySearch {
         try Task.checkCancellation()
-        guard let session else { throw EngineProbe.Failure.disconnected }
+        guard !cancelled else { throw EngineProbe.Failure.disconnected }
         guard !busy, line.ended == nil, move.map({ root in line.board.legalMoves.contains { $0.uci == root } }) ?? true
         else { throw EngineProbe.Failure.invalidRequest }
         guard try LocalEngine.Signature(file) == signature else { throw EngineProbe.Failure.invalidFile }
         busy = true
         defer { busy = false }
         do {
+            // Discard a failed process. Only a subsequent position can
+            // launch another copy, with the original trust and UCI checks.
+            if session == nil { session = try await Self.connect(file, signature: signature) }
+            guard let session else { throw EngineProbe.Failure.disconnected }
             session.begin(timeout: .seconds(10))
             try await session.send("ucinewgame")
             try await session.ready()
             // murphy.search.score builds chess.Board(fen) from the replayed
             // position. Maia receives the full history.
             let restriction = move.map { " searchmoves \($0)" } ?? ""
-            try await session.startSearch("position fen \(line.board.fen)\ngo nodes 5000\(restriction)")
+            try await session.startSearch("position fen \(line.board.fen)\ngo nodes \(budget.rawValue)\(restriction)")
             var latest: String?
             while true {
                 let message = try await session.line()
@@ -121,8 +134,9 @@ actor MurphyEngine {
                 }
             }
         } catch {
-            session.close()
-            self.session = nil
+            session?.close()
+            session = nil
+            cancelled = error is CancellationError || Task.isCancelled
             throw error
         }
     }

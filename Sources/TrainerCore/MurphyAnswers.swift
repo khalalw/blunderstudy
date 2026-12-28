@@ -79,6 +79,7 @@ struct MurphySubmission: Codable, Sendable {
 
 struct MurphyAnswer: Codable, Equatable {
     let key: String
+    let nodes: Int
     let forecast: Double
     let appGrade: Assessment.Grade?
     let firstMoveGrade: Assessment.Grade?
@@ -86,15 +87,18 @@ struct MurphyAnswer: Codable, Equatable {
     let first: Bool
     let original: Assessment.Grade?
 
-    // The training label compares adjacent positions for the same mover.
-    // Stockfish sees the opponent to move after the answer.
-    static func missed(before: Double, after: LabLine, engine: MurphyEngine) async throws -> Bool {
+    // Both evaluations are independent of the shallow forecast. The
+    // opponent is to move after the answer, so invert that evaluation.
+    static func missed(in line: LabLine, move: Move, engine: MurphyEngine) async throws -> Bool {
+        let before = try await engine.search(line, budget: .answer).winPercent
+        var after = line
+        after.append(move)
         let chance: Double
         switch after.ended {
         case .loss: chance = 100
         case .draw: chance = 50
         case .win: chance = 0
-        case nil: chance = 100 - (try await engine.search(after)).winPercent
+        case nil: chance = 100 - (try await engine.search(after, budget: .answer)).winPercent
         }
         return before - chance >= 10
     }
@@ -117,7 +121,9 @@ extension MurphyCache {
             var results = [String: MurphyAnswer]()
             try db.records("SELECT key, record FROM answers") { key, bytes in
                 try Task.checkCancellation()
-                results[key] = try? JSONDecoder().decode(MurphyAnswer.self, from: bytes)
+                // Older shallow labels must be rechecked before reporting.
+                if let answer = try? JSONDecoder().decode(MurphyAnswer.self, from: bytes),
+                   answer.nodes == MurphyEngine.Budget.answer.rawValue { results[key] = answer }
             }
             return results
         }
@@ -126,7 +132,7 @@ extension MurphyCache {
     /// Rejoin only forecasts already present before commitment. Late grades
     /// update the same row. They never cause a retrospective prediction.
     func observe(_ submissions: [MurphySubmission], games: [String: LibraryGame], practice: Practice,
-                 analyses: [String: GameAnalysis], engine: MurphyEngine) async throws {
+                 analyses: [String: GameAnalysis], engine: MurphyEngine, stats: inout MurphyWatch.Stats) async throws {
         let retries = try Connection.open(path: file.path, flags: SQLITE_OPEN_READONLY) { db in
             var rows = [MurphySubmission]()
             try db.query("SELECT record FROM retries") { data in
@@ -138,6 +144,7 @@ extension MurphyCache {
         }
         guard !submissions.isEmpty || !retries.isEmpty else { return }
         let saved = try answers()
+        var deferred = Set<UUID>()
         for submission in submissions + retries {
             try Task.checkCancellation()
             guard case let .game(id, ply) = submission.exercise, let item = games[id],
@@ -151,15 +158,22 @@ extension MurphyCache {
                 guard previous.key == key else { continue }
                 miss = previous.miss
             } else {
-                var line = try LabLine(start: item.game.positions[0], moves: Array(item.game.moves.prefix(ply)))
+                let line = try LabLine(start: item.game.positions[0], moves: Array(item.game.moves.prefix(ply)))
                 guard line.ended == nil, let move = line.board.parse(submission.move), move.uci == submission.move else { continue }
-                line.append(move)
-                miss = try await MurphyAnswer.missed(before: score.before, after: line, engine: engine)
+                let result = try await stats.evaluate(key) {
+                    try await MurphyAnswer.missed(in: line, move: move, engine: engine)
+                }
+                // Leave failed and unvisited retries in the journal. Any
+                // successful checks already saved can be reused next time.
+                if stats.stopped { return }
+                guard let result else { deferred.insert(submission.id); continue }
+                miss = result
             }
             let disputed = practice.mixedDisputed(submission.exercise) || practice.pairDisputed(submission.exercise)
                 || analyses[id]?.disputed(ply) == true
             let original = submission.exactOriginal ?? GameMoment(item: item, ply: ply).grade(in: analyses)
-            let result = MurphyAnswer(key: key, forecast: forecast, appGrade: submission.appGrade,
+            let result = MurphyAnswer(key: key, nodes: MurphyEngine.Budget.answer.rawValue,
+                forecast: forecast, appGrade: submission.appGrade,
                 firstMoveGrade: submission.firstMoveGrade, miss: miss, first: submission.first,
                 original: disputed ? nil : original)
             guard result != previous else { continue }
@@ -171,7 +185,9 @@ extension MurphyCache {
         if !retries.isEmpty {
             try Connection.transaction(path: file.path) { db in
                 try Task.checkCancellation()
-                for row in retries { try db.run("DELETE FROM retries WHERE key = ?", key: row.id.uuidString) }
+                for row in retries where !deferred.contains(row.id) {
+                    try db.run("DELETE FROM retries WHERE key = ?", key: row.id.uuidString)
+                }
             }
         }
     }

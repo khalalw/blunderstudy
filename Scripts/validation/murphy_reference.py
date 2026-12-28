@@ -51,7 +51,7 @@ def samples(lines, config):
         moves = [move.uci() for move in pgn.mainline_moves()]
         player = "white" if count % 2 == 0 else "black"
         completed = dict(moves=moves, white=ratings[chess.WHITE], black=ratings[chess.BLACK],
-                         player=player, result=result)
+                         player=player, result=result, timeControl=f"{initial}+{increment}")
         yield completed, [rng.choice(options) for options in choices]
         count += 1
         if count == 100:

@@ -191,9 +191,9 @@ swift test --disable-automatic-resolution --no-parallel --filter 'Murphy|MaiaPau
 MEASURE_MURPHY=1 swift test --disable-automatic-resolution --no-parallel --filter MurphyTimingTests
 ```
 
-Check all three Elephant Trap forecasts and 200 full-history positions from 100 games against v1.0. Require exact Stockfish roots and scores, maximum legal probability error of 0.00002 and at least 198 of 200 forecasts within one percentage point. The timing test measures both cold and warm passes for one player in each game. It includes engine startup, inference and cache writes and excludes PGN import.
+Check all three Elephant Trap forecasts and 200 full-history positions from 100 games against v1.0. Require exact Stockfish roots and scores, maximum legal probability error of 0.00002 and at least 198 of 200 forecasts within one percentage point. The timing test uses the original blitz and rapid clocks and measures both cold and warm passes for one player in each game. It includes engine startup, inference and cache writes and excludes PGN import and answer checks.
 
-To compare local forecasts with actual misses by forecast band, run the read-only report below. It prints aggregate first-try counts only. The Murphy column uses its own win-chance loss rule. The app column counts graded first moves separately.
+To compare local forecasts with actual misses by forecast band, run the read-only report below. It prints aggregate first-try counts only. The Murphy column uses win-chance loss at 200,000 nodes before and after the answer. The app columns count exercise grades and first-move grades separately.
 
 ```sh
 python3 Scripts/validation/murphy_report.py "$(bash Scripts/support-path.sh library)/Library.murphy.sqlite"

@@ -11,9 +11,18 @@ struct MurphyPosition {
     init?(_ item: LibraryGame) {
         guard !item.isSparring, !item.hasProgramTag, item.game.lichess?.humanPlayers != false,
               ["1-0", "0-1", "1/2-1/2"].contains(item.game.tags["Result"]),
+              Self.blitzOrRapid(item.game),
               let ratings = MurphyRatings(item) else { return nil }
         self.item = item
         self.ratings = ratings
+    }
+
+    private static func blitzOrRapid(_ game: Game) -> Bool {
+        guard !game.id.hasPrefix("chesscom-daily-") else { return false }
+        if let speed = game.speed { return speed == "blitz" || speed == "rapid" }
+        // Without a recorded speed, use Murphy v1.0's combined clock range.
+        guard let clock = TimeUse.controlSeconds(game) else { return false }
+        return (180..<1500).contains(clock.base + 40 * clock.increment)
     }
 
     func eligible(_ ply: Int) -> Bool {
@@ -86,6 +95,31 @@ enum MurphyWatch {
         var scored = 0
         var skipped = 0
         var reused = 0
+        private(set) var failed = Set<String>()
+        private var consecutiveFailures = 0
+        var stopped: Bool { consecutiveFailures >= 3 }
+
+        // Only fresh evaluations count. Cache hits and repeated positions
+        // neither reset the streak nor retry a failed input during this pass.
+        mutating func evaluate<T>(_ key: String, _ body: () async throws -> T) async throws -> T? {
+            try Task.checkCancellation()
+            guard !stopped, !failed.contains(key) else { return nil }
+            do {
+                let result = try await body()
+                try Task.checkCancellation()
+                consecutiveFailures = 0
+                return result
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                if let failure = error as? EngineProbe.Failure, failure == .invalidFile || failure == .wrongEngine {
+                    throw error
+                }
+                failed.insert(key)
+                consecutiveFailures += 1
+                return nil
+            }
+        }
     }
 
     @discardableResult
@@ -96,6 +130,7 @@ enum MurphyWatch {
         try Task.checkCancellation()
         let predictor = try MurphyPredictor(engine: engine, model: model)
         var cache = try MurphyCache(file: file)
+        var stats = Stats()
         if !cache.scores.isEmpty {
             let index = games.indexed
             let submissions = try MurphySubmission.recorded(in: practice, games: index)
@@ -104,10 +139,10 @@ enum MurphyWatch {
                 if case let .game(id, ply) = answer.exercise { plies[id, default: []].insert(ply) }
             }
             await observed(plies)
-            try await cache.observe(submissions, games: index, practice: practice, analyses: analyses, engine: engine)
+            try await cache.observe(submissions, games: index, practice: practice, analyses: analyses,
+                                    engine: engine, stats: &stats)
         }
-        var stats = Stats()
-        guard scan || cache.scores.isEmpty else { return stats }
+        guard !stats.stopped, scan || cache.scores.isEmpty else { return stats }
         for item in games {
             try Task.checkCancellation()
             guard let position = MurphyPosition(item) else { continue }
@@ -121,16 +156,16 @@ enum MurphyWatch {
                     continue
                 }
                 guard line.advance(to: ply, in: game.moves), line.ended == nil else { break }
-                let best = try await engine.search(line)
-                let forecast: Double?
-                if (10...90).contains(best.winPercent) {
-                    forecast = try await predictor.predict(line, ratings: position.ratings, best: best).forecast
-                    stats.scored += 1
-                } else {
-                    forecast = nil
-                    stats.skipped += 1
+                let score = try await stats.evaluate(key) {
+                    let best = try await engine.search(line)
+                    let forecast = (10...90).contains(best.winPercent)
+                        ? try await predictor.predict(line, ratings: position.ratings, best: best).forecast : nil
+                    return MurphyCache.Score(date: .now, before: best.winPercent, forecast: forecast)
                 }
-                try cache.save(.init(date: .now, before: best.winPercent, forecast: forecast), for: key)
+                if stats.stopped { return stats }
+                guard let score else { continue }
+                try cache.save(score, for: key)
+                if score.forecast == nil { stats.skipped += 1 } else { stats.scored += 1 }
             }
         }
         return stats
