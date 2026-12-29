@@ -93,7 +93,7 @@ public enum EngineAnalysis {
 
     static func grade(executable: URL, initialFEN: String, prefix: [String], move: String,
                       refresh: Bool = false, puzzleSolution: String? = nil, worker: EngineWorker,
-                      cache: Cache = .shared) async throws -> Assessment {
+                      cache: Cache = .shared, puzzleWorker: EngineWorker? = nil) async throws -> Assessment {
         let key = try request(executable, initialFEN, prefix, move, puzzleSolution: puzzleSolution)
         if !refresh, let result = await cache.lookup(key), puzzleSolution == nil || result.stable {
             try Task.checkCancellation()
@@ -103,7 +103,7 @@ public enum EngineAnalysis {
             let line = try LabLine(initialFEN: initialFEN, prefix: prefix)
             guard line.ended == nil, line.board.parse(solution)?.uci == solution,
                   line.board.parse(move)?.uci == move else { throw Failure.invalidRequest }
-            return PuzzleSearch(board: line.board, cache: cache, refresh: refresh)
+            return PuzzleSearch(board: line.board, cache: cache, refresh: refresh, helper: puzzleWorker)
         }
         var result = try await search(key, worker: worker, training: true, puzzle: puzzle).assessment
         if let puzzle, !result.stable {
@@ -375,11 +375,49 @@ public enum EngineAnalysis {
         return try CacheKey(executable: executable, position: position, move: move, puzzleSolution: puzzleSolution)
     }
 
-    /// Only standard, single-threaded comparisons against a fixed solution can reuse a root.
+    static func puzzleLines(_ key: CacheKey, on board: Position, budgets: [Int],
+                            worker: EngineWorker) async throws -> [SearchLine] {
+        try await worker.run(key, timeout: .seconds(30), profile: .init(.standard)) { session in
+            try await session.puzzleLines(key, on: board, budgets: budgets)
+        }
+    }
+
+    /// Each search still gets a cleared, single-threaded engine. Split by move
+    /// when both roots need work, or by budget when the reference is ready.
     private struct PuzzleSearch: Sendable {
         let board: Position
         let cache: Cache
         let refresh: Bool
+        let helper: EngineWorker?
+
+        func comparisons(_ session: UCISession, key: CacheKey, budgets: [Int]) async throws -> [Comparison] {
+            let cached = refresh ? nil : await cache.solution(for: key, budgets: budgets)
+            let reference = key.solutionKey
+            let played, solution: [SearchLine]
+            if let helper, let cached {
+                async let early = puzzleLines(key, on: board, budgets: [budgets[0]], worker: helper)
+                let late = try await session.puzzleLines(key, on: board, budgets: [budgets[1]])
+                played = try await early + late
+                solution = cached
+            } else if let helper, reference != key {
+                async let pair = puzzleLines(reference, on: board, budgets: budgets, worker: helper)
+                played = try await session.puzzleLines(key, on: board, budgets: budgets)
+                solution = try await pair
+            } else {
+                played = try await session.puzzleLines(key, on: board, budgets: budgets)
+                if reference == key { solution = played }
+                else if let cached { solution = cached }
+                else { solution = try await session.puzzleLines(reference, on: board, budgets: budgets) }
+            }
+            try Task.checkCancellation()
+            if cached == nil {
+                await cache.storeSolution(solution, for: key, budgets: budgets)
+            }
+            return zip(played, solution).map { move, alternative in
+                Comparison(best: alternative.preferred(to: move) ? alternative : move,
+                           played: move, practiceTolerance: true)
+            }
+        }
     }
 
     private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false, training: Bool = false,
@@ -403,11 +441,8 @@ public enum EngineAnalysis {
         // Broad candidate discovery. Never compare the unrestricted score with a restricted score.
         var discoveries = [SearchLine]()
         var candidates = [move]
-        if let solution = key.puzzleSolution {
-            // Discovery already ran when the game became a puzzle. Compare
-            // against that exact solution at matching budgets for both moves.
-            if solution != move { candidates.append(solution) }
-        } else {
+        // Discovery already ran when the game became a puzzle.
+        if puzzle == nil {
             for budget in (deeper ? [nodes, 3 * nodes] : [nodes / 10, nodes]) {
                 let candidate = try await session.search(position, nodes: budget)
                 discoveries.append(candidate)
@@ -425,27 +460,19 @@ public enum EngineAnalysis {
         var comparisons = [Comparison]()
         var defenseLines = [String: [SearchLine]]()
         let budgets = deeper ? [3 * nodes, 6 * nodes] : [nodes, 3 * nodes]
-        var cached: [SearchLine]?
-        if let puzzle, !puzzle.refresh {
-            cached = await puzzle.cache.solution(for: key, budgets: budgets)
-        }
-        var solutionLines = [SearchLine]()
-        for (index, budget) in budgets.enumerated() {
-            let played = try await session.search(position, nodes: budget, only: move)
-            if let puzzle { _ = try played.checked(in: puzzle.board) }
-            var best = played
-            for candidate in candidates.dropFirst() {
-                let alternative: SearchLine
-                if let cached {
-                    alternative = cached[index]
-                } else {
-                    alternative = try await session.search(position, nodes: budget, only: candidate)
-                    if let puzzle { solutionLines.append(try alternative.checked(in: puzzle.board)) }
+        if let puzzle {
+            comparisons = try await puzzle.comparisons(session, key: key, budgets: budgets)
+        } else {
+            for budget in budgets {
+                let played = try await session.search(position, nodes: budget, only: move)
+                var best = played
+                for candidate in candidates.dropFirst() {
+                    let alternative = try await session.search(position, nodes: budget, only: candidate)
+                    if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
+                    if alternative.preferred(to: best) { best = alternative }
                 }
-                if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
-                if alternative.preferred(to: best) { best = alternative }
+                comparisons.append(Comparison(best: best, played: played, practiceTolerance: false))
             }
-            comparisons.append(Comparison(best: best, played: played, practiceTolerance: key.puzzleSolution != nil))
         }
 
         let first = comparisons[0], last = comparisons[1]
@@ -481,9 +508,6 @@ public enum EngineAnalysis {
                                                          played: comparisons.map(\.played), budgets: budgets)
         }
         try Task.checkCancellation()
-        if let puzzle, !solutionLines.isEmpty {
-            await puzzle.cache.storeSolution(solutionLines, for: key, budgets: budgets)
-        }
         return MaterialSearch(assessment: assessment, earlierBest: first.best.moves,
                               earlierPlayed: first.played.moves,
                               decisiveLoss: assessment.stable && last.outcome == .loss,
@@ -701,6 +725,15 @@ extension UCISession {
                 try await send("setoption name \(name) value \(value)")
             } else if value != baseline { throw Failure.invalidResponse }
         }
+    }
+
+    func puzzleLines(_ key: EngineAnalysis.CacheKey, on board: Position, budgets: [Int]) async throws -> [SearchLine] {
+        var lines = [SearchLine]()
+        for budget in budgets {
+            try Task.checkCancellation()
+            lines.append(try await search(key.position, nodes: budget, only: key.move).checked(in: board))
+        }
+        return lines
     }
 
     func search(_ position: String, nodes: Int, only move: String? = nil, among moves: [String] = []) async throws -> SearchLine {

@@ -59,6 +59,7 @@ public final class LocalEngine {
     @ObservationIgnored private var threatChecks: [(fen: String, verdicts: [Move: ThreatVerdict])] = []
     @ObservationIgnored var misses = PracticeMissCache()
     @ObservationIgnored private var worker = EngineWorker()
+    @ObservationIgnored private var puzzleWorker = EngineWorker()
     @ObservationIgnored private var opponent = EngineWorker()
     private var session = UUID()
     private var queueEpoch = UUID()
@@ -251,6 +252,7 @@ public final class LocalEngine {
     public func disconnect() {
         if remoteScreening { useLocalAnalysis() } else { resetPools() }
         worker = EngineWorker()
+        puzzleWorker = EngineWorker()
         opponent = EngineWorker()
         session = UUID()
         name = nil
@@ -266,9 +268,10 @@ public final class LocalEngine {
         try await practiceCheck(position, initial: initial, prefix: prefix, move: move,
                                 reference: puzzleSolution, policy: puzzleSolution == nil ? nil : .puzzle,
                                 refresh: refresh) { executable in
-            try await EngineAnalysis.grade(executable: executable, initialFEN: initial, prefix: prefix,
-                                           move: move.uci, refresh: refresh, puzzleSolution: puzzleSolution,
-                                           worker: worker, cache: checks)
+            let parallel = puzzleSolution != nil && limit > 1 && hold == nil && !reduced
+            return try await EngineAnalysis.grade(executable: executable, initialFEN: initial, prefix: prefix,
+                                                  move: move.uci, refresh: refresh, puzzleSolution: puzzleSolution,
+                                                  worker: worker, cache: checks, puzzleWorker: parallel ? puzzleWorker : nil)
         }
     }
 
@@ -564,6 +567,29 @@ public final class LocalEngine {
             if check.after != .win && check.before != .win { return .claim }
         }
         return .reply(reply)
+    }
+
+    /// Use only an idle local process. A submission never queues behind this work.
+    public func preparePuzzleSolution(_ run: PuzzleRun, decision: Decision) async throws {
+        try Task.checkCancellation()
+        guard case .game = decision.exercise, run.pending == nil, hold == nil, !reduced,
+              let board = run.position(from: decision.position), !board.smallEnding,
+              board.legalMoves.count > 1 else { return }
+        let move = run.line[run.ply]
+        let prefix = decision.prefix + run.prefix
+        let initial = decision.initialFEN
+        let line = try LabLine(initialFEN: initial, prefix: prefix)
+        guard line.ended == nil, line.board == board, board.parse(move)?.uci == move else { return }
+        let cache = checks, started = session
+        let key = try EngineAnalysis.request(verify(started), initial, prefix, move, puzzleSolution: move)
+        let budgets = MixedSearch.budgets
+        guard await cache.solution(for: key, budgets: budgets) == nil, cache === checks else { return }
+        let lines = try await pooled(.opportunistic) { [self] executable, worker in
+            guard executable == key.executable, !reduced else { throw CancellationError() }
+            return try await EngineAnalysis.puzzleLines(key, on: board, budgets: budgets, worker: worker)
+        }
+        try verify(started)
+        await cache.storeSolution(lines, for: key, budgets: budgets)
     }
 
     public func checkPuzzle(_ run: PuzzleRun, decision: Decision) async throws -> Assessment {

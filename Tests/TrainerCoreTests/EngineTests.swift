@@ -494,6 +494,124 @@ struct EngineTests {
         #expect(restored.witness == nil)
     }
 
+    private func puzzleFixture() throws -> URL {
+        try fixture("""
+            if test "$line" = "go infinite"; then
+                echo 'info depth 1'
+                read -r stop
+                echo 'bestmove e2e4'
+            else
+                echo "$$ $line" >> "$0.log"
+                root=${line##* }
+                case "$line" in
+                    *600000*) if test -f "$0.block"; then
+                        : > "$0.$root"
+                        read -r stop
+                        echo "$stop" > "$0.$root"
+                    fi ;;
+                esac
+                case "$root" in
+                    e2e4) score='100 wdl 600 400 0' ;;
+                    *) score='-300 wdl 0 50 950' ;;
+                esac
+                echo "info depth 12 score cp $score nodes 2000 pv $root e7e5"
+                echo "bestmove $root"
+            fi
+        """)
+    }
+
+    @MainActor @Test func personalPuzzlePreparesOnlyTheCurrentSolution() async throws {
+        let file = try puzzleFixture()
+        let log = file.appendingPathExtension("log")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [file, log] { try? FileManager.default.removeItem(at: url) }
+        }
+        func searches() throws -> [[Substring]] {
+            try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { $0.split(separator: " ") }
+        }
+        try await engine.connect(file)
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        var run = PuzzleRun(line: ["g1f3", "g8f6", "e2e4"], ply: 2)
+        engine.updatePool(hold: .lowPower, reduced: false)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+        engine.updatePool(hold: nil, reduced: false)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        let prepared = try searches()
+        #expect(prepared.map { $0[3] } == ["200000", "600000"])
+        #expect(prepared.allSatisfy { $0.last == "e2e4" })
+        let board = try #require(run.position(from: decision.position))
+        let move = try #require(board.parse("d4"))
+        _ = run.accept(move)
+        let check = try await engine.checkPuzzle(run, decision: decision)
+        #expect(check.grade == .miss && check.best == "e2e4")
+        let answer = try searches().dropFirst(2)
+        #expect(answer.map { $0[3] }.sorted() == ["200000", "600000"])
+        #expect(answer.allSatisfy { $0.last == "d2d4" })
+        if engine.workerCount > 1 { #expect(Set(answer.map { $0[0] }).count == 2) }
+
+        // A fresh comparison must check both roots again, even with both caches populated.
+        engine.updatePool(hold: nil, reduced: true)
+        let fresh = try await engine.evaluate(position: board, initial: decision.initialFEN,
+                                               prefix: decision.prefix + run.prefix, move: move,
+                                               refresh: true, puzzleSolution: "e2e4")
+        #expect(fresh == check)
+        let repeated = try searches().dropFirst(4)
+        #expect(repeated.compactMap { $0.last }.sorted() == ["d2d4", "d2d4", "e2e4", "e2e4"])
+        #expect(Set(repeated.map { $0[0] }).count == 1)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func interruptedPuzzleSearchNeverSeedsAPartialSolution(preparing: Bool) async throws {
+        let file = try puzzleFixture()
+        let log = file.appendingPathExtension("log")
+        let block = file.appendingPathExtension("block")
+        let solution = file.appendingPathExtension("e2e4")
+        let played = file.appendingPathExtension("d2d4")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [file, log, block, solution, played] {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        try await engine.connect(file)
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        let turn = PuzzleRun(line: ["e2e4"])
+        var pending = turn
+        _ = pending.accept(try #require(decision.position.parse("d4")))
+        try Data().write(to: block)
+        let task = Task {
+            if preparing { try await engine.preparePuzzleSolution(turn, decision: decision) }
+            else { _ = try await engine.checkPuzzle(pending, decision: decision) }
+        }
+        defer { task.cancel() }
+        let markers = preparing ? [solution] : engine.workerCount > 1 ? [played, solution] : [played]
+        let limit = ContinuousClock.now + .seconds(3)
+        while !markers.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }), ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(markers.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        for marker in markers {
+            let command = try String(contentsOf: marker, encoding: .utf8)
+            #expect(command == "stop\n")
+        }
+        try FileManager.default.removeItem(at: block)
+        try FileManager.default.removeItem(at: log)
+        let check = try await engine.checkPuzzle(pending, decision: decision)
+        #expect(check.grade == .miss)
+        let commands = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(commands.map { $0.drop(while: { $0 != " " }).dropFirst() }.sorted() == [
+            "go nodes 200000 searchmoves d2d4", "go nodes 200000 searchmoves e2e4",
+            "go nodes 600000 searchmoves d2d4", "go nodes 600000 searchmoves e2e4",
+        ])
+    }
+
     @Test func illegalEarlyPuzzleLineCannotSeedAnotherComparison() async throws {
         let file = try fixture("""
             root=${line##* }
