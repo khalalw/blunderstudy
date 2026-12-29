@@ -75,6 +75,66 @@ struct UnfamiliarTests {
         return try #require(turn)
     }
 
+    @Test func previewLeavesNoveltyAndSkillSelectionForTheLiveDraw() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("proofs")
+        let store = ReferencePuzzleStore(file: file)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let range = 1000...1600
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await store.prepareExamples(excluding: history, range: range)
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let empty = try await store.prepareExamples(excluding: history, range: range)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let (_, queen) = try await prepareQueenSacrifice(store)
+        let prepared = try await store.prepareExamples(excluding: history, range: range)
+        #expect(prepared.hasExamples(from: .lichess))
+        #expect(!prepared.hasExamples(from: .collection))
+        #expect(try await store.exampleSummary(excluding: history).available == [.mate: 1])
+        #expect(try await store.invite(.pin, focus: nil, excluding: history, source: .all,
+                                       range: range, prepared: prepared) == nil)
+        #expect(try await store.invite(.mate, focus: nil, excluding: history, source: .collection,
+                                       range: range, prepared: prepared) == nil)
+        var changed = history
+        changed.linkedGames.insert("lichess/abcdefgh")
+        #expect(try await store.invite(.mate, focus: nil, excluding: changed, source: .lichess,
+                                       range: range, prepared: prepared) == nil)
+        #expect(try await store.invite(.mate, focus: nil, excluding: history, source: .lichess,
+                                       range: 1200...1600, prepared: prepared) == nil)
+        // A new import must be visible even if the preview was empty.
+        let selected = try await store.invite(.mate, focus: nil, excluding: history, source: .lichess,
+                                              range: range, combinationsOnly: true, prepared: empty)
+        #expect(selected?.example.id == queen.id)
+        #expect(try await store.invite(.mate, focus: nil, excluding: history, source: .lichess,
+                                       range: range, prepared: prepared) == nil)
+        #expect(try await store.exampleResults().results.isEmpty)
+    }
+
+    @Test func previewRechecksAnEditedRecordAndReservationsInAnotherWindow() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("proofs")
+        let store = ReferencePuzzleStore(file: file)
+        let (_, queen) = try await prepareQueenSacrifice(store)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let range = 1000...1600
+        let prepared = try await store.prepareExamples(excluding: history, range: range)
+        let bytes = try Connection.transaction(path: file.path) { db in
+            var saved = Data()
+            try db.query("SELECT record FROM examples") { saved = $0 }
+            try db.run("UPDATE examples SET record=X'ff'")
+            return saved
+        }
+        #expect(try await store.invite(.mate, focus: nil, excluding: history, source: .all,
+                                       range: range, prepared: prepared) == nil)
+        try Connection.transaction(path: file.path) { try $0.run("UPDATE examples SET record=?", data: bytes) }
+        let other = ReferencePuzzleStore(file: file)
+        #expect(try await other.expose(queen.board))
+        #expect(try await store.invite(.mate, focus: nil, excluding: history, source: .all,
+                                       range: range, prepared: prepared) == nil)
+    }
+
     @Test func reserveCountsFollowPickerEligibilityWithoutSpendingNovelty() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
@@ -133,7 +193,9 @@ struct UnfamiliarTests {
                                                 game: nil, solution: Array(second.moves.dropFirst())))
         let history = try ReferenceExposure(games: [], practice: Practice())
         for puzzle in [harder, easy] {
-            let turn = try await store.invite(nil, focus: nil, excluding: history, source: .lichess, range: 1000...1600)
+            let prepared = try await store.prepareExamples(excluding: history, range: 1000...1600)
+            let turn = try await store.invite(nil, focus: nil, excluding: history, source: .lichess,
+                                              range: 1000...1600, prepared: prepared)
             #expect(turn?.example.id == puzzle.id)
         }
         #expect(try await store.difficulty().graded == 0)
@@ -201,13 +263,102 @@ struct UnfamiliarTests {
         #expect(library.practice.attempts.count == 1 && library.practice.active == nil)
     }
 
+    @Test @MainActor func mixPreviewWaitsForAnswerAndReservesOnlyAtNext() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
+        let library = Library()
+        library.useTemporaryLibrary()
+        let fixture = MixedDecisionTests()
+        let item = try fixture.fixture(fixture.spanish)
+        library.games = [item]
+        library.analyses = [item.id: try fixture.prepared(item)]
+        let range = 1000...1600
+        let first = try await library.drawMix(excluding: [], range: range, store: store)
+        guard case .personal(let id, let exercise) = first else { Issue.record("Missing practical turn"); return }
+        #expect(library.mixRequest(excluding: [exercise], range: range, store: store) == nil)
+        library.displayExercise(exercise, session: id, rate: 0)
+        let move = try #require(item.game.positions[4].parse("Bc4"))
+        #expect(library.edit { $0.submit(move, library: [item], analyses: library.analyses) })
+        let answer = try #require(library.practice.answer)
+        _ = try await prepareQueenSacrifice(store)
+        let request = try #require(library.mixRequest(excluding: [exercise], range: range, store: store))
+        let before = library.practice
+        var preview = await library.prepareMix(request, store: store)
+        #expect(preview != nil && library.practice == before)
+        #expect(try await store.exampleSummary().available == [.mate: 1])
+        let wrong = library.finishMixTurn(UUID(), prepared: &preview)
+        #expect(!wrong && library.practice.answer?.id == answer.id)
+        let finished = library.finishMixTurn(id, prepared: &preview)
+        #expect(finished && preview != nil && library.practice.active == nil)
+        let next = try await library.drawMix(excluding: [exercise], range: range, store: store, prepared: preview)
+        guard case .unfamiliar = next else { Issue.record("Missing reference turn"); return }
+        #expect(try await store.exampleSummary().available.isEmpty)
+        #expect(library.practice.attempts == [answer])
+    }
+
+    @Test @MainActor func preparedMixRetainsPracticalDrawAndRejectsStaleInputs() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
+        let library = Library()
+        library.useTemporaryLibrary()
+        let fixture = MixedDecisionTests()
+        let item = try fixture.fixture(fixture.spanish)
+        let exercise = Exercise.game(item.id, 4)
+        library.games = [item]
+        library.analyses = [item.id: try fixture.prepared(item)]
+        let range = 1000...1600
+        let request = try #require(library.mixRequest(excluding: [], range: range, store: store))
+        let preview = try #require(await library.prepareMix(request, store: store))
+        let id = try #require(preview.personal?.mixed)
+        #expect(library.practice.active == nil && library.practice.attempts.isEmpty)
+        let excluded = try await library.drawMix(excluding: [exercise], range: range, store: store, prepared: preview)
+        #expect(excluded == nil)
+        let turn = try await library.drawMix(excluding: [], range: range, store: store, prepared: preview)
+        guard case .personal(let selected, let chosen) = turn else { Issue.record("Missing practical draw"); return }
+        #expect(selected == id && chosen == exercise)
+        #expect(library.finishMixTurn(id))
+        let fresh = try #require(library.mixRequest(excluding: [], range: range, store: store))
+        let queued = try #require(await library.prepareMix(fresh, store: store))
+        library.analyses = [:]
+        let stale = try await library.drawMix(excluding: [], range: range, store: store, prepared: queued)
+        #expect(stale == nil && library.practice.active == nil)
+    }
+
+    @Test @MainActor func mixPreviewExpiresWhenAReviewBecomesDue() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
+        let library = Library()
+        library.useTemporaryLibrary()
+        let fixture = MixedDecisionTests()
+        let item = try fixture.fixture(fixture.spanish)
+        let exercise = Exercise.game(item.id, 4)
+        library.games = [item]
+        library.analyses = [item.id: try fixture.prepared(item)]
+        let before = Date.now.addingTimeInterval(-2 * 86400)
+        #expect(library.edit { $0.scheduleReview(exercise, days: 1, now: before) })
+        let range = 1000...1600
+        let request = try #require(library.mixRequest(excluding: [], range: range, store: store))
+        let preview = try #require(await library.prepareMix(request, store: store, now: before))
+        #expect(preview.personal == nil)
+        let turn = try await library.drawMix(excluding: [], range: range, store: store, prepared: preview)
+        guard case .personal(_, let chosen) = turn else { Issue.record("Missed due review"); return }
+        #expect(chosen == exercise)
+    }
+
     @Test @MainActor func cancelledMixLeavesNoInvitation() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
         _ = try await prepareQueenSacrifice(store)
         let library = Library()
         library.useTemporaryLibrary()
-        let task = Task { try await library.drawMix(excluding: [], range: 1000...1600, store: store) }
+        let request = try #require(library.mixRequest(excluding: [], range: 1000...1600, store: store))
+        let pending = Task { await library.prepareMix(request, store: store) }
+        pending.cancel()
+        #expect(await pending.value == nil)
+        let preview = try #require(await library.prepareMix(request, store: store))
+        let filtered = try await library.drawMix(excluding: [], range: 1500...1600, store: store, prepared: preview)
+        #expect(filtered == nil)
+        let task = Task { try await library.drawMix(excluding: [], range: 1000...1600, store: store, prepared: preview) }
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
         #expect(try await store.exampleSummary().available == [.mate: 1])

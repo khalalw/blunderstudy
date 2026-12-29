@@ -194,6 +194,9 @@ struct PuzzleSetup<BySkill: View>: View {
 
 struct ExampleHub: View {
     @Environment(\.puzzleRecall) private var recall
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @Environment(OnlinePlay.self) private var online: OnlinePlay?
     let library: Library
     let playing: (Bool) -> Void
     let startPersonal: () -> Void
@@ -211,10 +214,14 @@ struct ExampleHub: View {
     @State private var focus: ExampleFocus?
     @State private var counts = [ExampleSkill: Int]()
     @State private var shelf = ReferenceShelf()
+    @State private var answeredMix: UUID?
+    @State private var upcomingMix: MixPreview?
+    @State private var waitingForMix: UUID?
     @State private var mixing = false
     @State private var previous = [Exercise]()
     @State private var personal: UUID?
     @State private var selected: ExampleInvitation?
+    @State private var upcomingExample: (request: ExampleRequest, task: Task<ExamplePreview?, Never>)?
     @State private var reason = ""
     @State private var job: Task<Void, Never>?
     @State private var wait = PuzzleWait.idle
@@ -236,6 +243,66 @@ struct ExampleHub: View {
         return refill.canRequest(skill, source: source, combinationsOnly: combinationsOnly)
     }
     private var busy: Bool { job != nil || wait != .idle }
+
+    private typealias ExamplePreview = (history: ReferenceExposure, pool: ExampleCandidates?)
+
+    private struct ExampleRequest: Equatable {
+        let turn: UUID
+        let snapshot: PracticeSnapshot
+        let range: ClosedRange<Int>
+    }
+
+    private var exampleRequest: ExampleRequest? {
+        guard !mixing, let selected, enabled, phase == .active, online?.locked != true,
+              hold == nil || hold == .unknown else { return nil }
+        return ExampleRequest(turn: selected.id, snapshot: library.practiceSnapshot, range: range)
+    }
+
+    private func prepareExample() async {
+        guard !Task.isCancelled else { return }
+        upcomingExample = nil
+        guard let request = exampleRequest else { return }
+        // An early Next can join this read. The view still owns cancellation.
+        let task = Task(priority: .utility) { [games = library.games, practice = library.practice, store] () -> ExamplePreview? in
+            guard let history = try? await store.exposure(games: games, practice: practice),
+                  !Task.isCancelled else { return nil }
+            let pool = try? await store.prepareExamples(excluding: history, range: request.range)
+            return Task.isCancelled ? nil : (history, pool)
+        }
+        upcomingExample = (request, task)
+        _ = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    private var mixRequest: MixPreview.Request? {
+        guard mixing, !busy, enabled, phase == .active, online?.locked != true, hold == nil || hold == .unknown,
+              !library.practiceCheckPending else { return nil }
+        if let personal {
+            guard let set = library.practice.active, (set.puzzleSet ?? set.mixed) == personal,
+                  library.practice.answer != nil else { return nil }
+        } else {
+            guard let selected, answeredMix == selected.id else { return nil }
+        }
+        return library.mixRequest(excluding: previous, range: range, store: store)
+    }
+
+    private func prepareMix() async {
+        guard !Task.isCancelled else { return }
+        upcomingMix = nil
+        if waitingForMix == nil, let request = mixRequest {
+            let preview = await library.prepareMix(request, store: store)
+            guard !Task.isCancelled else { return }
+            if request == mixRequest { upcomingMix = preview }
+        }
+        guard let waitingForMix else { return }
+        self.waitingForMix = nil
+        guard waitingForMix == (personal ?? selected?.id), phase == .active, enabled, online?.locked != true,
+              !library.practiceCheckPending, !busy else { return }
+        // SessionView's synchronous Next returned before this draw finished.
+        let last = PreviousPuzzle(personal: library)
+        advanceMix()
+        if let last, personal == nil { recall?.previous = last }
+    }
+
     private var waitAction: (() -> Void)? {
         guard wait != .idle else { return nil }
         return { if job == nil { cancelWait() } }
@@ -246,12 +313,15 @@ struct ExampleHub: View {
             if let personal, let set = library.practice.active, (set.puzzleSet ?? set.mixed) == personal {
                 SessionView(library: library, session: set, mixNext: nextMix, close: finish)
                     .id(personal)
+                    .disabled(waitingForMix != nil)
             } else if let selected {
                 ReferenceTurn(seed: selected.example.puzzle, sources: shelf.sources, remaining: 1, directed: false,
                               reason: reason, leave: finish, next: advance, invitation: selected,
-                              cancelWait: waitAction, nextNotice: notice)
+                              cancelWait: waitAction, nextNotice: notice,
+                              answered: { if mixing { answeredMix = selected.id } })
                     .id(selected.id)
-                    .disabled(job != nil)
+                    .disabled(job != nil || waitingForMix != nil)
+                    .task(id: exampleRequest, priority: .utility) { await prepareExample() }
             } else if mixing || todayExclusions != nil {
                 VStack(spacing: 14) {
                     if busy {
@@ -289,8 +359,11 @@ struct ExampleHub: View {
         .onChange(of: refill.revision) { checkWait() }
         .onChange(of: refill.requested) { checkWait() }
         .onChange(of: range) { cancelWait(); notice = nil }
+        .task(id: mixRequest, priority: .utility) { await prepareMix() }
         .onChange(of: combinationsOnly) { notice = nil }
         .onDisappear {
+            waitingForMix = nil
+            upcomingMix = nil
             cancelWait()
             job?.cancel()
         }
@@ -523,14 +596,26 @@ struct ExampleHub: View {
     }
 
     private func nextMix() {
-        guard job == nil else { return }
-        if let personal, !library.finishMixTurn(personal) { return }
-        personal = nil
-        selected = nil
-        start()
+        guard job == nil, waitingForMix == nil else { return }
+        if mixRequest != nil, upcomingMix == nil {
+            waitingForMix = personal ?? selected?.id
+            return
+        }
+        advanceMix()
     }
 
-    private func drawMix() async throws {
+    private func advanceMix() {
+        var prepared = upcomingMix
+        if let personal, !library.finishMixTurn(personal, prepared: &prepared) { return }
+        upcomingMix = nil
+        answeredMix = nil
+        personal = nil
+        selected = nil
+        notice = nil
+        run { [prepared] in try await drawMix(prepared: prepared) }
+    }
+
+    private func drawMix(prepared: MixPreview? = nil) async throws {
         let supply = refill.revision
         if !recovered {
             // A failed legacy CSV repair must not block personal practice.
@@ -540,7 +625,7 @@ struct ExampleHub: View {
                 recovered = true
             } catch { try Task.checkCancellation() }
         }
-        guard let turn = try await library.drawMix(excluding: previous, range: range) else {
+        guard let turn = try await library.drawMix(excluding: previous, range: range, prepared: prepared) else {
             if wait == .idle {
                 if refill.canRequest(nil, source: .all, combinationsOnly: false) {
                     wait = .waiting(supply)
@@ -576,20 +661,24 @@ struct ExampleHub: View {
         guard let focus, job == nil else { return }
         notice = nil
         run {
-            let revision = library.changeNumber
+            let snapshot = library.practiceSnapshot
             if let source {
                 let supply = refill.revision
-                let history = try await store.exposure(games: library.games, practice: library.practice)
+                let prepared = upcomingExample?.request == exampleRequest ? await upcomingExample?.task.value : nil
                 try Task.checkCancellation()
-                guard revision == library.changeNumber else {
+                let history: ReferenceExposure
+                if let prepared { history = prepared.history }
+                else { history = try await store.exposure(games: library.games, practice: library.practice) }
+                try Task.checkCancellation()
+                guard snapshot == library.practiceSnapshot else {
                     cancelWait()
                     notice = "The available puzzles changed. Choose again."
                     return
                 }
                 let turn = try await store.invite(skill, focus: focus, excluding: history, source: source,
-                                                  range: range, combinationsOnly: combinationsOnly)
+                                                  range: range, combinationsOnly: combinationsOnly, prepared: prepared?.pool)
                 try Task.checkCancellation()
-                guard revision == library.changeNumber else {
+                guard snapshot == library.practiceSnapshot else {
                     cancelWait()
                     notice = "The available puzzles changed. Choose again."
                     return
@@ -650,10 +739,14 @@ struct ExampleHub: View {
         if let personal, (library.practice.active?.puzzleSet ?? library.practice.active?.mixed) == personal,
            !library.finishMixTurn(personal) { return }
         personal = nil
+        answeredMix = nil
+        upcomingMix = nil
+        waitingForMix = nil
         previous = []
         mixing = false
         cancelWait()
         selected = nil
+        upcomingExample = nil
         playing(false)
         notice = nil
     }
