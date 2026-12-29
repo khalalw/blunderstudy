@@ -20,7 +20,7 @@ class PublicRepoTests(unittest.TestCase):
                          permissions={"admin": True}, allow_squash_merge=True, allow_rebase_merge=False,
                          allow_merge_commit=False, has_issues=True, has_discussions=False)
         self.issues = []
-        self.runs = [dict(name=name, app={"id": 15368}, conclusion="success") for name in setup.CHECKS]
+        self.runs = [dict(name=name, app={"id": 15368}, conclusion="success") for name in setup.MAIN_CHECKS]
         self.rules = [{"name": "Unrelated", "id": 1}]
         self.saved = None
         self.reporting = False
@@ -70,8 +70,14 @@ class PublicRepoTests(unittest.TestCase):
         jobs = []
         for filename in ("ci.yml", "commits.yml"):
             workflow = (ROOT / ".github/workflows" / filename).read_text()
+            if filename == "ci.yml":
+                main_only = ("    name: macOS 15 Swift tests\n"
+                             "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n")
+                self.assertIn(main_only, workflow)
+                workflow = workflow.replace(main_only, "", 1)
             self.assertNotRegex(workflow, r"(?m)^    if:")
             jobs.extend(re.findall(r"^    name: (.+)$", workflow, re.MULTILINE))
+        self.assertCountEqual(setup.MAIN_CHECKS, [*jobs, "macOS 15 Swift tests"])
         spec = setup.RULESET
         self.assertEqual(spec["conditions"], {"ref_name": {"include": ["refs/heads/main"], "exclude": []}})
         self.assertEqual(spec["enforcement"], "active")
@@ -102,9 +108,9 @@ class PublicRepoTests(unittest.TestCase):
         for change in [dict(app=None), dict(app={"id": 1}), dict(conclusion="failure"), dict(conclusion=None)]:
             with self.subTest(change=change), patch.dict(self.runs[0], change), self.assertRaises(ValueError):
                 setup.configure(REPO, True)
-        self.runs.pop()
-        with self.assertRaises(ValueError):
-            setup.configure(REPO, True)
+        for run in self.runs:
+            with self.subTest(name=run["name"]), patch.dict(run, name="Other"), self.assertRaises(ValueError):
+                setup.configure(REPO, True)
         self.assertEqual(self.writes, [])
 
     def test_community_needs_opt_in_and_does_not_duplicate_closed_issues(self):

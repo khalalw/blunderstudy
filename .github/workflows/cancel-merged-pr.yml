@@ -1,0 +1,22 @@
+name: Cancel merged PR checks
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    strategy:
+      matrix:
+        workflow: [CI, Commits]
+    # Join only this PR's existing concurrency groups. Pushes have their own groups.
+    concurrency:
+      group: ${{ matrix.workflow }}-pull_request-${{ github.event.number }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Superseded checks for the merged PR."

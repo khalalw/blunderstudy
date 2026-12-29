@@ -16,9 +16,11 @@ python3 Scripts/check-public-source.py --staged
 
 ## Reproduce CI
 
-[CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. Both workflows also run independently for each merge group and each push to main.
+[CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. [Merging a PR](../.github/workflows/cancel-merged-pr.yml) cancels its remaining checks. Merge groups and pushes to main have independent runs.
 
-On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging. Both jobs cache the pinned Maia archive, verify it with `bash Scripts/install-maia.sh` and set `VERIFY_MAIA=1` for the Swift suite.
+PRs, merge groups and main run the Linux checks and the `macos-26` build, tests, coverage and packaging. Only pushes to main also run the Swift suites on `macos-15` with Xcode 26.3, the oldest supported macOS configuration. Both Mac jobs build ChessCore, cache the pinned Maia archive, verify it with `bash Scripts/install-maia.sh` and set `VERIFY_MAIA=1` for the Swift suite.
+
+[Retry Mac CI](../.github/workflows/retry-mac-ci.yml) can request up to two retries when every failed or cancelled CI job has GitHub’s hosted runner allocation error, no assigned Mac and no executed steps. It checks that the PR is still open or the branch still exists and that the commit and run attempt are current. A test failure, timeout during execution or deliberate cancellation stops automatic retries. The [retry script](../Scripts/retry-mac-ci.py) runs from the default branch on Linux.
 
 Only the packaging job builds SmallNet. Its cache contains the Stockfish source archive, Lichess patch and SmallNet network. The [builder](../Scripts/build-smallnet.sh) checks the [pinned SHA-256 hashes](../Scripts/release-inputs.txt) on both downloads and cache restores before extracting the source and compiling the helper.
 
@@ -62,7 +64,7 @@ git diff --exit-code -- Package.resolved ChessCore/Cargo.lock
 
 On Apple silicon the [local build](../run-mac.sh) builds and signs Stockfish 19 SmallNet. Expect `Stockfish 19 SmallNet by` and a `bestmove` line. CI requires the helper. If a first local download fails, the development app can still build without it. For an offline build set `BLUNDERSTUDY_SMALLNET_INPUTS` to a directory containing the verified Stockfish archive, patch and SmallNet network listed below.
 
-Read the final Swift Testing result after XCTest output. Use the workflow for Rust LLVM instrumentation, coverage export and bundled resource comparisons. The [coverage checker](../Scripts/ci-coverage.py) requires **35% App, 84% TrainerCore and 93% ChessCore** independently before rounding. Only HistoryCleanup and Samples may lack counts. CI retains per-file counts for 14 days. It has read-only access and never signs for distribution or publishes.
+Read the final Swift Testing result after XCTest output. Use the workflow for Rust LLVM instrumentation, coverage export and bundled resource comparisons. The [coverage checker](../Scripts/ci-coverage.py) requires **35% App, 84% TrainerCore and 93% ChessCore** independently before rounding. Only HistoryCleanup and Samples may lack counts. CI retains per-file counts for 14 days. Build and test jobs have read-only access. Only the separate retry workflow has Actions write access. No workflow signs for distribution or publishes.
 
 ## Repeatable checks
 
@@ -274,7 +276,7 @@ python3 Scripts/configure-public-repo.py OWNER/REPO
 python3 Scripts/configure-public-repo.py OWNER/REPO --apply
 ```
 
-Verify private [vulnerability reporting](../SECURITY.md) and all four required checks on an up-to-date PR. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion.
+Verify private [vulnerability reporting](../SECURITY.md) and the three required PR checks for commits, source and Python tests, and the macOS 26 build. Use the PR title that passed CI as the squash commit title. The [ruleset](../Scripts/configure-public-repo.py) blocks direct pushes, force pushes and deletion. [Release verification](../Scripts/release-checks.py) also requires the macOS 15 tests to pass on the exact main commit.
 
 For the first public launch, check that Issues and the `good first issue` label are available. Preview the three starter tasks with `python3 Scripts/configure-public-repo.py OWNER/REPO --community`. Review the titles and examples before adding `--apply`. This enables Discussions and posts missing tasks publicly. It skips matching titles or bodies, including closed issues. Check that both issue forms and the pull request template appear on GitHub.
 

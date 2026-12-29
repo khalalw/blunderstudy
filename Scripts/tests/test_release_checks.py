@@ -15,7 +15,7 @@ class ReleaseCheckTests(unittest.TestCase):
     def setUp(self):
         self.runs = [dict(id=i, name=name, app={"id": POLICY["ACTIONS"]}, head_sha=SHA,
                           status="completed", conclusion="success")
-                     for i, name in enumerate(POLICY["CHECKS"])]
+                     for i, name in enumerate(POLICY["MAIN_CHECKS"])]
         self.checks = [dict(total_count=len(self.runs), check_runs=self.runs)]
         self.statuses = [dict(sha=SHA, state="pending", total_count=0, statuses=[])]
         self.main = {"object": {"sha": SHA}}
