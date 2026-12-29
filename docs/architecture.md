@@ -62,6 +62,12 @@ Revision 15 identified the agreed target in 183 of 224 opportunities over 30 con
 - A notebook’s authored line supports playback or recall. Require independent verification for a scored objective. Preserve the original tree, comments, source and UUID through metadata edits. Repertoire recall measures a remembered line. Coordinates measure square identification. Neither establishes move quality.
 - In Endgame Lab distinguish exact table objectives from engine estimates. Stop a scored run at a verified loss of its objective. Preserve earlier decisions and retries. A free exploration or an unsupported position supplies no exact result.
 
+### Preparing the next puzzle
+
+Fixed sets and reference rounds already have their next exercise. For open-ended sessions, prepare one draw in memory during feedback. My Games can advance and append the draw in a single save. Start mix preserves the shuffled source order and passes each result to its own practice system. Today can prepare personal decks and the record of prior exposure, then applies the live clock, pace, reviews and other pools when the turn closes.
+
+Selection cannot display a position, grade a move, change a schedule or spend an invitation. Discard stale draws after changes to practice, analyses, filters or review deadlines. Imported and bundled puzzles can prepare eligible rows while solving. At Next, check the exposure links and source records inside the reservation transaction, then use the current difficulty band. Fall back to live selection when records change, the read fails or the source data exceeds the 16 MiB preview limit.
+
 ## How Today chooses positions
 
 [DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. Resolve collisions with related positions, unavailable proofs, disputes and session history. Omit automatic reviews created solely by a game miss that no longer qualifies. Keep dates, history, manual reviews and cards with independent practice misses. Reserve time for about one third new positions when possible. Unlimited practice uses rolling thirds. Require enough time for a whole Lab offer. The estimates are planning aids.

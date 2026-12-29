@@ -228,7 +228,7 @@ public extension Library {
 
     @discardableResult
     func advanceToday(_ session: DailySession, seconds: Double, completed: Bool = true, finish: Bool = false,
-                      abandonPendingLab: Bool = false, now: Date = .now) -> Bool {
+                      abandonPendingLab: Bool = false, now: Date = .now, lookahead: DailyLookahead? = nil) -> Bool {
         guard session.matches(practice.daily), seconds.isFinite, seconds >= 0,
               practice.confidencePrompt == nil, practice.labConfidencePrompt == nil,
               practice.active?.run?.pending == nil else { return false }
@@ -253,10 +253,15 @@ public extension Library {
                 $0.closeDailyTurn(completed: false, finish: false, now: now)
             }
         }
-        return edit {
+        finishPendingWrite()
+        let before = practiceSnapshot
+        let saved = edit {
             $0.addDailyTime(seconds)
             $0.closeDailyTurn(completed: completed, finish: finish, now: now)
         }
+        if saved && completed { lookahead?.closed(self, from: before) }
+        else { lookahead?.cancel() }
+        return saved
     }
 
     @discardableResult

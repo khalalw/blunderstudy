@@ -41,6 +41,43 @@ struct DailyPreview: Sendable {
     let first: DailyChoice
 }
 
+/// Expensive library scans are independent of time spent on feedback.
+/// Keep their seeded order, then rank against the live clock and other pools.
+struct DailyDecks: Sendable {
+    let weaknesses: ExampleFocus
+    let puzzles: PersonalPuzzles
+    let practical: MixedDeck
+    let decisions: [Exercise]
+    let focus: [Exercise: DecisionContext]
+    let endings: Set<Exercise>
+    let random: DailyRandom
+    var history: ReferenceExposure?
+
+    init(practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],
+         session: DailySession, now: Date, prior: StudyAttempts?, due: [Exercise],
+         endings: Set<Exercise>, reports: DailyReports?) {
+        let seed = session.seed &+ UInt64(session.results.count)
+        var random = DailyRandom(state: seed)
+        let minutes = session.unlimited ? 45 : max(10, session.minutes)
+        var focus = [Exercise: DecisionContext]()
+        self.endings = endings
+        weaknesses = ExampleFocus(games: games, analyses: analyses, practice: practice)
+        decisions = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
+                                   confirmedEndings: endings, prior: prior, dueReviews: due, reports: reports,
+                                   using: &random) { patterns in
+            for pattern in patterns where pattern.eligibleForFocus {
+                for row in pattern.examples where !row.disputed && row.grade == .miss && focus[row.id] == nil {
+                    focus[row.id] = pattern.id
+                }
+            }
+        }
+        self.focus = focus
+        self.random = random
+        puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
+        practical = MixedDeck(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
+    }
+}
+
 struct DailyPlanner: Sendable {
     let practice: Practice
     let games: [LibraryGame]
@@ -50,6 +87,7 @@ struct DailyPlanner: Sendable {
     let session: DailySession
     var maia: [Exercise: MaiaScore] = [:]
     var reports: DailyReports?
+    var prepared: DailyDecks?
 
     /// Estimate a mix without drawing an invitation or claiming a card.
     /// Only the next turn is committed. At each boundary, rebuild from live
@@ -60,10 +98,15 @@ struct DailyPlanner: Sendable {
     }
 
     func choices(starterLinks: inout ReferenceLinks?) async -> [DailyChoice] {
+        var examples: ExampleCandidates?
+        return await choices(starterLinks: &starterLinks, examples: &examples)
+    }
+
+    func choices(starterLinks: inout ReferenceLinks?, examples: inout ExampleCandidates?) async -> [DailyChoice] {
         starterLinks = nil
+        examples = nil
         let seed = session.seed &+ UInt64(session.results.count)
         var random = DailyRandom(state: seed)
-        let minutes = session.unlimited ? 45 : max(10, session.minutes)
         let index = games.indexed
         let schedule = practice.schedule
         let assessed = session.samples ? nil : StudyAttempts(practice.attempts)
@@ -114,7 +157,18 @@ struct DailyPlanner: Sendable {
         }
         if session.studiesOnly == true { return select(candidates, using: &random) }
 
-        let weaknesses = ExampleFocus(games: session.samples ? [] : games, analyses: analyses, practice: practice)
+        var decks: DailyDecks?
+        if !session.samples {
+            let exact = await EndgameTables.shared.confirmedChoices(items: games.filter(\.automaticPractice), analyses: analyses)
+            guard !Task.isCancelled else { return [] }
+            if let prepared, prepared.endings == exact {
+                decks = prepared
+            } else {
+                decks = DailyDecks(practice: practice, games: games, analyses: analyses, session: session, now: now,
+                                   prior: assessed, due: due, endings: exact, reports: reports)
+            }
+        }
+        let weaknesses = decks?.weaknesses ?? ExampleFocus(games: [], analyses: analyses, practice: practice)
         guard !Task.isCancelled else { return [] }
 
         func add(_ item: Exercise, kind: DailyKind) {
@@ -164,26 +218,16 @@ struct DailyPlanner: Sendable {
             candidates.append(choice)
         }
 
-        if !session.samples {
-            let eligible = games.filter(\.automaticPractice)
-            let exact = await EndgameTables.shared.confirmedChoices(items: eligible, analyses: analyses)
-            guard !Task.isCancelled else { return [] }
-            var pool = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
-                                      confirmedEndings: exact, prior: assessed, dueReviews: due, reports: reports,
-                                      using: &random) { patterns in
-                for pattern in patterns where pattern.eligibleForFocus {
-                    for row in pattern.examples where !row.disputed && row.grade == .miss && focus[row.id] == nil {
-                        focus[row.id] = pattern.id
-                    }
-                }
-            }
+        if let decks {
+            random = decks.random
+            focus = decks.focus
+            var pool = decks.decisions
             // The fixed-set selector caps reviews before Today can exclude
             // already-seen boards. Consider the remaining cards here too.
             guard !Task.isCancelled else { return [] }
             let queued = Set(pool)
             pool += due.filter { $0.gameID != nil && !queued.contains($0) }
-            let puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
-            let practical = MixedDeck(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
+            let puzzles = decks.puzzles, practical = decks.practical
             // A daily prevention or punishment keeps its paired proof even
             // when its root also qualified as a standalone puzzle.
             var offered = Set<Exercise>()
@@ -217,6 +261,7 @@ struct DailyPlanner: Sendable {
                       let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
                                                                         linked: resources.linked, now: now) {
                 starterLinks = refs.starterLinks
+                examples = refs.prepared
                 let cost = pace(.reference)
                 for puzzle in refs.due where !used.contains(puzzle.board.practiceKey) && !families.contains(puzzle.board.labFamily) {
                     let origins = refs.sources[puzzle.id] ?? puzzle.gameKeys
@@ -228,7 +273,7 @@ struct DailyPlanner: Sendable {
                     candidates.append(DailyChoice(slot: slot, due: puzzle.due, seconds: cost))
                 }
                 if !refs.ready.isEmpty {
-                    candidates += examples(refs.ready, focus: weaknesses, seconds: cost)
+                    candidates += self.examples(refs.ready, focus: weaknesses, seconds: cost)
                 }
             }
 
@@ -312,7 +357,7 @@ struct DailyPlanner: Sendable {
     }
 
     private func referenceHistory(sources: Set<String>) async throws -> ReferenceExposure {
-        var history = try await resources.store.exposure(games: games, practice: practice)
+        var history = try prepared?.history ?? ReferenceExposure(games: games, practice: practice)
         history.linkedGames.formUnion(sources)
         return history
     }
