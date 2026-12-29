@@ -1,0 +1,33 @@
+name: Retry Mac CI
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  retry:
+    name: Check Mac runner allocation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # workflow_run uses the default branch. Never run PR code with this token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: trusted
+        if: github.event.workflow_run.conclusion == 'failure'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: Scripts/retry-mac-ci.py
+          sparse-checkout-cone-mode: false
+      - name: Retry only confirmed allocation failures
+        if: steps.trusted.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I Scripts/retry-mac-ci.py

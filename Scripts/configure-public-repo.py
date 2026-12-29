@@ -8,7 +8,8 @@ import sys
 
 
 ACTIONS = 15368  # GitHub Actions app on github.com
-CHECKS = ("Conventional Commits", "Source and Python tests", "macOS 15 Swift tests", "macOS build, tests and coverage")
+PR_CHECKS = ("Conventional Commits", "Source and Python tests", "macOS build, tests and coverage")
+MAIN_CHECKS = (*PR_CHECKS, "macOS 15 Swift tests")
 STARTER_ISSUES = {
     "Find Import games by typing PGN in the command palette": (
         "Open ⌘K and type `pgn`. The import command currently matches only its menu title. "
@@ -49,7 +50,7 @@ RULESET = {
         }},
         {"type": "required_status_checks", "parameters": {
             "strict_required_status_checks_policy": True,
-            "required_status_checks": [{"context": name, "integration_id": ACTIONS} for name in CHECKS],
+            "required_status_checks": [{"context": name, "integration_id": ACTIONS} for name in PR_CHECKS],
         }},
     ],
 }
@@ -111,7 +112,7 @@ def configure(repo, apply, community=False):
     runs = page["check_runs"]
     if page["total_count"] != len(runs):
         raise ValueError("The main check list is incomplete. Review the checks manually.")
-    for name in CHECKS:
+    for name in MAIN_CHECKS:
         results = [r["conclusion"] for r in runs
                    if r["name"] == name and (r.get("app") or {}).get("id") == ACTIONS]
         if results != ["success"]:
