@@ -12,9 +12,8 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 IDENTITY = "Developer ID Application: Example (TEST)"
 MODEL = "Maia3-5M-CoreML-v1.tar.gz"
 CONVERSION = "Maia3-conversion-sources-v1.tar.gz"
-STOCKFISH = ("Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue", "lichess-smallnet.patch", "nn-61e7af4bb97d.nnue")
 ASSETS = {"Blunderstudy-source.tar.gz", "Blunderstudy-dependencies.tar.gz", "LICENSE",
-          "THIRD_PARTY_NOTICES.md", *STOCKFISH,
+          "THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue",
           "Maia3-source.tar.gz", "maia3-5m.pt", "MODEL.md", CONVERSION, "AGPL-3.0.txt", "SHA256SUMS"}
 
 
@@ -50,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
             'import subprocess, sys\nsubprocess.check_call(["git", "archive", "--prefix=Blunderstudy/", '
             '"--format=tar.gz", "-o", sys.argv[2], "HEAD"])\n')
         for manifest, names in [
-            ("release-inputs.txt", STOCKFISH),
+            ("release-inputs.txt", ["Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue"]),
             ("maia/downloads.txt", ["source.tar.gz", "maia3-5m.pt", "MODEL.md"]),
             ("maia/model.txt", [MODEL]),
             ("maia/conversion-sources.txt", [CONVERSION]),
@@ -151,11 +150,7 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertEqual({f.name for f in output.iterdir()}, ASSETS | {"Blunderstudy-arm64-local.zip"})
         self.assertEqual((output / CONVERSION).read_text(), CONVERSION)
         self.assertEqual((output / "AGPL-3.0.txt").read_text(), "license fixture")
-        sums = (output / "SHA256SUMS").read_text().splitlines()
-        for name in STOCKFISH:
-            self.assertEqual((output / name).read_text(), name)
-            self.assertIn(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}", sums)
-        for name in (*STOCKFISH, "maia3-5m.pt", MODEL, CONVERSION):
+        for name in ("maia3-5m.pt", MODEL, CONVERSION):
             with self.subTest(name=name):
                 cached = self.cache / name
                 cached.write_bytes(b"bad")

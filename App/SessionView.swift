@@ -520,8 +520,7 @@ struct DecisionView: View {
                 if let saved = decision.originalAnswer(for: puzzle.run, in: library.analyses) {
                     check = saved
                 } else {
-                    let personal = if case .game = answer.exercise { answer.pair == nil && answer.mixed == nil } else { false }
-                    check = try await engine.checkPuzzle(puzzle.run, decision: decision, personal: personal)
+                    check = try await engine.checkPuzzle(puzzle.run, decision: decision)
                 }
                 guard !Task.isCancelled, connection == engine.interactiveSession else { return }
                 let saved = library.edit {
@@ -754,10 +753,7 @@ struct DecisionView: View {
                attempt.mixed?.proof.examples.contains(where: { $0.playedLine == result.playedLine }) != true {
                 Button("Your line") { show(result.playedLine) }.buttonStyle(DeskButton(wide: true))
             }
-            let exact = attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true
-            let checker = result.puzzleEngine.map { "Your move · \($0) estimate" } ?? "Stockfish estimate"
-            Text(exact ? "Exact · Local tables" : checker)
-                .font(.caption).foregroundStyle(.secondary)
+            Text(attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true ? "Exact · Local tables" : "Stockfish estimate").font(.caption).foregroundStyle(.secondary)
                 .onAppear {
                     guard !history, !unscored, attempt.pair?.guided != true, result.stable, case let .game(id, ply) = attempt.exercise,
                           let item = library.gamesByID[id], item.synced,

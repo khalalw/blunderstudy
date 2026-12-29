@@ -76,7 +76,7 @@ From the repository root, run
 bash run-mac.sh --release
 ```
 
-The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#stockfish) separately for analysis and [Maia](docs/guide.md#maia) for sparring on Apple silicon. On Apple silicon the build also downloads verified inputs for Stockfish 19 SmallNet. Once Stockfish is connected, personal puzzles automatically use this faster local engine to check new answers.
+The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#stockfish) separately for analysis and [Maia](docs/guide.md#maia) for sparring on Apple silicon.
 
 ## Links
 

@@ -99,15 +99,10 @@ struct RetryShortcutTests {
         #expect(!unchecked.contains("Nxc8") && !unchecked.contains(decision.note))
         answer.assessment = Assessment(best: moves[0], bestLine: moves, playedLine: puzzle.moves,
                                        verdict: "Miss", detail: plan.explanation, stable: true, grade: .miss)
-        answer.assessment?.puzzleEngine = "Stockfish 19 SmallNet"
         let miss = try await inspect(
             DecisionView(library: library, decision: decision, exercise: exercise, answer: answer),
             waitingFor: "Try again")
-        #expect(!miss.contains("Nxc8") && !miss.contains(decision.note) && !miss.contains("SmallNet"))
-        let history = try await inspect(
-            DecisionView(library: library, decision: decision, exercise: exercise, answer: answer, history: true),
-            waitingFor: "Your move · Stockfish 19 SmallNet estimate")
-        #expect(!history.contains("Stockfish estimate"))
+        #expect(!miss.contains("Nxc8") && !miss.contains(decision.note))
     }
 
     @Test func yourLineExplainsTheSubmittedMissOnlyAfterReveal() async throws {

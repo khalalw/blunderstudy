@@ -172,13 +172,11 @@ public struct PuzzleResult: Sendable, Codable, Equatable {
                   check.stable == (check.grade != nil) else { return nil }
             let verdict = check.grade == .sound ? "Good alternative" :
                 check.grade == .miss ? "Missed on move \(run.ply / 2 + 1)" : "Ungraded"
-            // The checker can prefer the submitted move. It grades that answer
-            // without replacing the solution established when the puzzle was made.
             return Assessment(best: first, bestLine: run.line, playedLine: run.prefix + check.playedLine,
                               verdict: verdict, detail: check.detail, stable: check.stable, grade: check.grade,
                               replyLine: check.replyLine.map { run.prefix + $0 },
                               exactReview: check.exactReview, firstMove: run.ply == 0 ? check.firstMove : nil,
-                              puzzleFeedback: check.puzzleFeedback, puzzleEngine: check.puzzleEngine)
+                              puzzleFeedback: check.puzzleFeedback)
         }
         guard run.ply + 1 == run.line.count, check == nil else { return nil }
         return Assessment(best: first, bestLine: run.line, playedLine: run.line,

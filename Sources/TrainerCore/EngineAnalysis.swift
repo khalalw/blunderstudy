@@ -48,7 +48,7 @@ public struct Assessment: Sendable, Codable, Equatable {
         case legacyAttackPreview = "attackPreview"
         case revisedAttackPreview, exchangePreview, recapturePreview, defensePreview, focusedPreview, departurePreview, witnessPreview, liveDeparture
         case mateOpportunity, witness, tacticalTrace, searchProfile, replyLine
-        case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback, puzzleEngine
+        case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback
     }
     /// Only from unrestricted root discovery, before the played move is scored.
     public internal(set) var mateOpportunity: [String]? = nil
@@ -67,7 +67,6 @@ public struct Assessment: Sendable, Codable, Equatable {
     var firstMove: Soundness? = nil
     var reviewEvidence: ReviewEvidence? = nil
     public internal(set) var puzzleFeedback: PuzzleFeedback? = nil
-    public internal(set) var puzzleEngine: String? = nil
 }
 
 public struct SearchWitness: Sendable, Codable, Equatable {

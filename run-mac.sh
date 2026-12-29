@@ -107,30 +107,6 @@ if [[ "$public" != 1 && -f .local-bundle-id ]]; then
     fi
 fi
 plutil -lint "$contents/Info.plist"
-# Keep the local helper between builds only while its bytes, recipe, toolchain
-# and signing identity match. Public distribution always builds it separately.
-if [[ "$public" != 1 ]]; then
-    smallnet="$contents/Helpers/stockfish-19-smallnet"
-    stamp="$output/SmallNet.sha256"
-    smallnet_stamp() {
-        { shasum -a 256 Scripts/build-smallnet.sh Scripts/release-inputs.txt "$smallnet"
-          xcrun clang --version
-          echo "$identity"
-        } | shasum -a 256
-    }
-    if [[ "$(uname -m)" != arm64 ]]; then
-        if [[ -f "$smallnet" ]]; then unlink "$smallnet"; fi
-    elif [[ ! -x "$smallnet" || -L "$smallnet" || ! -f "$stamp" ]] ||
-        ! smallnet_stamp | cmp -s "$stamp" - || ! codesign --verify --strict "$smallnet"; then
-        if [[ -f "$smallnet" || -L "$smallnet" ]]; then unlink "$smallnet"; fi
-        bash Scripts/build-smallnet.sh --local "$contents"
-        if [[ -x "$smallnet" ]]; then
-            codesign --force --sign "$identity" "$smallnet"
-            codesign --verify --strict "$smallnet"
-            smallnet_stamp > "$stamp"
-        fi
-    fi
-fi
 # The linker can leave absolute archive names in Rust debug symbols even
 # when Swift debug information is off. Strip them before signing the app.
 if [[ "$public" = 1 ]]; then
@@ -138,7 +114,7 @@ if [[ "$public" = 1 ]]; then
 fi
 # Prefer a consistent identity for Keychain access when one is configured.
 codesign --force --sign "$identity" "$app"
-codesign --verify --strict --deep "$app"
+codesign --verify --strict "$app"
 # An incremental rebuild otherwise leaves the outer bundle's modification date unchanged.
 touch "$app"
 if [[ "$build_only" = 1 ]]; then

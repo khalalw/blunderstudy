@@ -51,13 +51,12 @@ struct PuzzlePlayer: View {
     private struct Preparation: Equatable {
         let run: PuzzleRun
         let connection: UUID
-        let smallNet: Bool
     }
 
     private func preparation(ready: Bool) -> Preparation? {
         guard ready, visible, phase == .active, online?.locked == false, hold == nil, !puzzlesPaused,
               personalPuzzle, let connection = engine.backgroundSession else { return nil }
-        return Preparation(run: run, connection: connection, smallNet: engine.usesSmallNet)
+        return Preparation(run: run, connection: connection)
     }
 
     private var nextTitle: String {
@@ -170,9 +169,6 @@ struct PuzzlePlayer: View {
                     retryActions(retrying)
                 } else if let retrying, promptRetry?.outcome == .missed, let frame {
                     PuzzleVerdict(feedback: .miss(practiceBoard?.puzzleFeedback), san: frame.san)
-                    if let name = promptRetry?.turnCheck?.puzzleEngine {
-                        Text("Your move · \(name) estimate").font(.caption).foregroundStyle(.secondary)
-                    }
                     PuzzleMissActions(retry: { restart(retrying) }, show: { reveal(retrying) },
                                       nextTitle: nextTitle,
                                       next: next) {
@@ -345,7 +341,7 @@ struct PuzzlePlayer: View {
                    let move = decision.position.parse(pending) {
                     result = try await engine.checkMixed(proof, decision: decision, move: move)
                 } else {
-                    result = try await engine.checkPuzzle(run, decision: decision, personal: personalPuzzle)
+                    result = try await engine.checkPuzzle(run, decision: decision)
                 }
                 if !Task.isCancelled, connection == engine.interactiveSession { resolve(id, check: result) }
             } catch {

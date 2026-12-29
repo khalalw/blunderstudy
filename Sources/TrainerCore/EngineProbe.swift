@@ -24,19 +24,9 @@ public enum EngineProbe {
 
     /// A setup check never receives any user game data.
     public static func check(_ url: URL, timeout: Duration = .seconds(10)) async throws -> String {
-        try await check(url, timeout: timeout, smallNet: false)
-    }
-
-    static let smallNetName = "Stockfish 19 SmallNet"
-
-    static func check(_ url: URL, timeout: Duration = .seconds(10), smallNet: Bool) async throws -> String {
         let session = try UCISession(executable: url.resolvingSymlinksInPath(), timeout: timeout)
         defer { session.close() }
         let name = try await session.identify()
-        if smallNet {
-            guard name == smallNetName, session.options.contains("UCI_ShowWDL") else { throw Failure.wrongEngine }
-            try session.verifyNetwork("nn-61e7af4bb97d.nnue")
-        }
         try await session.ready()
         try await session.send("position startpos\ngo infinite")
         while !(try await session.line()).hasPrefix("info depth ") {}
@@ -65,8 +55,8 @@ final class UCISession: @unchecked Sendable {
     var batchMemory = 16
     private var networks = [String]()
 
-    func verifyNetwork(_ expected: String = BatchWorker.network) throws {
-        guard networks == [expected] else { throw Failure.wrongEngine }
+    func verifyNetwork() throws {
+        guard networks == [BatchWorker.network] else { throw Failure.wrongEngine }
     }
 
     init(executable: URL, timeout: Duration, quality: QualityOfService = .userInitiated,
