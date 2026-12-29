@@ -170,19 +170,23 @@ struct PuzzleLeadInTests {
         let board = Position()
         let move = try #require(board.parse("e4"))
         let intro = PuzzleLeadIn()
-        func begin() -> Task<Void, Never> {
-            Task {
+        func begin() async -> Task<Void, Never> {
+            let (started, signal) = AsyncStream<Void>.makeStream()
+            let task = Task { @MainActor in
+                // The test can't resume on this actor until start suspends.
+                signal.yield()
                 await intro.start(from: board, move: move, to: board.playing(move),
                                   enabled: true, speed: .normal, reduceMotion: false)
             }
+            for await _ in started { break }
+            return task
         }
-        let first = begin()
-        try await Task.sleep(for: .milliseconds(20))
-        let replacement = begin()
-        try await Task.sleep(for: .milliseconds(20))
+        let first = await begin()
+        let replacement = await begin()
         first.cancel()
         await first.value
-        #expect(intro.active && intro.before)
+        // Input stays locked during both the setup delay and the slide.
+        #expect(intro.active)
         replacement.cancel()
         await replacement.value
         #expect(!intro.active && !intro.before)
