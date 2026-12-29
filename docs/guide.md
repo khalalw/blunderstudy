@@ -81,6 +81,8 @@ In **Puzzles**, press Return for **Start mix** across your games, Lichess and sc
 - **Personal puzzles** offers sets of up to 3, 5 or 10 verified mistakes, one per game. Play through the opponent’s replies. One combination gets one result. Use **⌘←** to revisit the start and **⌘→** to return to your turn.
 - **Mixed decisions → Practical** includes positions with several sound moves. **Precision** and personal puzzles start with one verified solution per turn. Use **Flag this position** to set questionable feedback aside.
 
+While you review an answer, Blunderstudy can prepare the next position. Choose **Next** or press Return when you're ready. Preparation alone never counts a puzzle as seen. Today still checks how much time you have left. The opponent’s setup move starts sooner at Normal and Fast replay speeds. Choose **Off** in **Settings → Board** to go straight to your move.
+
 ### Add Lichess puzzles
 
 First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.

@@ -293,7 +293,7 @@ struct CombinationTests {
         #expect(library.practice.attempts.isEmpty)
     }
 
-    @MainActor @Test func personalSkillStreamContinuesPastFiveAndNeverRepeats() async throws {
+    @MainActor private func skillLibrary() async throws -> Library {
         var games = [LibraryGame]()
         var analyses = [String: GameAnalysis]()
         for square in ["a3", "a4", "b3", "b4", "c3", "c4"] {
@@ -316,23 +316,67 @@ struct CombinationTests {
         library.analyses = analyses
         let started = await library.beginSkillPuzzles(skill: .mate, combinationsOnly: false)
         #expect(started)
+        return library
+    }
+
+    @MainActor private func solveMate(_ library: Library) throws {
+        let exercise = try #require(library.practice.active?.current)
+        let board = try #require(Decision(exercise, library: library.gamesByID)?.position)
+        let mate = try #require(board.parse("Qh4#"))
+        library.edit {
+            $0.playPuzzle(mate, exercise: exercise, expectedPly: 0, seconds: 1,
+                          library: library.gamesByID, analyses: library.analyses)
+        }
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func personalSkillStreamContinuesPastFiveAndNeverRepeats(prepared: Bool) async throws {
+        let library = try await skillLibrary()
+        let games = library.games
         let set = try #require(library.practice.active?.puzzleSet)
-        for _ in 0..<6 {
-            let exercise = try #require(library.practice.active?.current)
-            let board = try #require(Decision(exercise, library: games)?.position)
-            let mate = try #require(board.parse("Qh4#"))
-            library.edit {
-                $0.playPuzzle(mate, exercise: exercise, expectedPly: 0, seconds: 1, library: games, analyses: analyses)
-                $0.advance()
+        for i in 0..<6 {
+            try solveMate(library)
+            if prepared {
+                let before = library.practice
+                let revision = library.changeNumber
+                let preview = try #require(await library.prepareNextSkillPuzzle())
+                #expect(library.practice == before && library.changeNumber == revision)
+                #expect(library.advancePractice(seconds: 1, prepared: preview))
+                #expect(library.changeNumber == revision + 1)
+                #expect(library.practice.active?.needsMore == false)
+                if i < 5 { #expect(library.practice.awaitingFirstDisplay) }
+            } else {
+                library.edit { $0.advance() }
+                #expect(library.practice.active?.needsMore == true)
+                #expect(await library.continueSkillPuzzles())
             }
-            #expect(library.practice.active?.needsMore == true)
-            let loaded = await library.continueSkillPuzzles()
-            #expect(loaded && library.practice.active?.puzzleSet == set)
+            #expect(library.practice.active?.puzzleSet == set)
         }
         #expect(library.practice.active?.needsMore == false && library.practice.active?.current == nil)
         #expect(Set(library.practice.attempts.map(\.exercise)).count == 6)
         #expect(PuzzleStats(library.practice.attempts, set: set).solved == 6)
         #expect(library.practice.validPuzzleHistory(in: games))
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func staleSkillDrawUsesOrdinaryRefill(expired: Bool) async throws {
+        let library = try await skillLibrary()
+        try solveMate(library)
+        let exercise = try #require(library.practice.answer?.exercise)
+        let start = Date.now
+        library.edit { $0.reservations = [exercise: start.addingTimeInterval(5)] }
+        let before = library.practice
+        let cancelled = Task { await library.prepareNextSkillPuzzle(now: start) }
+        cancelled.cancel()
+        #expect(await cancelled.value == nil)
+        let preview = try #require(await library.prepareNextSkillPuzzle(now: start))
+        #expect(library.practice == before)
+        if !expired { library.analyses[exercise.gameID!] = nil }
+        let time = start.addingTimeInterval(expired ? 6 : 1)
+        #expect(library.advancePractice(seconds: 1, prepared: preview, now: time))
+        #expect(library.practice.active?.needsMore == true)
+        #expect(await library.continueSkillPuzzles())
+        #expect(library.practice.active?.current != exercise)
     }
 
     @Test func wrongSecondMoveSchedulesOnceAndRetryKeepsScore() throws {

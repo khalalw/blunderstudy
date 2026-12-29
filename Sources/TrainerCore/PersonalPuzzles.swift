@@ -129,6 +129,67 @@ public struct PersonalPuzzles: Sendable {
     }
 }
 
+/// A draw is good for one library and its published inputs. Analysis jobs
+/// and practice edits can each change independently of the other.
+package struct PracticeSnapshot: Equatable, Sendable {
+    let library: ObjectIdentifier
+    let revision: Int
+    let practice: Int
+    let analyses: Int
+}
+
+extension Library {
+    package var practiceSnapshot: PracticeSnapshot {
+        .init(library: ObjectIdentifier(self), revision: changeNumber,
+              practice: practiceChangeNumber, analyses: analysisChangeNumber)
+    }
+}
+
+/// A speculative draw has no display, scheduling or exposure effects.
+/// A completed draw with no choice means this skill stream is exhausted.
+package struct SkillPuzzlePreview: Sendable {
+    fileprivate let request: PracticeSnapshot
+    fileprivate let prepared: Date
+    fileprivate let expires: Date
+    fileprivate let choice: (exercise: Exercise, reason: String?)?
+}
+
+extension Library {
+    package var nextSkillPuzzleRequest: PracticeSnapshot? {
+        guard ready, busy == nil, practice.daily == nil, practice.active?.ongoingPuzzles == true,
+              practice.answer != nil, practice.confidencePrompt == nil else { return nil }
+        return practiceSnapshot
+    }
+
+    package func prepareNextSkillPuzzle(now: Date = .now) async -> SkillPuzzlePreview? {
+        guard !Task.isCancelled, let request = nextSkillPuzzleRequest, let set = practice.active,
+              let selection = set.skillSession else { return nil }
+        let worker = Task.detached(priority: .utility) { [games, analyses, practice] in
+            let choice = PersonalPuzzles.nextSkillPuzzle(skill: selection.skill, combinationsOnly: set.combinationsOnly == true,
+                                                         games: games, analyses: analyses, practice: practice, now: now)
+            return SkillPuzzlePreview(request: request, prepared: now, expires: practice.nextReviewChange(after: now),
+                                      choice: choice)
+        }
+        let preview = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        guard !Task.isCancelled, nextSkillPuzzleRequest == request else { return nil }
+        return preview
+    }
+
+    // Check the snapshot inside edit, after any pending analysis write has
+    // published. A missing or stale preview leaves the ordinary refill intact.
+    package func advancePractice(seconds: Double, prepared: SkillPuzzlePreview?, now: Date = .now) -> Bool {
+        edit { next in
+            next.advance(seconds: seconds)
+            guard let prepared, prepared.request == nextSkillPuzzleRequest,
+                  prepared.prepared <= now, now < prepared.expires,
+                  let set = next.active, set.needsMore, let selection = set.skillSession else { return }
+            guard let choice = prepared.choice else { return next.finishSkillPuzzles() }
+            next.addSkillPuzzle(choice.exercise, skill: selection.skill, combinationsOnly: set.combinationsOnly == true)
+            next.active?.weaknessReason = choice.reason
+        }
+    }
+}
+
 public extension Library {
     func personalPuzzles(now: Date = .now, combinationsOnly: Bool = false, skill: ExampleSkill? = nil) async -> PersonalPuzzles {
         let worker = Task.detached(priority: .utility) { [games, analyses, practice] in
