@@ -136,6 +136,7 @@ struct ChessBoard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.playingSolution) private var playingSolution
     @State private var motion: Motion?
+    @State private var observedReplay: ReplayFrame?
 
     private struct Motion: Identifiable {
         let id = UUID()
@@ -153,10 +154,16 @@ struct ChessBoard: View {
 
     private var arrowInk: BoardAnnotations.Ink { .init(rawValue: arrowColor) ?? .defaultArrow }
 
+    // A cached map can arrive before onChange decides whether to slide the pieces.
+    private var threatMarks: ThreatDisplay? {
+        guard let threats, threats.inspection == nil, replay == observedReplay, motion == nil else { return nil }
+        return threats
+    }
+
     private var arrows: BoardAnnotationLayer.Arrows? {
         if !lessonMoves.isEmpty { return .lesson(lessonMoves, lessonInk ?? arrowInk) }
-        guard let threats, threats.inspection == nil, !threats.arrows.isEmpty else { return nil }
-        return .threats(threats.arrows)
+        guard let threatMarks, !threatMarks.arrows.isEmpty else { return nil }
+        return .threats(threatMarks.arrows)
     }
 
     var body: some View {
@@ -199,7 +206,7 @@ struct ChessBoard: View {
                 // Badges can straddle several squares. Keep the entire badge above the ink.
                 BoardAnnotationLayer(side: side, position: position, feedback: feedback, pieces: pieces,
                                      protectLabels: inside && labels && (reduceTransparency || contrast == .increased),
-                                     ink: arrowInk, arrows: arrows) { origin in
+                                     ink: arrowInk, arrows: arrows, targets: threatMarks?.map.threats ?? []) { origin in
                     guard promotion == nil, input?.owns(origin) == true else { return false }
                     cancelledDrag = true
                     selected = nil
@@ -264,8 +271,8 @@ struct ChessBoard: View {
                     }
                 }, including: (interactive || input != nil) && promotion == nil ? .all : .none)
             .overlay {
-                if let threats {
-                    ThreatOverlay(display: threats, side: side, size: size)
+                if let selected = threats?.selected, let inspection = threats?.inspection {
+                    ThreatInspectionOverlay(selected: selected, inspection: inspection, side: side, size: size)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -320,7 +327,9 @@ struct ChessBoard: View {
                 if drag != nil { cancelledDrag = true }
             }
         }
-        .onChange(of: replay) { old, new in
+        .onChange(of: replay, initial: true) { old, new in
+            observedReplay = new
+            guard old != new else { return }
             if let sound, enabled, moveSounds, online?.locked == false, let old, let new,
                let effect = MoveSound.effect(from: old, to: new, in: sound) {
                 playMoveSound(effect)

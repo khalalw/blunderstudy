@@ -374,6 +374,7 @@ struct ReferenceTurn: View {
                                     showingHint: answering && hinted, play: action)
         let active = blind != nil && original == nil && cancelWait == nil
         let checkingMove = submitted != nil && work != nil && solution == nil
+        let retryPrompt = retry && !review && !checkingMove && !replying && blind != nil
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
             if let original {
                 ChessBoard(position: original.positions[originalPly], side: board.turn,
@@ -406,6 +407,8 @@ struct ReferenceTurn: View {
                     if invitation == nil && daily == nil { Text("\(remaining) remaining").foregroundStyle(Desk.muted) }
                     if leading {
                         Text("Opponent’s move").font(focused ? .displayTitle : .title3.bold())
+                    } else if retryPrompt {
+                        retryControls(count: history.count)
                     } else if rewind.locked {
                         PuzzleHistoryHeading(rewind: rewind, count: history.count,
                                              font: focused ? .displayTitle : .title3.bold())
@@ -419,9 +422,9 @@ struct ReferenceTurn: View {
                             .disabled(locked || blind == nil)
                     } else {
                         entry
-                        if !focused { hintActions }
+                        if !focused && !retry { hintActions }
                     }
-                    if !review, !checkingMove, !replying, !leading, work == nil || submitted != nil, blind != nil {
+                    if !retry, !review, !checkingMove, !replying, !leading, work == nil || submitted != nil, blind != nil {
                         if history.count > 0 {
                             PuzzleMoveControls(rewind: rewind, count: history.count)
                         }
@@ -429,7 +432,7 @@ struct ReferenceTurn: View {
                             Divider()
                             hintActions
                         }
-                        if !retry { PreviousPuzzleButton(position: board, current: history.frame().position) }
+                        PreviousPuzzleButton(position: board, current: history.frame().position)
                     }
                     ThreatControls()
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
@@ -438,13 +441,12 @@ struct ReferenceTurn: View {
                     if daily == nil, invitation != nil, !blindMix || review || retry {
                         if let nextNotice { Text(nextNotice).foregroundStyle(Desk.muted) }
                     }
-                    if review || (retry && !checkingMove) {
+                    if review {
                         Button(advanceTitle, action: advance)
-                            .buttonStyle(DeskButton(primary: review, wide: true))
-                            .keyboardShortcut(review ? .defaultAction : nil)
-                            .practiceKey(review ? "n" : "s", action: advance)
-                            .practiceKey("n", when: !review, action: advance)
-                            .help(advanceTitle + (review ? " (N)" : " (S)"))
+                            .buttonStyle(DeskButton(primary: true, wide: true))
+                            .keyboardShortcut(.defaultAction)
+                            .practiceKey("n", action: advance)
+                            .help(advanceTitle + " (N)")
                             .disabled(locked)
                     }
                     if review, !leading, !rewind.locked {
@@ -642,39 +644,38 @@ struct ReferenceTurn: View {
     }
 
     @ViewBuilder private var hintActions: some View {
-        if ply > 0 && !replying && !retry {
+        if ply > 0 && !replying {
             if rewind.locked {
                 Text("Return to your turn to play.").foregroundStyle(Desk.muted)
             } else {
                 Label("Keep going", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
         }
-        if retry {
-            Text(invitation == nil ? "First miss kept · Review date unchanged" : "First miss kept · Retries are unscored")
-                .foregroundStyle(Desk.muted)
-        }
-        HStack(spacing: 8) {
-            HintButton(scored: !retry) {
-                if retry { hinted = true } else { commit(nil) }
-            }.disabled(locked || blind == nil || hinted)
-            if retry {
-                Button("Show solution", action: showSolution)
-                    .practiceKey("v", action: showSolution).disabled(locked)
-            }
-        }.buttonStyle(DeskButton(wide: true, inset: 6))
-        if retry, let attempt, !locked {
-            if let retryReply {
-                Button("Show reply") { inspecting = retryReply }.buttonStyle(DeskButton(wide: true))
-            }
-            analyzeMiss(attempt)
-        }
+        HintButton(scored: true) { commit(nil) }
+            .disabled(locked || blind == nil || hinted)
+            .buttonStyle(DeskButton(wide: true, inset: 6))
     }
 
-    private func analyzeMiss(_ move: Move) -> some View {
-        AnalysisLink(title: "Analyze from here", side: board.turn, reference: true, inline: true) {
-            let shown = Array((solution ?? []).prefix(ply)) + [move.uci]
-            return try AnalysisBoard(line: puzzle.line, continuation: shown)
+    private func retryControls(count: Int) -> some View {
+        RetryPrompt(turn: board.turn, status: invitation == nil ? "Retry · Score and review date unchanged" :
+                        "Unscored retry · First miss kept",
+                    rewind: rewind, count: count, hinted: hinted, hint: { hinted = true }, reveal: showSolution) {
+            if let attempt {
+                if let retryReply {
+                    Button("Show reply", systemImage: "arrowshape.turn.up.left") { inspecting = retryReply }
+                }
+                AnalysisLink(title: "Analyze from here", side: board.turn, reference: true, style: .inherited) {
+                    let shown = Array((solution ?? []).prefix(ply)) + [attempt.uci]
+                    return try AnalysisBoard(line: puzzle.line, continuation: shown)
+                }
+            }
+            Button(advanceTitle, systemImage: "arrow.right", action: advance)
+                .practiceKey("s", action: advance)
+                .practiceKey("n", action: advance)
+                .help(advanceTitle + " (S or N)")
         }
+        .practiceKey("v", when: !locked, action: showSolution)
+        .disabled(work != nil)
     }
 
     private func prepareRetry(_ move: Move?) {

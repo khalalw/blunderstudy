@@ -113,9 +113,10 @@ struct PuzzlePlayer: View {
             // The first miss in a combination already has a saved retry.
             // Only show retry controls if the player was retrying before it.
             let retrying = takingBack && retryPrompt == nil ? nil : self.retrying
+            let retryTurn = retrying != nil && (enabled || previous || takingBack)
             VStack(alignment: .leading, spacing: blindMix ? 14 : 12) {
                 let status = guided ? "Guided · Unscored" : unscored ? "Unscored review" : "Unscored practice"
-                if solution == nil && (guided || unscored || (retrying != nil && promptRetry?.outcome != .missed)) {
+                if solution == nil && !retryTurn && (guided || unscored || (retrying != nil && promptRetry?.outcome != .missed)) {
                     Text(status.uppercased()).font(Desk.caption).foregroundStyle(Desk.accent)
                 }
                 if let retrying, let solution {
@@ -183,6 +184,19 @@ struct PuzzlePlayer: View {
                             Text("Pause to stop the check. It will resume with the puzzle.").foregroundStyle(.secondary)
                         }
                     }
+                } else if retryTurn, let retrying {
+                    RetryPrompt(turn: promptBoard.turn,
+                                status: guided || unscored ? status : "Retry · Score and review date unchanged",
+                                rewind: rewind, count: prompt.count, moves: prompt.played.map(\.san),
+                                hinted: promptRetry?.showingHint == true, hint: { hint(at: run.ply) },
+                                reveal: { reveal(retrying) }) {
+                        if let missedMove = promptRetry?.missedMove {
+                            Button("Show reply", systemImage: "arrowshape.turn.up.left") { showReply(missedMove) }
+                        }
+                        originalAttempt
+                        if !checkingDailyRetry { skipRetry }
+                    }
+                    if let error { Text(error).foregroundStyle(.secondary) }
                 } else if leading {
                     Text("Opponent’s move").font(.headline)
                 } else if previous && run.ply == 0 {
@@ -208,34 +222,14 @@ struct PuzzlePlayer: View {
                         Text(prompt.played.map(\.san).joined(separator: "   "))
                             .font(.body.monospaced().bold()).opacity(previous ? 0.55 : 1).deskPanel(10)
                     }
-                    if retrying == nil {
-                        Text(previous ? "Return to your turn to play." : run.ply == 0 ?
-                             "Play the move you would choose in a game." : "Continue from here.")
-                            .foregroundStyle(.secondary)
-                    } else if run.ply == (library.practice.answer?.puzzle?.run.ply ?? 0) {
-                        Text(previous ? "Return to your turn to play." : "Try again").foregroundStyle(Desk.muted)
-                    }
+                    Text(previous ? "Return to your turn to play." : run.ply == 0 ?
+                         "Play the move you would choose in a game." : "Continue from here.")
+                        .foregroundStyle(.secondary)
                     if enabled || previous || takingBack {
                         Divider()
                         if let error { Text(error).foregroundStyle(.secondary) }
-                        if let retrying {
-                            HStack(spacing: 8) {
-                                HintButton(scored: false) { hint(at: run.ply) }
-                                    .disabled(promptRetry?.showingHint == true)
-                                revealButton(retrying)
-                            }.buttonStyle(DeskButton(wide: true)).disabled(previous)
-                            if enabled || takingBack, let missedMove = promptRetry?.missedMove {
-                                Button("Show reply") { showReply(missedMove) }
-                                    .buttonStyle(DeskButton(wide: true))
-                            }
-                            if promptRetry?.showingHint == true {
-                                Text("Move the highlighted piece.").foregroundStyle(Desk.accent).opacity(previous ? 0 : 1)
-                            }
-                            retryLinks(skip: true).disabled(previous)
-                        } else {
-                            HintButton(scored: !guided && !unscored) { hint(at: run.ply) }
-                                .buttonStyle(DeskButton(wide: true)).disabled(previous)
-                        }
+                        HintButton(scored: !guided && !unscored) { hint(at: run.ply) }
+                            .buttonStyle(DeskButton(wide: true)).disabled(previous)
                         if !guided && retrying == nil && run.ply == 0 && library.practice.active?.retryOf == nil {
                             Button(library.practice.active?.pair == nil ? "I remember this · Try another" : "I remember this · Skip",
                                    action: replace)
@@ -244,7 +238,7 @@ struct PuzzlePlayer: View {
                         }
                     }
                 }
-                if takingBack || (!leading && final == nil && !awaitingReply && !feedback) {
+                if !retryTurn, takingBack || (!leading && final == nil && !awaitingReply && !feedback) {
                     if prompt.count > 0 {
                         PuzzleMoveControls(rewind: rewind, count: prompt.count)
                     }
@@ -256,7 +250,7 @@ struct PuzzlePlayer: View {
                     Text(reason).foregroundStyle(Desk.muted)
                 }
                 ThreatControls()
-                if retrying != nil && !revealing && !guided && !unscored {
+                if retrying != nil && !retryTurn && !revealing && !guided && !unscored {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
@@ -344,7 +338,7 @@ struct PuzzlePlayer: View {
 
     private func analysisLink(_ moves: [String]) -> some View {
         AnalysisLink(title: "Analyze from here", side: decision.position.turn, library: library,
-                     gameID: exercise.gameID, inline: true) {
+                     gameID: exercise.gameID, style: .inline) {
             playback = nil
             return try AnalysisBoard(decision: decision, continuation: moves)
         }
@@ -416,8 +410,14 @@ struct PuzzlePlayer: View {
     }
 
     private var originalAttempt: some View {
-        Button("Original attempt") { library.edit { $0.endRetry() } }
+        Button("Original attempt", systemImage: "clock.arrow.circlepath") { library.edit { $0.endRetry() } }
             .accessibilityLabel("Review original attempt")
+    }
+
+    private var skipRetry: some View {
+        let title = library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Skip retry"
+        return Button(title, systemImage: "arrow.right", action: next)
+            .practiceKey("n", action: next).help("\(title) (N)")
     }
 
     private func retryLinks(skip: Bool) -> some View {
@@ -425,10 +425,9 @@ struct PuzzlePlayer: View {
             originalAttempt
             if skip && !checkingDailyRetry {
                 Spacer()
-                Button(library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Skip retry", action: next)
-                    .practiceKey("n", action: next)
+                skipRetry
             }
-        }.buttonStyle(.plain).foregroundStyle(Desk.muted)
+        }.labelStyle(.titleOnly).buttonStyle(.plain).foregroundStyle(Desk.muted)
     }
 
     private func showReply(_ move: String) {

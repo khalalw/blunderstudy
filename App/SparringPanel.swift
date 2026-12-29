@@ -113,7 +113,7 @@ struct SparringPanel: View {
             }
             if game.canAnalyze {
                 // A value copy preserves the moves for stepping through the game.
-                AnalysisLink(title: "Analyze from here", side: game.side, library: library, inline: true) { game.analyze() }
+                AnalysisLink(title: "Analyze from here", side: game.side, library: library, style: .inline) { game.analyze() }
             }
             Divider()
             if game.finished {

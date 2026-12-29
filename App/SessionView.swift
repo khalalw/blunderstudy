@@ -233,6 +233,8 @@ struct DecisionOpening: DynamicProperty {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var active: Bool { intro.active }
+    var settlingDelay: Duration { reduceMotion ? .zero : speed.settlingDelay }
+
     func before(_ decision: Decision, in library: Library) -> Bool {
         intro.showsPrevious(enabled: decision.previous != nil && library.practice.awaitingFirstDisplay,
                             speed: speed, reduceMotion: reduceMotion)
@@ -290,6 +292,7 @@ struct DecisionView: View {
     @State private var retry = 0
     @State private var line: [String]?
     @State private var step = 1
+    @State private var returning = false
     @State private var displayedAnswer: UUID?
     @State private var comparisonFrom: Int?
     @State private var whyNot: WhyNotQuestion?
@@ -478,13 +481,25 @@ struct DecisionView: View {
             let play: ((Move) -> Void)? = replyTree?.canPlay == true ? {
                 if let replyTree { explore($0, tree: replyTree, answer: answer, replay: replay) }
             } : nil
-            ChessBoard(position: replay.position, side: position.turn, highlight: replay.highlight,
-                       replayPly: replay.current, quality: history || solutionRevealed ? feedbackMark(replay.current) : nil,
+            ChessBoard(position: returning ? position : replay.position, side: position.turn,
+                       highlight: returning ? nil : replay.highlight, replayPly: returning ? 0 : replay.current,
+                       quality: history || solutionRevealed ? feedbackMark(replay.current) : nil,
                        lessonMoves: solutionRevealed && replay.current == 0 && playback == nil &&
                            line == answer.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
                        inspectPieces: true, play: play)
                 .environment(\.playingSolution, playback != nil)
-                .practiceFlash(boardFlash, retry: takeBack)
+                .practiceFlash(boardFlash) {
+                    // A one-move decision hands off to a new board in PuzzlePlayer.
+                    // Slide back on this board while it still has the submitted frame.
+                    let delay = opening.settlingDelay
+                    if delay > .zero {
+                        returning = true
+                        defer { returning = false }
+                        try await Task.sleep(for: delay)
+                        try Task.checkCancellation()
+                    }
+                    takeBack()
+                }
         } else {
             ChessBoard(position: before ? decision.previous ?? position : position, side: position.turn,
                        highlight: before ? nil : decision.previousMove, replayPly: before ? -1 : 0,
@@ -602,7 +617,7 @@ struct DecisionView: View {
     }
 
     private func analysisLink(_ attempt: Attempt, at ply: Int) -> some View {
-        AnalysisLink(title: "Analyze from here", side: position.turn, library: library, gameID: exercise.gameID, inline: true) {
+        AnalysisLink(title: "Analyze from here", side: position.turn, library: library, gameID: exercise.gameID, style: .inline) {
             playback = nil
             return try analysis(attempt, at: ply)
         }

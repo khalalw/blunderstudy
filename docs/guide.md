@@ -24,7 +24,7 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
-4. Watch the piece you moved. A green ✓ stays for 600 milliseconds before the opponent replies. On the final correct move it stays until you advance. A red × marks a miss for 600 milliseconds while the sidebar stays in place. The board takes back just that move, returns any captured piece and lets you try again.
+4. Watch the piece you moved. A green ✓ stays for 600 milliseconds before the opponent replies. On the final correct move it stays until you advance. A red × marks a miss for 600 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
 5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
@@ -33,7 +33,9 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 - **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
 - **Ungraded** means there wasn’t enough evidence. The board skips the ✓ and ×. A sample may still show **One example**. After connecting Stockfish, try **Progress → Practice history → Check saved move**.
 
-After the board resets, choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis, short forced mates and forced replies first. Lichess puzzles offer **Show reply** only when those checks find a reply. Otherwise the red × clears and you can try the same turn again. Other puzzles can ask local Stockfish for a reply if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
+On a retry, **Hint** and **Show solution** sit together under the turn heading. Use the replay controls below them to revisit moves you’ve already seen. Return to your turn to play.
+
+Choose **Show reply** to revisit your miss without revealing the solution. An arrow and a short explanation appear when there’s a clear reply. The app checks saved analysis, short forced mates and forced replies first. Lichess puzzles offer **Show reply** only when those checks find a reply. Otherwise the red × clears and you can try the same turn again. Other puzzles can ask local Stockfish for a reply if needed. Without a verified reply, you can still retry offline. Leave physical pieces in place during the preview. Press **Escape** or choose **Back to retry** to return.
 
 <details>
 <summary>See an example where two pawns can take the same knight</summary>
@@ -157,11 +159,13 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 **Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears below the explanation when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
 
+Arrows and rings appear together once the pieces settle. A rose ring with a dot marks a new threat. A plain gold ring marks an existing one. For en passant, the ring marks the pawn that can be taken and the arrow points to the empty landing square.
+
 The list shows up to three threats. **Checkmate** comes first, even when the move takes nothing. The arrow points to the mating square and the ring marks the king. If a side can mate in one, its material gains stay hidden. A note tells you when a threat assumes it’s the other side’s turn. If the player to move is in check, only their legal replies count.
 
 ![After 1.e4 e5 2.Qh5 Nc6 3.Bc4, White threatens Qxf7#. The arrow points from h5 to f7 and a ring marks Black’s king on e8.](images/scholars-mate.png)
 
-Mate in one appears immediately, even offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
+The app can spot mate in one offline. For material gains, new threats come first. Offline estimates count trades on the capture square only. Stockfish checks captures when you pause on a position and reuses recent checks until you change or disconnect the engine. Look under **Looks free, but isn't** for a reply that refutes a capture.
 
 Click a piece to inspect attackers, defenders and pins. Orange and mint badges also mark pieces that can join the exchange from behind a friendly attacker or defender. The sidebar names the piece in front. If a comparison, puzzle solution or your own drawing already shows an arrow, the rings and sidebar still show threats. You can draw and clear arrows with threats on.
 

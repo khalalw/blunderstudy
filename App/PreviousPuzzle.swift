@@ -220,7 +220,7 @@ struct PreviousPuzzleReview: View {
                     }
                 }
                 AnalysisLink(title: "Analyze from here", side: root.turn, library: library, gameID: puzzle.gameID,
-                             reference: puzzle.reference, inline: true) {
+                             reference: puzzle.reference, style: .inline) {
                     playback = nil
                     var tree = try AnalysisBoard(line: puzzle.root)
                     for token in moves.prefix(replay.current) {

@@ -227,7 +227,11 @@ struct ThreatControls: View {
                 let from = threat.move.from
                 let side = display.position.pieces[from].isUppercase ? "White" : "Black"
                 HStack(spacing: 6) {
-                    Image(systemName: threat.isNew ? "square" : "circle")
+                    Circle().strokeBorder(lineWidth: threat.isNew ? 1.5 : 1)
+                        .frame(width: 11, height: 11)
+                        .overlay(alignment: .topTrailing) {
+                            if threat.isNew { Circle().frame(width: 4, height: 4) }
+                        }
                         .foregroundStyle(threat.isNew ? Desk.warning : Desk.muted)
                         .accessibilityHidden(true)
                     if let mate = threat.mateSAN {
@@ -309,10 +313,9 @@ struct ThreatControls: View {
     }
 }
 
-/// Rings follow the threatened king or the victim, including en passant. The annotation
-/// layer draws arrows to legal destinations when the board has no other arrows.
-struct ThreatOverlay: View {
-    let display: ThreatDisplay
+struct ThreatInspectionOverlay: View {
+    let selected: Int
+    let inspection: ThreatMap.Inspection
     let side: BoardPerspective
     let size: CGFloat
 
@@ -323,29 +326,13 @@ struct ThreatOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let selected = display.selected, let inspection = display.inspection {
-                RoundedRectangle(cornerRadius: size * 0.10)
-                    .strokeBorder(.white, lineWidth: size * 0.045)
-                    .shadow(color: .black, radius: 1)
-                    .frame(width: size * 0.95, height: size * 0.95).position(center(selected))
-                badges(inspection.attackers + inspection.supportingAttackers.map(\.square), "scope", .orange)
-                badges(inspection.defenders + inspection.supportingDefenders.map(\.square), "shield.fill", .mint)
-                badges(inspection.pinned, "pin.fill", .yellow, left: true)
-            } else {
-                Canvas { context, _ in
-                    var marked = Set<Int>()
-                    for threat in display.map.threats where marked.insert(threat.target).inserted {
-                        let point = center(threat.target)
-                        let rect = CGRect(x: point.x - size * 0.45, y: point.y - size * 0.45,
-                                          width: size * 0.90, height: size * 0.90)
-                        let path = threat.isNew ? Path(roundedRect: rect, cornerRadius: size * 0.12) : Path(ellipseIn: rect)
-                        let color = threat.isNew ? BoardAnnotations.Ink.red : .honey
-                        let width = size * (threat.isNew ? 0.056 : 0.033)
-                        context.stroke(path, with: .color(.black.opacity(0.65)), lineWidth: width + 2)
-                        context.stroke(path, with: .color(Color(nsColor: color.color)), lineWidth: width)
-                    }
-                }
-            }
+            RoundedRectangle(cornerRadius: size * 0.10)
+                .strokeBorder(.white, lineWidth: size * 0.045)
+                .shadow(color: .black, radius: 1)
+                .frame(width: size * 0.95, height: size * 0.95).position(center(selected))
+            badges(inspection.attackers + inspection.supportingAttackers.map(\.square), "scope", .orange)
+            badges(inspection.defenders + inspection.supportingDefenders.map(\.square), "shield.fill", .mint)
+            badges(inspection.pinned, "pin.fill", .yellow, left: true)
         }
         .frame(width: size * 8, height: size * 8)
         .accessibilityHidden(true).allowsHitTesting(false)

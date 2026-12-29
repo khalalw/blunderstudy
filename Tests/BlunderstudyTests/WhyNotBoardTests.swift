@@ -46,6 +46,43 @@ struct WhyNotBoardTests {
         return view.subviews.lazy.compactMap { self.surface(in: $0) }.first
     }
 
+    @Test(arguments: [ReplaySpeed.slow, .off])
+    func threatArrowsAndTargetsWaitForTheSameMove(speed: ReplaySpeed) async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(speed.rawValue, forKey: "replaySpeed")
+        let start = try Position(fen: "k3r3/8/8/3p4/8/2R5/4N3/4K3 b - - 0 1")
+        let move = try #require(start.parse("d4"))
+        let end = start.playing(move)
+        let display = ThreatDisplay(position: end, map: ThreatMap(end, previous: start), selected: nil) { _ in }
+        try #require(!display.arrows.isEmpty)
+        func board(_ ply: Int) -> some View {
+            // Supply the map alongside the new frame, without waiting for a search.
+            ChessBoard(position: ply == 0 ? start : end, side: .black, highlight: ply == 0 ? nil : move, replayPly: ply)
+                .environment(\.threatDisplay, ply == 0 ? nil : display).defaultAppStorage(defaults)
+        }
+        let host = NSHostingView(rootView: board(0))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 520, height: 520),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.refreshHost()
+        let layer = try #require(surface(in: host))
+        host.rootView = board(1)
+        host.refreshHost()
+        if speed != .off && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(layer.targets.isEmpty && layer.visibleArrows == nil)
+        }
+        try await host.waitForUI { !layer.targets.isEmpty || layer.visibleArrows != nil }
+        #expect(layer.targets == display.map.threats)
+        #expect(layer.visibleArrows == .threats(display.arrows))
+        host.rootView = board(0)
+        host.refreshHost()
+        #expect(layer.targets.isEmpty && layer.visibleArrows == nil)
+    }
+
     @Test func manualAndMissedPuzzleArrowsTakePriorityOverThreats() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
@@ -89,6 +126,7 @@ struct WhyNotBoardTests {
             try #require(surface(in: host) === layer)
             #expect(layer.annotations.marks == marks)
             #expect(layer.visibleArrows == nil)
+            #expect(layer.targets == (enabled ? display.map.threats : []))
         }
         try draw() // repeat to erase
         #expect(layer.annotations.marks.isEmpty)
@@ -108,6 +146,7 @@ struct WhyNotBoardTests {
         await Task.yield()
         host.layoutSubtreeIfNeeded()
         #expect(layer.visibleArrows == .lesson(lesson, .defaultArrow))
+        #expect(layer.targets == display.map.threats)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
