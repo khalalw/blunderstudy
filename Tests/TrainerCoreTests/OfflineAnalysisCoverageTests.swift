@@ -129,6 +129,49 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
+    #if DEBUG
+    @Test func remoteScreeningHasSeparateSlotsAndKeepsPrivateGamesLocal() async throws {
+        try await withEngine { engine, folder in
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("test.sqlite"))
+            let games = try (0..<14).map { index in
+                let pgn = """
+                [Event "Synthetic \(index)"]
+                [OriginalLocalOnly "\(index == 0 ? "yes" : "no")"]
+                [Result "1-0"]
+
+                1.e4 e5 2.Nf3 1-0
+                """
+                let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+                return LibraryGame(game: game, side: .white, imported: .now)
+            }
+            library.confirmImport(games, analyze: true)
+            engine.workerCount = 1
+            let worker = BatchWorker(testExecutable: URL(fileURLWithPath: "/usr/bin/false"), arguments: [],
+                                     name: "Stockfish simulation", digest: String(repeating: "0", count: 64), limit: 24)
+            let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
+                                 budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
+            engine.useBatchWorker(worker, plan: plan)
+            let pool = AnalysisPool()
+            defer { pool.stop() }
+            // Inspect reservations on the main actor, then cancel before any search starts.
+            for reduced in [true, false] {
+                await pool.update(library: library, engine: engine, hold: nil, reduced: reduced)
+                let reservations = pool.running
+                pool.stop()
+                #expect(reservations[0]?.ticket.gameID == games[0].id)
+                #expect(reservations.count == (reduced ? 13 : 25))
+                #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[0].id })
+                let positions = reservations.values.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) }
+                #expect(Set(positions).count == positions.count)
+            }
+            engine.useLocalAnalysis()
+            await pool.update(library: library, engine: engine, hold: nil)
+            #expect(pool.running.count == 1)
+        }
+    }
+    #endif
+
     @Test func puzzleCheckRequiresAnIndependentGapAndLegalHistory() async throws {
         try await withEngine { engine, _ in
             let root = Position()

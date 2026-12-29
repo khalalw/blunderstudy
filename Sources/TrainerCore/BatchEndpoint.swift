@@ -103,7 +103,7 @@ struct BatchEndpoint: Sendable, Equatable {
         guard legacy || config.deployment == "blunderstudy",
               data.count(where: { $0 == 0x3A }) == (legacy ? 7 : 8),
               Self.privateAddress(config.host), (1...65535).contains(config.port),
-              (1...8).contains(config.workers), config.engineName.utf8.count <= 100,
+              (1...24).contains(config.workers), config.engineName.utf8.count <= 100,
               config.engineName.split(separator: " ").first == "Stockfish",
               config.engineName.utf8.allSatisfy({ (32...126).contains($0) && $0 != 0x3A }),
               config.engineName == config.engineName.trimmingCharacters(in: .whitespaces),

@@ -701,11 +701,10 @@ actor EngineWorker {
         } else {
             idle?.close()
             idle = nil
-            session = try UCISession(executable: batch?.executable ?? key.executable,
-                                     timeout: timeout, quality: quality, batch: batch)
             if let batch {
-                try await batch.verify(session)
+                session = try await batch.connect(timeout: timeout, quality: quality)
             } else {
+                session = try UCISession(executable: key.executable, timeout: timeout, quality: quality)
                 _ = try await session.identify()
             }
             identity = key

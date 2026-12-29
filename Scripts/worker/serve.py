@@ -45,7 +45,7 @@ def require(condition):
 
 def slot(path, workers):
     """Lock one byte per live SSH process. Never unlink a shared lock inode."""
-    require(type(workers) is int and 1 <= workers <= 8)
+    require(type(workers) is int and 1 <= workers <= 24)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         meta = os.fstat(fd)

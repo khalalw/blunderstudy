@@ -154,7 +154,7 @@ class WorkerTests(unittest.TestCase):
         with self.worker() as worker:
             self.refused(worker)
         self.assertTrue(self.pid.exists())
-        self.configure(self.binary, "Stockfish fixture", workers=9)
+        self.configure(self.binary, "Stockfish fixture", workers=25)
         with self.worker() as worker:
             self.refused(worker)
 
@@ -194,6 +194,11 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.config.with_suffix(".lock").stat().st_size, 0)
         with self.worker() as replacement:
             self.identify(replacement)
+
+    def test_larger_pool_accepts_the_maximum(self):
+        self.configure(self.binary, "Stockfish fixture", workers=24)
+        with self.worker() as worker:
+            self.identify(worker)
 
     def test_reuse_configures_and_resets_before_each_position(self):
         with self.worker() as worker:

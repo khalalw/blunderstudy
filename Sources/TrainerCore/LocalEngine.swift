@@ -96,13 +96,18 @@ public final class LocalEngine {
     @ObservationIgnored var workerStopped: ((Bool) -> Void)?
     var workerAsleep: Bool { hold == .sleeping }
 
+    var screeningWorker: (plan: BatchPlan, slots: Int)? {
+        guard let plan, let batch = batchPool?.batch else { return nil }
+        return (plan, batch.limit)
+    }
+
     func remoteName(for item: LibraryGame) -> String? {
         guard let plan else { return nil }
         guard plan.permitsWork(at: .now) else {
             useLocalAnalysis(reason: "The worker time limit was reached. Analysis continues on this Mac.")
             return nil
         }
-        guard item.game.positions.first?.reversibleCount == 0, plan.permits(item) else { return nil }
+        guard plan.permits(item) else { return nil }
         return batchPool?.batch?.provenance
     }
 
@@ -110,7 +115,7 @@ public final class LocalEngine {
 
     private func resetPools() {
         workers.reset(limit: limit)
-        if let batch = batchPool?.batch { batchPool?.reset(limit: min(limit, batch.limit)) }
+        if let batch = batchPool?.batch { batchPool?.reset(limit: batch.limit) }
         queueEpoch = UUID()
     }
 
@@ -124,7 +129,7 @@ public final class LocalEngine {
         workerReturned = 0
         workerVerified = 0
         workerPuzzlesReturned = 0
-        batchPool = AnalysisWorkers(limit: min(limit, batch.limit), batch: batch)
+        batchPool = AnalysisWorkers(limit: batch.limit, batch: batch)
         setPublicPuzzles(publicPuzzles)
         batchPool?.update(hold: hold, reduced: reduced)
         resetPools()
@@ -154,7 +159,7 @@ public final class LocalEngine {
         let failure = error as? EngineProbe.Failure
         let retry = plan?.persistent == true && (failure == .timedOut || failure == .disconnected)
         useLocalAnalysis(reason: retry
-            ? "Worker disconnected. Analysis continues on this Mac while it reconnects."
+            ? "Analysis continues on this Mac while the worker reconnects. If the worker is on your network, check System Settings → Privacy & Security → Local Network."
             : "Worker unavailable or result invalid. Analysis continues locally.", retry: retry)
     }
 

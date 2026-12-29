@@ -37,6 +37,8 @@
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Connect to your Chessnut for practice, Lichess board play, reply lights and study capture.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Connect to the private Stockfish worker you selected on your local network to analyze completed games.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

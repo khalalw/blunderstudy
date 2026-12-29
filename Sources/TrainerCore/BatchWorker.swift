@@ -13,6 +13,7 @@ struct BatchWorker: Sendable {
     let name: String
     let digest: String
     let limit: Int
+    private let handshakes = BatchHandshakes()
 
     init(_ endpoint: BatchEndpoint) {
         self.endpoint = endpoint
@@ -26,19 +27,19 @@ struct BatchWorker: Sendable {
     #if DEBUG
     // Local subprocesses let the integration tests exercise the real wire
     // protocol without a host, private key, or network connection.
-    init(testExecutable: URL, arguments: [String], name: String, digest: String) {
+    init(testExecutable: URL, arguments: [String], name: String, digest: String, limit: Int = 1) {
         endpoint = nil
         executable = testExecutable
         self.arguments = arguments
         self.name = name
         self.digest = digest
-        limit = 1
+        self.limit = limit
     }
     #endif
 
     var provenance: String { "\(name) · remote · \(Self.network) · SHA-256 \(digest)" }
 
-    func verify(_ session: UCISession) async throws {
+    private func verify(_ session: UCISession) async throws {
         do {
             let command = endpoint?.workerCommand ?? BatchEndpoint.command
             guard try await session.line() == "\(command) \(digest) \(Self.network) \(name)" else {
@@ -51,10 +52,17 @@ struct BatchWorker: Sendable {
         }
     }
 
+    func connect(timeout: Duration, quality: QualityOfService) async throws -> UCISession {
+        try await handshakes.run {
+            let session = try UCISession(executable: executable, timeout: timeout, quality: quality, batch: self)
+            try await verify(session)
+            return session
+        }
+    }
+
     func checkConnection() async throws {
-        let session = try UCISession(executable: executable, timeout: .seconds(15), quality: .utility, batch: self)
+        let session = try await connect(timeout: .seconds(15), quality: .utility)
         defer { session.close() }
-        try await verify(session)
         // Wait for the server to release its slot before routing a game.
         try await session.quit()
     }
@@ -64,6 +72,37 @@ struct BatchWorker: Sendable {
         var errorDescription: String? {
             "Remote analysis stopped. Check the worker and its settings, then retry or switch to local analysis."
         }
+    }
+}
+
+/// A cold pool can exceed OpenSSH's default MaxStartups. Bound only the
+/// unauthenticated burst, then let every verified session search in parallel.
+actor BatchHandshakes {
+    private(set) var opening = 0
+    private var waiting = [(UUID, CheckedContinuation<Void, Error>)]()
+    var waitingCount: Int { waiting.count }
+
+    func run<T: Sendable>(_ start: @Sendable () async throws -> T) async throws -> T {
+        if opening < 8 {
+            opening += 1
+        } else {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
+            } onCancel: {
+                Task { await self.cancel(id) }
+            }
+        }
+        defer {
+            if waiting.isEmpty { opening -= 1 } else { waiting.removeFirst().1.resume() }
+        }
+        try Task.checkCancellation()
+        return try await start()
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.0 == id }) else { return }
+        waiting.remove(at: index).1.resume(throwing: CancellationError())
     }
 }
 

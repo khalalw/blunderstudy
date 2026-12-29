@@ -116,8 +116,8 @@ struct BatchEndpointTests {
     @Test func exactPrivateIPv4AndPortOnly() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         for host in ["10.0.0.8", "172.16.1.4", "172.31.2.9", "192.168.5.9", "100.127.255.254"] {
-            try fixture(host: host, port: 22, fields: ["workers": 8])
-            #expect(try BatchEndpoint.selected(arguments: args)?.workers == 8)
+            try fixture(host: host, port: 22, fields: ["workers": 24])
+            #expect(try BatchEndpoint.selected(arguments: args)?.workers == 24)
         }
         for host in ["127.0.0.1", "::1", "localhost", "0.0.0.0", "8.8.8.8", "169.254.1.1",
                      "100.63.1.1", "100.128.1.1", "172.15.1.1", "172.32.1.1", "192.169.1.1",
@@ -132,7 +132,7 @@ struct BatchEndpointTests {
         let invalid: [[String: Any]] = [
             ["deployment": NSNull()], ["deployment": "other"], ["deployment": true],
             ["deployment": "blunderstudy", "command": "unexpected"],
-            ["port": 0], ["port": 65536], ["workers": 0], ["workers": 9], ["workers": true],
+            ["port": 0], ["port": 65536], ["workers": 0], ["workers": 25], ["workers": true],
             ["engineSHA256": "1234"], ["engineSHA256": String(repeating: "z", count: 64)],
             ["engineName": ""], ["engineName": "Stockfish\nquit"], ["command": "unexpected"],
             ["engineName": "StockfishX"], ["engineName": "Stockfish " + String(repeating: "x", count: 91)],

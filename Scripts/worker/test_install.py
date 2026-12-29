@@ -29,7 +29,9 @@ class PreviewTests(unittest.TestCase):
             install.main(["install"])
             install.main(["remove"])
             self.assertEqual(output.getvalue().count("Preview only"), 2)
-            for argv in (["remove", "--a"], ["install", "--workers", "9"],
+            install.main(["install", "--workers", "24"])
+            self.assertIn("Stockfish 19 slots 24", output.getvalue())
+            for argv in (["remove", "--a"], ["install", "--workers", "0"], ["install", "--workers", "25"],
                          ["remove", "--persistent"], ["install", "--pers"],
                          ["install", "--hours", "8", "--persistent"],
                          ["install", "--persistent", "--hours", "24"],
