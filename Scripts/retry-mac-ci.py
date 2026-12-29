@@ -8,7 +8,6 @@ from urllib.parse import quote, urlencode
 
 MACS = {"macOS 15 Swift tests": "macos-15", "macOS build, tests and coverage": "macos-26"}
 ALLOCATION_FAILURE = "The job was not acquired by Runner of type hosted even after multiple attempts"
-MAX_ATTEMPTS = 3
 
 
 def api(path, method="GET"):
@@ -45,7 +44,9 @@ def unassigned_mac(job, attempt):
 
 def retry(run):
     attempt = run["run_attempt"]
-    if run["conclusion"] != "failure" or attempt >= MAX_ATTEMPTS:
+    main_push = run["event"] == "push" and run["head_branch"] == "main"
+    max_attempts = 20 if main_push else 10
+    if run["conclusion"] != "failure" or attempt >= max_attempts:
         return False
 
     path = f"actions/runs/{run['id']}"
