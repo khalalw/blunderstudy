@@ -1,5 +1,63 @@
 import Foundation
 
+/// One running draw belongs to the visible Today session. An early Next can
+/// await it after saving the result. Nothing here owns a card or invitation.
+@MainActor public final class DailyLookahead {
+    private var snapshot: PracticeSnapshot?
+    private var worker: Task<(DailyDecks, Date)?, Never>?
+    private var started = Date.distantPast
+
+    package init() {}
+
+    package func cancel() {
+        worker?.cancel()
+        worker = nil
+        snapshot = nil
+    }
+
+    package func prepare(_ library: Library, now: Date = .now) {
+        cancel()
+        guard let session = library.practice.daily, !session.samples, session.studiesOnly != true,
+              !session.finished, !library.games.isEmpty else { return }
+        switch session.current {
+        case .personal, .reference, .study: break
+        default: return
+        }
+        snapshot = library.practiceSnapshot
+        started = now
+        let reports = DailyReports(library)
+        worker = Task.detached(priority: .utility) { [practice = library.practice, games = library.games, analyses = library.analyses] in
+            var draft = practice
+            draft.closeDailyTurn(completed: true, finish: false, now: now)
+            guard let next = draft.daily, !next.finished, !Task.isCancelled else { return nil }
+            let exact = await EndgameTables.shared.confirmedChoices(items: games.filter(\.automaticPractice), analyses: analyses)
+            guard !Task.isCancelled else { return nil }
+            let prior = StudyAttempts(draft.attempts)
+            let due = draft.todayDecisions(in: games, analyses: analyses, now: now, prior: prior)
+            var decks = DailyDecks(practice: draft, games: games, analyses: analyses, session: next, now: now,
+                                   prior: prior, due: due, endings: exact, reports: reports)
+            guard !Task.isCancelled else { return nil }
+            decks.history = try? ReferenceExposure(games: games, practice: draft)
+            return (decks, draft.nextReviewChange(after: now))
+        }
+    }
+
+    // Carry the draw through exactly the expected closing save.
+    func closed(_ library: Library, from before: PracticeSnapshot) {
+        guard snapshot == before, library.practice.daily?.finished == false else { return cancel() }
+        snapshot = library.practiceSnapshot
+    }
+
+    func take(_ library: Library, now: Date) async -> DailyDecks? {
+        defer { cancel() }
+        guard let worker, snapshot == library.practiceSnapshot, now >= started,
+              let (decks, expires) = await withTaskCancellationHandler(operation: { await worker.value },
+                                                                      onCancel: { worker.cancel() }),
+              !Task.isCancelled, snapshot == library.practiceSnapshot, now < expires else { return nil }
+        return decks
+    }
+}
+
 extension Library {
     func beginMixedToday(_ plan: TodayPlan, preview: DailyPreview, now: Date = .now) async -> Bool {
         guard lab.current == nil else { return false }
@@ -83,16 +141,21 @@ extension Library {
     public func nextToday(_ session: DailySession, linked: Set<String>, engineAvailable: Bool,
                           range: ClosedRange<Int>, settings: LabSettings = .init(),
                           store: ReferencePuzzleStore = .shared, now: Date = .now,
-                          includeEndgames: Bool = false, includeStudies: Bool = false) async throws -> Bool {
+                          includeEndgames: Bool = false, includeStudies: Bool = false,
+                          lookahead: DailyLookahead? = nil) async throws -> Bool {
         guard ready, busy == nil, let live = practice.daily, session.matches(live), live.current == nil else { return false }
         try Task.checkCancellation()
         let resources = DailyResources(linked: linked, engineAvailable: engineAvailable, range: range,
                                        settings: settings, store: store, includeEndgames: includeEndgames, includeStudies: includeStudies)
+        var examples: ExampleCandidates?
         if live.slot == nil {
-            let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
-                                       now: now, session: live, maia: availableMaiaScores, reports: DailyReports(self))
             busy = "Choosing a position…"
-            let choices = await planner.choices()
+            let decks = await lookahead?.take(self, now: now)
+            let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
+                                       now: now, session: live, maia: availableMaiaScores, reports: DailyReports(self),
+                                       prepared: decks)
+            var links: ReferenceLinks?
+            let choices = await planner.choices(starterLinks: &links, examples: &examples)
             busy = nil
             try Task.checkCancellation()
             guard session.matches(practice.daily) else { return false }
@@ -111,7 +174,9 @@ extension Library {
         var puzzle = existing?.puzzle
         var sources = slot.use.sources ?? []
         if puzzle == nil {
-            var history = try await store.exposure(games: games, practice: practice)
+            var history: ReferenceExposure
+            if let examples { history = examples.history }
+            else { history = try await store.exposure(games: games, practice: practice) }
             history.linkedGames.formUnion(live.used.flatMap { $0.sources ?? [] })
             if let key = slot.referenceKey {
                 let refs = try await store.dailyChoices(excluding: history, range: range, linked: linked, now: now)
@@ -121,7 +186,7 @@ extension Library {
                 }
             } else {
                 invitation = try await store.invite(slot.skill, focus: nil, excluding: history, source: .all,
-                                                range: range, turnID: id, linked: linked)
+                                                range: range, turnID: id, linked: linked, prepared: examples)
                 puzzle = invitation?.example.puzzle
             }
         }

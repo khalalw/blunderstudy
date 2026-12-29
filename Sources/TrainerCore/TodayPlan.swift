@@ -128,19 +128,29 @@ private extension ReferencePuzzleStore {
     var hasStableTodayExamples: Bool { !includeStarters || starters != nil }
 }
 
-private extension DailyPlanner {
-    // Scan the immutable snapshot off the main actor. A family hold may
-    // expire without moving a reminder or changing the total review count.
-    func previewValidity() async -> (next: Date, reusable: Bool) {
+extension Practice {
+    // A family hold may expire without moving a reminder or changing the
+    // library revision. Both Today and personal previews use this boundary.
+    func nextReviewChange(after now: Date) -> Date {
         var next = Date.distantFuture
         func consider(_ date: Date) {
             if date > now { next = min(next, date) }
         }
-        for card in practice.schedule.values { consider(card.due) }
-        for date in (practice.reservations ?? [:]).values { consider(date) }
-        for answer in practice.attempts {
+        for card in schedule.values { consider(card.due) }
+        for date in (reservations ?? [:]).values { consider(date) }
+        for answer in attempts {
             let until = answer.submitted.addingTimeInterval(86400)
             if until > now, answer.exercise.sibling != nil { consider(until) }
+        }
+        return next
+    }
+}
+
+private extension DailyPlanner {
+    func previewValidity() async -> (next: Date, reusable: Bool) {
+        var next = practice.nextReviewChange(after: now)
+        func consider(_ date: Date) {
+            if date > now { next = min(next, date) }
         }
         if session.samples { return (next, true) }
         if resources.includeStudies {

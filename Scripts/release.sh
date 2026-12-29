@@ -104,7 +104,10 @@ export CARGO_NET_OFFLINE=true
 (cd ChessCore && cargo vendor --quiet --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
 COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -czf "$work/assets/Blunderstudy-dependencies.tar.gz" -C "$work" dependencies
-cp "$work/inputs/"{Stockfish-sf_19.tar.gz,nn-1a298aa575a0.nnue,maia3-5m.pt,MODEL.md} \
+# Ship both helpers' inputs separately. The app source export contains the build scripts.
+stockfish=(Stockfish-sf_19.tar.gz nn-1a298aa575a0.nnue lichess-smallnet.patch nn-61e7af4bb97d.nnue)
+for name in "${stockfish[@]}"; do cp "$work/inputs/$name" "$work/assets/"; done
+cp "$work/inputs/"{maia3-5m.pt,MODEL.md} \
     LICENSE Licenses/AGPL-3.0.txt THIRD_PARTY_NOTICES.md "$work/assets/"
 cp "$work/inputs/source.tar.gz" "$work/assets/Maia3-source.tar.gz"
 
@@ -124,8 +127,8 @@ mv .build/distribution.????????/"$zip" "$work/assets/"
 cd "$root"
 mkdir -p .build
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
-assets=("$zip" Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz Stockfish-sf_19.tar.gz
-        nn-1a298aa575a0.nnue Maia3-source.tar.gz maia3-5m.pt MODEL.md Maia3-conversion-sources-v1.tar.gz
+assets=("$zip" Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz "${stockfish[@]}"
+        Maia3-source.tar.gz maia3-5m.pt MODEL.md Maia3-conversion-sources-v1.tar.gz
         LICENSE AGPL-3.0.txt THIRD_PARTY_NOTICES.md)
 (cd "$work/assets" && mv "${assets[@]}" "$output/")
 (cd "$output" && shasum -a 256 "${assets[@]}" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)

@@ -139,6 +139,13 @@ struct PuzzleLeadInTests {
         #expect(!intro.before && !intro.active)
     }
 
+    @Test func leadInFollowsReplaySpeed() {
+        #expect(ReplaySpeed.off.setupDelay == .zero)
+        #expect(ReplaySpeed.fast.setupDelay == .milliseconds(80))
+        #expect(ReplaySpeed.normal.setupDelay == .milliseconds(140))
+        #expect(ReplaySpeed.slow.setupDelay == .milliseconds(400))
+    }
+
     @Test func missingInconsistentAndDisabledMovesSkipSetup() async throws {
         let board = Position()
         let move = try #require(board.parse("d4"))

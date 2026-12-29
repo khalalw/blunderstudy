@@ -47,6 +47,69 @@ public struct ExampleSummary: Sendable {
 
 public enum ExampleSource: String, CaseIterable, Sendable {
     case all = "All", collection = "Game databases", lichess = "Lichess"
+
+    fileprivate func includes(_ example: UnfamiliarExample) -> Bool {
+        self == .all || example.fromCSV == (self == .lichess)
+    }
+}
+
+/// A read-only shortlist, with no draw, grade, reservation or player-facing details.
+public struct ExampleCandidates: Sendable {
+    fileprivate let store: ReferencePuzzleStore
+    let history: ReferenceExposure
+    fileprivate let range: ClosedRange<Int>
+    fileprivate let linked: Set<String>?
+    fileprivate let links: ReferenceLinks
+    fileprivate let records: ExampleRecords
+    fileprivate let rows: [UnfamiliarExample]
+
+    package func hasExamples(from source: ExampleSource) -> Bool {
+        rows.contains(where: source.includes)
+    }
+
+    // Compare the exact input rows under the invitation's write lock. An import,
+    // removal, edited proof or new exposure in another window invalidates the list.
+    // Answers affect the rating band, which is always read at the time of the draw.
+    fileprivate func matches(_ db: Connection) throws -> Bool {
+        guard try ReferenceLinks(db) == links else { return false }
+        for table in ExampleTable.allCases {
+            let saved = records.rows[table] ?? [:]
+            var count = 0
+            var unchanged = true
+            try db.records(table.query) { key, data in
+                try Task.checkCancellation()
+                if saved[key] != data { unchanged = false }
+                count += 1
+            }
+            guard unchanged, count == saved.count else { return false }
+        }
+        return true
+    }
+}
+
+// Keep just one bounded copy while solving. Very large catalogs still use
+// the streaming live selector, without retaining every proof between turns.
+fileprivate struct ExampleRecords: Sendable {
+    private(set) var rows = [ExampleTable: [String: Data]]()
+    private var remaining = 16 * 1024 * 1024
+    var fits: Bool { remaining >= 0 }
+
+    mutating func add(_ table: ExampleTable, _ key: String, _ data: Data) {
+        guard fits else { return }
+        remaining -= key.utf8.count + data.count
+        if fits { rows[table, default: [:]][key] = data }
+        else { rows.removeAll() }
+    }
+}
+
+fileprivate enum ExampleTable: CaseIterable, Sendable {
+    case puzzles, examples
+    var query: String {
+        switch self {
+        case .puzzles: "SELECT id,record FROM puzzles"
+        case .examples: "SELECT id,record FROM examples WHERE csv<>2"
+        }
+    }
 }
 
 extension ReferencePuzzleStore {
@@ -170,17 +233,30 @@ extension ReferencePuzzleStore {
         }
     }
 
-    private func selectExamples(_ db: Connection?, excluding history: ReferenceExposure?, source: ExampleSource,
+    private func selectExamples(_ db: Connection, excluding history: ReferenceExposure?, source: ExampleSource,
                                 range: ClosedRange<Int>, combinationsOnly: Bool, includeStats: Bool = false, supplyOnly: Bool = false,
-                                starterLinks: ReferenceLinks? = nil,
-                                linked: Set<String>? = nil, onPuzzle: (ReferencePuzzle, Set<String>) -> Void = { _, _ in },
+                                linked: Set<String>? = nil,
                                 onReady: (UnfamiliarExample) -> Void = { _ in }) throws -> ExampleSummary {
         var summary = ExampleSummary()
-        var puzzleLinks = try starterLinks ?? db.map(ReferenceLinks.init) ?? ReferenceLinks()
-        if includeStats, let db { try addResults(db, summary: &summary) }
+        if includeStats { try addResults(db, summary: &summary) }
+        return try Self.collect(excluding: history, source: source, range: range, combinationsOnly: combinationsOnly,
+                                linked: linked, links: ReferenceLinks(db), starters: supplyOnly ? [:] : starterPuzzles(),
+                                includeStats: includeStats, summary: summary, records: { table, read in
+                                    try db.records(table.query, row: read)
+                                }, onReady: onReady)
+    }
+
+    private static func collect(excluding history: ReferenceExposure?, source: ExampleSource,
+                                range: ClosedRange<Int>, combinationsOnly: Bool, linked: Set<String>?,
+                                links initial: ReferenceLinks, starters: [String: UnfamiliarExample],
+                                includeStats: Bool = false, summary initialSummary: ExampleSummary = .init(),
+                                records: @escaping (ExampleTable, (String, Data) throws -> Void) throws -> Void,
+                                onPuzzle: (ReferencePuzzle, Set<String>) -> Void = { _, _ in },
+                                onReady: (UnfamiliarExample) -> Void) throws -> ExampleSummary {
+        var summary = initialSummary
+        var puzzleLinks = initial
         // The optional import worker maintains its own target even when the
         // starter set is full. Join aliases before checking any source.
-        let starters = supplyOnly ? [:] : try starterPuzzles()
         for (key, row) in starters {
             if let game = row.game {
                 puzzleLinks.sources[key, default: []].insert(game)
@@ -189,7 +265,8 @@ extension ReferencePuzzleStore {
         }
         // Include older collections and links added since the skill check.
         var connectedIDs = Set<String>()
-        try db?.records("SELECT id,record FROM puzzles") { key, data in
+        try records(.puzzles) { key, data in
+            try Task.checkCancellation()
             guard let row = try? JSONDecoder().decode(ReferencePuzzle.self, from: data), row.id == key,
                   row.origins.allSatisfy(\.valid) else {
                 summary.unreadable += 1
@@ -216,7 +293,7 @@ extension ReferencePuzzleStore {
             for skill in example.skills { summary.available[skill, default: 0] += 1 }
         }
         var installed = Set<String>()
-        try db?.records("SELECT id,record FROM examples WHERE csv<>2") { key, data in
+        try records(.examples) { key, data in
             try Task.checkCancellation()
             installed.insert(key)
             guard includeStats || !links.seen.contains(key) else { return }
@@ -268,38 +345,95 @@ extension ReferencePuzzleStore {
         return (try? access { try starterLinks($0) == prior }) == true
     }
 
+    /// Read the inputs now, leaving source, skill and difficulty choices to Next.
+    /// Release the SQLite read lock and the store actor before replaying imported lines.
+    package nonisolated func prepareExamples(excluding history: ReferenceExposure, range: ClosedRange<Int>,
+                                             linked: Set<String>? = nil) async throws -> ExampleCandidates {
+        try Task.checkCancellation()
+        let starters: [String: UnfamiliarExample]
+        if !includeStarters { starters = [:] }
+        else if let cached = await self.starters { starters = cached }
+        else {
+            guard let loaded = try Self.readStarterPuzzles() else { throw LabError.unavailable }
+            await cacheStarters(loaded)
+            starters = loaded
+        }
+        let (links, records) = try readExamples { db in
+            let links = try db.map(ReferenceLinks.init) ?? ReferenceLinks()
+            var records = ExampleRecords()
+            for table in ExampleTable.allCases {
+                try db?.records(table.query) { key, data in
+                    try Task.checkCancellation()
+                    records.add(table, key, data)
+                    guard records.fits else { throw LabError.unavailable }
+                }
+            }
+            return (links, records)
+        }
+        var rows = [UnfamiliarExample]()
+        _ = try Self.collect(excluding: history, source: .all, range: range, combinationsOnly: false, linked: linked,
+                             links: links, starters: starters, records: { table, read in
+                                 for (key, data) in records.rows[table] ?? [:] { try read(key, data) }
+                             }, onReady: { rows.append($0) })
+        try Task.checkCancellation()
+        return ExampleCandidates(store: self, history: history, range: range, linked: linked, links: links,
+                                 records: records, rows: rows)
+    }
+
     func dailyChoices(excluding history: ReferenceExposure, range: ClosedRange<Int>, linked: Set<String>,
                       now: Date) throws
-        -> (due: [ReferencePuzzle], ready: [ExampleSkill: Int], sources: [String: Set<String>], starterLinks: ReferenceLinks?) {
-        if !hasStorage {
-            let summary = try selectExamples(nil, excluding: history, source: .all, range: range, combinationsOnly: false)
-            return ([], summary.available, [:], ReferenceLinks())
-        }
-        return try access { db in
+        -> (due: [ReferencePuzzle], ready: [ExampleSkill: Int], sources: [String: Set<String>],
+            starterLinks: ReferenceLinks?, prepared: ExampleCandidates?) {
+        func choices(_ db: Connection?) throws -> ([ReferencePuzzle], [ExampleSkill: Int], [String: Set<String>],
+                                                   ReferenceLinks?, ExampleCandidates?) {
             var due = [ReferencePuzzle]()
             var sources = [String: Set<String>]()
-            let links = linked.isEmpty ? try starterLinks(db) : nil
-            let summary = try selectExamples(db, excluding: history, source: .all, range: range,
-                                             combinationsOnly: false, starterLinks: links, linked: linked, onPuzzle: { puzzle, keys in
+            var records = ExampleRecords()
+            var rows = [UnfamiliarExample]()
+            let stable: ReferenceLinks?
+            if let db { stable = linked.isEmpty ? try starterLinks(db) : nil }
+            else { stable = ReferenceLinks() }
+            let links = try stable ?? db.map(ReferenceLinks.init) ?? ReferenceLinks()
+            let summary = try Self.collect(excluding: history, source: .all, range: range, combinationsOnly: false,
+                                           linked: linked, links: links, starters: starterPuzzles(), records: { table, read in
+                try db?.records(table.query) { key, data in
+                    records.add(table, key, data)
+                    try read(key, data)
+                }
+            }, onPuzzle: { puzzle, keys in
                 if let date = puzzle.due, date <= now, puzzle.valid, puzzle.eligibleForStudy {
                     due.append(puzzle)
                     sources[puzzle.id] = keys
                 }
-            })
-            return (due.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }, summary.available, sources, links)
+            }, onReady: { if records.fits { rows.append($0) } })
+            let prepared = records.fits && (!includeStarters || starters != nil)
+                ? ExampleCandidates(store: self, history: history, range: range, linked: linked, links: links,
+                                    records: records, rows: rows) : nil
+            return (due.sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }, summary.available,
+                    sources, stable, prepared)
         }
+        if !hasStorage { return try choices(nil) }
+        return try access { try choices($0) }
     }
 
     public func invite(_ skill: ExampleSkill?, focus: ExampleFocus?, excluding history: ReferenceExposure,
                        source: ExampleSource, range: ClosedRange<Int>, combinationsOnly: Bool = false,
-                       turnID: UUID? = nil, linked: Set<String>? = nil) throws -> ExampleInvitation? {
+                       turnID: UUID? = nil, linked: Set<String>? = nil,
+                       prepared: ExampleCandidates? = nil) throws -> ExampleInvitation? {
         try access { db -> ExampleInvitation? in
             try Task.checkCancellation()
             if let turnID, let existing = try restoreTurn(turnID, in: db) { return existing.invitation }
             var rows = [UnfamiliarExample]()
-            let summary = try selectExamples(db, excluding: history, source: source, range: range,
-                                             combinationsOnly: combinationsOnly, linked: linked, onReady: { rows.append($0) })
-            let available = ExampleSkill.allCases.filter { summary.available[$0] != nil }
+            if let prepared, prepared.store === self, prepared.history == history,
+               prepared.range == range, prepared.linked == linked, try prepared.matches(db) {
+                rows = prepared.rows.filter {
+                    source.includes($0) && (!combinationsOnly || ($0.solution?.count ?? 0) >= 3)
+                }
+            } else {
+                _ = try selectExamples(db, excluding: history, source: source, range: range,
+                                       combinationsOnly: combinationsOnly, linked: linked, onReady: { rows.append($0) })
+            }
+            let available = ExampleSkill.allCases.filter { label in rows.contains { $0.skills.contains(label) } }
             guard let label = skill ?? focus?.select(from: available) ?? available.randomElement() else { return nil }
             let matches = rows.filter { $0.skills.contains(label) }
             guard var selected = matches.randomElement() else { return nil }

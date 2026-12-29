@@ -78,6 +78,8 @@ bash run-mac.sh --release
 
 The first build downloads dependencies, signs locally and opens `.build/Blunderstudy.app`. Install [Stockfish](docs/guide.md#stockfish) separately for analysis and [Maia](docs/guide.md#maia) for sparring on Apple silicon.
 
+On Apple silicon the build also downloads and verifies the inputs for Stockfish 19 SmallNet. Once Stockfish is connected, personal puzzles automatically use SmallNet to check alternative moves when available.
+
 ## Links
 
 [Player guide](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Build and release](docs/release.md) · [Security](SECURITY.md)

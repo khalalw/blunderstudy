@@ -20,6 +20,8 @@ python3 Scripts/check-public-source.py --staged
 
 On the `macos-15` runner, CI selects Xcode 26.3, builds ChessCore and runs the Swift suites on the oldest supported macOS. The job on `macos-26` also checks coverage and packaging. Both jobs cache the pinned Maia archive, verify it with `bash Scripts/install-maia.sh` and set `VERIFY_MAIA=1` for the Swift suite.
 
+Only the packaging job builds SmallNet. Its cache contains the Stockfish source archive, Lichess patch and SmallNet network. The [builder](../Scripts/build-smallnet.sh) checks the [pinned SHA-256 hashes](../Scripts/release-inputs.txt) on both downloads and cache restores before extracting the source and compiling the helper.
+
 Conventional Commits checks all incoming commits, including merges, using the PR head to exclude the synthetic test merge. The local `--all` check needs full history.
 
 Use full Xcode 26 or 27 with Swift 6, Rust 1.97 or newer and Python 3.9 or newer. The app targets macOS 15 or later. The first build downloads dependencies. Record the toolchain versions and verify the [Swift pin](../Package.resolved) and [Rust lockfile](../ChessCore/Cargo.lock). Start with optional integration variables unset.
@@ -51,9 +53,14 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 bash Scripts/build-core.sh
 CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --enable-code-coverage
 BLUNDERSTUDY_SIGNING_IDENTITY=- bash run-mac.sh --release --build-only
-codesign --verify --strict .build/Blunderstudy.app
+codesign --verify --strict --deep .build/Blunderstudy.app
+helper="$PWD/.build/Blunderstudy.app/Contents/Helpers/stockfish-19-smallnet"
+codesign --verify --strict "$helper"
+(cd "$qa" && "$helper" go depth 1)
 git diff --exit-code -- Package.resolved ChessCore/Cargo.lock
 ```
+
+On Apple silicon the [local build](../run-mac.sh) builds and signs Stockfish 19 SmallNet. Expect `Stockfish 19 SmallNet by` and a `bestmove` line. CI requires the helper. If a first local download fails, the development app can still build without it. For an offline build set `BLUNDERSTUDY_SMALLNET_INPUTS` to a directory containing the verified Stockfish archive, patch and SmallNet network listed below.
 
 Read the final Swift Testing result after XCTest output. Use the workflow for Rust LLVM instrumentation, coverage export and bundled resource comparisons. The [coverage checker](../Scripts/ci-coverage.py) requires **35% App, 84% TrainerCore and 93% ChessCore** independently before rounding. Only HistoryCleanup and Samples may lack counts. CI retains per-file counts for 14 days. It has read-only access and never signs for distribution or publishes.
 
@@ -153,7 +160,9 @@ bash Scripts/release.sh --prepare
 bash Scripts/release.sh --dry-run
 ```
 
-The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds Stockfish 19 for arm64 with its pinned network. [Maia packaging](../Scripts/package-maia.sh) verifies the archive before extraction and the compiled model before installation. After signing and ZIP extraction, a [Swift verifier](../Scripts/PackageSmoke/main.swift) outside the app must get a legal reply to 1.e4 from both bundled players in a fresh home.
+The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds and signs Stockfish 19 and [Stockfish 19 SmallNet](../Scripts/build-smallnet.sh) for arm64, each with its own embedded network. Both are required. [Maia packaging](../Scripts/package-maia.sh) verifies the archive before extraction and the compiled model before installation.
+
+After ZIP extraction the [Swift verifier](../Scripts/PackageSmoke/main.swift) runs outside the app in a fresh home. Look for `Verified automatic connection to packaged Stockfish 19 and Stockfish 19 SmallNet.` This requires the app to restore the full engine as its included default with SmallNet available. Stockfish 19 and Maia must then each give a legal reply to 1.e4.
 
 Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep Blunderstudy-arm64-local.zip for testing only.** Unzip and launch offline in a disposable account. Repeat the clean Mac checks below on the notarized download.
 
@@ -176,7 +185,8 @@ Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), 
 - `Blunderstudy-arm64.zip` keeps the README download link stable. `SHA256SUMS` covers every other attached file.
 - `Blunderstudy-source.tar.gz` contains the exact source, build scripts, lockfiles and notices. `LICENSE` and `THIRD_PARTY_NOTICES.md` are also attached separately.
 - `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package and vendored Rust crates.
-- `Stockfish-sf_19.tar.gz`, `nn-1a298aa575a0.nnue`, `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the engine sources, network, weights and model card.
+- Both Stockfish builds use `Stockfish-sf_19.tar.gz`. The full engine embeds `nn-1a298aa575a0.nnue`. To rebuild the SmallNet helper from the app source tree, put the Stockfish archive, `lichess-smallnet.patch` and `nn-61e7af4bb97d.nnue` together and run `bash Scripts/build-smallnet.sh /path/to/inputs /path/to/output/Contents`. The script verifies the inputs, applies the patch, updates the engine name and builds the native executable.
+- `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the Maia source, weights and model card.
 - `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside the ZIP.
 
 ### Murphy verification

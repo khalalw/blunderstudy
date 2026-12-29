@@ -82,7 +82,8 @@ struct DailySessionTests {
         #expect(!second.endToday(summary))
     }
 
-    @Test func dueThenDifferentGamesAndManualLaunchCannotReplaceABoundary() async throws {
+    @Test(arguments: [false, true])
+    func dueThenDifferentGamesAndManualLaunchCannotReplaceABoundary(prepared: Bool) async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let fixture = MixedDecisionTests()
@@ -99,17 +100,55 @@ struct DailySessionTests {
         let first = try #require(library.practice.daily)
         #expect(library.practice.active?.current == due && library.practice.active?.mixed != nil)
         try submit(library)
-        try #require(library.advanceToday(first, seconds: 52))
+        let lookahead = prepared ? DailyLookahead() : nil
+        let before = library.practice
+        lookahead?.prepare(library)
+        #expect(library.practice == before)
+        try #require(library.advanceToday(first, seconds: 52, lookahead: lookahead))
         #expect(library.practice.answer == nil && library.practice.daily?.completed == 1)
         #expect(!library.edit { $0.start(items: [.sample(Sample.all[0].id)], minutes: 5) })
         #expect(!library.startLab(try LabTests().sample()))
-        let second = try await next(library)
+        let boundary = try #require(library.practice.daily)
+        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false, range: 1000...1600,
+                                                  store: references, lookahead: lookahead))
+        let second = try #require(library.practice.daily)
         #expect(second.current != first.current && second.results.first?.kind == .practical)
         #expect(library.practice.active?.current?.gameID != games[0].id)
         #expect(!library.advanceToday(first, seconds: 8, completed: false))
         try #require(library.advanceToday(second, seconds: 3, completed: false, finish: true))
         #expect(library.practice.daily?.completed == 1 && library.practice.attempts.count == 1)
         #expect(library.practice.daily?.elapsed == 55 && library.practice.daily?.finished == true)
+    }
+
+    @Test(arguments: ["ready", "cancelled", "changed", "due", "finished"])
+    func todayUsesOnlyCurrentDecksAtTheNextBoundary(_ scenario: String) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let fixture = MixedDecisionTests()
+        library.games = try ["1.e4 e5 2.Nf3 1-0", "1.d4 d5 2.c4 1-0", "1.c4 e5 2.Nc3 1-0"].map {
+            LibraryGame(game: try fixture.fixture($0).game, side: .white, imported: .distantPast)
+        }
+        let preview = try await plan(library)
+        try #require(await library.beginToday(preview))
+        let first = try #require(library.practice.daily)
+        try submit(library)
+        let now = Date.now
+        let card = try #require(library.practice.answer?.exercise)
+        library.edit { $0.reservations = [card: now.addingTimeInterval(10)] }
+        let lookahead = DailyLookahead()
+        let before = library.practice
+        lookahead.prepare(library, now: now)
+        #expect(library.practice == before)
+        if scenario == "cancelled" { lookahead.cancel() }
+        if scenario == "changed" { try #require(library.checkpointToday(first, seconds: 1)) }
+        let elapsed = scenario == "finished" ? 601.0 : 5
+        try #require(library.advanceToday(first, seconds: elapsed, lookahead: lookahead))
+        let after = now.addingTimeInterval(scenario == "due" ? 15 : 5)
+        let decks = await lookahead.take(library, now: after)
+        #expect((decks != nil) == (scenario == "ready"))
+        #expect(await lookahead.take(library, now: after) == nil)
+        #expect(library.practice.daily?.finished == (scenario == "finished"))
+        #expect(library.practice.daily?.completed == 1 && library.practice.attempts.count == 1)
     }
 
     @Test(arguments: [false, true])

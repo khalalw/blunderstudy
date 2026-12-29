@@ -105,7 +105,11 @@ The [Mac packaging script](Scripts/package-mac.sh) builds [Stockfish 19](https:/
 
 The executable embeds [nn-1a298aa575a0.nnue](https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue) from [Stockfish’s evaluation networks](https://github.com/official-stockfish/networks), [CC0 1.0](Licenses/CC0-1.0.txt). Stockfish credits [Leela Chess Zero training data](https://storage.lczero.org/files/training_data) under the [Open Database License](https://opendatacommons.org/licenses/odbl/odbl-10.txt).
 
-Ordinary builds from source use a separately installed local engine. The optional worker has its own installation via `Scripts/worker/install.py`.
+**Stockfish 19 SmallNet, modified by Blunderstudy on 2026-12-29.** The [native build script](Scripts/build-smallnet.sh) applies the [Lichess Stockfish Web feature patch](https://github.com/lichess-org/stockfish-web/blob/fd63ef45525e9f0af3d96a96a962127ca279439b/patches/sf_19_smallnet/0001-simple-mirrored-piece-square-features.patch) by sscg13, rebased by Niklas Fiekas, to the same Stockfish 19 source and changes the reported engine name. This separate GPLv3 UCI helper embeds [nn-61e7af4bb97d.nnue](https://tests.stockfishchess.org/api/nn/nn-61e7af4bb97d.nnue) under [CC0 1.0](Licenses/CC0-1.0.txt) per the [Fishtest network upload terms](https://github.com/official-stockfish/fishtest/blob/master/server/fishtest/templates/nn_upload.html.j2#L22-L31).
+
+The helper’s license, authors and README accompany it in `Contents/Resources/Stockfish-SmallNet/`. The release includes the patch and network alongside the Stockfish archive and the build script in the app source. [Pinned hashes and upstream downloads](Scripts/release-inputs.txt) cover both engines.
+
+Ordinary Apple silicon builds from source include SmallNet for personal puzzles when the inputs are available. The main engine is installed separately. The optional worker has its own installation via `Scripts/worker/install.py`.
 
 ## Maia in the packaged Mac app
 

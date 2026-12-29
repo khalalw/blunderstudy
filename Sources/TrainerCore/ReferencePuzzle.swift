@@ -294,6 +294,17 @@ public actor ReferencePuzzleStore {
     var hasExamples: Bool { includeStarters || hasStorage }
     var hasStorage: Bool { FileManager.default.fileExists(atPath: file.path) }
 
+    // Stay off the store actor, including when another window is writing.
+    // Never create a database or migrate tables for a speculative read.
+    nonisolated func readExamples<T>(_ body: (Connection?) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        guard FileManager.default.fileExists(atPath: file.path) else { return try body(nil) }
+        return try Connection.open(path: file.path, flags: SQLITE_OPEN_READONLY) { db in
+            sqlite3_busy_timeout(db.handle, 0)
+            return try db.transaction(readOnly: true) { try body($0) }
+        }
+    }
+
     func access<T>(_ body: (Connection) throws -> T) throws -> T {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

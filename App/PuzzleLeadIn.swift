@@ -4,6 +4,17 @@ import Observation
 import TrainerCore
 
 extension ReplaySpeed {
+    // Give the previous position one slide duration before the move.
+    // Preserve the longer viewing time for players who chose Slow.
+    var setupDelay: Duration {
+        switch self {
+        case .off: .zero
+        case .fast: .milliseconds(80)
+        case .normal: .milliseconds(140)
+        case .slow: .milliseconds(400)
+        }
+    }
+
     // ChessBoard starts its slide on the next view update.
     var settlingDelay: Duration { self == .off ? .zero : .seconds(duration + 0.05) }
 }
@@ -38,7 +49,7 @@ final class PuzzleLeadIn {
               let previous, let move, previous.legalMoves.contains(move), previous.playing(move) == position else { return }
         active = true
         do {
-            try await Task.sleep(for: .milliseconds(400))
+            try await Task.sleep(for: speed.setupDelay)
             guard request == id, !Task.isCancelled else { return }
             before = false
             try await Task.sleep(for: speed.settlingDelay)

@@ -17,6 +17,7 @@ struct TodayPractice: View {
     let library: Library
     let session: DailySession
     let close: () -> Void
+    @State private var lookahead = DailyLookahead()
     // Reference turns save the first answer but no proof of a solution view.
     // A resumed session without that evidence keeps the card hidden.
     @State private var shownReferences = Set<UUID>()
@@ -26,13 +27,14 @@ struct TodayPractice: View {
             if session.finished {
                 DailyRecap(library: library, session: session, close: close, shownReferences: shownReferences)
             } else {
-                TodayTurn(library: library, session: session, close: close, shownReferences: $shownReferences)
+                TodayTurn(library: library, session: session, close: close, lookahead: lookahead, shownReferences: $shownReferences)
                     .id(session.nextID)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Desk.base)
         .navigationTitle("Daily practice")
+        .onDisappear { lookahead.cancel() }
     }
 }
 
@@ -40,6 +42,7 @@ private struct TodayTurn: View {
     let library: Library
     let session: DailySession
     let close: () -> Void
+    let lookahead: DailyLookahead
     @Binding var shownReferences: Set<UUID>
     var resources = TodayResources()
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
@@ -51,7 +54,7 @@ private struct TodayTurn: View {
     var body: some View {
         if session.current != nil && !loading {
             DailyBoard(library: library, session: session, sources: resources.shelf.sources,
-                       reference: reference, close: close, shownReferences: $shownReferences)
+                       reference: reference, close: close, lookahead: lookahead, shownReferences: $shownReferences)
                 .id(session.current)
         } else {
             VStack(spacing: 16) {
@@ -85,7 +88,8 @@ private struct TodayTurn: View {
             } else {
                 let ready = try await library.nextToday(session, linked: resources.linked, engineAvailable: resources.engineAvailable,
                                                         range: resources.range, settings: resources.lab.settings,
-                                                        includeEndgames: includeEndgames, includeStudies: includeStudies)
+                                                        includeEndgames: includeEndgames, includeStudies: includeStudies,
+                                                        lookahead: lookahead)
                 if !ready && !Task.isCancelled { failed = true }
             }
         } catch {
@@ -146,8 +150,12 @@ private struct DailyBoard: View {
     let sources: [ReferenceSource]
     let reference: DailyReference?
     let close: () -> Void
+    let lookahead: DailyLookahead
     @Binding var shownReferences: Set<UUID>
     @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @Environment(OnlinePlay.self) private var online: OnlinePlay?
+    @Environment(\.analysisHold) private var hold
     @Environment(\.trainingBoard) private var trainingBoard
     @State private var clock = DecisionClock()
     @State private var started: TimeInterval?
@@ -175,11 +183,21 @@ private struct DailyBoard: View {
         return complete && !retryingReference
     }
 
+    private var previewRequest: PracticeSnapshot? {
+        guard phase == .active, enabled, online?.locked != true, hold == nil || hold == .unknown,
+              answeredPosition, !timeUp, !failed else { return nil }
+        return library.practiceSnapshot
+    }
+
     private var timeUp: Bool { !session.unlimited && session.elapsed + delta >= Double(session.minutes * 60) }
 
     var body: some View {
         board
             .disabled(failed)
+            .onChange(of: previewRequest, initial: true) { _, request in
+                if request != nil { lookahead.prepare(library) }
+                else { lookahead.cancel() }
+            }
             .environment(\.blindMix, true)
             .environment(\.decisionClock, clock)
             .toolbar {
@@ -267,7 +285,7 @@ private struct DailyBoard: View {
         guard !finish || mayFinish else { return }
         let reviewed = previous ?? PreviousPuzzle(study: library) ?? library.lab.current.flatMap { PreviousPuzzle(ending: $0) }
         guard library.advanceToday(session, seconds: delta, completed: complete, finish: finish,
-                                   abandonPendingLab: finish && library.labCheckPending) else {
+                                   abandonPendingLab: finish && library.labCheckPending, lookahead: lookahead) else {
             failed = true
             return
         }

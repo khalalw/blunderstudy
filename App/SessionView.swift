@@ -21,6 +21,9 @@ struct SessionView: View {
     var mixNext: (() -> Void)? = nil
     let close: () -> Void
     @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @Environment(OnlinePlay.self) private var online: OnlinePlay?
+    @Environment(\.analysisHold) private var hold
     @Environment(\.puzzleRecall) private var recall
     private var uptime: TimeInterval { recall?.uptime() ?? ProcessInfo.processInfo.systemUptime }
     @State private var started: TimeInterval?
@@ -30,21 +33,36 @@ struct SessionView: View {
     @State private var confirming = false
     @State private var flash: PracticeFlash?
     @State private var forecasting = false
+    @State private var upcoming: SkillPuzzlePreview?
+    @State private var waitingForNext: UUID?
+
+    private var previewRequest: PracticeSnapshot? {
+        guard session.ongoingPuzzles, mixNext == nil, phase == .active, enabled,
+              online?.locked != true, hold == nil || hold == .unknown, !library.practiceCheckPending else { return nil }
+        return library.nextSkillPuzzleRequest
+    }
 
     private func checkpoint(advance: Bool = false) -> Bool {
         let now = uptime
         let seconds = started.map { max(0, now - $0) } ?? 0
-        if advance || (seconds > 0 && session.minutes > 0 && session.current != nil) {
-            guard library.edit({ practice in
-                if advance { practice.advance(seconds: seconds) }
-                else { practice.addTime(seconds) }
-            }) else { return false }
+        if advance {
+            guard library.advancePractice(seconds: seconds, prepared: upcoming) else { return false }
+        } else if seconds > 0 && session.minutes > 0 && session.current != nil {
+            guard library.edit({ $0.addTime(seconds) }) else { return false }
         }
         started = advance && phase == .active ? now : nil
         return true
     }
 
     private func next() {
+        if previewRequest != nil, upcoming == nil, let answer = library.practice.answer {
+            waitingForNext = answer.id
+            return
+        }
+        advance()
+    }
+
+    private func advance() {
         let answerID = library.practice.answer?.id
         let previous = PreviousPuzzle(personal: library)
         if let mixNext { mixNext() }
@@ -122,6 +140,7 @@ struct SessionView: View {
                                      flash: flash, takeBack: takeBack)
                     }
                 }
+                .disabled(waitingForNext != nil)
                 .id(exercise)
                 .navigationTitle(mixNext != nil ? "Practice" : session.ongoingPuzzles ? "Practice   ·   Puzzle \(session.cursor + 1)" :
                     session.unlimited ? "Practice   ·   Decision \(session.reviewed + 1)" :
@@ -205,6 +224,22 @@ struct SessionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Desk.base)
+        .task(id: previewRequest, priority: .utility) {
+            guard !Task.isCancelled else { return }
+            upcoming = nil
+            // If a write cancelled the draw after Next was pressed, let
+            // the normal refill finish it instead of waiting through another scan.
+            if waitingForNext == nil, previewRequest != nil {
+                let preview = await library.prepareNextSkillPuzzle()
+                guard !Task.isCancelled else { return }
+                upcoming = preview
+            }
+            if let id = waitingForNext {
+                waitingForNext = nil
+                if phase == .active, enabled, online?.locked != true,
+                   library.practice.answer?.id == id, !library.practiceCheckPending { advance() }
+            }
+        }
         .confirmSessionEnd(isPresented: $confirming, finish: finish)
         .analysisHost("Back to practice", enabled: library.practice.daily == nil)
         .onChange(of: PersonalVerdict(library.practice)) { old, new in
@@ -520,7 +555,8 @@ struct DecisionView: View {
                 if let saved = decision.originalAnswer(for: puzzle.run, in: library.analyses) {
                     check = saved
                 } else {
-                    check = try await engine.checkPuzzle(puzzle.run, decision: decision)
+                    let personal = if case .game = answer.exercise { answer.pair == nil && answer.mixed == nil } else { false }
+                    check = try await engine.checkPuzzle(puzzle.run, decision: decision, personal: personal)
                 }
                 guard !Task.isCancelled, connection == engine.interactiveSession else { return }
                 let saved = library.edit {
@@ -753,7 +789,10 @@ struct DecisionView: View {
                attempt.mixed?.proof.examples.contains(where: { $0.playedLine == result.playedLine }) != true {
                 Button("Your line") { show(result.playedLine) }.buttonStyle(DeskButton(wide: true))
             }
-            Text(attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true ? "Exact · Local tables" : "Stockfish estimate").font(.caption).foregroundStyle(.secondary)
+            let exact = attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true
+            let checker = result.puzzleEngine.map { "Your move · \($0) estimate" } ?? "Stockfish estimate"
+            Text(exact ? "Exact · Local tables" : checker)
+                .font(.caption).foregroundStyle(.secondary)
                 .onAppear {
                     guard !history, !unscored, attempt.pair?.guided != true, result.stable, case let .game(id, ply) = attempt.exercise,
                           let item = library.gamesByID[id], item.synced,

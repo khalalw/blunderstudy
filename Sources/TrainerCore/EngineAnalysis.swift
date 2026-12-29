@@ -48,7 +48,7 @@ public struct Assessment: Sendable, Codable, Equatable {
         case legacyAttackPreview = "attackPreview"
         case revisedAttackPreview, exchangePreview, recapturePreview, defensePreview, focusedPreview, departurePreview, witnessPreview, liveDeparture
         case mateOpportunity, witness, tacticalTrace, searchProfile, replyLine
-        case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback
+        case comparisonBudgets, scores, comparison, exactReview, firstMove, reviewEvidence, puzzleFeedback, puzzleEngine
     }
     /// Only from unrestricted root discovery, before the played move is scored.
     public internal(set) var mateOpportunity: [String]? = nil
@@ -67,6 +67,7 @@ public struct Assessment: Sendable, Codable, Equatable {
     var firstMove: Soundness? = nil
     var reviewEvidence: ReviewEvidence? = nil
     public internal(set) var puzzleFeedback: PuzzleFeedback? = nil
+    public internal(set) var puzzleEngine: String? = nil
 }
 
 public struct SearchWitness: Sendable, Codable, Equatable {
@@ -99,16 +100,22 @@ public enum EngineAnalysis {
             try Task.checkCancellation()
             return result
         }
-        let puzzle = try puzzleSolution.map { solution in
+        let result: Assessment
+        if let solution = puzzleSolution {
             let line = try LabLine(initialFEN: initialFEN, prefix: prefix)
             guard line.ended == nil, line.board.parse(solution)?.uci == solution,
                   line.board.parse(move)?.uci == move else { throw Failure.invalidRequest }
-            return PuzzleSearch(board: line.board, cache: cache, refresh: refresh, helper: puzzleWorker)
-        }
-        var result = try await search(key, worker: worker, training: true, puzzle: puzzle).assessment
-        if let puzzle, !result.stable {
-            try Task.checkCancellation()
-            result = try await search(key, worker: worker, deeper: true, training: true, puzzle: puzzle).assessment
+            let puzzle = PuzzleSearch(key: key, board: line.board, cache: cache, refresh: refresh,
+                                      worker: worker, helper: puzzleWorker)
+            let first = try await puzzle.pass()
+            if first.assessment.stable {
+                result = first.assessment
+            } else {
+                try Task.checkCancellation()
+                result = try await puzzle.pass(continuing: first.last).assessment
+            }
+        } else {
+            result = try await search(key, worker: worker, training: true).assessment
         }
         try Task.checkCancellation()
         await cache.store(result, for: key)
@@ -385,55 +392,90 @@ public enum EngineAnalysis {
     /// Each search still gets a cleared, single-threaded engine. Split by move
     /// when both roots need work, or by budget when the reference is ready.
     private struct PuzzleSearch: Sendable {
+        let key: CacheKey
         let board: Position
         let cache: Cache
         let refresh: Bool
+        let worker: EngineWorker
         let helper: EngineWorker?
 
-        func comparisons(_ session: UCISession, key: CacheKey, budgets: [Int]) async throws -> [Comparison] {
-            let cached = refresh ? nil : await cache.solution(for: key, budgets: budgets)
-            let reference = key.solutionKey
-            let played, solution: [SearchLine]
-            if let helper, let cached {
-                async let early = puzzleLines(key, on: board, budgets: [budgets[0]], worker: helper)
-                let late = try await session.puzzleLines(key, on: board, budgets: [budgets[1]])
-                played = try await early + late
-                solution = cached
-            } else if let helper, reference != key {
-                async let pair = puzzleLines(reference, on: board, budgets: budgets, worker: helper)
-                played = try await session.puzzleLines(key, on: board, budgets: budgets)
-                solution = try await pair
-            } else {
-                played = try await session.puzzleLines(key, on: board, budgets: budgets)
-                if reference == key { solution = played }
-                else if let cached { solution = cached }
-                else { solution = try await session.puzzleLines(reference, on: board, budgets: budgets) }
-            }
-            try Task.checkCancellation()
-            if cached == nil {
-                await cache.storeSolution(solution, for: key, budgets: budgets)
-            }
-            return zip(played, solution).map { move, alternative in
-                Comparison(best: alternative.preferred(to: move) ? alternative : move,
-                           played: move, practiceTolerance: true)
+        // Keep both roots, even when the submitted move beats the reference.
+        struct Pair: Sendable {
+            let played: SearchLine
+            let solution: SearchLine
+
+            var comparison: Comparison {
+                Comparison(best: solution.preferred(to: played) ? solution : played,
+                           played: played, practiceTolerance: true)
             }
         }
+
+        func pass(continuing previous: Pair? = nil) async throws -> (assessment: Assessment, last: Pair) {
+            let profile = AnalysisProfile(.standard)
+            let nodes = profile.preset.nodes
+            let budgets = previous == nil ? [nodes, 3 * nodes] : [3 * nodes, 6 * nodes]
+            let cached = refresh ? nil : await cache.solution(for: key, budgets: budgets)
+            // The second pass starts at the exact budget we just validated.
+            // Carry it within this attempt only, including on a forced refresh.
+            let needed = previous == nil ? budgets : [budgets[1]]
+            let reference = key.solutionKey
+            let (played, solution) = try await worker.run(key, timeout: .seconds(30), profile: profile) { session in
+                if let helper, let cached, previous == nil {
+                    async let early = puzzleLines(key, on: board, budgets: [budgets[0]], worker: helper)
+                    let late = try await session.puzzleLines(key, on: board, budgets: [budgets[1]])
+                    return (try await early + late, cached)
+                }
+                if let helper, cached == nil, reference != key {
+                    async let pair = puzzleLines(reference, on: board, budgets: needed, worker: helper)
+                    let moves = try await session.puzzleLines(key, on: board, budgets: needed)
+                    return (moves, try await pair)
+                }
+                let moves = try await session.puzzleLines(key, on: board, budgets: needed)
+                if reference == key { return (moves, moves) }
+                if let cached { return (moves, cached) }
+                return (moves, try await session.puzzleLines(reference, on: board, budgets: needed))
+            }
+            try Task.checkCancellation()
+            guard let move = played.last, let saved = solution.last else { throw Failure.invalidResponse }
+            let first = previous ?? Pair(played: played[0], solution: solution[0])
+            let last = Pair(played: move, solution: saved)
+            if cached == nil {
+                await cache.storeSolution([first.solution, last.solution], for: key, budgets: budgets)
+            }
+            let early = first.comparison
+            var result = assessed(early, last.comparison, training: true, profile: profile, budgets: budgets)
+            result.retainReply(from: early)
+            return (result, last)
+        }
+    }
+
+    private static func assessed(_ first: Comparison, _ last: Comparison, training: Bool,
+                                 profile: AnalysisProfile, budgets: [Int]) -> Assessment {
+        var assessment = last.assessment(earlier: first, training: training)
+        assessment.searchProfile = profile
+        assessment.comparisonBudgets = budgets
+        if assessment.grade == .miss {
+            let gap = min(first.best.expected - first.played.expected, last.best.expected - last.played.expected)
+            if gap > 0 {
+                assessment.comparison = MoveComparison(gap: gap, floor: min(first.played.expected, last.played.expected),
+                                                       otherLine: [], sacrifice: false)
+            }
+        }
+        return assessment
     }
 
     private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false, training: Bool = false,
                                review board: Position? = nil, tactics: TacticalLine? = nil,
-                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false,
-                               puzzle: PuzzleSearch? = nil) async throws -> MaterialSearch {
+                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false) async throws -> MaterialSearch {
         let nodes = profile.preset.nodes
         return try await worker.run(key, timeout: .seconds(nodes > 200_000 ? 180 : 30), profile: profile) { session in
             try await compare(session, key: key, profile: profile, deeper: deeper, training: training,
-                              board: board, tactics: tactics, materialDefenses: materialDefenses, puzzle: puzzle)
+                              board: board, tactics: tactics, materialDefenses: materialDefenses)
         }
     }
 
     private static func compare(_ session: UCISession, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
-                                training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool,
-                                puzzle: PuzzleSearch?) async throws -> MaterialSearch {
+                                training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
         let position = key.position
         let move = key.move
         let nodes = profile.preset.nodes
@@ -441,13 +483,10 @@ public enum EngineAnalysis {
         // Broad candidate discovery. Never compare the unrestricted score with a restricted score.
         var discoveries = [SearchLine]()
         var candidates = [move]
-        // Discovery already ran when the game became a puzzle.
-        if puzzle == nil {
-            for budget in (deeper ? [nodes, 3 * nodes] : [nodes / 10, nodes]) {
-                let candidate = try await session.search(position, nodes: budget)
-                discoveries.append(candidate)
-                if !candidates.contains(candidate.root) { candidates.append(candidate.root) }
-            }
+        for budget in (deeper ? [nodes, 3 * nodes] : [nodes / 10, nodes]) {
+            let candidate = try await session.search(position, nodes: budget)
+            discoveries.append(candidate)
+            if !candidates.contains(candidate.root) { candidates.append(candidate.root) }
         }
 
         // Freeze concrete opportunities before any restricted search scores the answer.
@@ -460,44 +499,28 @@ public enum EngineAnalysis {
         var comparisons = [Comparison]()
         var defenseLines = [String: [SearchLine]]()
         let budgets = deeper ? [3 * nodes, 6 * nodes] : [nodes, 3 * nodes]
-        if let puzzle {
-            comparisons = try await puzzle.comparisons(session, key: key, budgets: budgets)
-        } else {
-            for budget in budgets {
-                let played = try await session.search(position, nodes: budget, only: move)
-                var best = played
-                for candidate in candidates.dropFirst() {
-                    let alternative = try await session.search(position, nodes: budget, only: candidate)
-                    if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
-                    if alternative.preferred(to: best) { best = alternative }
-                }
-                comparisons.append(Comparison(best: best, played: played, practiceTolerance: false))
+        for budget in budgets {
+            let played = try await session.search(position, nodes: budget, only: move)
+            var best = played
+            for candidate in candidates.dropFirst() {
+                let alternative = try await session.search(position, nodes: budget, only: candidate)
+                if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
+                if alternative.preferred(to: best) { best = alternative }
             }
+            comparisons.append(Comparison(best: best, played: played, practiceTolerance: false))
         }
 
         let first = comparisons[0], last = comparisons[1]
-        var assessment = last.assessment(earlier: first, training: training)
-        assessment.searchProfile = profile
-        assessment.comparisonBudgets = budgets
-        if puzzle != nil {
-            assessment.retainReply(from: first)
-        } else {
-            assessment.scores = MatchedScores(earlyBest: first.best.expected, earlyPlayed: first.played.expected,
-                best: last.best.expected, played: last.played.expected,
-                agreed: first.best.root == last.best.root && first.best.agrees(with: last.best)
-                    && first.played.agrees(with: last.played) && first.outcome == last.outcome)
-            assessment.reviewEvidence = ReviewEvidence(early: ReviewStanding(first), late: ReviewStanding(last),
-                                                       playedWasBest: first.best.root == move && last.best.root == move)
-        }
-        if assessment.grade == .miss {
-            let gap = comparisons.map { $0.best.expected - $0.played.expected }.min() ?? 0
-            if gap > 0 {
-                assessment.comparison = MoveComparison(gap: gap, floor: min(first.played.expected, last.played.expected),
-                                                       otherLine: [], sacrifice: false)
-            }
-        } else if board != nil, assessment.grade == nil, first.best.root == last.best.root,
-                  first.best.agrees(with: last.best), first.played.agrees(with: last.played),
-                  comparisons.allSatisfy({ $0.smallLoss }) {
+        var assessment = assessed(first, last, training: training, profile: profile, budgets: budgets)
+        assessment.scores = MatchedScores(earlyBest: first.best.expected, earlyPlayed: first.played.expected,
+            best: last.best.expected, played: last.played.expected,
+            agreed: first.best.root == last.best.root && first.best.agrees(with: last.best)
+                && first.played.agrees(with: last.played) && first.outcome == last.outcome)
+        assessment.reviewEvidence = ReviewEvidence(early: ReviewStanding(first), late: ReviewStanding(last),
+                                                   playedWasBest: first.best.root == move && last.best.root == move)
+        if board != nil, assessment.grade == nil, first.best.root == last.best.root,
+           first.best.agrees(with: last.best), first.played.agrees(with: last.played),
+           comparisons.allSatisfy({ $0.smallLoss }) {
             assessment.comparison = MoveComparison(gap: min(first.best.expected - first.played.expected,
                                                             last.best.expected - last.played.expected),
                                                    floor: min(first.played.expected, last.played.expected),

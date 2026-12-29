@@ -50,7 +50,7 @@ struct ReferenceLinks: Equatable, Sendable {
 }
 
 /// Membership only. Never copy personal boards or player identities to the reference database.
-public struct ReferenceExposure: Sendable {
+public struct ReferenceExposure: Equatable, Sendable {
     private var boards = Set<Data>()
     var linkedGames = Set<String>()
     private var displayed = Set<String>()
@@ -213,7 +213,7 @@ extension ReferenceDeck {
 }
 
 public extension ReferencePuzzleStore {
-    func exposure(games: [LibraryGame], practice: Practice) throws -> ReferenceExposure {
+    nonisolated func exposure(games: [LibraryGame], practice: Practice) async throws -> ReferenceExposure {
         try ReferenceExposure(games: games, practice: practice)
     }
 }

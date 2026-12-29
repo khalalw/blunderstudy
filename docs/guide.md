@@ -81,6 +81,8 @@ In **Puzzles**, press Return for **Start mix** across your games, Lichess and sc
 - **Personal puzzles** offers sets of up to 3, 5 or 10 verified mistakes, one per game. Play through the opponent’s replies. One combination gets one result. Use **⌘←** to revisit the start and **⌘→** to return to your turn.
 - **Mixed decisions → Practical** includes positions with several sound moves. **Precision** and personal puzzles start with one verified solution per turn. Use **Flag this position** to set questionable feedback aside.
 
+While you review an answer, Blunderstudy can prepare the next position. Choose **Next** or press Return when you're ready. Preparation alone never counts a puzzle as seen. Today still checks how much time you have left. The opponent’s setup move starts sooner at Normal and Fast replay speeds. Choose **Off** in **Settings → Board** to go straight to your move.
+
 ### Add Lichess puzzles
 
 First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.
@@ -257,7 +259,7 @@ Open **Settings → Resources** to check installed tools. Choose **Refresh** aft
 
 The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
 
-Playing the saved solution to a puzzle from your games gets immediate credit. Stockfish can start checking that move while you think. If you try a different move, it compares both moves locally. A sound alternative earns credit and leaves the solution unchanged.
+Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. It can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
 
 Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 
