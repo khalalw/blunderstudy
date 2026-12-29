@@ -24,7 +24,7 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. Click the piece and destination or drag between them. For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
-4. Watch the piece you moved. A green ✓ stays for 600 milliseconds before the opponent replies. On the final correct move it stays until you advance. A red × marks a miss for 600 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
+4. Watch the piece you moved. A green ✓ stays for 300 milliseconds before the opponent replies. On the final correct move it stays until you advance. A red × marks a miss for 300 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
 5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
@@ -256,6 +256,8 @@ Open **Settings → Resources** to check installed tools. Choose **Refresh** aft
 ### Stockfish
 
 The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
+
+Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. It can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The feedback identifies the checker after you answer. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
 
 Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 

@@ -5,7 +5,7 @@ enum PracticeMark {
     case correct, miss
 
     var label: String { self == .correct ? "Correct move" : "Miss" }
-    static let feedbackDelay: Duration = .milliseconds(600)
+    static let feedbackDelay: Duration = .milliseconds(300)
 
     @MainActor func badge(diameter: CGFloat) -> some View {
         // Draw the glyph so VoiceOver reads the square, not the system "Close" icon.

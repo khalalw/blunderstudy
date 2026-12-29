@@ -394,7 +394,16 @@ struct CombinationTests {
         let saved = try #require(p.answer)
         #expect(saved.assessment == nil && p.dueDate(e) == nil)
         p.finish()
-        p.recordDeferredPuzzle(alternative(.sound), for: saved.id, library: games, analyses: jobs)
+        // Even if the faster checker prefers the alternative, the saved
+        // solution and the player's actual moves must stay distinct.
+        let check = Assessment(best: "e1f1", bestLine: ["e1f1"], playedLine: ["e1f1"],
+                               verdict: "Sound choice", detail: "", stable: true, grade: .sound,
+                               puzzleEngine: "Stockfish 19 SmallNet")
+        p.recordDeferredPuzzle(check, for: saved.id, library: games, analyses: jobs)
+        p = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(p))
+        #expect(p.attempts.first?.assessment?.puzzleEngine == check.puzzleEngine)
+        #expect(p.attempts.first?.assessment?.bestLine == line)
+        #expect(p.attempts.first?.assessment?.playedLine == Array(line.prefix(2)) + ["e1f1"])
         #expect(p.attempts.first?.assessment?.grade == .sound && p.validPuzzleHistory(in: games))
         #expect(p.attempts.first?.assessment?.verdict == "Good alternative")
         #expect(PersonalPuzzles(games: games, analyses: jobs, practice: p, now: now).items.isEmpty)

@@ -53,12 +53,20 @@ public final class LocalEngine {
     public private(set) var url: URL?
     public private(set) var name: String?
     private var signature: Signature?
+    private struct SmallNet {
+        let file: URL
+        let signature: Signature
+        let misses: PracticeMissCache
+    }
+    private var smallNet: SmallNet?
+    public var usesSmallNet: Bool { smallNet != nil }
     // Keep the short-lived comparison cache inside this engine connection.
     @ObservationIgnored private var checks = EngineAnalysis.Cache()
     // Cache verdicts only. Which threats are new depends on the previous board.
     @ObservationIgnored private var threatChecks: [(fen: String, verdicts: [Move: ThreatVerdict])] = []
     @ObservationIgnored var misses = PracticeMissCache()
     @ObservationIgnored private var worker = EngineWorker()
+    @ObservationIgnored private var puzzleWorker = EngineWorker()
     @ObservationIgnored private var opponent = EngineWorker()
     private var session = UUID()
     private var queueEpoch = UUID()
@@ -232,30 +240,45 @@ public final class LocalEngine {
         try await connectResolved(selection.resolvingSymlinksInPath()) {}
     }
 
-    func connectResolved(_ file: URL, validate: () async throws -> Void) async throws {
+    private func probe<T: Sendable>(_ file: URL, smallNet: Bool,
+                                    validate: () async throws -> T) async throws -> (String, Signature, T) {
         let started = session
         let initial = try Signature(file)
-        try await validate()
+        let verified = try await validate()
         try Task.checkCancellation()
         guard session == started, file.resolvingSymlinksInPath() == file,
               try Signature(file) == initial else { throw EngineProbe.Failure.invalidFile }
-        let engine = try await EngineProbe.check(file)
+        let engine = try await EngineProbe.check(file, smallNet: smallNet)
         try Task.checkCancellation()
         guard session == started, try Signature(file) == initial else { throw EngineProbe.Failure.invalidFile }
+        return (engine, initial, verified)
+    }
+
+    func connectResolved(_ file: URL, validate: () async throws -> Void) async throws {
+        let (engine, initial, _) = try await probe(file, smallNet: false, validate: validate)
+        guard engine != EngineProbe.smallNetName else { throw EngineProbe.Failure.wrongEngine }
         disconnect()
         signature = initial
         url = file
         name = engine
     }
 
+    func connectSmallNet(_ file: URL, validate: () async throws -> PracticeMissCache) async throws {
+        guard url != nil else { throw EngineProbe.Failure.disconnected }
+        let (_, signature, cache) = try await probe(file, smallNet: true, validate: validate)
+        smallNet = SmallNet(file: file, signature: signature, misses: cache)
+    }
+
     public func disconnect() {
         if remoteScreening { useLocalAnalysis() } else { resetPools() }
         worker = EngineWorker()
+        puzzleWorker = EngineWorker()
         opponent = EngineWorker()
         session = UUID()
         name = nil
         url = nil
         signature = nil
+        smallNet = nil
         checks = EngineAnalysis.Cache()
         threatChecks.removeAll()
         misses = PracticeMissCache()
@@ -263,12 +286,19 @@ public final class LocalEngine {
 
     public func evaluate(position: Position, initial: String, prefix: [String], move: Move,
                          refresh: Bool = false, puzzleSolution: String? = nil) async throws -> Assessment {
+        try await evaluate(position: position, initial: initial, prefix: prefix, move: move,
+                           refresh: refresh, puzzleSolution: puzzleSolution, helper: nil)
+    }
+
+    private func evaluate(position: Position, initial: String, prefix: [String], move: Move,
+                          refresh: Bool, puzzleSolution: String?, helper: SmallNet?) async throws -> Assessment {
         try await practiceCheck(position, initial: initial, prefix: prefix, move: move,
                                 reference: puzzleSolution, policy: puzzleSolution == nil ? nil : .puzzle,
-                                refresh: refresh) { executable in
-            try await EngineAnalysis.grade(executable: executable, initialFEN: initial, prefix: prefix,
-                                           move: move.uci, refresh: refresh, puzzleSolution: puzzleSolution,
-                                           worker: worker, cache: checks)
+                                refresh: refresh, helper: helper) { executable in
+            let parallel = puzzleSolution != nil && limit > 1 && hold == nil && !reduced
+            return try await EngineAnalysis.grade(executable: executable, initialFEN: initial, prefix: prefix,
+                                                  move: move.uci, refresh: refresh, puzzleSolution: puzzleSolution,
+                                                  worker: worker, cache: checks, puzzleWorker: parallel ? puzzleWorker : nil)
         }
     }
 
@@ -276,25 +306,27 @@ public final class LocalEngine {
     /// cancellation and engine identity checks as the foreground search.
     private func practiceCheck(_ board: Position, initial: String, prefix: [String], move: Move,
                                reference: String?, policy: PracticeMissCache.Policy?, refresh: Bool = false,
+                               helper: SmallNet? = nil,
                                search: (URL) async throws -> Assessment) async throws -> Assessment {
         let started = session
-        let cache = misses
+        let cache = helper?.misses ?? misses
         let key = try policy.map { policy in
-            let request = try EngineAnalysis.request(verify(started), initial, prefix, move.uci, puzzleSolution: reference)
+            let request = try EngineAnalysis.request(verify(started, helper: helper), initial, prefix, move.uci,
+                                                     puzzleSolution: reference)
             return PracticeMissCache.Key(search: request, policy: policy)
         }
         if let key, !refresh {
             let saved = await cache.lookup(key, on: board, for: move)
-            try verify(started)
+            try verify(started, helper: helper)
             if let saved { return saved }
         }
         let result = try await foreground {
-            try await run(position: board, move: move, search: search)
+            try await run(position: board, move: move, helper: helper, search: search)
         }
         if let key {
-            try verify(started)
+            try verify(started, helper: helper)
             await cache.update(key, with: result, on: board, for: move)
-            try verify(started)
+            try verify(started, helper: helper)
         }
         return result
     }
@@ -566,7 +598,30 @@ public final class LocalEngine {
         return .reply(reply)
     }
 
-    public func checkPuzzle(_ run: PuzzleRun, decision: Decision) async throws -> Assessment {
+    /// Use only an idle local process. A submission never queues behind this work.
+    public func preparePuzzleSolution(_ run: PuzzleRun, decision: Decision) async throws {
+        try Task.checkCancellation()
+        guard case .game = decision.exercise, run.pending == nil, hold == nil, !reduced,
+              let board = run.position(from: decision.position), !board.smallEnding,
+              board.legalMoves.count > 1 else { return }
+        let move = run.line[run.ply]
+        let prefix = decision.prefix + run.prefix
+        let initial = decision.initialFEN
+        let line = try LabLine(initialFEN: initial, prefix: prefix)
+        guard line.ended == nil, line.board == board, board.parse(move)?.uci == move else { return }
+        let cache = checks, helper = smallNet, started = session
+        let key = try EngineAnalysis.request(verify(started, helper: helper), initial, prefix, move, puzzleSolution: move)
+        let budgets = MixedSearch.budgets
+        guard await cache.solution(for: key, budgets: budgets) == nil, cache === checks else { return }
+        let lines = try await pooled(.opportunistic) { [self] _, worker in
+            guard try verify(started, helper: helper) == key.executable, !reduced else { throw CancellationError() }
+            return try await EngineAnalysis.puzzleLines(key, on: board, budgets: budgets, worker: worker)
+        }
+        try verify(started, helper: helper)
+        await cache.storeSolution(lines, for: key, budgets: budgets)
+    }
+
+    public func checkPuzzle(_ run: PuzzleRun, decision: Decision, personal: Bool = false) async throws -> Assessment {
         guard let board = run.position(from: decision.position), let pending = run.pending,
               let move = board.parse(pending) else { throw EngineProbe.Failure.invalidRequest }
         if board.smallEnding {
@@ -579,9 +634,33 @@ public final class LocalEngine {
             try Task.checkCancellation()
             return try choices.reviewAnswer(move: move, saved: run.line[run.ply])
         }
-        return try await evaluate(position: board, initial: decision.initialFEN,
-                                  prefix: decision.prefix + run.prefix, move: move,
-                                  puzzleSolution: run.line[run.ply])
+        let prefix = decision.prefix + run.prefix, solution = run.line[run.ply]
+        guard personal, case .game = decision.exercise else {
+            return try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
+                                      move: move, puzzleSolution: solution)
+        }
+        if let helper = smallNet {
+            let started = session
+            do {
+                var check = try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
+                                               move: move, refresh: false, puzzleSolution: solution, helper: helper)
+                check.puzzleEngine = EngineProbe.smallNetName
+                return check
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch EngineProbe.Failure.invalidRequest {
+                throw EngineProbe.Failure.invalidRequest
+            } catch {
+                // Never combine scores from different networks. A canceled or
+                // disconnected attempt must not restart on the primary engine.
+                try verify(started)
+                smallNet = nil
+            }
+        }
+        var check = try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
+                                       move: move, puzzleSolution: solution)
+        check.puzzleEngine = name
+        return check
     }
 
     /// One restricted root per missing ply, in the mover's perspective.
@@ -729,7 +808,7 @@ public final class LocalEngine {
     }
 
     @discardableResult
-    private func verify(_ started: UUID) throws -> URL {
+    private func verify(_ started: UUID, helper: SmallNet? = nil) throws -> URL {
         try Task.checkCancellation()
         guard session == started else { throw CancellationError() }
         guard let url, url.resolvingSymlinksInPath() == url, let signature,
@@ -737,14 +816,19 @@ public final class LocalEngine {
             disconnect()
             throw EngineProbe.Failure.invalidFile
         }
+        if let helper {
+            guard smallNet?.misses === helper.misses, helper.file.resolvingSymlinksInPath() == helper.file,
+                  (try? Signature(helper.file)) == helper.signature else { throw EngineProbe.Failure.invalidFile }
+            return helper.file
+        }
         return url
     }
 
-    private func run(position: Position, move: Move,
+    private func run(position: Position, move: Move, helper: SmallNet? = nil,
                      search: (URL) async throws -> Assessment) async throws -> Assessment {
         let started = session
-        let result = try await search(verify(started))
-        try verify(started)
+        let result = try await search(verify(started, helper: helper))
+        try verify(started, helper: helper)
         guard result.bestLine.first == result.best, result.playedLine.first == move.uci,
               position.replay(result.bestLine) != nil, position.replay(result.playedLine) != nil else {
             throw EngineProbe.Failure.invalidResponse

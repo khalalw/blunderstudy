@@ -10,14 +10,15 @@ import Glibc
 struct EngineTests {
     private let initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
-    private func fixture(_ searches: String) throws -> URL {
+    private func fixture(_ searches: String, network: String? = nil) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let script = """
         #!/bin/sh
         while IFS= read -r line; do
             case "$line" in
                 uci)
-                    echo "id name Stockfish fixture"
+                    echo "id name Stockfish \(network == nil ? "fixture" : "19 SmallNet")"
+                    \(network.map { "echo 'option name EvalFile type string default \($0)'" } ?? "")
                     echo "option name UCI_ShowWDL type check default false"
                     echo "option name MultiPV type spin default 1 min 1 max 5"
                     echo uciok ;;
@@ -494,6 +495,122 @@ struct EngineTests {
         #expect(restored.witness == nil)
     }
 
+    private func puzzleFixture(network: String? = nil) throws -> URL {
+        try fixture("""
+            if test "$line" = "go infinite"; then
+                echo 'info depth 1'
+                read -r stop
+                echo 'bestmove e2e4'
+            else
+                echo "$$ $line" >> "$0.log"
+                root=${line##* }
+                case "$line" in
+                    *600000*) if test -f "$0.block"; then
+                        : > "$0.$root"
+                        read -r stop
+                    fi ;;
+                esac
+                case "$root" in
+                    e2e4) score='100 wdl 600 400 0' ;;
+                    *) score='-300 wdl 0 50 950' ;;
+                esac
+                echo "info depth 12 score cp $score nodes 2000 pv $root e7e5"
+                echo "bestmove $root"
+            fi
+        """, network: network)
+    }
+
+    @MainActor @Test func personalPuzzlePreparesOnlyTheCurrentSolution() async throws {
+        let file = try puzzleFixture()
+        let log = file.appendingPathExtension("log")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [file, log] { try? FileManager.default.removeItem(at: url) }
+        }
+        func searches() throws -> [[Substring]] {
+            try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { $0.split(separator: " ") }
+        }
+        try await engine.connect(file)
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        var run = PuzzleRun(line: ["g1f3", "g8f6", "e2e4"], ply: 2)
+        engine.updatePool(hold: .lowPower, reduced: false)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+        engine.updatePool(hold: nil, reduced: false)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        let prepared = try searches()
+        #expect(prepared.map { $0[3] } == ["200000", "600000"])
+        #expect(prepared.allSatisfy { $0.last == "e2e4" })
+        let board = try #require(run.position(from: decision.position))
+        let move = try #require(board.parse("d4"))
+        _ = run.accept(move)
+        let check = try await engine.checkPuzzle(run, decision: decision)
+        #expect(check.grade == .miss && check.best == "e2e4")
+        let answer = try searches().dropFirst(2)
+        #expect(answer.map { $0[3] }.sorted() == ["200000", "600000"])
+        #expect(answer.allSatisfy { $0.last == "d2d4" })
+        if engine.workerCount > 1 { #expect(Set(answer.map { $0[0] }).count == 2) }
+
+        // A fresh comparison must check both roots again, even with both caches populated.
+        engine.updatePool(hold: nil, reduced: true)
+        let fresh = try await engine.evaluate(position: board, initial: decision.initialFEN,
+                                               prefix: decision.prefix + run.prefix, move: move,
+                                               refresh: true, puzzleSolution: "e2e4")
+        #expect(fresh == check)
+        let repeated = try searches().dropFirst(4)
+        #expect(repeated.compactMap { $0.last }.sorted() == ["d2d4", "d2d4", "e2e4", "e2e4"])
+        #expect(Set(repeated.map { $0[0] }).count == 1)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func interruptedPuzzleSearchNeverSeedsAPartialSolution(preparing: Bool) async throws {
+        let primary = try puzzleFixture()
+        let file = try puzzleFixture(network: "nn-61e7af4bb97d.nnue")
+        let log = file.appendingPathExtension("log")
+        let block = file.appendingPathExtension("block")
+        let solution = file.appendingPathExtension("e2e4")
+        let played = file.appendingPathExtension("d2d4")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [primary, primary.appendingPathExtension("log"), file, log, block, solution, played] {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+        try await engine.connect(primary)
+        try await engine.connectSmallNet(file) { PracticeMissCache() }
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        let turn = PuzzleRun(line: ["e2e4"])
+        var pending = turn
+        _ = pending.accept(try #require(decision.position.parse("d4")))
+        try Data().write(to: block)
+        let task = Task {
+            if preparing { try await engine.preparePuzzleSolution(turn, decision: decision) }
+            else { _ = try await engine.checkPuzzle(pending, decision: decision, personal: true) }
+        }
+        defer { task.cancel() }
+        let markers = preparing ? [solution] : engine.workerCount > 1 ? [played, solution] : [played]
+        let limit = ContinuousClock.now + .seconds(3)
+        while !markers.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }), ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(markers.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(engine.usesSmallNet && !FileManager.default.fileExists(atPath: primary.appendingPathExtension("log").path))
+        try FileManager.default.removeItem(at: block)
+        try FileManager.default.removeItem(at: log)
+        let check = try await engine.checkPuzzle(pending, decision: decision, personal: true)
+        #expect(check.grade == .miss)
+        let commands = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        #expect(commands.map { $0.drop(while: { $0 != " " }).dropFirst() }.sorted() == [
+            "go nodes 200000 searchmoves d2d4", "go nodes 200000 searchmoves e2e4",
+            "go nodes 600000 searchmoves d2d4", "go nodes 600000 searchmoves e2e4",
+        ])
+    }
+
     @Test func illegalEarlyPuzzleLineCannotSeedAnotherComparison() async throws {
         let file = try fixture("""
             root=${line##* }
@@ -841,6 +958,68 @@ struct EngineTests {
 }
 
 extension EngineTests {
+    #if os(macOS)
+    @MainActor @Test func smallNetChecksOnlyPersonalPuzzlesAndKeepsSeparateEvidence() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let full = try puzzleFixture()
+        let small = try puzzleFixture(network: "nn-61e7af4bb97d.nnue")
+        let directory = small.appendingPathExtension("cache")
+        let connection = EngineConnection(preferences: prefs, missCacheDirectory: directory)
+        let engine = connection.engine
+        defer {
+            connection.disconnect()
+            prefs.removePersistentDomain(forName: domain)
+            for file in [full, small, full.appendingPathExtension("log"), small.appendingPathExtension("log"), directory] {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        func count(_ file: URL) -> Int {
+            (try? String(contentsOf: file.appendingPathExtension("log"), encoding: .utf8).split(separator: "\n").count) ?? 0
+        }
+        await connection.restore(included: full, smallNet: small) {}
+        try #require(engine.usesSmallNet && engine.url == full)
+        await #expect(throws: EngineProbe.Failure.wrongEngine) { try await engine.connect(small) }
+        #expect(engine.url == full && engine.usesSmallNet)
+        let decision = try reviewDecision("1.Nf3 Nf6 2.Ng1 Ng8")
+        var run = PuzzleRun(line: ["e2e4"])
+        try await engine.preparePuzzleSolution(run, decision: decision)
+        #expect(count(small) == 2 && count(full) == 0)
+        _ = run.accept(try #require(decision.position.parse("d4")))
+        let personal = try await engine.checkPuzzle(run, decision: decision, personal: true)
+        #expect(personal.grade == .miss && personal.puzzleEngine == "Stockfish 19 SmallNet")
+        #expect(count(small) == 4 && count(full) == 0)
+        let other = try await engine.checkPuzzle(run, decision: decision)
+        #expect(other.puzzleEngine == nil && count(full) == 4)
+
+        // Only the full engine's previously verified solution can be reused.
+        try FileManager.default.removeItem(at: small)
+        var another = PuzzleRun(line: ["e2e4"])
+        _ = another.accept(try #require(decision.position.parse("c4")))
+        let fallback = try await engine.checkPuzzle(another, decision: decision, personal: true)
+        #expect(fallback.grade == .miss && fallback.puzzleEngine == "Stockfish fixture")
+        #expect(!engine.usesSmallNet && count(full) == 6 && count(small) == 4)
+        #expect(engine.url == full)
+    }
+
+    @MainActor @Test func rejectsWrongSmallNetAndHonorsDisconnect() async throws {
+        let domain = "EngineTests-" + UUID().uuidString
+        let prefs = try #require(UserDefaults(suiteName: domain))
+        let full = try puzzleFixture(), wrong = try puzzleFixture(network: "other.nnue")
+        defer {
+            prefs.removePersistentDomain(forName: domain)
+            for file in [full, wrong] { try? FileManager.default.removeItem(at: file) }
+        }
+        let connection = EngineConnection(preferences: prefs)
+        await connection.restore(included: full, smallNet: wrong) {}
+        #expect(connection.engine.url == full && !connection.engine.usesSmallNet)
+        connection.disconnect()
+        let reopened = EngineConnection(preferences: prefs)
+        await reopened.restore(included: full, smallNet: wrong) { Issue.record("Checked a disconnected engine") }
+        #expect(reopened.engine.url == nil && !reopened.engine.usesSmallNet)
+    }
+    #endif
+
     @MainActor @Test func interactiveCheckRunsBesideBlockedWorkerAndInvalidatesStaleMove() async throws {
         let file = try fixture("""
             if test "$line" != "go infinite" && ! test -f "$0.search"; then

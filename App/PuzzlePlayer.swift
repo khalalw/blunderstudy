@@ -12,6 +12,11 @@ struct PuzzlePlayer: View {
     let next: () -> Void
     @Environment(\.blindMix) private var blindMix
     @Environment(LocalEngine.self) private var engine
+    @Environment(OnlinePlay.self) private var online: OnlinePlay?
+    @Environment(\.isEnabled) private var visible
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.analysisHold) private var hold
+    @AppStorage("puzzles.paused") private var puzzlesPaused = false
     var flash: PracticeFlash?
     var takeBack: () -> Void = {}
     @State private var retryPrompt: ImmediateRetry?
@@ -35,6 +40,26 @@ struct PuzzlePlayer: View {
     @State private var playback: UUID?
 
     private var practiceBoard: ImmediateRetry? { library.practice.active?.retry }
+    // This board also handles ordinary decision retries and paired exercises.
+    private var personalPuzzle: Bool {
+        guard case .game = exercise, let active = library.practice.active, active.current == exercise,
+              active.pair == nil, active.mixed == nil else { return false }
+        guard let retrying else { return true }
+        return library.practice.answer?.id == retrying && library.practice.answer?.puzzle != nil
+    }
+
+    private struct Preparation: Equatable {
+        let run: PuzzleRun
+        let connection: UUID
+        let smallNet: Bool
+    }
+
+    private func preparation(ready: Bool) -> Preparation? {
+        guard ready, visible, phase == .active, online?.locked == false, hold == nil, !puzzlesPaused,
+              personalPuzzle, let connection = engine.backgroundSession else { return nil }
+        return Preparation(run: run, connection: connection, smallNet: engine.usesSmallNet)
+    }
+
     private var nextTitle: String {
         if !blindMix && library.practiceSetAnswered { return "Done" }
         return library.practice.active?.ongoingPuzzles == true ? "Next puzzle" : "Next"
@@ -52,7 +77,8 @@ struct PuzzlePlayer: View {
         let played = history.played
         let frame = played.last
         let board = frame?.position ?? decision.position
-        let canCheck = engine.url != nil || run.position(from: decision.position)?.smallEnding == true
+        let connection = engine.interactiveSession
+        let canCheck = connection != nil || run.position(from: decision.position)?.smallEnding == true
         let checkBlocked = !canCheck || error != nil
         let starting = retrying == nil && run.ply == 0 && final == nil
         let before = starting && opening.before(decision, in: library)
@@ -61,6 +87,7 @@ struct PuzzlePlayer: View {
         let displayed = history.frame(stepsBack: before ? 1 : rewind.distance)
         let enabled = final == nil && !leading && !awaitingReply && !previous && !revealing
         let takingBack = flash?.mark == .miss
+        let preparation = preparation(ready: enabled && !takingBack && practiceBoard?.outcome == nil)
         let solved = practiceBoard?.outcome == .matched || practiceBoard?.outcome == .alternative
         let replyTree = solved && !revealing && !awaitingReply && !previous &&
             destination != nil && destination?.wrappedValue == nil
@@ -143,6 +170,9 @@ struct PuzzlePlayer: View {
                     retryActions(retrying)
                 } else if let retrying, promptRetry?.outcome == .missed, let frame {
                     PuzzleVerdict(feedback: .miss(practiceBoard?.puzzleFeedback), san: frame.san)
+                    if let name = promptRetry?.turnCheck?.puzzleEngine {
+                        Text("Your move · \(name) estimate").font(.caption).foregroundStyle(.secondary)
+                    }
                     PuzzleMissActions(retry: { restart(retrying) }, show: { reveal(retrying) },
                                       nextTitle: nextTitle,
                                       next: next) {
@@ -291,6 +321,10 @@ struct PuzzlePlayer: View {
         .alert("Couldn’t replay this position", isPresented: $failedReply) {
             Button("OK", role: .cancel) {}
         }
+        .task(id: preparation, priority: .utility) {
+            guard let preparation, preparation.connection == engine.backgroundSession else { return }
+            try? await engine.preparePuzzleSolution(preparation.run, decision: decision)
+        }
         .task(id: awaitingReply) {
             guard awaitingReply else { return }
             AccessibilityNotification.Announcement(PracticeMark.correct.label).post()
@@ -299,8 +333,9 @@ struct PuzzlePlayer: View {
             awaitingReply = false
             started = uptime
         }
-        .task(id: "\(revealing)-\(run.requestID?.uuidString ?? "")-\(engine.url?.path ?? "")-\(retry)") {
-            guard !takingBack, !revealing, practiceBoard?.outcome == nil, let id = run.requestID, canCheck else { return }
+        .task(id: "\(revealing)-\(run.requestID?.uuidString ?? "")-\(connection?.uuidString ?? "")-\(retry)") {
+            guard !Task.isCancelled, connection == engine.interactiveSession, !takingBack, !revealing,
+                  practiceBoard?.outcome == nil, let id = run.requestID, canCheck else { return }
             error = nil
             do {
                 let result: Assessment
@@ -310,11 +345,11 @@ struct PuzzlePlayer: View {
                    let move = decision.position.parse(pending) {
                     result = try await engine.checkMixed(proof, decision: decision, move: move)
                 } else {
-                    result = try await engine.checkPuzzle(run, decision: decision)
+                    result = try await engine.checkPuzzle(run, decision: decision, personal: personalPuzzle)
                 }
-                if !Task.isCancelled { resolve(id, check: result) }
+                if !Task.isCancelled, connection == engine.interactiveSession { resolve(id, check: result) }
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                if !Task.isCancelled, connection == engine.interactiveSession { self.error = error.localizedDescription }
             }
         }
     }

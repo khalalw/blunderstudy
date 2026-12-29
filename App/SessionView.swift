@@ -331,8 +331,9 @@ struct DecisionView: View {
         let visible = replay?.position ?? (rewound ? decision.previous ?? position : position)
         let answering = answer == nil && !opening.active && !rewind.locked
         let action: ((Move) -> Void)? = answering ? { submit($0) } : nil
+        let connection = engine.interactiveSession
         let checking = answer?.uci != nil && answer?.assessment == nil && answer?.puzzle == nil &&
-            analysisError == nil && (engine.url != nil || position.smallEnding)
+            analysisError == nil && (connection != nil || position.smallEnding)
         let physical = TrainingTurn(id: turnID.uuidString, position: visible,
                                     phase: answering ? .answer : answer == nil ? .leadIn : checking ? .checking : .feedback,
                                     previous: answering ? decision.previous : nil,
@@ -470,8 +471,8 @@ struct DecisionView: View {
         .alert("Couldn’t replay this position", isPresented: $failedReply) {
             Button("OK", role: .cancel) {}
         }
-        .task(id: "\(answer?.id.uuidString ?? "")-\(engine.url?.path ?? "")-\(retry)") {
-            await checkAnswer()
+        .task(id: "\(answer?.id.uuidString ?? "")-\(connection?.uuidString ?? "")-\(retry)") {
+            await checkAnswer(connection: connection)
         }
     }
 
@@ -507,8 +508,9 @@ struct DecisionView: View {
         }
     }
 
-    private func checkAnswer() async {
-        guard (!history || retry > 0), let answer, answer.assessment == nil,
+    private func checkAnswer(connection: UUID?) async {
+        guard !Task.isCancelled, connection == engine.interactiveSession,
+              (!history || retry > 0), let answer, answer.assessment == nil,
               let uci = answer.uci, let move = position.parse(uci) else { return }
         analysisError = nil
         if let puzzle = answer.puzzle {
@@ -518,9 +520,10 @@ struct DecisionView: View {
                 if let saved = decision.originalAnswer(for: puzzle.run, in: library.analyses) {
                     check = saved
                 } else {
-                    check = try await engine.checkPuzzle(puzzle.run, decision: decision)
+                    let personal = if case .game = answer.exercise { answer.pair == nil && answer.mixed == nil } else { false }
+                    check = try await engine.checkPuzzle(puzzle.run, decision: decision, personal: personal)
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, connection == engine.interactiveSession else { return }
                 let saved = library.edit {
                     $0.recordDeferredPuzzle(check, for: answer.id, library: library.gamesByID, analyses: library.analyses)
                 }
@@ -529,7 +532,7 @@ struct DecisionView: View {
                     analysisError = "The saved puzzle has changed or is unavailable."
                 }
             } catch {
-                if !Task.isCancelled { analysisError = error.localizedDescription }
+                if !Task.isCancelled, connection == engine.interactiveSession { analysisError = error.localizedDescription }
             }
             return
         }
@@ -561,7 +564,7 @@ struct DecisionView: View {
                 assessment = try await engine.evaluate(position: position, initial: decision.initialFEN,
                                                        prefix: decision.prefix, move: move, puzzleSolution: solution?.best)
             }
-            if !Task.isCancelled {
+            if !Task.isCancelled, connection == engine.interactiveSession {
                 let saved = library.edit {
                     $0.record(assessment, for: answer.id, library: library.gamesByID, analyses: library.analyses,
                               disputed: library.isDisputed(answer.exercise))
@@ -569,7 +572,7 @@ struct DecisionView: View {
                 if !saved { analysisError = "The result could not be saved." }
             }
         } catch {
-            if !Task.isCancelled { analysisError = error.localizedDescription }
+            if !Task.isCancelled, connection == engine.interactiveSession { analysisError = error.localizedDescription }
         }
     }
 
@@ -751,7 +754,10 @@ struct DecisionView: View {
                attempt.mixed?.proof.examples.contains(where: { $0.playedLine == result.playedLine }) != true {
                 Button("Your line") { show(result.playedLine) }.buttonStyle(DeskButton(wide: true))
             }
-            Text(attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true ? "Exact · Local tables" : "Stockfish estimate").font(.caption).foregroundStyle(.secondary)
+            let exact = attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true
+            let checker = result.puzzleEngine.map { "Your move · \($0) estimate" } ?? "Stockfish estimate"
+            Text(exact ? "Exact · Local tables" : checker)
+                .font(.caption).foregroundStyle(.secondary)
                 .onAppear {
                     guard !history, !unscored, attempt.pair?.guided != true, result.stable, case let .game(id, ply) = attempt.exercise,
                           let item = library.gamesByID[id], item.synced,

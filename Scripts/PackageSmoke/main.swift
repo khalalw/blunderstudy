@@ -3,17 +3,22 @@ import TrainerCore
 
 // Use only the extracted ZIP's engine and model, even on a development Mac.
 guard CommandLine.arguments.count == 2 else { exit(64) }
-let contents = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents")
+let app = URL(fileURLWithPath: CommandLine.arguments[1])
+let contents = app.appendingPathComponent("Contents")
 do {
     let start = Position()
     guard let opening = start.parse("e2e4") else { throw LabError.invalid }
     let line = try LabLine(start: start, moves: [opening])
     let legal = line.board.legalMoves
 
-    let engine = LocalEngine()
+    let connection = EngineConnection()
+    await connection.restore(in: app)
+    let engine = connection.engine
     defer { engine.disconnect() }
-    try await engine.connect(contents.appendingPathComponent("Helpers/stockfish"))
-    guard engine.name == "Stockfish 19" else { throw EngineProbe.Failure.wrongEngine }
+    guard connection.usingIncluded, engine.name == "Stockfish 19", engine.usesSmallNet else {
+        throw EngineProbe.Failure.wrongEngine
+    }
+    print("Verified automatic connection to packaged Stockfish 19 and Stockfish 19 SmallNet.")
     let reply = try await engine.opponentMove(in: line, settings: LabSettings())
     guard legal.contains(reply) else { throw EngineProbe.Failure.invalidResponse }
     print("Verified legal reply from packaged Stockfish 19.")

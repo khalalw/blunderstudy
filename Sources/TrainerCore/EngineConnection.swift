@@ -4,13 +4,18 @@ import Foundation
 import Observation
 import Security
 
-/// Only a packaged build ships this helper. Discovery never runs the binary.
+/// Discovery never runs a helper. Connection verifies the enclosing app first.
 public enum IncludedStockfish {
     public static let url = locate(in: Bundle.main.bundleURL)
+    private static let smallNetName = "stockfish-19-smallnet"
 
-    static func locate(in bundle: URL) -> URL? {
+    static func locateSmallNet(in bundle: URL) -> URL? {
+        locate(in: bundle, helper: smallNetName)
+    }
+
+    static func locate(in bundle: URL, helper: String = "stockfish") -> URL? {
         guard bundle.isFileURL, bundle.pathExtension == "app" else { return nil }
-        let executable = bundle.resolvingSymlinksInPath().appendingPathComponent("Contents/Helpers/stockfish")
+        let executable = bundle.resolvingSymlinksInPath().appendingPathComponent("Contents/Helpers/\(helper)")
         guard executable.path == executable.resolvingSymlinksInPath().path,
               (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
               FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
@@ -278,12 +283,18 @@ public final class EngineConnection {
     }
 
     public func restore() async {
-        await restore(included: IncludedStockfish.url, packaged: AppPaths.includesEngines) {
-            try await IncludedStockfish.verify(in: Bundle.main.bundleURL)
+        await restore(in: Bundle.main.bundleURL)
+    }
+
+    package func restore(in bundle: URL) async {
+        await restore(included: IncludedStockfish.locate(in: bundle), packaged: AppPaths.includesEngines(in: bundle),
+                      smallNet: IncludedStockfish.locateSmallNet(in: bundle)) {
+            try await IncludedStockfish.verify(in: bundle)
         }
     }
 
-    func restore(included: URL?, packaged: Bool = false, verifyBundle: () async throws -> Void) async {
+    func restore(included: URL?, packaged: Bool = false, smallNet: URL? = nil,
+                 verifyBundle: () async throws -> Void) async {
         guard !attempted, !Task.isCancelled else { return }
         attempted = true
         checking = true
@@ -302,6 +313,7 @@ public final class EngineConnection {
             } else if (packaged || included != nil), !preferences.bool(forKey: optOut) {
                 try await connectIncluded(included, verifyBundle: verifyBundle)
             }
+            await connectSmallNet(smallNet, verifyBundle: verifyBundle)
         } catch {
             if !Task.isCancelled {
                 message = remembered
@@ -319,12 +331,12 @@ public final class EngineConnection {
     // Switching back to the packaged default follows app updates. Only an
     // explicitly trusted executable should pin a path and enable worker consent.
     package func useIncluded() async {
-        await useIncluded(IncludedStockfish.url) {
+        await useIncluded(IncludedStockfish.url, smallNet: IncludedStockfish.locateSmallNet(in: Bundle.main.bundleURL)) {
             try await IncludedStockfish.verify(in: Bundle.main.bundleURL)
         }
     }
 
-    func useIncluded(_ file: URL?, verifyBundle: () async throws -> Void) async {
+    func useIncluded(_ file: URL?, smallNet: URL? = nil, verifyBundle: () async throws -> Void) async {
         guard !checking else { return }
         attempted = true
         checking = true
@@ -336,6 +348,7 @@ public final class EngineConnection {
             preferences.removeObject(forKey: optOut)
             remembered = false
             message = nil
+            await connectSmallNet(smallNet, verifyBundle: verifyBundle)
         } catch {
             if !Task.isCancelled { message = Self.includedFailure }
         }
@@ -350,6 +363,16 @@ public final class EngineConnection {
         }
         engine.misses = PracticeMissCache(directory: missCacheDirectory, digest: digest)
         selectedIncluded = true
+    }
+
+    // A missing or incompatible accelerator leaves the trusted primary engine in place.
+    private func connectSmallNet(_ file: URL?, verifyBundle: () async throws -> Void) async {
+        guard let file, engine.url != nil, !Task.isCancelled else { return }
+        try? await engine.connectSmallNet(file) {
+            try await verifyBundle()
+            let digest = try await Receipt.fingerprint(file)
+            return PracticeMissCache(directory: missCacheDirectory, digest: digest)
+        }
     }
 
     public func approve(_ selection: URL, resolved file: URL, remember: Bool) async {
@@ -375,6 +398,9 @@ public final class EngineConnection {
             remembered = remember
             selectedIncluded = false
             if remember { preferences.removeObject(forKey: optOut) }
+            await connectSmallNet(IncludedStockfish.locateSmallNet(in: Bundle.main.bundleURL)) {
+                try await IncludedStockfish.verify(in: Bundle.main.bundleURL)
+            }
         } catch {
             message = Task.isCancelled ? "Check canceled." : error.localizedDescription
         }
