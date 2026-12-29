@@ -86,7 +86,7 @@ class RetryMacTests(unittest.TestCase):
         self.assertFalse(ci.retry(self.run_info))
         self.assertEqual(self.writes, [])
 
-    def test_stop_after_two_retries_and_ignore_superseded_runs(self):
+    def test_ignore_ineligible_or_superseded_runs(self):
         for change in (dict(path=".github/workflows/other.yml"), dict(conclusion="cancelled"),
                        dict(conclusion="success")):
             with patch.dict(self.run_info, change):
@@ -97,13 +97,31 @@ class RetryMacTests(unittest.TestCase):
             self.assertFalse(ci.retry(self.run_info))
         with patch.dict(self.responses, {"actions/runs/42": dict(self.run_info, run_attempt=2)}):
             self.assertFalse(ci.retry(self.run_info))
-        for item in (self.run_info, self.mac, self.minimum):
-            item.update(run_attempt=2)
-        self.assertTrue(ci.retry(self.run_info))
-        for item in (self.run_info, self.mac, self.minimum):
-            item.update(run_attempt=3)
-        self.assertFalse(ci.retry(self.run_info))
-        self.assertEqual(self.writes, [("POST", "actions/runs/42/rerun-failed-jobs")])
+        self.assertEqual(self.writes, [])
+
+    def test_attempt_limits_include_the_initial_run(self):
+        self.run_info["head_repository"] = {"id": 21, "owner": {"login": "author"}}
+        self.responses["pulls?state=open&head=author%3Amain"] = [
+            dict(head=dict(sha=self.run_info["head_sha"], repo={"id": 21}))
+        ]
+        queue = "gh-readonly-queue/main/example"
+        self.responses["git/matching-refs/heads/" + queue] = [
+            dict(ref="refs/heads/" + queue, object={"sha": self.run_info["head_sha"]})
+        ]
+        for event, branch, limit in (
+            ("push", "main", 20),
+            ("pull_request", "main", 10),  # A fork's main branch is still a PR.
+            ("merge_group", queue, 10),
+        ):
+            with self.subTest(event=event):
+                self.writes.clear()
+                self.run_info.update(event=event, head_branch=branch)
+                self.minimum.update(conclusion="success" if event == "push" else "skipped")
+                for attempt in range(1, limit + 2):
+                    self.run_info.update(run_attempt=attempt)
+                    self.mac.update(run_attempt=attempt)
+                    self.assertEqual(ci.retry(self.run_info), attempt < limit)
+                self.assertEqual(self.writes, [("POST", "actions/jobs/101/rerun")] * (limit - 1))
 
     def test_merged_pr_cancels_only_the_two_pr_groups(self):
         workflows = ROOT / ".github/workflows"
