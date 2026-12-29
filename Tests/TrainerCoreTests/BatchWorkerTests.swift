@@ -10,6 +10,31 @@ struct BatchWorkerTests {
     private let stub = BatchWorker(testExecutable: URL(fileURLWithPath: "/usr/bin/false"),
                                    arguments: [], name: "Stockfish 19", digest: String(repeating: "0", count: 64))
 
+    @Test func coldPoolBoundsSSHHandshakesAndCancelsWaiters() async throws {
+        let starts = BatchHandshakes()
+        let first = (0..<8).map { _ in
+            Task { try await starts.run { try await Task.sleep(for: .seconds(10)) } }
+        }
+        defer { for task in first { task.cancel() } }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await starts.opening < 8, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await starts.opening == 8)
+        let queued = (0..<16).map { _ in Task { try await starts.run { 42 } } }
+        defer { for task in queued { task.cancel() } }
+        while await starts.waitingCount < 16, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await starts.waitingCount == 16)
+        queued[0].cancel()
+        await #expect(throws: CancellationError.self) { try await queued[0].value }
+        #expect(await starts.waitingCount == 15)
+        first[0].cancel()
+        for next in queued.dropFirst() { #expect(try await next.value == 42) }
+        #expect(await starts.waitingCount == 0)
+    }
+
     private func game(_ site: String = "Example", side: BoardPerspective = .white) throws -> LibraryGame {
         let bytes = Data("""
         [Event "Synthetic"]

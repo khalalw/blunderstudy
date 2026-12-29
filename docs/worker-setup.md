@@ -80,7 +80,9 @@ As root, stage only `id_ed25519.pub` as `worker.pub`, [install.py](../Scripts/wo
 
 ## Install on Ubuntu
 
-Supply approved `PIN` and `CLIENT_IP`. Installation hashes the engine without executing it and rejects existing accounts, groups or destinations. Choose 1–8 single-thread slots. Key expiry blocks new sessions after 1–24 hours (default eight). Existing sessions can continue. For access until revocation, replace `--hours 8` with `--persistent`.
+Supply approved `PIN` and `CLIENT_IP`. Installation hashes the engine without executing it and rejects existing accounts, groups or destinations. Choose 1–24 single-thread slots (default one). Each slot runs a separate Stockfish process for one position at a time. Start with the host’s physical core count or fewer and measure throughput and memory use before increasing it. More than eight slots requires an updated Mac app and worker. The Mac’s **Local workers** setting limits local work, including confirmation of proposed misses.
+
+Key expiry blocks new sessions after 1–24 hours (default eight). Existing sessions can continue. For access until revocation, replace `--hours 8` with `--persistent`.
 
 ```sh
 sudo /usr/bin/python3 -I -B /root/blunderstudy-stage/install.py install --apply \

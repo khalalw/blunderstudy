@@ -193,7 +193,7 @@ def main(argv=None):
     parser.add_argument("--sha256")
     parser.add_argument("--public-key", type=Path)
     parser.add_argument("--client-ip", help="one private IPv4 address of the connecting Mac")
-    parser.add_argument("--workers", type=int, choices=range(1, 9), default=1)
+    parser.add_argument("--workers", type=int, choices=range(1, 25), default=1)
     lifetime = parser.add_mutually_exclusive_group()
     lifetime.add_argument("--hours", type=int, choices=range(1, 25), help="worker key lifetime (default 8 hours)")
     lifetime.add_argument("--persistent", action="store_true", help="keep the restricted worker key until revoked")

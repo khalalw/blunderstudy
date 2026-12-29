@@ -65,33 +65,40 @@ public final class AnalysisPool {
             case .witness: recheckWitnesses && library.practice.daily == nil
             }
         }
+        let worker = library.temporary ? nil : engine.screeningWorker
+        let localSlots = 0..<engine.workerCount
+        let remoteSlots = engine.workerCount..<(engine.workerCount + (worker?.slots ?? 0))
         for (slot, work) in running {
             let valid = switch work.kind {
             case .screen: library.validScreen(work.ticket, engine)
             case .witness: library.validWitnessCheck(work.ticket, engine)
             default: library.validPreparation(work.ticket, engine)
             }
-            if slot >= engine.workerCount || !enabled(work.kind) || !valid {
+            if slot >= remoteSlots.upperBound || !enabled(work.kind) || !valid {
                 work.task.cancel()
                 running[slot] = nil
             }
         }
         let id = UUID()
         request = id
-        // Let valid in-flight work finish at fair temperature. Fill only the
-        // remaining capacity, including jobs still occupying higher slots.
-        let limit = reduced ? max(1, engine.workerCount / 2) : engine.workerCount
-        let free = (0..<engine.workerCount).filter { running[$0] == nil }.prefix(max(0, limit - running.count))
-        guard !free.isEmpty else { return }
+        // Reduce admission separately for each pool without cancelling valid work.
+        func free(_ slots: Range<Int>) -> [Int] {
+            let available = slots.filter { running[$0] == nil }
+            guard reduced else { return available }
+            let occupied = slots.count - available.count
+            return Array(available.prefix(max(0, max(1, slots.count / 2) - occupied)))
+        }
+        let local = free(localSlots), remote = free(remoteSlots)
+        guard !local.isEmpty || !remote.isEmpty else { return }
         let jobs = library.candidates(session: epoch, now: now)
         let allowed = Set(Kind.allCases.filter(enabled))
         let reserved = Set(running.values.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
         let preparing = Set(running.values.filter { $0.kind != .screen }.map { $0.ticket.gameID })
-        let plan = await jobs.select(capacity: free.count, allowed: allowed, starting: nextKind,
+        let plan = await jobs.select(local: local, remote: remote, worker: worker?.plan,
+                                     allowed: allowed, starting: nextKind,
                                      reserved: reserved, preparing: preparing)
         guard request == id, !Task.isCancelled, engine.backgroundSession == epoch else { return }
-        for (slot, choice) in zip(free, plan) {
-            let (kind, ticket, next) = choice
+        for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next
             let task = Task(priority: .utility) { [weak self] in
@@ -139,25 +146,40 @@ struct AnalysisCandidates: Sendable {
     let session: UUID
     let now: Date
 
-    func select(capacity: Int, allowed: Set<Kind>, starting: Int, reserved: Set<Exercise>,
-                preparing: Set<String>) async -> [(Kind, AnalysisTicket, Int)] {
+    func select(local: [Int], remote: [Int], worker: BatchPlan?, allowed: Set<Kind>, starting: Int,
+                reserved: Set<Exercise>, preparing: Set<String>) async -> [(Int, Kind, AnalysisTicket, Int)] {
         var reserved = reserved, preparing = preparing, start = starting
-        var choices = [(Kind, AnalysisTicket, Int)]()
+        var choices = [(Int, Kind, AnalysisTicket, Int)]()
+        // Only eligible screens can reserve a remote slot. AnalysisJobs rechecks
+        // the live plan before sending anything, including after a route change.
+        var queued = allowed.contains(.screen) ? screeningQueue : []
+        if let worker {
+            let byEligibility = Dictionary(grouping: queued, by: worker.permits)
+            let eligible = byEligibility[true] ?? []
+            queued = byEligibility[false] ?? []
+            for slot in remote {
+                guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: eligible) else { break }
+                choices.append((slot, .screen, ticket, start))
+                reserved.insert(.game(ticket.gameID, ticket.ply))
+            }
+        }
         var remaining = allowed
         let kinds = Kind.allCases
-        while choices.count < capacity && !remaining.isEmpty && !Task.isCancelled {
+        var slots = local[...]
+        while let slot = slots.first, !remaining.isEmpty && !Task.isCancelled {
             let kind = kinds[start]
             start = (start + 1) % kinds.count
             guard remaining.contains(kind) else { continue }
             let ticket = switch kind {
-            case .screen: screen(excluding: reserved)
+            case .screen: screen(excluding: reserved, in: queued)
             case .episode: episode(skipping: preparing)
             case .puzzle: puzzle(skipping: preparing)
             case .mixed: mixed(skipping: preparing)
             case .witness: witness(skipping: preparing)
             }
             guard let ticket else { remaining.remove(kind); continue }
-            choices.append((kind, ticket, start))
+            slots.removeFirst()
+            choices.append((slot, kind, ticket, start))
             reserved.insert(.game(ticket.gameID, ticket.ply))
             if kind != .screen { preparing.insert(ticket.gameID) }
         }
@@ -204,14 +226,17 @@ struct AnalysisCandidates: Sendable {
                                 now: now, excluding: waitingForTables)
     }
 
-    func screen(excluding: Set<Exercise>) -> AnalysisTicket? {
-        // Finish previously unseen decisions newest first. Older saved lines
-        // remain readable while their detector upgrades wait behind new imports.
-        let queued = games.filter { !reporting.contains($0.id) && analyses[$0.id]?.state == .queued }.sorted {
+    private var screeningQueue: [LibraryGame] {
+        games.filter { !reporting.contains($0.id) && analyses[$0.id]?.state == .queued }.sorted {
             ($0.game.playedAt ?? $0.imported, $0.id) > ($1.game.playedAt ?? $1.imported, $1.id)
         }
+    }
+
+    func screen(excluding: Set<Exercise>, in queued: [LibraryGame]? = nil) -> AnalysisTicket? {
+        // Finish previously unseen decisions newest first. Older saved lines
+        // remain readable while their detector upgrades wait behind new imports.
         var upgrade: AnalysisTicket?
-        for item in queued {
+        for item in queued ?? screeningQueue {
             guard let job = analyses[item.id] else { continue }
             for ply in job.pending(in: item) where !excluding.contains(.game(item.id, ply)) {
                 let ticket = AnalysisTicket(gameID: item.id, ply: ply, generation: job.generation, engineSession: session)

@@ -35,6 +35,7 @@ struct BatchPlan: Codable, Equatable, Sendable {
 
     // A study retains its local-only boundary after a completed sparring game.
     func permits(_ item: LibraryGame) -> Bool {
-        allowCompletedGames && !item.requiresLocalAnalysis && ["1-0", "0-1", "1/2-1/2"].contains(item.game.tags["Result"] ?? "")
+        allowCompletedGames && item.game.positions.first?.reversibleCount == 0 &&
+            !item.requiresLocalAnalysis && ["1-0", "0-1", "1/2-1/2"].contains(item.game.tags["Result"] ?? "")
     }
 }
