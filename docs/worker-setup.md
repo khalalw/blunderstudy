@@ -187,6 +187,8 @@ Alternatively, relaunch and confirm in Settings.
 open ".build/Blunderstudy.app" --args --completed-game-worker "$cfg" --allow-completed-game-upload
 ```
 
+For a worker on your LAN, allow Blunderstudy to access the local network when macOS asks. If Settings keeps showing **Reconnecting** even though the Terminal comparison passed, check **System Settings → Privacy & Security → Local Network** for Blunderstudy.
+
 Settings counts running, returned and saved moves. Saving requires validation and identical local assessments for proposed misses. Disconnections resume work locally. Sleep closes sessions. Reapprove timed plans afterward. Ongoing plans reconnect after restart or wake and retry interruptions with empty handshakes.
 
 ## Public puzzle scans

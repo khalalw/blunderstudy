@@ -159,7 +159,7 @@ public final class LocalEngine {
         let failure = error as? EngineProbe.Failure
         let retry = plan?.persistent == true && (failure == .timedOut || failure == .disconnected)
         useLocalAnalysis(reason: retry
-            ? "Worker disconnected. Analysis continues on this Mac while it reconnects."
+            ? "Analysis continues on this Mac while the worker reconnects. If the worker is on your network, check System Settings → Privacy & Security → Local Network."
             : "Worker unavailable or result invalid. Analysis continues locally.", retry: retry)
     }
 
