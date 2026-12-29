@@ -44,6 +44,7 @@ ditto --noextattr --norsrc --noqtn "$base" "$app"
 contents="$app/Contents"
 resources="$contents/Resources"
 engine="$contents/Helpers/stockfish"
+smallnet="$contents/Helpers/stockfish-19-smallnet"
 mkdir "$contents/Helpers" "$resources/Stockfish"
 install -m 644 THIRD_PARTY_NOTICES.md "$resources/"
 
@@ -57,7 +58,8 @@ env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$work" MACOSX_DEPLOYMENT_TARGET=
         mac_target_flags="-mmacosx-version-min=15.0 -arch arm64"
 install -m 755 "$source_dir/src/stockfish" "$engine"
 install -m 644 "$source_dir/AUTHORS" "$source_dir/Copying.txt" "$source_dir/README.md" "$resources/Stockfish/"
-for executable in "$contents/MacOS/Blunderstudy" "$engine"; do
+bash Scripts/build-smallnet.sh "$inputs" "$contents"
+for executable in "$contents/MacOS/Blunderstudy" "$engine" "$smallnet"; do
     lipo "$executable" -verify_arch arm64
     if LC_ALL=C grep -aFq -e "$HOME/" -e "$root/" "$executable"; then
         fail "Private build path found in an executable."
@@ -68,14 +70,17 @@ bash Scripts/package-maia.sh "$inputs" "$resources/Maia.mlmodelc"
 [[ -z "$(find "$contents" \( -iname '*python*' -o -iname '*torch*' -o -name '*.py' -o -name '*.pyc' \
     -o -name 'maia3-uci' -o -name 'venv' \) -print -quit)" ]] || fail "Unexpected legacy Maia runtime in app."
 
-for target in "$engine" "$app"; do
+for target in "$engine" "$smallnet" "$app"; do
     codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
     codesign --verify --strict --deep "$target"
 done
 # Test the embedded net away from the source and input directories.
 (cd "$work" && "$engine" go depth 1 > smoke.txt)
-grep -q '^Stockfish 19 ' "$work/smoke.txt"
+grep -q '^Stockfish 19 by ' "$work/smoke.txt"
 grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smoke.txt"
+(cd "$work" && "$smallnet" go depth 1 > smallnet.txt)
+grep -q '^Stockfish 19 SmallNet by ' "$work/smallnet.txt"
+grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smallnet.txt"
 
 if [[ "$identity" != - ]]; then
     ditto -c -k --keepParent "$app" "$work/submit.zip"

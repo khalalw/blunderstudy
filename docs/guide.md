@@ -257,7 +257,7 @@ Open **Settings → Resources** to check installed tools. Choose **Refresh** aft
 
 The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
 
-Playing the saved solution to a puzzle from your games gets immediate credit. Stockfish can start checking that move while you think. If you try a different move, it compares both moves locally. A sound alternative earns credit and leaves the solution unchanged.
+Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. It can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
 
 Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 

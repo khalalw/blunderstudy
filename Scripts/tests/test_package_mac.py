@@ -1,4 +1,5 @@
 """Exercise release guards without building, signing or sending anything."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ class MacPackageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.script = self.root / "Scripts/package-mac.sh"
         self.script.parent.mkdir()
         shutil.copyfile(Path(__file__).resolve().parents[1] / self.script.name, self.script)
@@ -51,6 +52,63 @@ class MacPackageTests(unittest.TestCase):
             self.assertIn(path.name + ": FAILED", output)
         self.assertEqual(network.read_bytes(), b"invalid network")
 
+    def smallnet_fixture(self):
+        names = ("Stockfish-sf_19.tar.gz", "lichess-smallnet.patch", "nn-61e7af4bb97d.nnue")
+        builder = self.script.with_name("build-smallnet.sh")
+        shutil.copyfile(Path(__file__).resolve().parents[1] / builder.name, builder)
+        builder.with_name("release-inputs.txt").write_text("".join(
+            f"{hashlib.sha256(name.encode()).hexdigest()}  {name}  https://example.invalid\n" for name in names))
+        return builder, names
+
+    def test_smallnet_rejects_corrupt_inputs_before_extraction(self):
+        builder, names = self.smallnet_fixture()
+        for name in names:
+            with self.subTest(name=name):
+                (self.root / name).write_bytes(b"corrupt")
+                result = subprocess.run(["bash", builder, self.root, self.app / "Contents"],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name + ": FAILED", result.stdout + result.stderr)
+                (self.root / name).write_text(name)
+        self.assertFalse((self.app / "Contents/Helpers").exists())
+
+    def test_smallnet_rechecks_cached_inputs_offline(self):
+        builder, names = self.smallnet_fixture()
+        cache = self.root / "Library/Caches/Blunderstudy-release"
+        env = dict(HOME=str(self.root), PATH=f"{self.root}:{os.environ['PATH']}")
+        curl = self.root / "curl"
+        curl.write_text('#!/bin/bash\nfile="${!#}"\nprintf %s "${file##*/}" > "$file"\n')
+        curl.chmod(0o755)
+        # Stop once all three checks pass, before any extraction or compilation.
+        tar = self.root / "tar"
+        tar.write_text("#!/bin/sh\nexit 97\n")
+        tar.chmod(0o755)
+
+        def build():
+            return subprocess.run(["bash", builder, "--local", self.app / "Contents"],
+                                  env=env, capture_output=True, text=True)
+
+        self.assertEqual(build().returncode, 97)
+        self.assertCountEqual([file.name for file in cache.iterdir()], names)
+        curl.write_text('#!/bin/sh\ntouch "$HOME/attempted-download"\nexit 6\n')
+        self.assertEqual(build().returncode, 97)
+        network = cache / names[-1]
+        network.write_bytes(b"corrupt")
+        self.assertIn(network.name + ": FAILED", build().stdout)
+        network.unlink()
+        network.symlink_to(cache / names[0])
+        self.assertIn("Expected a regular file", build().stderr)
+        self.assertFalse((self.root / "attempted-download").exists())
+
+        network.unlink()
+        env["BLUNDERSTUDY_SMALLNET_INPUTS"] = str(cache)
+        self.assertNotEqual(build().returncode, 0)
+        self.assertFalse((self.root / "attempted-download").exists())
+        del env["BLUNDERSTUDY_SMALLNET_INPUTS"]
+        fallback = build()
+        self.assertEqual(fallback.returncode, 0)
+        self.assertIn("Building without SmallNet", fallback.stderr)
+
     def test_notarization_requires_explicit_identity_and_profile(self):
         for args in [("--notarize", "-", "profile"),
                      ("--notarize", "Developer ID Application: Example", ""),
@@ -65,20 +123,34 @@ class MacPackageTests(unittest.TestCase):
             tool.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
             tool.chmod(0o755)
 
-        for name in ("codesign", "spctl", "lipo", "shasum"):
+        for name in ("spctl", "lipo", "shasum"):
             stub(name)
+        stub("codesign", """
+case "$*" in
+    --force*"/Helpers/stockfish-19-smallnet") touch "$HOME/signed-smallnet" ;;
+    --force*"Blunderstudy.app") [[ -f "$HOME/signed-smallnet" ]] || exit 1 ;;
+esac""")
         stub("env", """
 if [[ " $* " != *" make "* ]]; then exec /usr/bin/env "$@"; fi""")
+        stub("Scripts/build-smallnet.sh", r"""
+[[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents ]] || exit 1
+[[ -f "$1/lichess-smallnet.patch" && -f "$1/nn-61e7af4bb97d.nnue" ]] || exit 1
+engine="$2/Helpers/stockfish-19-smallnet"
+printf '#!/bin/sh\necho Stockfish 19 SmallNet by the Stockfish developers\necho bestmove e2e4\n' > "$engine"
+chmod +x "$engine"
+""")
         stub("Scripts/package-maia.sh", """
 [[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents/Resources/Maia.mlmodelc ]]
 mkdir "$2"
 if [[ "$FAILURE" = legacy ]]; then touch "$2/../libpython.dylib"; fi""")
         stub(self.app.parent / "PackageSmoke", """
-[[ $# = 1 && "$1" = "$HOME/Blunderstudy.app" && "$CFFIXED_USER_HOME" = "$HOME" ]]
-[[ -f "$1/extracted" && -x "$1/Contents/Helpers/stockfish" && -d "$1/Contents/Resources/Maia.mlmodelc" ]]
+[[ $# = 1 && "$1" = "$HOME/Blunderstudy.app" && "$CFFIXED_USER_HOME" = "$HOME" ]] || exit 1
+[[ -f "$1/extracted" && -x "$1/Contents/Helpers/stockfish" && -d "$1/Contents/Resources/Maia.mlmodelc" ]] || exit 1
+[[ -x "$1/Contents/Helpers/stockfish-19-smallnet" ]] || exit 1
 echo "Checked extracted players"
 [[ ! -f "$1/bad-reply" ]]""")
-        for name in ("THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue"):
+        for name in ("THIRD_PARTY_NOTICES.md", "Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue",
+                     "lichess-smallnet.patch", "nn-61e7af4bb97d.nnue"):
             (self.root / name).touch()
         stub("uname", '[[ "$1" = -s ]] && echo Darwin || echo arm64')
         stub("ditto", """
@@ -88,13 +160,14 @@ case "$1" in
     -x) mkdir "$4"
         cp -R "$(dirname "$3")/Blunderstudy.app" "$4/"
         touch "$4/Blunderstudy.app/extracted"
+        if [[ "$FAILURE" = smallnet ]]; then rm "$4/Blunderstudy.app/Contents/Helpers/stockfish-19-smallnet"; fi
         if [[ "$FAILURE" = reply ]]; then touch "$4/Blunderstudy.app/bad-reply"; fi ;;
 esac""")
         stub("tar", r"""
 cd "$4"
 mkdir -p Stockfish-sf_19/src
 touch Stockfish-sf_19/{AUTHORS,Copying.txt,README.md}
-printf '#!/bin/sh\necho Stockfish 19 test\necho bestmove e2e4\n' > Stockfish-sf_19/src/stockfish""")
+printf '#!/bin/sh\necho Stockfish 19 by the Stockfish developers\necho bestmove e2e4\n' > Stockfish-sf_19/src/stockfish""")
         stub("plutil", 'cat "$4"')
         stub("xcrun", """
 echo "$2" >> "$HOME/events"
@@ -123,6 +196,12 @@ esac""")
         result, _ = self.simulate("local", failure="reply")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Checked extracted players", result.stdout)
+        self.assertFalse(list((self.root / ".build").glob("distribution.*")))
+
+    def test_missing_extracted_smallnet_blocks_distribution(self):
+        result, _ = self.simulate("local", failure="smallnet")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Checked extracted players", result.stdout)
         self.assertFalse(list((self.root / ".build").glob("distribution.*")))
 
     def test_notary_failure_shows_apple_log_if_available_and_never_staples(self):
