@@ -99,6 +99,7 @@ extension EndgameTables {
         guard explaining else { return summary }
         let other = board.parse(move.assessment.best).map(board.san)
         guard let change = current.resultChange(played: item.game.san[index], alternative: other) else { return summary }
-        return change + "\n" + summary
+        let chance: MissedChance = current.before == .draw ? .draw : .win
+        return chance.rawValue + " · " + change + "\n" + summary
     }
 }

@@ -314,6 +314,14 @@ struct BatchWorkerTests {
         #expect(engine.workerRunning == 0)
         #expect(engine.workerReturned == 2)
         #expect(engine.workerVerified == 2)
+        for _ in 0..<2 {
+            let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+            try #require(!item.playerPlies.contains(ticket.ply))
+            await library.analyze(ticket, using: engine)
+            let reply = try #require(library.analyses[item.id]?.reportMove(at: ticket.ply))
+            #expect(reply.engine == engine.name && library.analyses[item.id]?.results[ticket.ply] == nil)
+        }
+        #expect(engine.workerReturned == 2 && engine.workerVerified == 2)
         engine.useLocalAnalysis()
         let reopened = try await open()
         #expect(reopened.analyses[item.id]?.results.count == 2)

@@ -291,12 +291,47 @@ struct PracticePartsTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [file.lastPathComponent])
     }
 
-    @MainActor @Test func mismatchedReminderKeyProtectsTheOriginal() async throws {
+    @MainActor @Test func v29KeepsPausedPlayerChecksAndSplitReminders() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let game = try game(), store = try LocalStore(file: file)
+        let practice = try populated(game)
+        var job = GameAnalysis(game)
+        job.set(.paused)
+        try store.save(adding: [game.record], practice: JSONEncoder().encode(practice), revision: 0, analyses: [job])
+        let original = try Connection.transaction(path: file.path) { db in
+            try db.run("PRAGMA user_version = 29")
+            return try db.practiceData()
+        }
+        let library = Library()
+        await library.open(file: file)
+        try #require(library.ready && !library.temporary && library.problem == nil)
+        #expect(library.practice == practice)
+        let paused = try #require(library.analyses[game.id])
+        #expect(paused.state == .paused && paused.pendingAnalysis(in: game) == game.playerPlies)
+        #expect(throws: StorageError.self) { try store.checkpoint([job], revision: 1) }
+        _ = try LocalStore(file: file)
+        try Connection.transaction(path: file.path) { (db: Connection) throws -> Void in
+            #expect(try db.number("PRAGMA user_version") == LocalStore.schemaVersion)
+            #expect(try db.number("SELECT revision FROM changes") == 2)
+            #expect(try db.practiceData() == original)
+        }
+        let backups = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Before-v30-") }
+        try #require(backups.count == 1)
+        try Connection.transaction(path: backups[0].path) { (db: Connection) throws -> Void in
+            #expect(try db.number("PRAGMA user_version") == 29)
+            #expect(try LocalStore.snapshot(db, recover: false).practice == practice)
+        }
+    }
+
+    @MainActor @Test(arguments: [29, LocalStore.schemaVersion])
+    func mismatchedReminderKeyProtectsTheOriginal(_ version: Int) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let game = try game(), store = try LocalStore(file: file)
         try store.save(adding: [game.record], practice: JSONEncoder().encode(populated(game)), revision: 0)
         try Connection.transaction(path: file.path) { db in
             try db.run("UPDATE reminders SET id = ?", key: PracticeParts.ReminderRow.key(.game(game.id, 2)))
+            try db.run("PRAGMA user_version = \(version)")
         }
         let bytes = try Data(contentsOf: file)
         #expect(throws: StorageError.self) { try store.read() }

@@ -27,7 +27,7 @@ public struct StorageError: LocalizedError {
 public struct LocalStore: Sendable {
     private let path: String
     var file: URL { URL(fileURLWithPath: path) }
-    static let schemaVersion = 29
+    static let schemaVersion = 30
 
     public init(file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -53,12 +53,14 @@ public struct LocalStore: Sendable {
                 // Validate existing split rows before creating tables or a backup. A damaged
                 // original can still supply verified games in a temporary session.
                 if version >= 27 {
-                    // An unexpected second schedule must never be merged with the inline one.
-                    guard try db.number("SELECT count(*) FROM sqlite_schema WHERE name = 'reminders' COLLATE NOCASE") == 0
-                    else { return }
+                    if version < 29 {
+                        // An unexpected second schedule must never be merged with the inline one.
+                        guard try db.number("SELECT count(*) FROM sqlite_schema WHERE name = 'reminders' COLLATE NOCASE") == 0
+                        else { return }
+                    }
                     if let head = legacyPractice {
                         previous = head
-                        previous.reminders = nil
+                        if version < 29 { previous.reminders = nil }
                         if version == 27 {
                             previous.mixedViews = nil
                             previous.measurements = nil
@@ -104,6 +106,8 @@ public struct LocalStore: Sendable {
             // v23 could reject five-ply lines and drop peek information.
             // v24 would drop first decisions beyond preparation on its next
             // practice save. The optional field needs no journal rewrite.
+            // v29 could isolate a paused or queued game as damaged when
+            // only opponent replies remain. No tables need rewriting.
             if version < Self.schemaVersion {
                 // Older apps check the schema only on open. Invalidate their
                 // outstanding revisions even if no game needs reanalysis.

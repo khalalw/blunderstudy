@@ -88,6 +88,82 @@ struct ReviewChangeTests {
         }
     }
 
+    @Test(arguments: [BoardPerspective.white, .black])
+    func onlyAnAgreedPairOfMistakesCreditsThePreviousMove(player: BoardPerspective) throws {
+        let entry = try item("1.a3 c5 1/2-1/2", side: player)
+        var job = GameAnalysis(entry)
+        let game = entry.game
+        let miss = try assessment("c7c5", "e7e5", before: "cp 300", after: "cp 49")
+        try record(miss, at: 1, in: entry, job: &job)
+        #expect(game.missedChance(at: 1, analysis: job) == .win)
+        #expect(game.reviewExplanation(at: 1, analysis: job)?.contains("gave") == false)
+        let earlier = try assessment("a2a3", "d2d4", before: "cp 0", after: "cp -300")
+        try record(earlier, at: 0, in: entry, job: &job)
+        let note = player == .black ? "With a3, your opponent gave you a winning position." :
+            "With a3, you gave your opponent a winning position."
+        for report in [false, true] {
+            let text = try #require(game.reviewNote(at: 1, analysis: job, inReport: report)?.text)
+            #expect(text.contains(note) && text.contains("e5"))
+        }
+        #expect(job.grade(at: 1) == .miss && job.reportMove(at: 1)?.assessment == miss)
+        #expect(game.quality(at: 1, analysis: job) == .missed)
+        #expect(game.missedChance(at: 0, analysis: job) == nil)
+        #expect(game.missedChance(at: 2, analysis: job) == nil)
+
+        let alreadyLosing = try assessment("a2a3", "d2d4", before: "cp -300", after: "cp -800")
+        try record(alreadyLosing, at: 0, in: entry, job: &job)
+        #expect(game.reviewExplanation(at: 1, analysis: job)?.contains("gave") == false)
+
+        var unconfirmed = miss
+        unconfirmed.witness = nil
+        for result in [unconfirmed, try assessment("c7c5", "e7e5", early: "cp 299"),
+                       try assessment("c7c5", "e7e5", after: "cp 50"),
+                       try assessment("c7c5", "e7e5", after: "cp 310")] {
+            try record(result, at: 1, in: entry, job: &job)
+            #expect(game.missedChance(at: 1, analysis: job) == nil)
+        }
+    }
+
+    @Test func aDrawNeedsALegalResourceEvenWhenTheScoreWasEqual() throws {
+        let entry = try item("1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 e5 0-1", side: .black)
+        var job = GameAnalysis(entry)
+        try record(assessment("f6g8", "e7e5", before: "cp 0", after: "cp -400"), at: 3, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 3, analysis: job) == nil)
+        try record(assessment("e7e5", "f6g8", before: "cp 0", after: "cp -400"), at: 7, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 7, analysis: job) == .draw)
+        #expect(entry.game.reviewExplanation(at: 7, analysis: job) == "A draw claim was available here.")
+        try record(assessment("e7e5", "f6g8"), at: 7, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 7, analysis: job) == nil)
+    }
+
+    @Test func aStalemateCanMissAnImmediateMate() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "k7/2Q5/2K5/8/8/8/5PPP/8 w - - 0 1"]
+
+        1.Qb6 1/2-1/2
+        """, side: .black)
+        var job = GameAnalysis(entry)
+        try record(assessment("c7b6", "c7b7", before: "mate 1"), at: 0, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 0, analysis: job) == .mate)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) == "Qb6 stalemates. Qb7# was checkmate.")
+        try record(assessment("c7b6", "c7b7", before: "mate 1", early: "cp 0"), at: 0, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 0, analysis: job) != .mate)
+    }
+
+    @Test func aCaptureCanSecureAnImmediateDraw() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "7k/8/8/8/8/8/4r3/4K3 w - - 0 1"]
+
+        1.Kd1 0-1
+        """, side: .white)
+        var job = GameAnalysis(entry)
+        try record(assessment("e1d1", "e1e2", before: "cp 0", after: "cp -400"), at: 0, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 0, analysis: job) == .draw)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) == "Kxe2 would have drawn immediately.")
+    }
+
     @Test func countedMissWithoutABadgeNamesTheQuietAlternativeAndAgreedReply() throws {
         for (side, played, best, alternative) in [
             (BoardPerspective.white, "c3c4 g6g5", "a1b2 g6g5", "Kb2"),
@@ -563,6 +639,7 @@ struct ReviewChangeTests {
             try record(assessment(actual, finish, before: "mate 1"), at: index + 1, in: entry, job: &job)
             let missed = try #require(entry.game.reviewExplanation(at: index + 1, analysis: job))
             #expect(missed.contains(san) && missed.contains("misses"))
+            #expect(entry.game.missedChance(at: index + 1, analysis: job) == .mate)
         }
     }
 
@@ -574,6 +651,7 @@ struct ReviewChangeTests {
         try record(result, at: 6, in: entry, job: &job)
         #expect(entry.game.reviewExplanation(at: 6, analysis: job) != nil)
         job.toggleDispute(6)
+        #expect(entry.game.missedChance(at: 6, analysis: job) == nil)
         #expect(entry.game.reviewExplanation(at: 6, analysis: job) == nil)
         #expect(entry.game.reviewNote(at: 6, analysis: job, inReport: true) == nil)
         #expect(job.grade(at: 6) == nil && GameMoment(item: entry, ply: 6).grade(in: [entry.id: job]) == nil)
@@ -600,6 +678,7 @@ struct ReviewChangeTests {
         end.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: .distantPast,
                              checked: .distantPast, before: .draw, best: .draw, played: .draw), at: 0)
         #expect(ending.game.reviewExplanation(at: 0, analysis: end)?.contains("passed pawn") == true)
+        #expect(ending.game.missedChance(at: 0, analysis: end) == nil)
         #expect(end.grade(at: 0) == .sound && GameReport(item: ending, analysis: end).turningPoints.isEmpty)
         #expect(end.keyMomentCount(in: ending) == 0)
     }

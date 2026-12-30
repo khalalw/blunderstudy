@@ -287,7 +287,7 @@ struct AnalysisBar: View {
             HStack(spacing: 12) {
                 Image(systemName: "cpu").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 3) {
-                    let route = engine.remoteScreening && !library.temporary ? "Remote game analysis" : "Local analysis"
+                    let route = engine.remoteScreening && !library.temporary ? "Local analysis + private worker" : "Local analysis"
                     Text("\(route)  ·  \(queued.count) queued  ·  \(paused.count) paused")
                         .font(.headline)
                     if let issue = library.analysisProblem {
@@ -330,13 +330,15 @@ struct GameAnalysisActions: View {
 
     var body: some View {
         let job = library.analyses[item.id]
-        let count = item.playerPlies.count - (job?.pending(in: item).count ?? item.playerPlies.count)
-        if count < item.playerPlies.count {
+        let remaining = job?.pendingAnalysis(in: item).count ?? item.game.moves.count
+        if remaining > 0 {
             if job?.state == .queued {
                 Button("Pause analysis") { library.setAnalysis(.paused, for: [item]) }
                     .buttonStyle(DeskButton())
             } else {
-                Button(count > 0 || job?.state == .paused ? "Resume analysis" : "Analyze my moves") {
+                let title = job?.state == .paused ? "Resume analysis" :
+                    (remaining < item.game.moves.count ? "Analyze missing moves" : "Analyze game")
+                Button(title) {
                     library.setAnalysis(.queued, for: [item])
                 }.buttonStyle(DeskButton(primary: primary))
             }
@@ -357,7 +359,16 @@ extension GameAnalysis {
         }
     }
 
+    func analysisTotal(in item: LibraryGame) -> Int {
+        analyzesBothSides ? item.game.moves.count : item.playerPlies.count
+    }
+
     func progress(in item: LibraryGame) -> String {
+        let total = analysisTotal(in: item)
+        return "\(total - pendingAnalysis(in: item).count)/\(total) moves checked" + queueStatus
+    }
+
+    func materialProgress(in item: LibraryGame) -> String {
         let plies = item.playerPlies
         let screened = plies.count { results[$0]?.assessment.material?.current == true }
         return "\(screened)/\(plies.count) moves screened" + queueStatus

@@ -124,6 +124,8 @@ struct EngineSettings: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 ProfileEditor(title: "Automatic analysis", profile: $engine.automatic, interactive: false)
+                Text("This preset checks your moves. Drafts run on this Mac, and opponent moves use the local Standard preset.")
+                    .font(.callout).foregroundStyle(Desk.muted)
                 Stepper("Local workers  \(engine.workerCount)", value: $engine.workerCount,
                         in: 1...LocalEngine.workerLimit)
                 Text("One thread per local worker · up to \(engine.workerCount * engine.automatic.memory) MB of hash memory. Explore and practice have a separate process.")

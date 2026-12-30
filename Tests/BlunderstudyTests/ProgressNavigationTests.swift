@@ -135,8 +135,14 @@ struct ProgressNavigationTests {
 
         #expect(ProgressTab.allCases.map(\.rawValue) == ["Dashboard", "Openings", "Skills", "Practice history", "Reports"])
         if withGames {
+            let item = try #require(library.games.first)
+            try await press("Queue analysis for 1 game")
+            #expect(library.analyses[item.id]?.pendingAnalysis(in: item) == item.playerPlies)
+            library.setAnalysis(.idle, for: [item])
             try await press("Full report for attacked pieces")
-            _ = try await require("Queue 1 game")
+            try await press("Queue 1 game")
+            #expect(library.analyses[item.id]?.pendingAnalysis(in: item) == item.playerPlies)
+            library.setAnalysis(.idle, for: [item])
             try await press("Coverage")
             try await press("Findings")
             try await press("Back to Dashboard")

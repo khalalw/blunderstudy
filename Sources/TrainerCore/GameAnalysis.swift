@@ -26,15 +26,21 @@ public extension LibraryGame {
     }
 }
 
-/// Only missing player moves are work. No separate cursor can get ahead of a committed line.
+/// Derive progress from committed moves so a cursor can never outrun a saved line.
 public struct GameAnalysis: Codable, Sendable {
     public enum State: String, Codable, Sendable { case queued, paused, idle }
 
     public let gameID: String
     public private(set) var state = State.idle
     public private(set) var results: [Int: ReviewedMove] = [:]
-    // Keep opponent moves out of player metrics, screening and puzzles.
+    // Keep opponent moves out of player metrics and puzzles.
     private var replies: [Int: ReviewedMove]?
+    // Missing on older queues. A resume keeps the scope of the original request.
+    private var requestedReplies: Bool?
+    // A completed game retains its place in this batch. Otherwise finishing
+    // one recent report would promote another old game into the first ten.
+    private(set) var queueBatch: UUID?
+    public var analyzesBothSides: Bool { state == .idle || requestedReplies == true }
     private(set) var earlier: [Int: [ReviewedMove]]?
     private(set) var endings: [Int: [EndingReview]]?
 
@@ -185,13 +191,14 @@ public struct GameAnalysis: Codable, Sendable {
         generation = UUID()
     }
 
-    mutating func recordReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame) throws {
+    mutating func recordReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame, screening: Bool = false) throws {
         guard item.id == gameID, Self.validReply(review, at: index, in: item) else {
             throw EngineProbe.Failure.invalidResponse
         }
         preserve(index)
         if replies == nil { replies = [:] }
         replies?[index] = review
+        didRecord(in: item, screening: screening)
     }
 
     private static func validReply(_ review: ReviewedMove, at index: Int, in item: LibraryGame) -> Bool {
@@ -218,19 +225,50 @@ public struct GameAnalysis: Codable, Sendable {
         generation = UUID()
     }
 
+    /// Player-only coverage for training and detector upgrades.
     public func pending(in item: LibraryGame) -> [Int] {
         item.playerPlies.filter {
             !disputed($0) && results[$0]?.stale != false
         }
     }
 
+    func needsPlayerMoves(in item: LibraryGame) -> Bool {
+        item.game.moves.indices.contains {
+            item.game.positions[$0].turn == item.side && !disputed($0) && results[$0]?.stale != false
+        }
+    }
+
+    func canPreparePuzzles(in item: LibraryGame) -> Bool {
+        state == .idle || (state == .queued && analyzesBothSides && !needsPlayerMoves(in: item))
+    }
+
+    /// An idle game's next explicit request can fill earlier reports missing replies.
+    public func pendingAnalysis(in item: LibraryGame) -> [Int] {
+        item.game.moves.indices.filter { needsAnalysis(at: $0, in: item) }
+    }
+
+    func needsAnalysis(at ply: Int, in item: LibraryGame) -> Bool {
+        item.game.moves.indices.contains(ply) && !disputed(ply) && unchecked(ply, in: item)
+    }
+
+    private func unchecked(_ ply: Int, in item: LibraryGame) -> Bool {
+        if item.game.positions[ply].turn == item.side { return results[ply]?.stale != false }
+        return analyzesBothSides && replies?[ply] == nil
+    }
+
     // A completed older job opts into the new detector once. Explicit stops,
     // partially checked files, paused jobs and untouched imports stay untouched.
-    mutating func queueUpgrade(in item: LibraryGame) -> Bool {
+    mutating func queueUpgrade(in item: LibraryGame, batch: UUID? = nil) -> Bool {
         // Older releases could queue a disputed move. Leave the correction
         // in place and retire an empty queue without discarding its report.
-        if state == .queued && pending(in: item).isEmpty {
+        if state == .queued && pendingAnalysis(in: item).isEmpty {
             set(.idle)
+            return true
+        }
+        // Older queued jobs join this batch without changing scope.
+        // Leave paused records untouched until the player resumes them.
+        if state == .queued, queueBatch == nil, let batch {
+            queueBatch = batch
             return true
         }
         guard state == .idle, requestedDetector != MaterialReview.version || requestedComparisons != true ||
@@ -245,7 +283,7 @@ public struct GameAnalysis: Codable, Sendable {
               requestedDetector != MaterialReview.previousVersion || item.playerPlies.allSatisfy({
                   disputed($0) || results[$0]?.assessment.material?.supportedPrimary == true
               }) else { return false }
-        set(.queued)
+        set(.queued, playerOnly: true, batch: batch)
         return true
     }
 
@@ -253,7 +291,13 @@ public struct GameAnalysis: Codable, Sendable {
 
     init(_ item: LibraryGame) { gameID = item.id }
 
-    mutating func set(_ state: State) {
+    mutating func set(_ state: State, playerOnly: Bool = false, batch: UUID? = nil) {
+        if self.state == .idle && state == .queued {
+            requestedReplies = !playerOnly
+            queueBatch = batch
+        } else if state == .queued && queueBatch == nil {
+            queueBatch = batch
+        }
         requestedRules = ReviewedMove.rulesVersion
         requestedDetector = MaterialReview.version
         requestedComparisons = true
@@ -271,7 +315,11 @@ public struct GameAnalysis: Codable, Sendable {
         mixed?[ply] = nil
         puzzleChecks?[ply] = nil
         puzzleFollowUps?[ply] = nil
-        if pending(in: item).isEmpty {
+        didRecord(in: item, screening: screening)
+    }
+
+    private mutating func didRecord(in item: LibraryGame, screening: Bool) {
+        if !item.game.moves.indices.contains(where: { needsAnalysis(at: $0, in: item) }) {
             set(.idle)
         } else if !screening {
             // Sibling screeners share a generation until the queue is edited or complete.
@@ -281,7 +329,7 @@ public struct GameAnalysis: Codable, Sendable {
 
     func validate(in item: LibraryGame) -> Bool {
         // A disputed move can still be stale in an older saved queue.
-        gameID == item.id && (state == .idle || item.playerPlies.contains { results[$0]?.stale != false })
+        gameID == item.id && (state == .idle || item.game.moves.indices.contains { unchecked($0, in: item) })
             && (replies ?? [:]).allSatisfy { Self.validReply($0.value, at: $0.key, in: item) }
             && (episodes ?? [:]).allSatisfy { ply, check in
                 guard let source = results[ply] else { return false }
@@ -313,6 +361,8 @@ public struct AnalysisTicket: Equatable, Sendable {
     public let ply: Int
     let generation: UUID
     let engineSession: UUID
+    // A draft ticket addresses a board, including the final position.
+    var isDraft = false
 }
 
 public enum AnalysisHold: String, Sendable {

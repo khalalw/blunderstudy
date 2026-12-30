@@ -308,6 +308,18 @@ public extension Assessment {
         replayScore(mover: mover)?.label
     }
 
+    /// An agreed solution can still be available when there is a score gap.
+    package var hasReviewLines: Bool { witness != nil || (scores?.usable ?? stable) }
+
+    /// Both values come from the position before the selected move, even
+    /// when adjacent moves have different search settings or missing scores.
+    func replayComparison(mover: BoardPerspective) -> String? {
+        guard let played = replayEvaluation(mover: mover), let pair = reviewEvidence,
+              pair.early.best.mate?.signum() == pair.late.best.mate?.signum(),
+              let best = pair.late.best.forWhite(mover: mover, compact: true) else { return nil }
+        return "\(best.label) → \(played)"
+    }
+
     func replayScore(mover: BoardPerspective) -> WhiteEvaluation? {
         guard let evidence = reviewEvidence, evidence.valid, scores?.usable == true else { return nil }
         guard evidence.early.played.mate?.signum() == evidence.late.played.mate?.signum() else { return nil }

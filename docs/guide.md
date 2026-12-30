@@ -115,7 +115,7 @@ Use finished standard games and independent study only. Never use analysis or pr
 
 1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
-3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
+3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
 
 Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens **Set position**. Both work offline. For a Lichess link, **Fetch game** sends only the public game ID to Lichess without signing in. Confirm import separately. Chess.com links show instructions only.
 
@@ -129,11 +129,19 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 ## Review a game
 
-In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
+In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
+
+For large imports, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. As soon as your moves in a game are checked, Stockfish can start verifying your personal puzzles from it. Pausing and resuming keeps the same order.
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
-Select a move by either side to read what it did. A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Even without a complete search, comments can point out a mate threat, a pin, a change in the center or a rook taking an open file. A pin alone doesn’t mean a piece is lost. Reading the commentary never starts a search.
+**Missed win** means both checks found a winning advantage that slipped to an equal or worse position. This is an engine estimate. **Missed mate** identifies a missed checkmate. **Missed draw** needs a concrete drawing resource, such as a legal draw claim or a tablebase result. A broader **Missed opportunity** can mean you could have punished an earlier mistake. These descriptions leave your practice grades unchanged.
+
+Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** to return. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
+
+Choose **Check** or **Recheck** in the move list for a fresh local comparison of that move. Only your own moves count toward personal practice and statistics.
+
+A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Even without a complete search, comments can point out a mate threat, a pin, a change in the center or a rook taking an open file. A pin alone doesn’t mean a piece is lost. Reading the commentary never starts a search.
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn.” [See the position](images/review-bb6-after.png).
 
@@ -151,7 +159,7 @@ For a mistake, the app explains the tactic or trade when the saved lines agree. 
 
 Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once on this Mac, including moves first checked by a private worker. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
 
-**Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides locally. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
@@ -215,7 +223,7 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 
 ## Explore your games
 
-- **Dashboard** filters results and analysis coverage by player, source and period. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
+- **Dashboard** filters results and analysis coverage by player, source and period. **Queue** here and in **Attacked pieces** checks only your remaining moves. It skips games already checked, queued or paused. To fill in opponents’ moves, choose **Analyze missing moves** in **Games**. **Attacked pieces → Full report** compares successful defenses and pieces left exposed. An opponent may have missed the capture. Inspect the reply and **Estimate details**. Dispute a finding to exclude it from automatic practice and counts.
 - **Skills** groups graded decisions by themes that can overlap. A recurring theme needs at least 10 distinct graded positions and misses in 3 or more games. You must miss more often than on your other graded decisions in the selected games, and the gap must be unlikely to occur by chance. The app accounts for how many themes it checked, including ones you never missed.
 - Use **Recurring decisions** to inspect examples. If no theme has 10 graded positions, you’ll see “Not enough analyzed games yet.” If a theme reaches 10 but none qualify, you’ll see “Nothing stands out from your usual mistakes.” In either case, you can still **Explore decisions** and filter by **Misses only**.
 - **Today** checks for misses in newer games before giving a pattern priority. If nothing qualifies, Today keeps its usual mix and hides **This week’s habit**.

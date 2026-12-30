@@ -150,8 +150,8 @@ public extension Game {
         }
         let mine = analysis?.results[index] != nil
         let mistake = analysis?.grade(at: index) == .miss
-        if mistake, mark != .forced, let result,
-           let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport) {
+        if mistake, mark != .forced, let result, let analysis,
+           let note = mistakeExplanation(at: index, result: result, mine: mine, inReport: inReport, analysis: analysis) {
             return ReviewNote(step.captureLead(note.text), score: note.score, exchangeLesson: note.exchangeLesson)
         }
         let evidence = ReviewAction(game: self, index: index, result: result)

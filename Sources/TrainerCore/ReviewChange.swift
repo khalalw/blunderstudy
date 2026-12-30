@@ -117,15 +117,90 @@ extension Assessment {
     }
 }
 
+/// A description of a graded decision. Never change a grade or the stored severity badge.
+public enum MissedChance: String, Sendable {
+    case win = "Missed win"
+    case mate = "Missed mate"
+    case draw = "Missed draw"
+}
+
+private extension GameAnalysis {
+    /// Exact endgame results are described only after the table comparison is re-probed.
+    func reviewedMiss(at index: Int) -> ReviewEvidence? {
+        guard !hasEnding(at: index), mixed?[index]?.qualified?.exact != true, episode(at: index)?.exact != true,
+              grade(at: index) == .miss, let result = reportMove(at: index)?.assessment,
+              result.exactReview != true, result.scores?.usable == true, result.witness != nil,
+              let pair = result.reviewEvidence, pair.valid, !pair.playedWasBest else { return nil }
+        return pair
+    }
+}
+
 extension Game {
-    func mistakeExplanation(at index: Int, result: Assessment, mine: Bool, inReport: Bool) -> ReviewNote? {
+    public func missedChance(at index: Int, analysis: GameAnalysis?) -> MissedChance? {
+        guard !Task.isCancelled, moves.indices.contains(index), let analysis, analysis.gameID == (legacyKey ?? id),
+              let pair = analysis.reviewedMiss(at: index), let result = analysis.reportMove(at: index)?.assessment,
+              result.best != moves[index].uci, let better = positions[index].parse(result.best) else { return nil }
+        // Only the reversible prefix can affect the draw history.
+        let start = max(0, index - positions[index].reversibleCount)
+        guard var line = try? LabLine(start: positions[start], moves: Array(moves[start..<index])),
+              line.ended == nil else { return nil }
+        let claim = line.claimable || !line.intendedClaims.isEmpty
+        let checks = [pair.early, pair.late]
+        if !claim, checks.allSatisfy({ ($0.best.mate ?? 0) > 0 && $0.played.mate == nil }) {
+            // A stalemate ends the played line, so a normal variation cannot
+            // verify it. Mate in one can be checked on the board itself.
+            if positions[index].san(better).hasSuffix("#") ||
+                MoveExplanation(history: line, assessment: result, reviewingMistake: true)?.missesMate == true {
+                return .mate
+            }
+        }
+        line.append(better)
+        if !claim, !line.claimable, line.ended != .draw,
+           checks.allSatisfy({ ReviewBalance(centipawns: $0.best.centipawns ?? 0) == .winning }),
+           let first = pair.early.played.centipawns, let second = pair.late.played.centipawns,
+           first < 50, ReviewBalance(centipawns: first) == ReviewBalance(centipawns: second) {
+            return .win
+        }
+
+        // An evaluation close to zero alone cannot establish a drawing resource.
+        guard checks.allSatisfy({ check in
+            guard let best = check.best.centipawns, ReviewBalance(centipawns: best) == .equal else { return false }
+            return (check.played.mate ?? 0) < 0 || (check.played.centipawns ?? 0) <= -300
+        }) else { return nil }
+        return claim || line.ended == .draw ? .draw : nil
+    }
+
+    /// The previous mover's losing score and this mover's winning score refer to
+    /// the same board. Attribute the opportunity only if it was new on that move.
+    private func winningChance(at index: Int, analysis: GameAnalysis, mine: Bool) -> String? {
+        guard index > 0, let previous = analysis.reviewedMiss(at: index - 1),
+              [previous.early, previous.late].allSatisfy({ check in
+                  guard let best = check.best.centipawns, let played = check.played.centipawns else { return false }
+                  return best >= -49 && played <= -300
+              }), missedChance(at: index, analysis: analysis) == .win else { return nil }
+        let move = san[index - 1]
+        return mine ? "With \(move), your opponent gave you a winning position." :
+            "With \(move), you gave your opponent a winning position."
+    }
+
+    func mistakeExplanation(at index: Int, result: Assessment, mine: Bool, inReport: Bool,
+                            analysis: GameAnalysis) -> ReviewNote? {
         guard result.playedLine.first == moves[index].uci, result.best != moves[index].uci,
               let better = positions[index].parse(result.best) else { return nil }
         let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index)))
         if let history, history.claimable || !history.intendedClaims.isEmpty {
             return ReviewNote("A draw claim was available here.")
         }
-        let change = result.reviewChange(mine: mine)
+        let after = positions[index + 1]
+        if !after.inCheck, after.legalMoves.isEmpty, positions[index].san(better).hasSuffix("#"),
+           missedChance(at: index, analysis: analysis) == .mate {
+            return ReviewNote("\(san[index]) stalemates. \(positions[index].san(better)) was checkmate.")
+        }
+        if let history, history.board.labEnding, missedChance(at: index, analysis: analysis) == .draw {
+            return ReviewNote("\(positions[index].san(better)) would have drawn immediately.")
+        }
+        let opportunity = winningChance(at: index, analysis: analysis, mine: mine)
+        let change = opportunity ?? result.reviewChange(mine: mine)
         let score = change ?? result.generalLoss(mine: mine)
         let previous = index > 0 ? positions[index - 1] : nil
         let lesson = inReport ? result.exchangeLesson(at: positions[index], previous: previous) : nil
@@ -174,7 +249,9 @@ extension Game {
                 text = [named, score].compactMap { $0 }.joined(separator: " ")
             }
         }
-        if let change, !positions[index].captures(moves[index]), !text.contains(". ") {
+        if let opportunity, !text.hasSuffix(opportunity) {
+            text += " \(opportunity)"
+        } else if let change, !positions[index].captures(moves[index]), !text.contains(". ") {
             text += " \(change)"
         }
         return ReviewNote(text, score: score, exchangeLesson: lesson)

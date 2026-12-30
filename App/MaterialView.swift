@@ -134,12 +134,11 @@ struct MaterialView: View {
                 .font(.callout).foregroundStyle(.secondary)
             Spacer()
             Button(showCoverage ? "Findings" : "Coverage") { showCoverage.toggle() }
-            let missing = items.filter { item in
-                let job = library.analyses[item.id]
-                return (job == nil || job?.state == .idle) && !(job?.pending(in: item) ?? item.playerPlies).isEmpty
-            }
+            let missing = items.filter { library.canQueuePlayerMoves(in: $0) }
             if !missing.isEmpty {
-                Button(missing.count == 1 ? "Queue 1 game" : "Queue \(missing.count) games") { library.setAnalysis(.queued, for: missing) }
+                Button("Queue \(Desk.count(missing.count, "game"))") {
+                    library.queuePlayerMoves(for: missing)
+                }.help("Check your remaining moves in these games")
             }
         }
         if showCoverage {
@@ -159,7 +158,7 @@ struct MaterialView: View {
                         if count == 0 {
                             Text("No player moves")
                         } else if let job = library.analyses[item.id] {
-                            Text(job.progress(in: item))
+                            Text(job.materialProgress(in: item))
                         } else {
                             Text("0/\(count) moves screened")
                         }

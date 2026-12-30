@@ -70,7 +70,7 @@ struct GameCommentary: View {
         let game = item.game
         let note = commentary.note
         let mine = game.positions[index].turn == item.side
-        if showCapture == nil, !mine {
+        if showCapture == nil, !mine, analysis?.reportMove(at: index) == nil {
             Text("Opponent · \(game.san[index])").font(.headline)
         }
         if let review = analysis?.reportMove(at: index) {
@@ -92,6 +92,70 @@ struct GameCommentary: View {
             }
         } else {
             Text(note.text).font(.callout)
+        }
+    }
+}
+
+/// Both inspectors replay from the board before the selected move. Only the
+/// first move of the Played line is guaranteed to match the game.
+struct ReviewLines: View {
+    let library: Library
+    let item: LibraryGame
+    let index: Int
+    let review: ReviewedMove
+    @Binding var line: [String]?
+    @Binding var step: Int
+
+    var body: some View {
+        let result = review.assessment
+        let mover = item.game.positions[index].turn
+        let same = result.best == result.playedLine.first
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Engine lines")
+                Spacer()
+                if let change = result.replayComparison(mover: mover) {
+                    Text("White \(change)").monospacedDigit()
+                        .accessibilityLabel("White evaluation \(change)")
+                }
+            }.font(Desk.caption).foregroundStyle(.secondary)
+            row(same ? "Played · best" : "Played", moves: result.playedLine)
+                .help("The move from the game followed by Stockfish’s suggested continuation")
+            if !same {
+                row("Best", moves: result.bestLine)
+            } else if let other = result.comparison?.otherLine, !other.isEmpty {
+                row("Next best", moves: other)
+            }
+            if let mate = result.mateOpportunity, mate != result.bestLine, mate != result.playedLine {
+                row("Mate", moves: mate)
+            }
+        }
+        .onChange(of: "\(item.id)-\(index)-\(review.checked.timeIntervalSinceReferenceDate)", initial: true) {
+            if mover == item.side { library.revealedSolution(.game(item.id, index)) }
+        }
+    }
+
+    @ViewBuilder private func row(_ title: String, moves: [String]) -> some View {
+        let steps = item.game.positions[index].replayForDisplay(Array(moves.prefix(5)))
+        if !steps.isEmpty {
+            let san = steps.map(\.san).joined(separator: " ")
+            Button {
+                line = moves
+                step = 1
+            } label: {
+                HStack {
+                    Text(title).font(Desk.caption).frame(minWidth: 44, alignment: .leading).fixedSize()
+                    Text(san).font(.callout.monospaced()).lineLimit(2)
+                    Spacer(minLength: 0)
+                    Image(systemName: "play.fill").font(.caption)
+                }
+                .padding(8).background(line == moves ? Desk.accent.opacity(0.13) : Desk.inset)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(san)")
+            .accessibilityHint("Replay this engine line using the arrow keys")
+            .accessibilityAddTraits(line == moves ? .isSelected : [])
         }
     }
 }
@@ -127,27 +191,33 @@ struct GameReportView: View {
             }
             if !library.showsOpeningNames {
                 HiddenOpening(library: library)
-            } else if let name = game.openingName {
-                Text(name).font(.callout).lineLimit(3)
-            }
-            if section != 0 { ThreatControls() }
-            SegmentedChoice(title: "Report section", selection: $section,
-                            options: [("Moves", 0), ("Time use", 1), ("Decisions", 2)])
-                .disabled(request != nil)
-                .onChange(of: section) { line = nil }
-            if section == 2 {
-                MomentView(library: library, item: item, ply: ply, go: go, line: $line, step: $step)
-            } else if section == 1 {
-                TimeUseView(item: item, ply: ply, go: go)
+                Text("Finish practice to see engine lines and evaluations.").foregroundStyle(.secondary)
+                Spacer()
             } else {
-                moves(report)
+                if let name = game.openingName {
+                    Text(name).font(.callout).lineLimit(3)
+                }
+                if section != 0 { ThreatControls() }
+                SegmentedChoice(title: "Report section", selection: $section,
+                                options: [("Moves", 0), ("Time use", 1), ("Decisions", 2)])
+                    .disabled(request != nil)
+                    .onChange(of: section) { line = nil }
+                if section == 2 {
+                    MomentView(library: library, item: item, ply: ply, go: go, line: $line, step: $step)
+                } else if section == 1 {
+                    TimeUseView(item: item, ply: ply, go: go)
+                } else {
+                    moves(report)
+                }
             }
         }
         .deskPanel(14).frame(width: 312)
     }
 
     @ViewBuilder private func moves(_ report: GameReport) -> some View {
-        let graph = ReportPreview(report: report, draft: draft)
+        let queued = library.analyses[item.id]?.state == .queued
+        let estimates = request == nil ? library.draftScores(for: item, using: engine) : draft
+        let graph = ReportPreview(report: report, boardScores: estimates)
         let mistakes = report.mistakes(in: item)
         VStack(alignment: .leading, spacing: 10) {
             if request != nil {
@@ -160,6 +230,13 @@ struct GameReportView: View {
                     }
                     Spacer()
                     Button("Stop") { request = nil; draft.removeAll(); drafting = false }
+                }
+            } else if queued && engine.url != nil {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    let both = library.analyses[item.id]?.analyzesBothSides == true
+                    Text(hold?.rawValue ?? (both ? "Analyzing both sides…" : "Analyzing your moves…")).font(.callout)
+                    Spacer()
                 }
             } else if !report.missing.isEmpty {
                 if engine.url == nil {
@@ -193,13 +270,15 @@ struct GameReportView: View {
                         let index = ply - 1
                         HStack {
                             Text(moveLabel(index)).font(.system(size: 16, weight: .semibold))
-                            if let mark = game.quality(at: index, analysis: library.analyses[item.id]) {
-                                QualityMark(quality: mark).accessibilityHidden(true)
-                                Text(mark.rawValue).font(.callout).foregroundStyle(.secondary)
+                            let job = library.analyses[item.id]
+                            let mark = game.quality(at: index, analysis: job)
+                            if let mark { QualityMark(quality: mark).accessibilityHidden(true) }
+                            if let label = game.missedChance(at: index, analysis: job)?.rawValue ?? mark?.rawValue {
+                                Text(label).font(.callout).foregroundStyle(.secondary)
                             }
                         }
-                        let row = report.moves[index]
-                        let decision = row == nil ? nil : Decision(.game(item.id, index), library: [item])
+                        let analysis = library.analyses[item.id]
+                        let row = analysis?.disputed(index) == false ? analysis?.reportMove(at: index) : nil
                         GameCommentary(item: item, library: library, index: index) { moves in
                             line = moves
                             step = 2
@@ -216,8 +295,8 @@ struct GameReportView: View {
                         if let episode = library.analyses[item.id]?.episode(at: index) {
                             EpisodeButton(library: library, episode: episode)
                         }
-                        if let row {
-                            comparison(row, index: index, decision: decision)
+                        if let row, row.assessment.hasReviewLines {
+                            comparison(row, index: index, decision: Decision(.game(item.id, index), library: [item]))
                         } else if graph.provisional.contains(ply) {
                             Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
                         } else {
@@ -254,7 +333,7 @@ struct GameReportView: View {
                                 let mine = game.positions[index].turn == item.side
                                 Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
                                 let mark = game.quality(at: index, analysis: library.analyses[item.id]) ?? .mistake
-                                Text(mark.rawValue)
+                                Text(game.missedChance(at: index, analysis: library.analyses[item.id])?.rawValue ?? mark.rawValue)
                             }
                             .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
                             .contentShape(Rectangle())
@@ -296,28 +375,7 @@ struct GameReportView: View {
 
     @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, decision: Decision?) -> some View {
         let result = row.assessment
-        ForEach([false, true], id: \.self) { best in
-            let moves = best ? result.bestLine : result.playedLine
-            if let steps = game.positions[index].replay(Array(moves.prefix(5))) {
-                Button {
-                    line = moves
-                    step = 1
-                } label: {
-                    HStack {
-                        Text(best ? "Best" : "Played").font(Desk.caption).frame(width: 44, alignment: .leading)
-                        Text(steps.map(\.san).joined(separator: " ")).font(.callout.monospaced()).lineLimit(2)
-                        Spacer()
-                        Image(systemName: "play.fill").font(.caption)
-                    }.padding(8).background(line == moves ? Desk.accent.opacity(0.13) : Desk.inset)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .onChange(of: index, initial: true) { _, index in
-                    if best, game.positions[index].turn == item.side {
-                        library.revealedSolution(.game(item.id, index))
-                    }
-                }
-            }
-        }
+        ReviewLines(library: library, item: item, index: index, review: row, line: $line, step: $step)
         if line != nil { Button("Back to game") { line = nil } }
         if let decision {
             ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }

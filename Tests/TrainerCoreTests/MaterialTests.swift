@@ -286,6 +286,44 @@ extension MaterialTests {
 }
 
 extension MaterialTests {
+    @MainActor @Test func bulkPlayerAnalysisSkipsCheckedGamesAndPreservesActiveJobs() throws {
+        let checked = try item("e5", opening: "1.e4")
+        let pending = try item("d5", opening: "1.d4")
+        let active = try item("Nc3")
+        let paused = try item("Qxe5+")
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([checked, pending, active, paused])
+        var complete = GameAnalysis(checked)
+        let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"],
+                                verdict: "", detail: "", stable: true, material: .init([], .clear, "Fixture"))
+        try complete.record(.init(assessment: result, engine: "Fixture", checked: time), at: 0, in: checked)
+        library.checkpoint([complete])
+        library.setAnalysis(.queued, for: [active, paused])
+        library.setAnalysis(.paused, for: [paused])
+        let before = library.analyses
+        let dashboard = GameDashboard(games: library.games, analyses: before)
+        #expect(dashboard.items.filter { library.canQueuePlayerMoves(in: $0) }.map(\.id) == [pending.id])
+
+        // The queue must recheck eligibility even if the view's snapshot is old.
+        library.queuePlayerMoves(for: dashboard.items)
+        for item in [checked, active, paused] {
+            #expect(library.analyses[item.id]?.generation == before[item.id]?.generation)
+        }
+        #expect(library.analyses[checked.id]?.state == .idle)
+        #expect(library.analyses[paused.id]?.state == .paused)
+        #expect(library.analyses[active.id]?.analyzesBothSides == true)
+        let queued = try #require(library.analyses[pending.id])
+        #expect(queued.state == .queued && !queued.analyzesBothSides)
+        #expect(queued.pendingAnalysis(in: pending) == [0])
+        library.setAnalysis(.paused, for: [pending])
+        library.setAnalysis(.queued, for: [pending])
+        #expect(library.analyses[pending.id]?.pendingAnalysis(in: pending) == [0])
+
+        library.setAnalysis(.queued, for: [checked])
+        #expect(library.analyses[checked.id]?.pendingAnalysis(in: checked) == [1])
+    }
+
     @Test func dashboardCombinesClocksWithoutMergingMeasurementPools() throws {
         let held = try item("Qxe5+", control: "600+0")
         let missed = try item("Nc3", control: "900+10")

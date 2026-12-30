@@ -122,6 +122,43 @@ struct PuzzleTests {
         }
     }
 
+    @MainActor @Test func pendingOpponentRepliesDoNotBlockPersonalPuzzles() async throws {
+        let (item, checked) = try sample(555)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        var job = checked
+        try job.record(try #require(checked.results[2]), at: 2, in: item)
+        job.set(.queued)
+        let session = UUID()
+        library.checkpoint([job])
+        #expect(library.candidates(session: session, now: clock).puzzle(skipping: []) == nil)
+        let opening = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"], verdict: "",
+                                 detail: "", stable: true, material: .init([], .clear, "Fixture"))
+        try job.record(.init(assessment: opening, engine: "Fixture", checked: clock), at: 0, in: item)
+        library.checkpoint([job])
+        let candidates = library.candidates(session: session, now: clock)
+        let ticket = try #require(candidates.puzzle(skipping: []))
+        #expect(ticket.ply == 2 && job.pendingAnalysis(in: item) == [1])
+        #expect(library.validPreparation(ticket, nil, puzzle: true))
+        #expect(!library.validPreparation(ticket, nil))
+        // Whichever worker gets there first must keep its reservation.
+        for start in [0, 2] {
+            let work = await candidates.select(local: [0, 1], remote: [], worker: nil, allowed: [.screen, .puzzle],
+                                               starting: start, reserved: [], drawing: [], preparing: [])
+            #expect(!work.isEmpty && work.allSatisfy { $0.1 == (start == 0 ? .screen : .puzzle) })
+        }
+        library.setAnalysis(.paused, for: [item])
+        #expect(!library.validPreparation(ticket, nil, puzzle: true))
+        #expect(library.candidates(session: session, now: clock).puzzle(skipping: []) == nil)
+        library.setAnalysis(.queued, for: [item])
+        var resumed = try #require(library.analyses[item.id])
+        try resumed.recordPuzzle(.unique([.engine(gap: 250, runner: ["g1f3"])]), at: 2, in: item)
+        library.checkpoint([resumed])
+        #expect(resumed.state == .queued && resumed.pendingAnalysis(in: item) == [1])
+        #expect(PersonalPuzzles.solution(for: .game(item.id, 2), games: library.games, analyses: library.analyses) != nil)
+    }
+
     @Test func legacyMissNeedsSeparateSingleSolutionEvidence() throws {
         let (item, checked) = try sample(555)
         let review = try #require(checked.results[2])
