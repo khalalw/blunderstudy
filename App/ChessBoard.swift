@@ -415,7 +415,8 @@ struct ChessBoard: View {
         guard let pawn = promotion?.moves.first?.from else { return }
         promotion = nil
         droppedMoves = []
-        selected = threats == nil && pieceMovement != .dragOnly ? pawn : nil
+        let canClickToMove = pieceMovement == .clickOnly || (pieceMovement == .both && threats == nil)
+        selected = canClickToMove ? pawn : nil
         focused = true
     }
 
