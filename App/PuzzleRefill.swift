@@ -89,7 +89,7 @@ final class PuzzleRefill {
     }
 
     func canRequest(_ skill: ExampleSkill?, source: ExampleSource, combinationsOnly: Bool) -> Bool {
-        guard let config = configuration, config.pause == nil,
+        guard let config = configuration, config.pause == nil, library?.gameAnalysisActive == false,
               config.reserves.enabled, manual == 0 else { return false }
         return (skill.map { [$0] } ?? ExampleSkill.allCases).contains {
             config.reserves.target(for: $0) > 0 && supply.next($0, source: source, multi: combinationsOnly) != nil
@@ -128,6 +128,7 @@ final class PuzzleRefill {
             return
         }
         if let pause = config.pause { status = pause; return }
+        if library.gameAnalysisActive { status = "Waiting for game analysis."; return }
         let previous = task
         previous?.cancel()
         running = true
@@ -148,7 +149,8 @@ final class PuzzleRefill {
                 try await self.fill(config, library: library, engine: engine)
             } catch {
                 if !Task.isCancelled {
-                    self.status = "Automatic preparation stopped. Try a manual check."
+                    self.status = library.gameAnalysisActive ? "Waiting for game analysis." :
+                        "Automatic preparation stopped. Try a manual check."
                 }
             }
         }
@@ -232,6 +234,8 @@ final class PuzzleRefill {
     private func check(_ skill: ExampleSkill, _ source: ExampleSource, _ multi: Bool,
                        _ range: ClosedRange<Int>, _ engine: LocalEngine) async throws -> Bool {
         while let next = supply.next(skill, source: source, multi: multi) {
+            // A new queue can arrive between candidates, before SwiftUI updates the host.
+            guard !Task.isCancelled, library?.gameAnalysisActive == false else { throw CancellationError() }
             let result = try await store.prepareExamples(skill: skill, source: next, range: range,
                 engine: engine, importer: importer, limit: 1, combinationsOnly: multi)
             try Task.checkCancellation()
@@ -253,7 +257,6 @@ final class PuzzleRefill {
 
 struct PuzzleRefillHost: ViewModifier {
     let library: Library
-    let screening: Bool
     @Environment(LocalEngine.self) private var engine
     @Environment(\.analysisHold) private var hold
     @AppStorage("examples.reserves") private var data = Data()
@@ -265,7 +268,7 @@ struct PuzzleRefillHost: ViewModifier {
         if !library.ready || library.busy != nil { return "Waiting for your library." }
         if library.temporary { return "Automatic preparation needs a saved library." }
         if let hold { return hold.rawValue }
-        if screening || library.hasQueuedAnalysis || library.practice.active != nil || library.lab.current != nil {
+        if library.gameAnalysisActive || library.practice.active != nil || library.lab.current != nil {
             return "Personal games and training take priority."
         }
         return nil

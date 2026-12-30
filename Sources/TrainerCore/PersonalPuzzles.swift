@@ -229,7 +229,7 @@ extension PersonalPuzzles {
         var deadline = Date.distantFuture
         let newest = games.sorted { ($0.game.playedAt ?? $0.imported, $0.id) > ($1.game.playedAt ?? $1.imported, $1.id) }
         for item in newest {
-            guard let job = analyses[item.id], job.canPreparePuzzles(in: item) else { continue }
+            guard let job = analyses[item.id], job.state == .idle else { continue }
             for ply in job.results.keys.sorted() {
                 let exercise = Exercise.game(item.id, ply)
                 let reminder = schedule[exercise]

@@ -39,8 +39,8 @@ struct PuzzleCard: View {
                     Text("No combinations are ready yet. Turn off the filter to include single moves.")
                 } else {
                     Text("Stockfish checks your misses for other good moves. Positions with alternatives stay in game review.")
-                    if !library.hasQueuedAnalysis {
-                        Text("You can manage local analysis in Games.").font(.callout).foregroundStyle(.secondary)
+                    if !library.gameAnalysisActive {
+                        Text("You can manage analysis in Games.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -51,9 +51,11 @@ struct PuzzleCard: View {
                 Button("Retry puzzle checks") { library.retryPuzzles() }
             } else if engine.url == nil {
                 AnalysisSettingsLink { Text("Connect Stockfish to check solutions") }
-            } else if paused || library.nextPuzzle(engine: engine, now: now) != nil {
+            } else if paused || library.gameAnalysisActive || library.nextPuzzle(engine: engine, now: now) != nil {
                 HStack {
-                    Text(paused ? "Puzzle checks paused" : hold?.rawValue ?? "Checking for a single solution…")
+                    if paused { Text("Puzzle checks paused") }
+                    else if library.gameAnalysisActive { Text("Waiting for game analysis") }
+                    else { Text(hold?.rawValue ?? "Checking for a single solution…") }
                     Spacer()
                     Button(paused ? "Resume" : "Pause") { paused.toggle() }
                         .buttonStyle(QuietButton())

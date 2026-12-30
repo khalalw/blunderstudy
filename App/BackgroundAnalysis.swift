@@ -211,7 +211,7 @@ struct BackgroundAnalysis: ViewModifier {
         let workspace = NSWorkspace.shared.notificationCenter
         let endingRevision = pending?.permitted(hold: hold)
         content
-            .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
+            .modifier(PuzzleRefillHost(library: library))
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
             .task(id: SummaryRevision(revision: schedule.revision, reporting: schedule.reporting)) {

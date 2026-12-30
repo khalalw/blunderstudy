@@ -26,7 +26,7 @@ struct ReferencePuzzles: View {
     @State private var reasons = [String: String]()
     @State private var requested = false
     private var busy: Bool { library.practice.daily != nil || library.practice.active?.current != nil || library.lab.current != nil }
-    private var canUseWorker: Bool { engine.remotePuzzles && !library.temporary && !library.hasQueuedAnalysis }
+    private var canUseWorker: Bool { engine.remotePuzzles && !library.temporary }
     private let store = ReferencePuzzleStore.shared
 
     var body: some View {
@@ -79,6 +79,9 @@ struct ReferencePuzzles: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Desk.base)
         .analysisHost("Back to puzzles")
         .puzzleRecallHost(recall)
+        .onChange(of: library.gameAnalysisActive) {
+            if library.gameAnalysisActive { work?.cancel() }
+        }
         .onChange(of: canUseWorker) {
             if scanningOnWorker && !canUseWorker { work?.cancel() }
         }
@@ -116,14 +119,15 @@ struct ReferencePuzzles: View {
                 if !scoped {
                     Button("Match my misses", systemImage: "scope", action: match)
                         .buttonStyle(DeskButton()).disabled(work != nil || busy)
-                        .help("Find up to three unfamiliar examples. Search saved positions before running local Stockfish.")
+                        .help("Find up to three unfamiliar examples from your recurring mistakes.")
                 }
                 if busy {
                     Text("End the active session to practice here.")
                 } else if completed > 0 { Text("\(completed) completed this round") }
             }
             if !scoped {
-                Text("Find up to three new examples of decisions you’ve missed across several games. Searches saved puzzles first, then a small batch with Stockfish if needed.")
+                Text(library.gameAnalysisActive ? "Match my misses searches saved puzzles while game analysis runs." :
+                    "Find up to three new examples of decisions you’ve missed across several games. Searches saved puzzles first, then a small batch with Stockfish if needed.")
                     .font(.callout).foregroundStyle(Desk.muted)
             }
         }.deskPanel()
@@ -157,13 +161,12 @@ struct ReferencePuzzles: View {
                 } else {
                     HStack {
                         Button("Scan \(fromGame ? "game" : "page")", systemImage: "magnifyingglass") { scan(source) }
-                        if engine.remotePuzzles && !library.temporary {
+                        if canUseWorker {
                             Button("Scan on worker", systemImage: "server.rack") { scan(source, publicScan: true) }
-                                .disabled(library.hasQueuedAnalysis)
                         }
-                    }.buttonStyle(DeskButton()).disabled(work != nil)
-                    if engine.remotePuzzles && !library.temporary {
-                        Text(library.hasQueuedAnalysis ? "Game analysis has priority. Local scans are available." :
+                    }.buttonStyle(DeskButton()).disabled(work != nil || library.gameAnalysisActive)
+                    if library.gameAnalysisActive || canUseWorker {
+                        Text(library.gameAnalysisActive ? "Scans are available after game analysis." :
                             "Use the worker only for public games. It receives positions and recent moves for this scan.")
                             .font(.callout).foregroundStyle(Desk.muted)
                     }
@@ -198,7 +201,8 @@ struct ReferencePuzzles: View {
         guard !busy && !scoped else { return }
         run {
             let selected = try await store.personalized(games: library.games, analyses: library.analyses,
-                practice: library.practice, sources: sources, engine: engine) { progress = $0 }
+                practice: library.practice, sources: sources, engine: engine,
+                canScan: { [library] in !library.gameAnalysisActive }) { progress = $0 }
             try Task.checkCancellation()
             if !selected.puzzles.isEmpty && !busy { start(selected.puzzles, reasons: selected.reasons) }
             else { notice = selected.message }
@@ -206,9 +210,13 @@ struct ReferencePuzzles: View {
     }
 
     private func scan(_ source: ReferenceSource, publicScan: Bool = false) {
+        guard !library.gameAnalysisActive else { return }
         run(publicScan: publicScan) {
-            guard !publicScan || canUseWorker else { throw CancellationError() }
-            let result = try await store.generate(source: source, rows: rows, engine: engine, publicScan: publicScan) { progress = $0 }
+            let result = try await store.generate(source: source, rows: rows, engine: engine, publicScan: publicScan,
+                canScan: { [library, engine] in
+                    !library.gameAnalysisActive && (!publicScan || (engine.remotePuzzles && !library.temporary))
+                }) { progress = $0 }
+            try Task.checkCancellation()
             progress = result
             notice = result.more ? "Batch complete. Scan again to continue." : "Scan complete. Choose another page for more positions."
         }
@@ -231,7 +239,7 @@ struct ReferencePuzzles: View {
                 try await operation()
             }
             catch is CancellationError {
-                if publicScan && library.hasQueuedAnalysis {
+                if library.gameAnalysisActive {
                     notice = "Paused for game analysis. Scan again to continue from saved checks."
                 } else if publicScan, let message = engine.workerNotice {
                     notice = "\(message) Scan again to continue from saved checks."

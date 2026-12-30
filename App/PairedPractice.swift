@@ -37,7 +37,7 @@ struct PairLaunch: View {
                 HStack {
                     if paused { Text("Preparation paused") }
                     else if engine.url == nil { AnalysisSettingsLink { Text("Connect Stockfish") } }
-                    else if library.hasQueuedAnalysis { Text("Waiting for game analysis") }
+                    else if library.gameAnalysisActive { Text("Waiting for game analysis") }
                     else if library.nextEpisode(engine: engine, now: now) != nil {
                         if let hold { Text(hold.rawValue) }
                         else { ProgressView().controlSize(.small); Text("Checking both sides…") }

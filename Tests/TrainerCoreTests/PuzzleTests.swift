@@ -122,46 +122,93 @@ struct PuzzleTests {
         }
     }
 
-    @MainActor @Test func pendingOpponentRepliesDoNotBlockPersonalPuzzles() async throws {
+    @MainActor @Test func opponentBackfillHoldsAllPuzzleChecksUntilTheQueueDrains() async throws {
         let (item, checked) = try sample(555)
+        let (other, original) = try sample(556, opening: "d4 d5")
         let library = Library()
         library.useTemporaryLibrary()
-        library.confirmImport([item])
-        var job = checked
-        try job.record(try #require(checked.results[2]), at: 2, in: item)
-        job.set(.queued)
+        library.confirmImport([item, other])
+        var pending = original
+        try pending.record(try #require(original.results[2]), at: 2, in: other)
+        library.checkpoint([pending])
         let session = UUID()
-        library.checkpoint([job])
-        #expect(library.candidates(session: session, now: clock).puzzle(skipping: []) == nil)
+        func snapshot() -> AnalysisCandidates { library.candidates(session: session, now: clock) }
+        let puzzle = try #require(snapshot().puzzle(skipping: []))
+        #expect(library.validPreparation(puzzle, nil))
+
+        var job = checked
         let opening = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"], verdict: "",
                                  detail: "", stable: true, material: .init([], .clear, "Fixture"))
         try job.record(.init(assessment: opening, engine: "Fixture", checked: clock), at: 0, in: item)
+        job.set(.queued)
         library.checkpoint([job])
-        let candidates = library.candidates(session: session, now: clock)
-        let ticket = try #require(candidates.puzzle(skipping: []))
-        #expect(ticket.ply == 2 && job.pendingAnalysis(in: item) == [1])
-        #expect(library.validPreparation(ticket, nil, puzzle: true))
-        #expect(!library.validPreparation(ticket, nil))
-        // When the next turn belongs to a puzzle, let an earlier board
-        // search drain without reserving any more of this game's boards.
-        let draining = await candidates.select(local: [0, 1], remote: [], worker: nil,
-            allowed: [.screen, .puzzle], starting: 2, reserved: [], drawing: [.game(item.id, 1)], preparing: [])
-        #expect(draining.isEmpty)
-        // Whichever worker gets there first must keep its reservation.
-        for start in [0, 2] {
-            let work = await candidates.select(local: [0, 1], remote: [], worker: nil, allowed: [.screen, .puzzle],
-                                               starting: start, reserved: [], drawing: [], preparing: [])
-            #expect(!work.isEmpty && work.allSatisfy { $0.1 == (start == 0 ? .screen : .puzzle) })
-        }
-        library.setAnalysis(.paused, for: [item])
-        #expect(!library.validPreparation(ticket, nil, puzzle: true))
-        #expect(library.candidates(session: session, now: clock).puzzle(skipping: []) == nil)
-        library.setAnalysis(.queued, for: [item])
-        var resumed = try #require(library.analyses[item.id])
-        try resumed.recordPuzzle(.unique([.engine(gap: 250, runner: ["g1f3"])]), at: 2, in: item)
-        library.checkpoint([resumed])
-        #expect(resumed.state == .queued && resumed.pendingAnalysis(in: item) == [1])
+        let candidates = snapshot()
+        #expect(job.pendingAnalysis(in: item) == [1])
+        #expect(!library.validPreparation(puzzle, nil))
+        #expect(candidates.puzzle(skipping: []) == nil)
         #expect(PersonalPuzzles.solution(for: .game(item.id, 2), games: library.games, analyses: library.analyses) != nil)
+        for start in AnalysisPool.Kind.allCases.indices {
+            let work = await candidates.select(local: [0, 1], remote: [], worker: nil,
+                allowed: Set(AnalysisPool.Kind.allCases), starting: start, reserved: [],
+                drawing: [.game(item.id, 1)], preparing: [])
+            #expect(work.count == 1 && work[0].1 == .screen && work[0].2.ply == 2)
+        }
+        let waiting = await candidates.select(local: [0], remote: [], worker: nil,
+            allowed: Set(AnalysisPool.Kind.allCases), starting: 0, reserved: [],
+            drawing: [.game(item.id, 1), .game(item.id, 2)], preparing: [])
+        #expect(waiting.isEmpty)
+
+        library.setAnalysis(.paused, for: [item])
+        #expect(snapshot().puzzle(skipping: []) == puzzle)
+        library.setAnalysis(.queued, for: [item])
+        #expect(snapshot().puzzle(skipping: []) == nil)
+        var resumed = try #require(library.analyses[item.id])
+        let reply = GameReportTests().move(played: "e7e5", best: "e7e5", before: 500, after: 500)
+        try resumed.recordReply(reply, at: 1, in: item, screening: true)
+        library.checkpoint([resumed])
+        #expect(!library.gameAnalysisActive && snapshot().puzzle(skipping: []) == puzzle)
+        #expect(library.validPreparation(puzzle, nil))
+    }
+
+    @MainActor @Test func gameWorkPreemptsPuzzleVerificationAndRespectsManualPause() async throws {
+        try await OfflineAnalysisCoverageTests().withEngine { engine, folder in
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("test.sqlite"))
+            let (item, checked) = try sample(557)
+            let (other, _) = try sample(558, opening: "d4 d5")
+            library.confirmImport([item, other])
+            var pending = checked
+            try pending.record(try #require(checked.results[2]), at: 2, in: item)
+            library.checkpoint([pending])
+            engine.workerCount = 1
+            let pool = AnalysisPool()
+            defer { pool.stop() }
+            let hold = folder.appendingPathComponent("simulator.hold")
+            try Data().write(to: hold)
+            func update(puzzles: Bool = true) async {
+                await pool.update(library: library, engine: engine, hold: nil, puzzles: puzzles,
+                                  mixed: false, episodes: false, recheckWitnesses: false, now: clock)
+            }
+            await update()
+            let work = try #require(pool.running[0])
+            try #require(work.kind == .puzzle)
+            let started = folder.appendingPathComponent("simulator.searching")
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: started.path) && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(FileManager.default.fileExists(atPath: started.path))
+            library.setAnalysis(.queued, for: [other])
+            await update()
+            #expect(work.task.isCancelled && pool.running[0]?.kind == .screen)
+            await work.task.value
+            #expect(library.analyses[item.id]?.puzzleChecks?[2] == nil && library.puzzleProblem == nil)
+            library.setAnalysis(.paused, for: [other])
+            await update(puzzles: false)
+            #expect(pool.running.isEmpty)
+            await update()
+            #expect(pool.running[0]?.kind == .puzzle)
+        }
     }
 
     @Test func legacyMissNeedsSeparateSingleSolutionEvidence() throws {

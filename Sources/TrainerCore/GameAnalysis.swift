@@ -238,10 +238,6 @@ public struct GameAnalysis: Codable, Sendable {
         }
     }
 
-    func canPreparePuzzles(in item: LibraryGame) -> Bool {
-        state == .idle || (state == .queued && analyzesBothSides && !needsPlayerMoves(in: item))
-    }
-
     /// An idle game's next explicit request can fill earlier reports missing replies.
     public func pendingAnalysis(in item: LibraryGame) -> [Int] {
         item.game.moves.indices.filter { needsAnalysis(at: $0, in: item) }

@@ -122,6 +122,37 @@ struct ReferenceFocusTests {
     }
 
     #if os(macOS)
+    @MainActor @Test func gameAnalysisLeavesReferenceScansPending() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("games.pgn")
+        try Data("[Event \"Synthetic\"]\n\n1.f3 e5 2.g4 Qh4# 0-1".utf8).write(to: file)
+        let source = try await ReferenceSource.importPGN(file, directory: root)
+        let rows = try await source.browse(ReferenceFilter())
+        let store = ReferencePuzzleStore(file: root.appendingPathComponent("puzzles.sqlite"))
+        let engine = LocalEngine()
+        let (games, jobs) = try sample()
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([games[0]], analyze: true)
+        let allowed: @MainActor @Sendable () -> Bool = { !library.gameAnalysisActive }
+        try #require(!allowed())
+        for remote in [false, true] {
+            await #expect(throws: CancellationError.self) {
+                try await store.generate(source: source, rows: rows, engine: engine, publicScan: remote,
+                                         canScan: allowed) { _ in Issue.record("Unexpected scan") }
+            }
+        }
+        let choice = try await store.personalized(games: games, analyses: jobs, practice: Practice(),
+            sources: [source], engine: engine, canScan: allowed) { _ in Issue.record("Unexpected scan") }
+        #expect(choice.puzzles.isEmpty && choice.message?.contains("game analysis") == true)
+        let snapshot = try await store.load()
+        #expect(snapshot.checked.isEmpty && snapshot.cursors.isEmpty)
+        library.setAnalysis(.paused, for: [games[0]])
+        #expect(allowed())
+    }
+
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func localScanThenOfflineMatchAndReviewIsolation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -173,6 +204,9 @@ struct ReferenceFocusTests {
         #expect(replay.positions[origin.ply] == puzzle.board)
         let after = try await store.load()
         #expect(after.cursors[source.id] == 4)
+        let saved = try await store.personalized(games: games, analyses: jobs, practice: practice,
+            sources: [source], engine: engine, canScan: { false }) { _ in Issue.record("Unexpected scan") }
+        #expect(saved.puzzles.map(\.id) == [puzzle.id])
         engine.disconnect()
         try FileManager.default.removeItem(at: source.file)
         let offline = try await store.personalized(games: games, analyses: jobs, practice: practice,

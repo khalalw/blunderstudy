@@ -77,7 +77,7 @@ public final class AnalysisPool {
             let valid = switch work.kind {
             case .screen: library.validScreen(work.ticket, engine)
             case .witness: library.validWitnessCheck(work.ticket, engine)
-            default: library.validPreparation(work.ticket, engine, puzzle: work.kind == .puzzle)
+            default: library.validPreparation(work.ticket, engine)
             }
             if slot >= remoteSlots.upperBound || !enabled(work.kind) || !valid {
                 work.task.cancel()
@@ -108,7 +108,8 @@ public final class AnalysisPool {
         let plan = await jobs.select(local: local, remote: remote, worker: worker?.plan,
                                      allowed: allowed, starting: nextKind,
                                      reserved: reserved, drawing: drawing, preparing: preparing)
-        guard request == id, !Task.isCancelled, engine.backgroundSession == epoch else { return }
+        guard request == id, !Task.isCancelled, engine.backgroundSession == epoch,
+              jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next
@@ -172,68 +173,52 @@ struct AnalysisCandidates: Sendable {
     let analyses: [String: GameAnalysis]
     let drafts: [String: BackgroundDraft]
     let practice: Practice
+    let gameAnalysisActive: Bool
     let waitingForTables: Set<Exercise>
     let session: UUID
     let now: Date
 
     func select(local: [Int], remote: [Int], worker: BatchPlan?, allowed: Set<Kind>, starting: Int,
                 reserved: Set<Exercise>, drawing: Set<Exercise>, preparing: Set<String>) async -> [(Int, Kind, AnalysisTicket, Int)] {
+        // Keep even a temporarily full phase exclusive. Free slots may be
+        // waiting for a draft or a checkpoint before the next move is eligible.
+        if gameAnalysisActive {
+            guard allowed.contains(.screen) else { return [] }
+            let plan = screens(in: screeningQueue, excluding: reserved, drawing: drawing, skipping: preparing,
+                               local: local.count, remote: remote.count, worker: worker)
+            return zip(remote, plan.remote).map { ($0, .screen, $1, starting) } +
+                zip(local, plan.local).map { ($0, .screen, $1, starting) }
+        }
+
         var preparing = preparing, start = starting
         var choices = [(Int, Kind, AnalysisTicket, Int)]()
         let kinds = Kind.allCases
-        // Choose the phase before looking at reservations or destinations.
-        // Even in-flight player checks stay pending until their results are saved.
-        let queue = allowed.contains(.screen) ? screeningQueue : ScreeningQueue(games: [])
-        var screening = Set(reserved.union(drawing).compactMap(\.gameID))
-
-        // On the puzzle turn, let one game's in-flight searches drain. A
-        // puzzle checkpoint advances its generation. Replenishing that game's
-        // replies on every free slot could otherwise delay it until the end.
-        var skipped = preparing
-        if allowed.contains(.puzzle), !queue.games.isEmpty, queue.stage != .players,
-           kinds[start] == .episode || kinds[start] == .puzzle,
-           let next = puzzle(skipping: preparing) {
-            skipped.insert(next.gameID)
-        }
-        let plan = screens(in: queue, excluding: reserved, drawing: drawing, skipping: skipped,
-                           local: local.count, remote: remote.count, worker: worker)
-        for (slot, ticket) in zip(remote, plan.remote) {
-            // A remote-only refill should also give puzzles their next turn.
-            choices.append((slot, .screen, ticket, kinds[start] == .screen ? start + 1 : start))
-            screening.insert(ticket.gameID)
-        }
-        var ready = plan.local[...]
-        var remaining = allowed
+        var remaining = allowed.subtracting([.screen])
         var slots = local[...]
         while let slot = slots.first, !remaining.isEmpty && !Task.isCancelled {
             let kind = kinds[start]
             start = (start + 1) % kinds.count
             guard remaining.contains(kind) else { continue }
-            let ticket = switch kind {
-            case .screen: ready.popFirst()
+            let ticket: AnalysisTicket? = switch kind {
+            case .screen: nil
             case .episode: episode(skipping: preparing)
-            case .puzzle: puzzle(skipping: preparing.union(screening))
+            case .puzzle: puzzle(skipping: preparing)
             case .mixed: mixed(skipping: preparing)
             case .witness: witness(skipping: preparing)
             }
             guard let ticket else { remaining.remove(kind); continue }
             slots.removeFirst()
             choices.append((slot, kind, ticket, start))
-            if kind == .screen {
-                screening.insert(ticket.gameID)
-            } else {
-                preparing.insert(ticket.gameID)
-                ready.removeAll { $0.gameID == ticket.gameID }
-            }
+            preparing.insert(ticket.gameID)
         }
         // Historical checks must not displace a ready personal puzzle.
-        if allowed.contains(.witness), let worker, remote.count > plan.remote.count {
+        if allowed.contains(.witness), let worker, !remote.isEmpty {
             var blocked = preparing
             if allowed.contains(.puzzle), let next = puzzle(skipping: preparing) {
                 blocked.insert(next.gameID)
             }
             let next = choices.last?.3 ?? starting
-            for slot in remote.dropFirst(plan.remote.count) {
+            for slot in remote {
                 guard let ticket = witness(skipping: blocked, worker: worker) else { break }
                 blocked.insert(ticket.gameID)
                 choices.append((slot, .witness, ticket, next))
@@ -244,9 +229,10 @@ struct AnalysisCandidates: Sendable {
 
     // Never put a partially reviewed game back in the player screening queue.
     func witness(skipping: Set<String>, worker: BatchPlan? = nil) -> AnalysisTicket? {
+        guard !gameAnalysisActive else { return nil }
         for item in games {
             guard !Task.isCancelled else { return nil }
-            guard !reporting.contains(item.id), !skipping.contains(item.id), worker?.permits(item) != false,
+            guard !skipping.contains(item.id), worker?.permits(item) != false,
                   let job = analyses[item.id], job.state == .idle else { continue }
             for ply in item.game.moves.indices where job.needsWitnessCheck(at: ply) &&
                 !practice.needsReviewSource(item.id, ply: ply) {
@@ -257,9 +243,10 @@ struct AnalysisCandidates: Sendable {
     }
 
     func episode(skipping: Set<String>) -> AnalysisTicket? {
+        guard !gameAnalysisActive else { return nil }
         let schedule = practice.schedule
         for item in games.sorted(by: { ($0.game.playedAt ?? $0.imported) > ($1.game.playedAt ?? $1.imported) }) {
-            guard !reporting.contains(item.id), !skipping.contains(item.id), let job = analyses[item.id], job.state == .idle else { continue }
+            guard !skipping.contains(item.id), let job = analyses[item.id], job.state == .idle else { continue }
             for ply in job.results.keys.sorted() {
                 let key = Exercise.game(item.id, ply)
                 guard item.automaticPractice || schedule[key]?.manual == true,
@@ -272,13 +259,15 @@ struct AnalysisCandidates: Sendable {
     }
 
     func puzzle(skipping: Set<String>) -> AnalysisTicket? {
-        return PersonalPuzzles.nextCheck(games: games.filter { !reporting.contains($0.id) && !skipping.contains($0.id) },
+        guard !gameAnalysisActive else { return nil }
+        return PersonalPuzzles.nextCheck(games: games.filter { !skipping.contains($0.id) },
                                          analyses: analyses, practice: practice, session: session,
                                          now: now, excluding: waitingForTables)
     }
 
     func mixed(skipping: Set<String>) -> AnalysisTicket? {
-        return MixedSample.next(games: games.filter { !reporting.contains($0.id) && !skipping.contains($0.id) }, analyses: analyses, practice: practice, session: session,
+        guard !gameAnalysisActive else { return nil }
+        return MixedSample.next(games: games.filter { !skipping.contains($0.id) }, analyses: analyses, practice: practice, session: session,
                                 now: now, excluding: waitingForTables)
     }
 

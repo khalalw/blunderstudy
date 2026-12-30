@@ -509,7 +509,9 @@ public extension ReferencePuzzleStore {
     // One bounded pass through the visible page prevents an unbounded engine job.
     func generate(source: ReferenceSource, rows: [ReferenceSummary], engine: LocalEngine,
                   publicScan: Bool = false,
+                  canScan: @escaping @MainActor @Sendable () -> Bool = { true },
                   progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws -> ReferenceBatch {
+        guard await canScan() else { throw CancellationError() }
         guard !source.isArchive else { throw LabError.unavailable }
         guard !scanning else { throw StorageError("A reference scan is already running.") }
         scanning = true
@@ -519,7 +521,7 @@ public extension ReferencePuzzleStore {
         let records = try await source.records(Array(ids))
         try source.checkFile()
         return try await scan(source: source, records: records, previous: previous, missing: ids.count - records.count,
-                              engine: engine, publicScan: publicScan, progress: progress)
+                              engine: engine, publicScan: publicScan, canScan: canScan, progress: progress)
     }
 
     private struct Scan {
@@ -528,6 +530,7 @@ public extension ReferencePuzzleStore {
         let epoch: UUID?
         let limit: Int
         let publicScan: Bool
+        let canScan: @MainActor @Sendable () -> Bool
         var saved: Set<String>
         var batch = ReferenceBatch()
         var searches = 0
@@ -535,7 +538,7 @@ public extension ReferencePuzzleStore {
         var capacity: Int { min(limit, 12 - searches, 5 - batch.added) }
 
         func validate() async throws {
-            guard await engine.backgroundSession == epoch else { throw CancellationError() }
+            guard await canScan(), await engine.backgroundSession == epoch else { throw CancellationError() }
             try Task.checkCancellation()
             try source.checkFile()
         }
@@ -547,13 +550,14 @@ public extension ReferencePuzzleStore {
                                progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws {
         guard !work.pending.isEmpty else { return }
         try await work.validate()
-        let wave = work.pending, engine = work.engine, publicScan = work.publicScan
+        let wave = work.pending, engine = work.engine, publicScan = work.publicScan, canScan = work.canScan
         work.pending.removeAll()
         work.searches += wave.count
         typealias Proof = Result<ReferencePuzzle?, Error>
         try await withThrowingTaskGroup(of: (Int, Proof).self) { group in
             for (index, lead) in wave.enumerated() {
                 group.addTask {
+                    guard !Task.isCancelled, await canScan() else { throw CancellationError() }
                     do { return (index, .success(try await engine.referencePuzzle(lead, publicScan: publicScan))) }
                     catch { return (index, .failure(error)) }
                 }
@@ -585,12 +589,13 @@ public extension ReferencePuzzleStore {
     private func scan(source: ReferenceSource, records: [ReferenceRecord], previous: ReferenceDeck,
                       missing: Int = 0, matching: ReferenceFocus? = nil, excluding: ReferenceExposure? = nil,
                       engine: LocalEngine, publicScan: Bool = false,
+                      canScan: @escaping @MainActor @Sendable () -> Bool,
                       progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws -> ReferenceBatch {
         // Keep a single candidate in flight on an explicitly selected public
         // page. The next game must never wait behind a wave of puzzle jobs.
         var work = Scan(source: source, engine: engine, epoch: await engine.backgroundSession,
                         limit: publicScan ? 1 : await engine.workerCount, publicScan: publicScan,
-                        saved: Set(previous.puzzles.map(\.id)))
+                        canScan: canScan, saved: Set(previous.puzzles.map(\.id)))
         work.batch.skipped = missing
         for row in records {
             try Task.checkCancellation()
@@ -652,6 +657,7 @@ public extension ReferencePuzzleStore {
     /// the least recently visited available source, retaining a cursor per digest.
     func personalized(games: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                       sources: [ReferenceSource], engine: LocalEngine,
+                      canScan: @escaping @MainActor @Sendable () -> Bool = { true },
                       progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws -> ReferenceSelection {
         guard !scanning else { throw StorageError("A reference scan is already running.") }
         scanning = true
@@ -670,6 +676,9 @@ public extension ReferencePuzzleStore {
         let saved = selection(previous, fallback: "Link a collection to search for new examples.")
         let sources = sources.filter { !$0.isArchive }
         guard saved.puzzles.isEmpty, !sources.isEmpty else { return saved }
+        guard await canScan() else {
+            return ReferenceSelection(message: "No fresh saved matches. Try again after game analysis.")
+        }
         guard await engine.url != nil else {
             return ReferenceSelection(message: "No fresh saved matches. Connect Stockfish to look for more.")
         }
@@ -693,7 +702,7 @@ public extension ReferencePuzzleStore {
                 continue
             }
             let batch = try await scan(source: source, records: records, previous: previous,
-                                       matching: focus, excluding: history, engine: engine, progress: progress)
+                                       matching: focus, excluding: history, engine: engine, canScan: canScan, progress: progress)
             let next = records.prefix(batch.games).last?.id ?? -1
             try source.checkFile()
             try access { db in

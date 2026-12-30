@@ -236,7 +236,8 @@ struct ExampleHub: View {
     private let store = ReferencePuzzleStore.shared
     private var range: ClosedRange<Int> { min(low, high)...max(low, high) }
     private var blocked: Bool {
-        hold != nil || (source == .collection && engine.url == nil) || library.hasQueuedAnalysis || library.practice.daily != nil || library.practice.active != nil || library.lab.current != nil
+        hold != nil || (source == .collection && engine.url == nil) || library.gameAnalysisActive ||
+            library.practice.daily != nil || library.practice.active != nil || library.lab.current != nil
     }
     private var canPrepare: Bool {
         guard let source else { return false }
@@ -772,10 +773,12 @@ struct ExampleHub: View {
         notice = "Checking the first candidate…"
         checking = true
         run(manual: true) {
+            guard !blocked else { throw CancellationError() }
             let batch = try await store.prepareExamples(skill: skill, source: source, range: range, engine: engine,
                                                         combinationsOnly: combinationsOnly) { progress in
-                Task { @MainActor in if checking { notice = "\(progress.checked) checked" } }
+                Task { @MainActor in if checking && !blocked { notice = "\(progress.checked) checked" } }
             }
+            try Task.checkCancellation()
             notice = batch.checked == 0 ? "No unchecked candidates. Import a CSV or scan more games." :
                 "\(batch.checked) checked. Ready counts exclude previously seen positions."
             if batch.unavailable > 0 { notice = "\(batch.checked) checked · \(batch.unavailable) withheld for missing table evidence." }

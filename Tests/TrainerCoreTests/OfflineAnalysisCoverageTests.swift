@@ -41,7 +41,7 @@ struct OfflineAnalysisCoverageTests {
                 position*" moves e2e4") best=e7e5 ;;
                 position*) best=e2e4 ;;
                 go*)
-                    if [ -f "$0.hold" ]; then continue; fi
+                    if [ -f "$0.hold" ]; then : > "$0.searching"; continue; fi
                     root=$best
                     case "$line" in
                         *searchmoves*" a1a4"*) root=a1a4 ;;
@@ -87,6 +87,7 @@ struct OfflineAnalysisCoverageTests {
             let deadline = ContinuousClock.now + .seconds(5)
             while engine.localRunning == 0 && ContinuousClock.now < deadline { await Task.yield() }
             try #require(engine.localRunning > 0 && library.reportingGames.contains(item.id))
+            #expect(library.gameAnalysisActive && !library.hasQueuedAnalysis)
             if report {
                 do {
                     try await library.checkMove(0, in: item, using: engine)
@@ -101,6 +102,7 @@ struct OfflineAnalysisCoverageTests {
             try #require(library.reportingGames.contains(item.id))
             try await library.checkMove(0, in: item, using: engine)
             await #expect(throws: CancellationError.self) { try await first.value }
+            #expect(!library.gameAnalysisActive)
             let saved = try #require(library.analyses[item.id])
             #expect(saved.earlier?[0]?.count == 1 && saved.earlier?[0]?.first?.checked == original.checked)
             #expect(saved.results[0]?.checked != original.checked && library.reportingGames.isEmpty)

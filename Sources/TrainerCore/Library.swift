@@ -697,6 +697,9 @@ public final class Library {
 extension Library {
     public var hasQueuedAnalysis: Bool { analyses.values.contains { $0.state == .queued } }
 
+    /// Reports and manual move checks also reserve the engines ahead of puzzle preparation.
+    package var gameAnalysisActive: Bool { !reportRequests.isEmpty || hasQueuedAnalysis }
+
     // Imports can arrive in pages. Add them to the active batch until it
     // drains, including across a pause or restart.
     var analysisBatch: UUID {
@@ -808,22 +811,21 @@ extension Library {
 
     private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
         guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
-              reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
-              let job = analyses[ticket.gameID], job.generation == ticket.generation,
+              !gameAnalysisActive, engine == nil || engine?.backgroundSession == ticket.engineSession,
+              let job = analyses[ticket.gameID], job.generation == ticket.generation, job.state == .idle,
               !job.disputed(ticket.ply) else { return nil }
         return job
     }
 
     func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
         guard ready, !temporary, practice.daily == nil, let job = preparationJob(ticket, engine) else { return false }
-        return job.state == .idle && job.needsWitnessCheck(at: ticket.ply) &&
+        return job.needsWitnessCheck(at: ticket.ply) &&
             !practice.needsReviewSource(ticket.gameID, ply: ticket.ply)
     }
 
-    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> Bool {
+    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
         guard let job = preparationJob(ticket, engine), job.results[ticket.ply] != nil,
-              let item = gamesByID[ticket.gameID],
-              puzzle ? job.canPreparePuzzles(in: item) : job.state == .idle else { return false }
+              let item = gamesByID[ticket.gameID] else { return false }
         let key = Exercise.game(item.id, ticket.ply)
         return !waitingForTables.contains(key) &&
             (item.automaticPractice || practice.schedule[key]?.manual == true)
@@ -997,7 +999,7 @@ extension Library {
 
     func candidates(session: UUID, now: Date) -> AnalysisCandidates {
         AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, drafts: drafts, practice: practice,
-                           waitingForTables: waitingForTables,
+                           gameAnalysisActive: gameAnalysisActive, waitingForTables: waitingForTables,
                            session: session, now: now)
     }
 

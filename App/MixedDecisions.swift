@@ -36,7 +36,7 @@ struct MixedLaunch: View {
                 HStack(spacing: 8) {
                     if paused {
                         Text("Preparation paused")
-                    } else if library.hasQueuedAnalysis {
+                    } else if library.gameAnalysisActive {
                         Text("Waiting for game analysis")
                     } else if let hold, hold != .unknown {
                         Text(hold.rawValue)

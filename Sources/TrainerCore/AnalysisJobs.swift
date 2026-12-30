@@ -158,7 +158,7 @@ struct AnalysisJobs {
     }
 
     func preparePuzzle(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
-        guard library.validPreparation(ticket, engine, puzzle: true),
+        guard library.validPreparation(ticket, engine),
               let item = library.gamesByID[ticket.gameID],
               let solution = library.analyses[item.id]?.results[ticket.ply]?.assessment,
               let plan = PuzzlePlan(root: item.game.positions[ticket.ply], solution: solution) else { return }
@@ -174,14 +174,14 @@ struct AnalysisJobs {
                 apply = { try $0.recordPuzzle(result, at: ticket.ply, in: item) }
             }
             try await library.checkpoint {
-                guard library.validPreparation(ticket, engine, puzzle: true), var job = library.analyses[item.id] else { return [] }
+                guard library.validPreparation(ticket, engine), var job = library.analyses[item.id] else { return [] }
                 try apply(&job)
                 return [job]
             }
         } catch is CancellationError {
             // Uncommitted work remains pending.
         } catch {
-            guard library.validPreparation(ticket, engine, puzzle: true) else { return }
+            guard library.validPreparation(ticket, engine) else { return }
             library.analysisFailed(error, during: .puzzle, ticket: ticket)
         }
     }
