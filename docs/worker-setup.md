@@ -201,7 +201,7 @@ Settings counts running, returned and saved moves. Saving requires validation an
 
 Enable **Settings → Analysis → Public puzzle scans** only for authorized public game collections. Choose **Scan on worker** for each approved game or page. Ordinary scans stay local. Lichess puzzle CSVs use the published line and never go to a worker.
 
-Keep Blunderstudy open and your Mac awake. The idle worker checks one candidate at a time. Games interrupt scans. Restart manual batches from saved checks. Disabling scans preserves game screening.
+Keep Blunderstudy open and your Mac awake. The idle worker checks one candidate at a time. Game checks interrupt scans. Leave the same page open and the scan will continue automatically if the worker is still authorized. After a manual pause or a change of worker, choose **Scan on worker** again to continue from saved checks. Disabling scans preserves game screening.
 
 Release app slots before optionally comparing two synthetic candidates and one public puzzle. A synthetic game interrupts check four. No library access or receipt writes.
 
