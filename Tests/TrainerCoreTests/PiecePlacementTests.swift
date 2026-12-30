@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TrainerCore
 
@@ -26,14 +27,63 @@ struct PiecePlacementTests {
     }
 
     @Test(arguments: [
+        ("6k1/5ppp/3p4/8/8/8/3R1PPP/4R1K1 w - - 0 1", "e1d1",
+         "Red1 doubles the rooks against the pawn on d6."),
+        ("4r1k1/5ppp/r7/8/8/4P3/5PPP/6K1 b - - 0 1", "a6e6",
+         "Rae6 doubles the rooks against the pawn on e3."),
+        // The bishop blocks the front rook's path to d6.
+        ("6k1/8/3p4/8/3B4/8/3R4/4R1K1 w - - 0 1", "e1d1",
+         "Red1 doubles the rooks on the half-open d-file."),
+        // The rook on a2 pins the front rook to the king on e2.
+        ("6k1/8/3p4/8/8/8/r2RK3/4R3 w - - 0 1", "e1d1",
+         "Rd1 doubles the rooks on the half-open d-file."),
+        // White's own pawn behind the rooks keeps the file closed.
+        ("6k1/8/3p4/8/3R4/4R3/3P4/6K1 w - - 0 1", "e3d3",
+         "Red3 doubles the rooks on the d-file.")
+    ])
+    func completedDoubling(_ fen: String, _ move: String, _ expected: String) throws {
+        #expect(try note(fen, move) == expected)
+    }
+
+    @Test(arguments: [
         ("6k1/5ppp/3p4/8/8/8/5PPP/3RR1K1 w - - 0 1", "d1d2",
-         "Rd2 clears d1 for the rook on e1, preparing to double on the half-open d-file."),
+         "Rd2 clears d1 for the rook on e1, preparing to double against the pawn on d6."),
+        ("r3r1k1/5ppp/8/8/8/4P3/5PPP/6K1 b - - 0 1", "e8e6",
+         "Re6 clears e8 for the rook on a8, preparing to double against the pawn on e3."),
         ("r3r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", "e8e6",
          "Re6 clears e8 for the rook on a8, preparing to double on the open e-file.")
     ])
     func preparingToDouble(_ fen: String, _ move: String, _ expected: String) throws {
         let board = try Position(fen: fen)
         #expect(PracticeLesson.line(from: board, moves: [move]) == expected)
+    }
+
+    @Test func reviewNamesTheNearestPawnEvenWhenDefended() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "6k1/3p1ppp/3p2r1/8/8/8/5PPP/3RR1K1 w - - 0 1"]
+
+        1.Rd2 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) ==
+                "Rd2 clears d1 for the rook on e1, preparing to double against the pawn on d6.")
+    }
+
+    @Test(arguments: [
+        "6k1/8/3p4/8/3B4/8/8/3RR1K1 w - - 0 1", // Bishop blocks the file
+        "k7/8/2Np4/8/8/8/8/1Q1RR1K1 w - - 0 1" // Only ...d5 is legal
+    ])
+    func doublingWithoutAnAccessibleTarget(_ fen: String) throws {
+        #expect(try note(fen, "d1d2") ==
+                "Rd2 clears d1 for the rook on e1, preparing to double on the half-open d-file.")
+    }
+
+    @Test func aPinOrAPawnBehindTheRooksRulesOutNamingThePawn() throws {
+        #expect(try note("6k1/8/3p4/8/8/8/r3K3/2RR4 w - - 0 1", "d1d2") ==
+                "Rd2 clears d1 for the rook on c1, preparing to double on the half-open d-file.")
+        #expect(try note("6k1/8/8/8/8/3RR3/3p4/6K1 w - - 0 1", "d3d4") ==
+                "Rd4 clears d3 for the rook on e3, preparing to double on the half-open d-file.")
     }
 
     @Test(arguments: [
