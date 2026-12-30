@@ -625,66 +625,32 @@ public final class LocalEngine {
     /// Use only an idle local process. A submission never queues behind this work.
     public func preparePuzzleSolution(_ run: PuzzleRun, decision: Decision) async throws {
         try Task.checkCancellation()
-        guard case .game = decision.exercise, run.pending == nil, hold == nil, !reduced,
-              let board = run.position(from: decision.position), !board.smallEnding,
-              board.legalMoves.count > 1 else { return }
-        let move = run.line[run.ply]
-        let prefix = decision.prefix + run.prefix
-        let initial = decision.initialFEN
-        let line = try LabLine(initialFEN: initial, prefix: prefix)
-        guard line.ended == nil, line.board == board, board.parse(move)?.uci == move else { return }
+        guard hold == nil, !reduced, let turn = try PuzzleTurn.preparing(run, decision: decision) else { return }
         let cache = checks, helper = smallNet, started = session
-        let key = try EngineAnalysis.request(verify(started, helper: helper), initial, prefix, move, puzzleSolution: move)
+        let key = try EngineAnalysis.request(verify(started, helper: helper), turn.initialFEN, turn.prefix,
+                                             turn.solution, puzzleSolution: turn.solution)
         let budgets = MixedSearch.budgets
         guard await cache.solution(for: key, budgets: budgets) == nil, cache === checks else { return }
         let lines = try await pooled(.opportunistic) { [self] _, worker in
             guard try verify(started, helper: helper) == key.executable, !reduced else { throw CancellationError() }
-            return try await EngineAnalysis.puzzleLines(key, on: board, budgets: budgets, worker: worker)
+            return try await EngineAnalysis.puzzleLines(key, on: turn.board, budgets: budgets, worker: worker)
         }
         try verify(started, helper: helper)
         await cache.storeSolution(lines, for: key, budgets: budgets)
     }
 
     public func checkPuzzle(_ run: PuzzleRun, decision: Decision, personal: Bool = false) async throws -> Assessment {
-        guard let board = run.position(from: decision.position), let pending = run.pending,
-              let move = board.parse(pending) else { throw EngineProbe.Failure.invalidRequest }
-        if board.smallEnding {
-            var history = try decision.replayLine()
-            for uci in run.prefix {
-                guard let step = history.board.parse(uci) else { throw LabError.invalid }
-                history.append(step)
-            }
-            let choices = try await EndgameTables.shared.choices(history)
-            try Task.checkCancellation()
-            return try choices.reviewAnswer(move: move, saved: run.line[run.ply])
+        guard let turn = PuzzleTurn(run, decision: decision) else { throw EngineProbe.Failure.invalidRequest }
+        let helper = smallNet, started = session
+        return try await turn.check(personal: personal, primaryName: name, hasSmallNet: helper != nil, discardSmallNet: {
+            // A canceled or disconnected attempt must not restart on the primary engine.
+            try verify(started)
+            smallNet = nil
+        }) { move, checker in
+            try await evaluate(position: turn.board, initial: turn.initialFEN, prefix: turn.prefix,
+                               move: move, refresh: false, puzzleSolution: turn.solution,
+                               helper: checker == .smallNet ? helper : nil)
         }
-        let prefix = decision.prefix + run.prefix, solution = run.line[run.ply]
-        guard personal, case .game = decision.exercise else {
-            return try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
-                                      move: move, puzzleSolution: solution)
-        }
-        if let helper = smallNet {
-            let started = session
-            do {
-                var check = try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
-                                               move: move, refresh: false, puzzleSolution: solution, helper: helper)
-                check.puzzleEngine = EngineProbe.smallNetName
-                return check
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch EngineProbe.Failure.invalidRequest {
-                throw EngineProbe.Failure.invalidRequest
-            } catch {
-                // Never combine scores from different networks. A canceled or
-                // disconnected attempt must not restart on the primary engine.
-                try verify(started)
-                smallNet = nil
-            }
-        }
-        var check = try await evaluate(position: board, initial: decision.initialFEN, prefix: prefix,
-                                       move: move, puzzleSolution: solution)
-        check.puzzleEngine = name
-        return check
     }
 
     /// One unrestricted discovery per board, including the start. A resignation
@@ -871,41 +837,15 @@ public final class LocalEngine {
             }
         }
 
-        @MainActor func confirmLocally() async throws -> Assessment {
-            var retried = false
-            while !Task.isCancelled, current(), epoch == backgroundSession {
-                do {
-                    return try await compare(remote: false, reuse: false)
-                } catch let failure as EngineProbe.Failure
-                    where !retried && (failure == .timedOut || failure == .disconnected) {
-                    // Keep the original reservation and retry only the Mac search.
-                    retried = true
-                    try await Task.sleep(for: .seconds(1))
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw LocalConfirmationFailure(cause: error)
-                }
-            }
-            throw CancellationError()
-        }
-
         let result = try await compare(remote: remote, reuse: kind == .screen || kind == .report)
         if remote {
             guard current(), epoch == backgroundSession else { throw CancellationError() }
             workerReturned += 1
-            if let decision {
-                guard decision.validate(result, for: decision.example), result.material?.current == true else {
-                    throw EngineProbe.Failure.invalidResponse
-                }
-            }
-            // Never let a cache hit stand in for an independent local check.
-            // The reservation remains pending but the SSH slot can now be reused.
-            if result.requiresMissConfirmation {
-                onConfirmation()
-                let local = try await confirmLocally()
-                guard local == result else { throw EngineProbe.Failure.invalidResponse }
-                source += " · verified locally"
+            let review = WorkerReview(assessment: result, source: source)
+            source = try await review.verifiedSource(for: decision, current: { current() && epoch == backgroundSession },
+                                                     onConfirmation: onConfirmation) {
+                // Never let a cache hit stand in for an independent local check.
+                try await compare(remote: false, reuse: false)
             }
         }
         try Task.checkCancellation()
