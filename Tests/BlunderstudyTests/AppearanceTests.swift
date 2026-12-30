@@ -88,6 +88,33 @@ struct AppearanceTests {
         }
     }
 
+    @Test func practiceAndReviewChecksStayGreenInBothAppearances() throws {
+        let environment = EnvironmentValues()
+        var green: Color?
+        for scheme in [ColorScheme.light, .dark] {
+            let row = HStack(spacing: 0) {
+                PracticeMark.correct.badge.icon(diameter: 40)
+                QualityMark(quality: .good, diameter: 40)
+                PracticeMark.miss.badge.icon(diameter: 40)
+            }.environment(\.colorScheme, scheme)
+            let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: row).cgImage))
+            for x in [0, 40] {
+                #expect(pixels.colorAt(x: x + 3, y: 3)?.alphaComponent == 0)
+                let fill = try sample(pixels, x: x + 20)
+                let rgb = fill.resolve(in: environment)
+                #expect(rgb.green > max(rgb.red, rgb.blue))
+                #expect(contrast(fill, .white, in: environment) >= 3)
+                // Adjacent gradient samples can differ by one 8-bit level.
+                if let green { #expect(contrast(fill, green, in: environment) < 1.02) }
+                green = fill
+                let stroke = try #require(pixels.colorAt(x: x + 17, y: 27))
+                #expect(min(stroke.redComponent, stroke.greenComponent, stroke.blueComponent) > 0.95)
+            }
+            let miss = try sample(pixels, x: 100).resolve(in: environment)
+            #expect(miss.red > miss.green)
+        }
+    }
+
     @Test func duskLastMoveAndAnnotationsUseDifferentColors() throws {
         let theme = BoardTheme.dusk
         #expect(BoardAnnotations.Ink.defaultArrow == .amber)

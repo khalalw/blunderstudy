@@ -594,6 +594,10 @@ struct ReferenceTurn: View {
             review = true
             played = state.move != puzzle.best
             step = ply + 1
+            if solved, let attempt {
+                submitted = attempt
+                flash = .restoredCheck
+            }
         } else {
             // The previous display already gave feedback. Resume ready to play.
             prepareRetry(attempt)
@@ -673,7 +677,8 @@ struct ReferenceTurn: View {
             if rewind.locked {
                 Text("Return to your turn to play.").foregroundStyle(Desk.muted)
             } else {
-                Label("Keep going", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label { Text("Keep going") } icon: { ResultBadge.correct.icon(diameter: 14) }
+                    .foregroundStyle(Desk.mint)
             }
         }
         HintButton(scored: true) { commit(nil) }

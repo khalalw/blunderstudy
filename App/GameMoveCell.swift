@@ -37,7 +37,8 @@ struct GameMoveCell: View, Equatable {
                     if let quality {
                         QualityMark(quality: quality, diameter: 15)
                     } else if let review {
-                        Image(systemName: review.assessment.best == game.moves[index].uci ? "checkmark.circle" : "arrow.triangle.branch")
+                        // An ungraded line can match the engine without earning a green check.
+                        Image(systemName: review.assessment.best == game.moves[index].uci ? "arrow.right" : "arrow.triangle.branch")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     Text(san).font(.callout.weight(.semibold))

@@ -531,10 +531,17 @@ struct BlindReportRetry: View {
                     let solutionVisible = comparing || (answer?.grade == .sound && move.uci == solution.best)
                     Text("YOUR MOVE    \(board.san(move))").font(.headline)
                     if let answer {
-                        Label(answer.practiceTitle, systemImage: answer.grade == .sound ? "checkmark.circle.fill" :
-                              answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(answer.grade == .sound ? Desk.accent : Color.primary)
+                        Label {
+                            Text(answer.practiceTitle)
+                        } icon: {
+                            if answer.grade == .sound {
+                                ResultBadge.correct.icon(diameter: 20)
+                            } else {
+                                Image(systemName: answer.grade == .miss ? "arrow.counterclockwise" : "questionmark.circle")
+                            }
+                        }
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(answer.grade == .sound ? Desk.accent : Color.primary)
                         if !revealed, answer.grade == .miss {
                             Text(PuzzleFeedback.miss(answer.puzzleFeedback).retryQuestion ?? "What would you try instead?")
                         }

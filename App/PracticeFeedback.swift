@@ -5,27 +5,8 @@ enum PracticeMark {
     case correct, miss
 
     var label: String { self == .correct ? "Correct move" : "Miss" }
+    var badge: ResultBadge { self == .correct ? .correct : .miss }
     static let feedbackDelay: Duration = .milliseconds(300)
-
-    @MainActor func badge(diameter: CGFloat) -> some View {
-        // Draw the glyph so VoiceOver reads the square, not the system "Close" icon.
-        Path { path in
-            if self == .correct {
-                path.move(to: CGPoint(x: 0.26, y: 0.51))
-                path.addLine(to: CGPoint(x: 0.43, y: 0.68))
-                path.addLine(to: CGPoint(x: 0.74, y: 0.32))
-            } else {
-                path.move(to: CGPoint(x: 0.32, y: 0.32))
-                path.addLine(to: CGPoint(x: 0.68, y: 0.68))
-                path.move(to: CGPoint(x: 0.32, y: 0.68))
-                path.addLine(to: CGPoint(x: 0.68, y: 0.32))
-            }
-        }
-            .applying(CGAffineTransform(scaleX: diameter, y: diameter))
-            .stroke(style: StrokeStyle(lineWidth: diameter * 0.11, lineCap: .round, lineJoin: .round))
-            .moveBadge(color: self == .correct ? Desk.mint : MoveQuality.blunder.badgeStyle.color,
-                       diameter: diameter, onBoard: true)
-    }
 }
 
 // Observe the transition to a grade above the prompt, confidence and answer
@@ -61,6 +42,9 @@ struct PersonalVerdict: Equatable {
 struct PracticeFlash: Identifiable {
     let id = UUID()
     let mark: PracticeMark
+    var announce = true
+
+    static let restoredCheck = PracticeFlash(mark: .correct, announce: false)
 }
 
 /// Keep navigation in place while stepping through the moves already shown.
@@ -147,7 +131,7 @@ private struct FlashFeedback: ViewModifier {
             .environment(\.practiceMark, flash?.mark)
             .task(id: enabled ? flash?.id : nil) {
                 guard enabled, let flash, flash.id != completed else { return }
-                AccessibilityNotification.Announcement(flash.mark.label).post()
+                if flash.announce { AccessibilityNotification.Announcement(flash.mark.label).post() }
                 // The final check belongs to the submitted position. Stepping
                 // away and back restores the badge without another announcement.
                 if flash.mark == .correct {
