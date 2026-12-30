@@ -47,15 +47,19 @@ struct KingWarning {
 enum ResultBadge: Shape {
     case correct, miss, crown, checkmate
 
-    static func boardDiameter(square: Int, side: BoardPerspective, size: CGFloat) -> CGFloat {
+    private var isPracticeMark: Bool { self == .correct || self == .miss }
+
+    func boardDiameter(square: Int, side: BoardPerspective, size: CGFloat) -> CGFloat {
         // Only the top-right display cell pushes the badge fully onto the piece.
-        size * (side.cell(for: square) == 7 ? 0.39 : 0.49)
+        let topRight = side.cell(for: square) == 7
+        if isPracticeMark { return size * (topRight ? 0.28 : 0.35) }
+        return size * (topRight ? 0.39 : 0.49)
     }
 
     func mark(_ square: Int, side: BoardPerspective, size: CGFloat) -> some View {
-        let diameter = Self.boardDiameter(square: square, side: side, size: size)
+        let diameter = boardDiameter(square: square, side: side, size: size)
         return icon(diameter: diameter)
-            .shadow(color: .black.opacity(0.33), radius: diameter * 0.06, y: diameter * 0.04)
+            .shadow(color: .black.opacity(isPracticeMark ? 0.24 : 0.33), radius: diameter * 0.06, y: diameter * 0.04)
             .position(badgeCenter(square: square, side: side, size: size, diameter: diameter))
     }
 
