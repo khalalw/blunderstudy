@@ -304,7 +304,7 @@ struct AnalysisJobs {
                         var job = library.analyses[item.id] ?? GameAnalysis(item)
                         guard !job.disputed(ply), job.reportMove(at: ply)?.assessment.scores == nil else { throw CancellationError() }
                         if item.game.positions[ply].turn == item.side {
-                            guard job.results[ply] == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
+                            guard job.results[ply] == nil || !library.needsReviewSource(item.id, ply: ply) else {
                                 throw CancellationError()
                             }
                             try job.record(review, at: ply, in: item)
@@ -407,7 +407,7 @@ struct AnalysisJobs {
                 guard engine.backgroundSession == epoch else { return [] }
                 var job = library.analyses[item.id] ?? GameAnalysis(item)
                 if item.game.positions[ply].turn == item.side {
-                    guard previous == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
+                    guard previous == nil || !library.needsReviewSource(item.id, ply: ply) else {
                         throw CancellationError()
                     }
                     try job.record(review, at: ply, in: item)

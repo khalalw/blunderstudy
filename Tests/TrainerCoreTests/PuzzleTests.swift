@@ -59,6 +59,69 @@ struct PuzzleTests {
         #expect(practice.dueDate(exercise) == due && practice.attempts.count == 1)
     }
 
+    @MainActor @Test func deferredAnswerInNewestTenLetsOlderGamesFinishThenReleasesUpgrade() async throws {
+        let (item, current) = try sample(820)
+        var (_, outdated) = try sample(820, detector: MaterialReview.previousVersion)
+        let exercise = Exercise.game(item.id, 2)
+        let issued = [item.id: current]
+        var practice = Practice()
+        practice.startPuzzles(PersonalPuzzles(games: [item], analyses: issued, practice: practice, now: clock), count: 1)
+        let answer = try #require(item.game.positions[2].parse("d2d4"))
+        try #require(practice.playPuzzle(answer, exercise: exercise, expectedPly: 0, seconds: 2,
+                                         library: [item], analyses: issued, now: clock) == true)
+        let request = try #require(practice.active?.run?.requestID)
+        try #require(practice.resolvePuzzle(request, check: nil, library: [item], analyses: issued, now: clock) == true)
+        let attempt = try #require(practice.answer?.id)
+        practice.finish()
+
+        let others = try (1...10).map { i in
+            LibraryGame(game: try sample(820 + i).0.game, side: .white, imported: clock.addingTimeInterval(-Double(i)))
+        }
+        let oldest = try #require(others.last)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item] + others, analyze: true)
+        library.setAnalysis(.paused, for: Array(others.dropLast()))
+        let opening = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"], verdict: "",
+                                 detail: "", stable: true, material: .init([], .clear, "Fixture"))
+        let first = ReviewedMove(assessment: opening, engine: "Fixture", checked: clock)
+        let reply = GameReportTests().move(played: "e7e5", best: "e7e5", before: 500, after: 500)
+        try outdated.record(first, at: 0, in: item)
+        outdated.set(.queued, batch: library.analysisBatch)
+        try #require(library.save(practice, jobs: [outdated]))
+        let session = UUID()
+        func phase() -> AnalysisPhase? {
+            .current(games: library.games, analyses: library.analyses, reporting: [], reviewSources: library.reviewSources)
+        }
+        #expect(phase() == .recent && library.gameAnalysisActive)
+        // The opponent's reply shares board 2 with the protected upgrade.
+        let drafts = await library.candidates(session: session, now: clock).select(local: [0, 1, 2, 3], remote: [],
+            worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+        #expect(drafts.map { $0.2.ply } == [1, 2])
+        try outdated.recordReply(reply, at: 1, in: item, screening: true)
+        library.checkpoint([outdated])
+        #expect(phase() == .players && library.nextAnalysis(session: session)?.gameID == oldest.id)
+        var other = try #require(library.analyses[oldest.id])
+        try other.record(first, at: 0, in: oldest, screening: true)
+        try other.record(try #require(current.results[2]), at: 2, in: oldest, screening: true)
+        library.checkpoint([other])
+        #expect(phase() == .replies && library.nextAnalysis(session: session)?.ply == 1)
+        try other.recordReply(reply, at: 1, in: oldest, screening: true)
+        library.checkpoint([other])
+        #expect(library.hasQueuedAnalysis && !library.gameAnalysisActive && phase() == nil)
+        #expect(library.nextAnalysis(session: session) == nil)
+        #expect(library.analyses[item.id]?.results[2]?.stale == true && library.practice.active == nil)
+
+        let check = Assessment(best: "b1c3", bestLine: ["b1c3"], playedLine: [answer.uci],
+                               verdict: "", detail: "", stable: true, grade: .sound)
+        try #require(library.edit {
+            $0.recordDeferredPuzzle(check, for: attempt, library: library.games, analyses: library.analyses)
+        })
+        #expect(library.gameAnalysisActive && phase() == .recent)
+        let ticket = try #require(library.nextAnalysis(session: session))
+        #expect(ticket.gameID == item.id && ticket.ply == 2 && library.validScreen(ticket, nil))
+    }
+
     @Test func personalFollowUpRequiresAgreementAndIndependentProof() throws {
         let (item, original) = try sample(77)
         var job = original

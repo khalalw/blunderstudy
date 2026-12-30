@@ -111,7 +111,7 @@ struct TodayStart: View {
                         .font(.callout)
                 }.buttonStyle(QuietButton()).disabled(starting)
             }
-            if resources.engineAvailable, hold == nil, library.analysisProblem == nil, library.hasQueuedAnalysis {
+            if resources.engineAvailable, hold == nil, library.analysisProblem == nil, library.gameAnalysisActive {
                 Text("Stockfish is still checking your games. Practice positions will appear here as they’re ready.")
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             }

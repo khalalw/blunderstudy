@@ -137,6 +137,8 @@ The Games analysis bar shows the current phase and remaining games and moves, in
 
 Queued game checks, reports and move rechecks take priority over puzzle preparation on both computers. You can still play saved puzzles. Automatic preparation can resume when game analysis finishes or you pause the queue. If you paused puzzle checks yourself, they stay paused until you choose **Resume**.
 
+If an unanswered practice turn still needs an older evaluation, the queue skips that move and works on the others. It picks the move up again when the answer is graded.
+
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
 **Missed win** means both checks found a winning advantage that slipped to an equal or worse position. This is an engine estimate. **Missed mate** identifies a missed checkmate. **Missed draw** needs a concrete drawing resource, such as a legal draw claim or a tablebase result. A broader **Missed opportunity** can mean you could have punished an earlier mistake. These descriptions leave your practice grades unchanged.

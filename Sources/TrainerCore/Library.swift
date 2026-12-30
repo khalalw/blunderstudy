@@ -91,6 +91,7 @@ public final class Library {
     public private(set) var gamesByID: [String: LibraryGame] = [:]
     public private(set) var practice = Practice() {
         didSet {
+            reviewSources = practice.reviewSources
             practiceChangeNumber += 1
             #if os(macOS)
             if murphyWatchEnabled, let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
@@ -105,6 +106,7 @@ public final class Library {
     }
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
+    package private(set) var reviewSources = [String: Set<Int>]()
     public internal(set) var analyses: [String: GameAnalysis] = [:] {
         didSet { analysisChangeNumber += 1 }
     }
@@ -700,8 +702,19 @@ public final class Library {
 extension Library {
     public var hasQueuedAnalysis: Bool { analyses.values.contains { $0.state == .queued } }
 
+    func needsReviewSource(_ gameID: String, ply: Int) -> Bool {
+        reviewSources[gameID]?.contains(ply) == true
+    }
+
     /// Reports and manual move checks also reserve the engines ahead of puzzle preparation.
-    package var gameAnalysisActive: Bool { !reportRequests.isEmpty || hasQueuedAnalysis }
+    package var gameAnalysisActive: Bool {
+        if !reportRequests.isEmpty { return true }
+        if reviewSources.isEmpty { return hasQueuedAnalysis }
+        return analyses.values.contains { job in
+            guard job.state == .queued, let item = gamesByID[job.gameID] else { return false }
+            return job.hasScreenableMoves(in: item, protecting: reviewSources[item.id])
+        }
+    }
 
     // Imports can arrive in pages. Add them to the active batch until it
     // drains, including across a pause or restart.
@@ -823,7 +836,7 @@ extension Library {
     func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
         guard ready, !temporary, practice.daily == nil, let job = preparationJob(ticket, engine) else { return false }
         return job.needsWitnessCheck(at: ticket.ply) &&
-            !practice.needsReviewSource(ticket.gameID, ply: ticket.ply)
+            !needsReviewSource(ticket.gameID, ply: ticket.ply)
     }
 
     func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
@@ -1007,7 +1020,7 @@ extension Library {
 
     func candidates(session: UUID, now: Date) -> AnalysisCandidates {
         AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, drafts: drafts, practice: practice,
-                           gameAnalysisActive: gameAnalysisActive, waitingForTables: waitingForTables,
+                           reviewSources: reviewSources, gameAnalysisActive: gameAnalysisActive, waitingForTables: waitingForTables,
                            session: session, now: now)
     }
 
@@ -1024,11 +1037,13 @@ extension Library {
               let item = gamesByID[ticket.gameID] else { return false }
         if ticket.isDraft {
             guard job.analyzesBothSides, item.game.positions.indices.contains(ticket.ply) else { return false }
+            if let sources = reviewSources[item.id],
+               !job.canScreen(ticket.ply, in: item, protecting: sources),
+               !job.canScreen(ticket.ply - 1, in: item, protecting: sources) { return false }
             let previous = drafts[item.id]
             return previous?.session != ticket.engineSession || previous?.attempted(ticket.ply) != true
         }
-        return job.needsAnalysis(at: ticket.ply, in: item) &&
-            (job.results[ticket.ply] == nil || !practice.needsReviewSource(item.id, ply: ticket.ply))
+        return job.canScreen(ticket.ply, in: item, protecting: reviewSources[item.id])
     }
 
     func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine? = nil,

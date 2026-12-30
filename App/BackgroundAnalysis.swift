@@ -20,7 +20,7 @@ struct QueueSummary: Sendable {
     private var counts = [String: Entry]()
 
     func refreshed(games: [LibraryGame], analyses: [String: GameAnalysis], revisions: [String: Int],
-                   reporting: Set<String>) -> Self {
+                   reporting: Set<String>, reviewSources: [String: Set<Int>] = [:]) -> Self {
         var summary = Self()
         for item in games {
             if Task.isCancelled { return self }
@@ -43,7 +43,8 @@ struct QueueSummary: Sendable {
             }
         }
         if !summary.queued.isEmpty {
-            summary.phase = AnalysisPhase.current(games: games, analyses: analyses, reporting: reporting)
+            summary.phase = AnalysisPhase.current(games: games, analyses: analyses, reporting: reporting,
+                                                  reviewSources: reviewSources)
         }
         return summary
     }
@@ -192,7 +193,7 @@ struct BackgroundAnalysis: ViewModifier {
     }
 
     private var pendingEndings: EndingScan? {
-        guard summary.queued.isEmpty, !engine.interactiveAnalysisActive else { return nil }
+        guard !library.gameAnalysisActive, !engine.interactiveAnalysisActive else { return nil }
         return Self.pendingEndingScan(library, after: scannedRevision)
     }
 
@@ -231,8 +232,9 @@ struct BackgroundAnalysis: ViewModifier {
             .task(id: SummaryRevision(revision: schedule.revision, reporting: policy.reporting)) {
                 let worker = Task.detached(priority: .utility) {
                     [summary, games = library.games, analyses = library.analyses,
-                     revisions = library.analysisRevisions, reporting = policy.reporting] in
-                    summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting)
+                     revisions = library.analysisRevisions, reporting = policy.reporting, sources = library.reviewSources] in
+                    summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting,
+                                      reviewSources: sources)
                 }
                 let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
                 if !Task.isCancelled { summary = result }
@@ -251,7 +253,7 @@ struct BackgroundAnalysis: ViewModifier {
                 if !canRunIdleAnalysis { pool.stopWitnessChecks() }
             }
             .onChange(of: rankRevision, initial: true) { _, revision in
-                ranks.update(revision, debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                ranks.update(revision, debounce: library.gameAnalysisActive ? .seconds(3) : .zero) {
                     let available = await library.refreshMaiaRanks()
                     if !available && !Task.isCancelled {
                         maiaAvailable = false
@@ -263,7 +265,7 @@ struct BackgroundAnalysis: ViewModifier {
             .onPreferenceChange(ReportPracticeKey.self) { reportPractice = $0 }
             .onChange(of: watch, initial: true) { _, pass in
                 murphy.update(pass?.revision, session: pass?.session,
-                              debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                              debounce: library.gameAnalysisActive ? .seconds(3) : .zero) {
                     await library.refreshMurphy(using: engine)
                 }
             }
@@ -354,7 +356,7 @@ struct AnalysisBar: View {
         case .recent: return "Checking the newest games"
         case .players: return "Checking your moves"
         case .replies: return "Checking opponent moves"
-        case nil: return "Checking a game report"
+        case nil: return library.reportingGames.isEmpty ? "Waiting for a practice answer" : "Checking a game report"
         }
     }
 
@@ -387,7 +389,7 @@ struct AnalysisBar: View {
                     } else if !queued.isEmpty {
                         if engine.url == nil {
                             AnalysisSettingsLink { Text("Connect Stockfish to continue") }
-                        } else if hold == nil {
+                        } else if hold == nil && library.gameAnalysisActive {
                             Text(activity + (paused.isEmpty ? "" : "    \(paused.count) paused"))
                                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         }

@@ -110,7 +110,8 @@ public final class AnalysisPool {
                                      allowed: allowed, starting: nextKind,
                                      reserved: reserved, drawing: drawing, preparing: preparing)
         guard request == id, !Task.isCancelled, engine.backgroundSession == epoch,
-              library.queueRevision == queueRevision, jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
+              library.queueRevision == queueRevision, jobs.reviewSources == library.reviewSources,
+              jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next
@@ -143,15 +144,34 @@ public final class AnalysisPool {
 
 extension Practice {
     /// Both roles of a paired puzzle rely on the original player's review.
-    /// Replacing it clears its follow-ups, so let issued turns finish first.
-    func needsReviewSource(_ gameID: String, ply: Int) -> Bool {
-        func matches(_ exercise: Exercise) -> Bool {
-            exercise.gameID == gameID && exercise.sourcePly == ply
+    /// Index issued turns and deferred answers once per practice change.
+    var reviewSources: [String: Set<Int>] {
+        var sources = [String: Set<Int>]()
+        func keep(_ exercise: Exercise) {
+            guard let id = exercise.gameID, let ply = exercise.sourcePly else { return }
+            sources[id, default: []].insert(ply)
         }
-        if let active, active.items.contains(where: matches) { return true }
-        return attempts.contains { attempt in
-            attempt.assessment == nil && attempt.hint == nil && attempt.puzzle?.run.pending != nil &&
-                matches(attempt.exercise)
+        for exercise in active?.items ?? [] { keep(exercise) }
+        for attempt in attempts where attempt.assessment == nil && attempt.hint == nil && attempt.puzzle?.run.pending != nil {
+            keep(attempt.exercise)
+        }
+        return sources
+    }
+}
+
+extension GameAnalysis {
+    // A new check cannot replace a source. Only upgrades to existing
+    // player reviews are deferred until the player finishes the turn.
+    func canScreen(_ ply: Int, in item: LibraryGame, protecting sources: Set<Int>?) -> Bool {
+        needsAnalysis(at: ply, in: item) && (results[ply] == nil || sources?.contains(ply) != true)
+    }
+
+    func hasScreenableMoves(in item: LibraryGame, protecting sources: Set<Int>?, playerOnly: Bool = false) -> Bool {
+        // Queued jobs always have a gap. Only inspect plies for games with
+        // a protected review or when locating the first unfinished player.
+        guard let sources else { return !playerOnly || needsPlayerMoves(in: item) }
+        return item.game.moves.indices.contains { ply in
+            (!playerOnly || item.game.positions[ply].turn == item.side) && canScreen(ply, in: item, protecting: sources)
         }
     }
 }
@@ -160,8 +180,8 @@ package enum AnalysisPhase: Sendable {
     case recent, players, replies
 
     package static func current(games: [LibraryGame], analyses: [String: GameAnalysis],
-                                reporting: Set<String>) -> AnalysisPhase? {
-        let queue = ScreeningQueue.select(games: games, analyses: analyses, reporting: reporting)
+                                reporting: Set<String>, reviewSources: [String: Set<Int>] = [:]) -> AnalysisPhase? {
+        let queue = ScreeningQueue.select(games: games, analyses: analyses, reporting: reporting, reviewSources: reviewSources)
         return queue.games.isEmpty ? nil : queue.stage
     }
 }
@@ -174,6 +194,7 @@ struct AnalysisCandidates: Sendable {
     let analyses: [String: GameAnalysis]
     let drafts: [String: BackgroundDraft]
     let practice: Practice
+    let reviewSources: [String: Set<Int>]
     let gameAnalysisActive: Bool
     let waitingForTables: Set<Exercise>
     let session: UUID
@@ -236,7 +257,7 @@ struct AnalysisCandidates: Sendable {
             guard !skipping.contains(item.id), worker?.permits(item) != false,
                   let job = analyses[item.id], job.state == .idle else { continue }
             for ply in item.game.moves.indices where job.needsWitnessCheck(at: ply) &&
-                !practice.needsReviewSource(item.id, ply: ply) {
+                reviewSources[item.id]?.contains(ply) != true {
                 return AnalysisTicket(gameID: item.id, ply: ply, generation: job.generation, engineSession: session)
             }
         }
@@ -272,8 +293,8 @@ struct AnalysisCandidates: Sendable {
                                 now: now, excluding: waitingForTables)
     }
 
-    private var screeningQueue: ScreeningQueue {
-        ScreeningQueue.select(games: games, analyses: analyses, reporting: reporting)
+    var screeningQueue: ScreeningQueue {
+        ScreeningQueue.select(games: games, analyses: analyses, reporting: reporting, reviewSources: reviewSources)
     }
 
     func screen(excluding: Set<Exercise>) -> AnalysisTicket? {
@@ -295,6 +316,9 @@ struct AnalysisCandidates: Sendable {
             if !slots.available(eligible) { continue }
             let draft = drafts[item.id].flatMap { $0.session == session ? $0 : nil }
             var moves = queue.stage == .players ? job.pending(in: item) : job.pendingAnalysis(in: item)
+            if let sources = reviewSources[item.id] {
+                moves.removeAll { !job.canScreen($0, in: item, protecting: sources) }
+            }
             func ticket(_ index: Int, isDraft: Bool = false) -> AnalysisTicket {
                 AnalysisTicket(gameID: item.id, ply: index, generation: job.generation,
                                engineSession: session, isDraft: isDraft)
@@ -323,7 +347,6 @@ struct AnalysisCandidates: Sendable {
                     continue
                 }
                 let upgrade = job.reportMove(at: ply) != nil
-                if upgrade && practice.needsReviewSource(item.id, ply: ply) { continue }
                 slots.offer(ticket(ply), eligible, upgrade: upgrade)
                 if !slots.available(eligible) { break }
             }
@@ -371,12 +394,12 @@ private struct ScreenSlots {
     }
 }
 
-private struct ScreeningQueue {
+struct ScreeningQueue {
     let games: [LibraryGame]
     var stage = AnalysisPhase.recent
 
     static func select(games: [LibraryGame], analyses: [String: GameAnalysis],
-                       reporting: Set<String>) -> Self {
+                       reporting: Set<String>, reviewSources: [String: Set<Int>]) -> Self {
         let batch = analyses.values.first { $0.state == .queued && $0.queueBatch != nil }?.queueBatch
         let members = games.filter { item in
             guard let job = analyses[item.id] else { return false }
@@ -385,7 +408,8 @@ private struct ScreeningQueue {
             ($0.game.playedAt ?? $0.imported, $0.id) > ($1.game.playedAt ?? $1.imported, $1.id)
         }
         func waiting(_ item: LibraryGame) -> Bool {
-            analyses[item.id]?.state == .queued && !reporting.contains(item.id)
+            guard let job = analyses[item.id], job.state == .queued, !reporting.contains(item.id) else { return false }
+            return job.hasScreenableMoves(in: item, protecting: reviewSources[item.id])
         }
         // Count completed members before filtering to keep the cutoff fixed
         // through drains, pause/resume, and app restarts.
@@ -394,7 +418,9 @@ private struct ScreeningQueue {
         let older = members.dropFirst(10).filter(waiting)
         // Stop at the first unfinished player. Scanning every position of
         // the entire backlog for every worker completion is expensive.
-        if let first = older.firstIndex(where: { analyses[$0.id]?.needsPlayerMoves(in: $0) == true }) {
+        if let first = older.firstIndex(where: {
+            analyses[$0.id]?.hasScreenableMoves(in: $0, protecting: reviewSources[$0.id], playerOnly: true) == true
+        }) {
             return ScreeningQueue(games: Array(older[first...]), stage: .players)
         }
         return ScreeningQueue(games: older, stage: .replies)
