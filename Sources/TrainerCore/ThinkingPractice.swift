@@ -235,8 +235,7 @@ public extension Practice {
         guard active?.current == nil, [3, 5].contains(lineLimit) else { return }
         let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
-        let held = Set(reviewList).union(familyHolds(at: now))
-        let blocked = Set(held.compactMap(key))
+        let blocked = reservedReviewBoards(in: index, at: now)
         let seen = Set(attempts.compactMap { key($0.exercise) } + (mixedViews ?? []).compactMap { key($0.exercise) })
         var buckets = [[Exercise]](repeating: [], count: 8)
         for item in games where item.automaticPractice {

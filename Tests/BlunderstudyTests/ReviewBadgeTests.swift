@@ -12,7 +12,7 @@ struct ReviewBadgeTests {
         #expect(ReviewBadge(decisions: 1).description == "1 review due")
         #expect(ReviewBadge(decisions: 99).label == "99")
         #expect(ReviewBadge(decisions: 142).label == "99+")
-        #expect(ReviewBadge(decisions: 139, endings: 2, puzzles: 1).description == "142 reviews due")
+        #expect(ReviewBadge(decisions: 139, puzzles: 1, studies: 2).description == "142 reviews due")
     }
 
     @Test func onlyChangesAfterTheInitialCountRefreshThePreview() {
@@ -40,6 +40,7 @@ struct ReviewBadgeTests {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "todayIncludeEndgames") // Legacy preferences cannot opt back in.
         let dock = NSApplication.shared.dockTile
         let previous = dock.badgeLabel
         let library = Library()
@@ -78,14 +79,6 @@ struct ReviewBadgeTests {
             }
         })
         try await waitForBadge(2, "2")
-        if ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1" {
-            // Verify the fixture and load the table catalog outside the UI refresh deadline.
-            try await seed.checkTables()
-            defaults.set(true, forKey: TodayOptions.includeEndgamesKey)
-            try await waitForBadge(3, "3")
-            defaults.set(false, forKey: TodayOptions.includeEndgamesKey)
-            try await waitForBadge(2, "2")
-        }
         try #require(library.edit { $0.scheduleReview(.sample("sample-01"), days: nil) })
         try await waitForBadge(1, "1")
         try #require(library.edit { $0.scheduleReview(.sample("sample-02"), days: 7) })

@@ -314,6 +314,62 @@ struct PuzzleTests {
         #expect(library.validPreparation(puzzle, nil))
     }
 
+    @MainActor @Test(arguments: [false, true])
+    func puzzlePreparationYieldsOnlyWhileTheLabIsOnScreen(end: Bool) async throws {
+        try await OfflineAnalysisCoverageTests().withEngine { engine, folder in
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("practice.sqlite"))
+            let (game, checked) = try sample(559)
+            library.confirmImport([game])
+            var pending = checked
+            try pending.record(try #require(checked.results[2]), at: 2, in: game)
+            library.checkpoint([pending])
+            try #require(library.startLab(try LabTests().sample()))
+            let run = try #require(library.standaloneLab)
+            engine.workerCount = 1
+            let pool = AnalysisPool()
+            defer { pool.stop() }
+            let hold = folder.appendingPathComponent("simulator.hold")
+            try Data().write(to: hold)
+            func refill() async {
+                await pool.update(library: library, engine: engine, hold: nil, mixed: false,
+                                  episodes: false, recheckWitnesses: false, now: clock)
+            }
+
+            await refill()
+            let ticket = try #require(library.nextPuzzle(engine: engine, now: clock))
+            let work = try #require(pool.running[0])
+            #expect(work.kind == .puzzle && work.ticket == ticket)
+            try await waitForSearch(in: folder)
+            library.labOnScreen = true
+            await refill()
+            #expect(work.task.isCancelled && pool.running.isEmpty)
+            await work.task.value
+            #expect(library.nextPuzzle(engine: engine, now: clock) == nil)
+            #expect(!library.validPreparation(ticket, engine, puzzle: true))
+            #expect(!library.leaveLab(UUID(), end: end) && library.labBlocksBackgroundWork)
+
+            try FileManager.default.removeItem(at: hold)
+            try #require(library.leaveLab(run.token, end: end))
+            #expect(library.hasPausedLab == !end && !library.labBlocksOtherPractice)
+            #expect(library.validPreparation(ticket, engine, puzzle: true))
+            await refill()
+            let resumed = try #require(pool.running[0])
+            #expect(resumed.ticket == ticket)
+            await resumed.task.value
+            #expect(library.analyses[game.id]?.puzzleChecks?[2] != nil && library.puzzleProblem == nil)
+        }
+    }
+
+    private func waitForSearch(in folder: URL) async throws {
+        let started = folder.appendingPathComponent("simulator.searching")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: started.path) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: started.path))
+    }
+
     @MainActor @Test func gameWorkPreemptsPuzzleVerificationAndRespectsManualPause() async throws {
         try await OfflineAnalysisCoverageTests().withEngine { engine, folder in
             let library = Library()
@@ -336,12 +392,7 @@ struct PuzzleTests {
             await update()
             let work = try #require(pool.running[0])
             try #require(work.kind == .puzzle)
-            let started = folder.appendingPathComponent("simulator.searching")
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !FileManager.default.fileExists(atPath: started.path) && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try #require(FileManager.default.fileExists(atPath: started.path))
+            try await waitForSearch(in: folder)
             library.setAnalysis(.queued, for: [other])
             await update()
             #expect(work.task.isCancelled && pool.running[0]?.kind == .screen)

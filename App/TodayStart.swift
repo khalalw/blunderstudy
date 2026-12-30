@@ -4,11 +4,9 @@ import TrainerCore
 struct TodayOptions: Hashable {
     static let presets = [5, 10, 15, 30, 45]
     static let includeStudiesKey = "todayIncludeStudyReviews"
-    static let includeEndgamesKey = "todayIncludeEndgames"
     let minutes: Int
     let unlimited: Bool
     let samples: Bool
-    var includeEndgames = false
     var includeStudies = true
 }
 
@@ -32,7 +30,6 @@ struct TodayStart: View {
     @State private var plan: TodayPlan?
     @State private var preparingPreview: Request?
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.openLab) private var openLab
     @State private var launch: Launch?
     @State private var round: DuePuzzleRound?
     @State private var notice: String?
@@ -50,9 +47,7 @@ struct TodayStart: View {
 
     private struct Inputs: Equatable {
         let request: Request
-        let engineAvailable: Bool
         let range: ClosedRange<Int>
-        let settings: LabSettings
     }
 
     var body: some View {
@@ -63,10 +58,7 @@ struct TodayStart: View {
         let waiting = launch == .daily ? preparingPreview : nil
         let request = waiting ?? launch.map(Request.start)
             ?? .preview(now, games: library.games.count, reviewRevision: badge.previewRevision)
-        // Stockfish can finish connecting before the very first badge arrives.
-        let inputs = Inputs(request: request,
-                            engineAvailable: !options.samples && options.includeEndgames && resources.engineAvailable,
-                            range: resources.range, settings: resources.lab.settings)
+        let inputs = Inputs(request: request, range: resources.range)
         VStack(alignment: .leading, spacing: 13) {
             TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…") {
                 notice = nil
@@ -141,9 +133,7 @@ struct TodayStart: View {
             guard !Task.isCancelled else { return }
             let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
                                                     samples: options.samples, linked: linked,
-                                                    engineAvailable: inputs.engineAvailable, range: inputs.range,
-                                                    settings: inputs.settings, store: store,
-                                                    includeEndgames: options.includeEndgames, includeStudies: options.includeStudies,
+                                                    range: inputs.range, store: store, includeStudies: options.includeStudies,
                                                     previous: plan)
             guard !Task.isCancelled else { return }
             preparingPreview = nil
@@ -160,7 +150,7 @@ struct TodayStart: View {
 
     private var canStartReview: Bool {
         !Task.isCancelled && enabled && library.ready && library.busy == nil && library.pending == nil &&
-            library.practice.active == nil && library.practice.daily == nil && library.lab.current == nil
+            library.practice.active == nil && library.practice.daily == nil
     }
 
     private func startReview(_ activity: DueActivity) async {
@@ -181,10 +171,6 @@ struct TodayStart: View {
                     training = true
                     return
                 }
-            case .endings:
-                try await library.startReviewedEnding(settings: resources.lab.settings) { resources.engineAvailable }
-                openLab()
-                return
             case .puzzles:
                 if !library.temporary, let next = try await DuePuzzleRound.load(library: library, store: store), canStartReview {
                     round = next

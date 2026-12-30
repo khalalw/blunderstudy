@@ -50,7 +50,7 @@ struct SchedulingTests {
         practice.scheduleReview(.game(item.id, 2), days: 1, now: start)
         practice.scheduleReview(key, days: 1, now: start)
         func reviews(_ now: Date) async -> DueReviews {
-            await practice.dueReviews(games: [item], analyses: [:], linked: [], engineAvailable: false, now: now)
+            await practice.dueReviews(games: [item], analyses: [:], linked: [], now: now)
         }
         #expect(await reviews(start.addingTimeInterval(86399)).count == 0)
         let tomorrow = start.addingTimeInterval(86400)
@@ -134,9 +134,10 @@ struct SchedulingTests {
         practice.daily = nil
         let seed = LabExercise(source: .study("Promotion"), line: try LabLine(start: Position(
             fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")), goal: .win, evidence: EndgameTables.catalog)
-        practice.editLab { $0.current = LabRun(seed: seed, selection: .fresh, now: due) }
-        #expect(practice.startDueReviews(minutes: 5, games: [], analyses: [:], now: due) == false)
-        #expect(practice.active == nil && practice.lab.current != nil)
+        let run = LabRun(seed: seed, selection: .fresh, now: due)
+        practice.editLab { $0.current = run }
+        try #require(practice.startDueReviews(minutes: 5, games: [], analyses: [:], now: due) == true)
+        #expect(practice.active?.reviewsOnly == true && practice.lab.current == run)
     }
 
     @Test func preserveDueDateAndManualOverride() throws {

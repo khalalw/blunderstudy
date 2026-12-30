@@ -25,10 +25,9 @@ struct StudySelectionTests {
     private func checkToday(_ practice: Practice, game: LibraryGame, analyses: [String: GameAnalysis],
                             due: [Exercise], excluded: Exercise? = nil) async {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600,
-                                       settings: LabSettings(), store: ReferencePuzzleStore(file: file))
+        let resources = DailyResources(linked: [], range: 1000...1600, store: ReferencePuzzleStore(file: file))
         let badge = await practice.dueReviews(games: [game], analyses: analyses, linked: [],
-                                               engineAvailable: false, store: resources.store, now: now)
+                                               store: resources.store, now: now)
         #expect(badge.decisions == due && badge.count == due.count)
         for minutes in [10, 0] {
             var shortcut = practice

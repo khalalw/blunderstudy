@@ -230,7 +230,9 @@ public struct Practice: Codable, Sendable, Equatable {
         var exposure: Set<String>?
         var selected = [Exercise]()
         let holds = familyHolds(at: now)
+        let protected = labProtectedBoards
         for item in items where !holds.contains(item) && !selected.contains(item) {
+            if item.matchesAnyBoard(protected, in: index) { continue }
             if let sibling = item.sibling, selected.contains(sibling) { continue }
             if let task = assignment(item, mode: .mixed, fromDaily: true, guided: false, delay: nil,
                                      games: index, analyses: analyses, exposure: &exposure, now: now) {
@@ -696,8 +698,10 @@ public extension Practice {
 
     mutating func retryMisses(library: some GameLookup, analyses: [String: GameAnalysis]) {
         guard active?.current == nil, let id = active?.puzzleSet else { return }
+        let protected = labProtectedBoards
         let missed = attempts.filter {
             $0.puzzleSet == id && $0.score == .miss &&
+            !$0.exercise.matchesAnyBoard(protected, in: library) &&
             plan(for: $0.exercise, library: library, analyses: analyses) != nil
         }.map(\.exercise)
         guard !missed.isEmpty else { return }

@@ -12,6 +12,7 @@ struct BlunderstudyApp: App {
         missCacheDirectory: AppPaths.caches.appending(path: "PracticeMisses"))
     @AppStorage("appearance") private var appearance = "System"
     @State private var page: Page? = .today
+    @AppStorage("play.destination") private var playDestination = PlayDestination.sparring
     @State private var training = false
     @AppStorage(ChessnutPreference.key) private var chessnutEnabled = ChessnutPreference.enabled()
     @State private var trainingBoard = TrainingBoard()
@@ -62,7 +63,7 @@ struct BlunderstudyApp: App {
                     OnlineRoom(play: online)
                 } else {
                     RootView(library: library, imports: imports, page: $page, sync: $sync, training: $training,
-                             workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
+                             playDestination: $playDestination, workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
                              navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
                         .modifier(ReviewBadges(library: library))
                         .modifier(BackgroundAnalysis(library: library, ranks: ranks, murphy: murphy,
@@ -121,6 +122,7 @@ struct BlunderstudyApp: App {
                         imports.task?.cancel()
                         explorer.cancel()
                         showingSettings = false
+                        playDestination = .lichess
                         page = .play
                         trainingBoard.sleep()
                     }
@@ -279,6 +281,7 @@ struct RootView: View {
     @Binding var page: Page?
     @Binding var sync: SyncRequests
     @Binding var training: Bool
+    @Binding var playDestination: PlayDestination
     let workspace: WorkspaceNavigation
     @Binding var resourceBoard: AnalysisBoard?
     @Environment(LocalEngine.self) private var engine
@@ -288,7 +291,7 @@ struct RootView: View {
     @State private var attemptedOpen = false
     @Environment(AppUpdates.self) private var updates: AppUpdates?
     @State private var startToday = false
-    @SceneStorage("practice.focus") private var practiceFocus = StartView.Focus.games
+    @State private var practiceFocus = StartView.Focus.chooser
     @State private var coordinates: CoordinateRound?
     @State private var recall = PuzzleRecall()
     @State private var showingExamples = false
@@ -319,6 +322,9 @@ struct RootView: View {
                     self.customGame = nil
                     training = false
                 }
+            } else if training, showingLab, let run = library.standaloneLab {
+                LabSession(library: library, run: run) { showingLab = false; training = false }
+                    .analysisHost("Back to endgame")
             } else if training, let daily = library.practice.daily {
                 TodayPractice(library: library, session: daily) { training = false }
                     .id(daily.id)
@@ -326,9 +332,6 @@ struct RootView: View {
                 ExampleHub(library: library, playing: { active in
                     if !active { self.todayMix = nil; training = false }
                 }, startPersonal: { training = true }, todayExclusions: todayMix)
-            } else if training, showingLab, let run = library.lab.current {
-                LabSession(library: library, run: run) { showingLab = false; training = false }
-                    .analysisHost("Back to endgame")
             } else if training, let coordinates {
                 CoordinateView(round: coordinates) {
                     self.coordinates = nil
@@ -345,19 +348,22 @@ struct RootView: View {
             } else {
                 HStack(spacing: 0) {
                     if !showingExamples && !boardFocused {
-                        WorkspaceRail(page: $page, paused: library.hasPausedPractice)
+                        WorkspaceRail(page: $page, paused: library.hasPausedPractice, labPaused: library.hasPausedLab)
                     }
                     VStack(spacing: 0) {
                         Group {
                             switch page ?? .today {
                             case .today, .train:
                                 StartView(library: library, sync: $sync, manual: page == .train, training: $training,
-                                          page: $page, focus: $practiceFocus) { round in
+                                          page: $page, focus: $practiceFocus, showLabSetup: {
+                                    playDestination = .lab
+                                    page = .play
+                                }) { round in
                                     coordinates = round
                                     training = true
-                                }.id(page).environment(\.startToday, $startToday)
+                                }.environment(\.startToday, $startToday)
                             case .play:
-                                PlayView(library: library, page: $page)
+                                PlayView(library: library, page: $page, destination: $playDestination)
                             case .puzzles:
                                 ExampleHub(library: library, playing: { active in
                                     showingExamples = active
@@ -378,7 +384,7 @@ struct RootView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if page == .today, !training, !library.temporary, !library.hasPausedPractice, let updates {
+                        if page == .today || page == .train, !training, !library.temporary, !library.hasPausedPractice, let updates {
                             TodayUpdates(updates: updates, hasGames: !library.games.isEmpty)
                         }
                         if !showingExamples && !boardFocused { WorkspaceStatus(library: library) }
@@ -409,6 +415,9 @@ struct RootView: View {
         .modifier(GameImportHost(imports: imports, library: library, analysis: analysis, page: $page, training: $training))
         .puzzleRecallHost(recall)
         .onChange(of: training) { if !training { recall = PuzzleRecall() } }
+        .onChange(of: page) {
+            if page != .train && page != .puzzles { practiceFocus = .chooser }
+        }
         .workspaceDestination(item: $resourceBoard) { root in
             ReferenceBrowser(side: .white, personal: nil, gameID: nil, tree: root, mode: 0)
         }
@@ -425,7 +434,12 @@ struct RootView: View {
         }))
         .environment(\.openPractice, { training = true })
         .environment(\.playLocalGame, { game in customGame = game; training = true })
-        .environment(\.openLab, { showingLab = true; training = true })
+        .environment(\.openLab, {
+            guard library.standaloneLab != nil else { return }
+            playDestination = .lab
+            showingLab = true
+            training = true
+        })
         .environment(\.openTodayMix, { todayMix = $0; training = true })
         .task {
             guard !attemptedOpen, !library.ready else { return }

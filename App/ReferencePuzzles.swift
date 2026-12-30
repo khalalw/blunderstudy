@@ -7,6 +7,7 @@ struct ReferencePuzzles: View {
     let rows: [ReferenceSummary]
     let fromGame: Bool
     var startFocused = false
+    var store = ReferencePuzzleStore.shared
     let close: () -> Void
     @Environment(LocalEngine.self) private var engine
     @Environment(PuzzleRefill.self) private var refill
@@ -26,9 +27,8 @@ struct ReferencePuzzles: View {
     @State private var history: ReferenceExposure?
     @State private var reasons = [String: String]()
     @State private var requested = false
-    private var busy: Bool { library.practice.daily != nil || library.practice.active?.current != nil || library.lab.current != nil }
+    private var busy: Bool { library.practice.daily != nil || library.practice.active?.current != nil || library.labBlocksOtherPractice }
     private var canUseWorker: Bool { engine.remotePuzzles && !library.temporary }
-    private let store = ReferencePuzzleStore.shared
 
     var body: some View {
         Group {
@@ -42,7 +42,7 @@ struct ReferencePuzzles: View {
                     if let previous { recall.previous = previous }
                     completed += 1
                     round.removeFirst()
-                }).id(puzzle.id)
+                }, store: store).id(puzzle.id)
                     .onDisappear { refill.inventoryChanged() }
             } else {
                 VStack(alignment: .leading, spacing: 18) {
@@ -97,7 +97,7 @@ struct ReferencePuzzles: View {
 
     private func practice(_ deck: ReferenceDeck) -> some View {
         let ids = Set(rows.map(\.id))
-        let ready = deck.ready().filter { puzzle in
+        let ready = library.availableReferencePuzzles(deck.ready()).filter { puzzle in
             !scoped || puzzle.origins.contains { $0.digest == source?.id && ids.contains($0.row) }
         }
         let due = ready.filter { $0.due != nil }.count
@@ -197,6 +197,8 @@ struct ReferencePuzzles: View {
     }
 
     private func start(_ puzzles: [ReferencePuzzle], reasons: [String: String] = [:]) {
+        let puzzles = library.availableReferencePuzzles(puzzles)
+        guard !busy, !puzzles.isEmpty else { return }
         recall = PuzzleRecall()
         completed = 0
         self.reasons = reasons
@@ -285,6 +287,7 @@ struct ReferenceTurn: View {
     var checking: ((Bool) -> Void)? = nil
     var retrying: ((Bool) -> Void)? = nil
     var solutionShown: (() -> Void)? = nil
+    var store = ReferencePuzzleStore.shared
     @State private var rewind = PuzzleRewind()
     @State private var attemptID = UUID()
     @Environment(\.trainingBoard) private var trainingBoard
@@ -319,7 +322,6 @@ struct ReferenceTurn: View {
     @State private var original: ReferenceGame?
     @State private var originalPly = 0
     @State private var confirming = false
-    private let store = ReferencePuzzleStore.shared
     private var puzzle: ReferencePuzzle { saved ?? seed }
     private var board: Position { puzzle.board }
     private var previous: Position? { puzzle.line.boards.dropLast().last }

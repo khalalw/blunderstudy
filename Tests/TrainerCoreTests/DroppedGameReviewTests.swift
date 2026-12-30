@@ -47,7 +47,7 @@ struct DroppedGameReviewTests {
         #expect(await practice.reviewBatch(.saved, games: [game], analyses: jobs, now: due)?.current == card)
         #expect(await practice.reviewBatch(.personal, games: [game], analyses: jobs, now: due) == nil)
         #expect(practice.queue(personal: true, library: [game], minutes: 5, now: due, analyses: jobs).isEmpty)
-        let badge = await practice.dueReviews(games: [game], analyses: jobs, linked: [], engineAvailable: false, now: due)
+        let badge = await practice.dueReviews(games: [game], analyses: jobs, linked: [], now: due)
         #expect(badge.count == 0)
         var resumed = practice
         let started = resumed.startDueReviews(minutes: 0, games: [game], analyses: jobs, now: due)

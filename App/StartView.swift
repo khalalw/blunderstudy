@@ -8,60 +8,60 @@ struct StartView: View {
     @Binding var training: Bool
     @Binding var page: Page?
     @Binding var focus: Focus
+    var showLabSetup: () -> Void = {}
     let startCoordinates: (CoordinateRound) -> Void
     @AppStorage("unlimitedPractice") private var unlimited = false
     @AppStorage("minutes") private var preset = 10
     @AppStorage("customMinutes") private var customMinutes = 20
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
-    @AppStorage(TodayOptions.includeEndgamesKey) private var includeEndgames = false
     private var minutes: Int { preset == 0 ? customMinutes : preset }
     @SceneStorage("practice.samples") private var samples = false
     @State private var showingOptions = false
     @State private var available: Bool?
     @State private var now = Date.now
-    @Environment(\.openLab) private var openLab
 
-    enum Focus: String {
-        case games = "From my games", saved = "Saved reviews", calculation = "Calculation"
-        case punish = "Punish my mistakes", endings = "Endgame Lab", coordinates = "Coordinates"
+    enum Focus {
+        case chooser, games, skills, saved, calculation, punish, coordinates
     }
     @State private var history = false
     @State private var latestPly = 0
     @State private var review: LibraryGame?
 
+    private var savedSession: Bool { library.practice.daily != nil || library.practice.active != nil }
+
+    private var recent: LibraryGame? {
+        guard !savedSession, let latest = library.games.max(by: {
+            ($0.game.playedAt ?? $0.imported) < ($1.game.playedAt ?? $1.imported)
+        }) else { return nil }
+        // Never replay a solution or show the result of the paused position's source.
+        if let run = library.standaloneLab {
+            if run.seed.source.gameID == latest.id ||
+                latest.game.positions.contains(where: { $0.labEnding && !library.canPreviewLab($0) }) {
+                return nil
+            }
+        }
+        return latest
+    }
+
     var body: some View {
         // Window geometry can be proposed repeatedly for the same games.
-        let latest = manual ? nil : recent
+        let latest = recent
         GeometryReader { bounds in
             let width = min(460, max(344, bounds.size.width * 0.36))
-            let choosing = manual && library.practice.active == nil && library.practice.daily == nil
             HStack(spacing: 0) {
-                if !manual {
-                    RecentBoard(item: latest, library: library) { latestPly = $0 }
-                        .padding(.horizontal, 18).padding(.vertical, 22)
-                    Divider()
-                }
+                RecentBoard(item: latest, library: library) { latestPly = $0 }
+                    .padding(.horizontal, 18).padding(.vertical, 22)
+                Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: choosing ? 16 : 22) {
-                        HStack(spacing: 14) {
-                            if manual { WorkspaceBackButton("Today") { page = .today } }
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(manual ? "Choose practice" : "Today").font(.displayTitle).accessibilityAddTraits(.isHeader)
-                                if !manual {
-                                    Text(now, format: .dateTime.weekday(.wide).month(.wide).day())
-                                        .foregroundStyle(Desk.muted)
-                                }
-                            }
-                            Spacer()
-                            TrainingInputMenu()
-                        }
-                        if manual && !choosing {
+                    VStack(alignment: .leading, spacing: manual ? 16 : 22) {
+                        heading
+                        if manual && savedSession {
                             Text("Open Today to return to your saved session.").foregroundStyle(Desk.muted)
                             Button("Go to Today") { page = .today }
                                 .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
-                        } else if library.practice.daily != nil {
+                        } else if savedSession {
                             PausedPractice(library: library, training: $training)
-                        } else if choosing {
+                        } else if manual {
                             chooser
                         } else {
                             today
@@ -71,20 +71,18 @@ struct StartView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, manual ? 26 : max(20, width * 0.075))
-                    .padding(.vertical, choosing ? (bounds.size.height < 580 ? 16 : 34) : max(20, width * 0.075))
-                    // Keep the chooser anchored as varying forms load or expand.
-                    .frame(minHeight: latest != nil ? bounds.size.height : nil, alignment: .topLeading)
-                    .frame(maxWidth: choosing ? 960 : width)
-                    .frame(maxWidth: .infinity)
+                    .padding(max(20, width * 0.075))
+                    .frame(maxWidth: .infinity, minHeight: latest != nil || manual ? bounds.size.height : nil,
+                           alignment: .topLeading)
+                    .id(manual ? focus : nil)
                 }
-                .defaultScrollAnchor(choosing ? .top : .center, for: .alignment)
+                .defaultScrollAnchor(.center, for: .alignment)
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(width: manual ? bounds.size.width : width)
-                .background(manual ? Desk.base : Desk.surface)
+                .frame(width: width)
+                .background(Desk.surface)
             }
         }
-        .analysisHost("Back to Today", enabled: !manual, gameReview: true)
+        .analysisHost(manual ? "Back to practice" : "Back to Today", gameReview: true)
         .workspaceDestination(item: $review) { item in
             GameReview(item: item, library: library, startPly: min(latestPly, item.game.moves.count),
                        backTitle: "Today") { review = nil }
@@ -102,67 +100,63 @@ struct StartView: View {
                 now = .now
             }
         }
-        .task(id: manual ? "\(library.changeNumber)-\(now.timeIntervalSince1970)" : nil) {
-            guard manual, library.practice.daily == nil, library.practice.active == nil else { return }
-            let found = await library.hasPersonalPractice()
-            if !Task.isCancelled {
-                available = found || library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
-                    .contains { $0.gameID != nil }
+    }
+
+    private var heading: some View {
+        HStack {
+            if manual {
+                switch savedSession ? .chooser : focus {
+                case .chooser: WorkspaceBackButton("Today") { page = .today }
+                case .calculation, .coordinates: WorkspaceBackButton("Train a skill") { focus = .skills }
+                case .punish: WorkspaceBackButton("My mistakes") { focus = .games }
+                default: WorkspaceBackButton("Practice") { focus = .chooser }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Today").font(.displayTitle).accessibilityAddTraits(.isHeader)
+                    Text(now, format: .dateTime.weekday(.wide).month(.wide).day())
+                        .foregroundStyle(Desk.muted)
+                }
             }
+            Spacer()
+            TrainingInputMenu()
         }
     }
 
     @ViewBuilder private var today: some View {
-        if library.practice.active != nil || library.lab.current != nil {
-            PausedPractice(library: library, training: $training)
-            if library.practice.active != nil, let run = library.lab.current {
-                Button(run.finished == nil ? "Resume endgame" : "View endgame review", action: openLab)
-                    .buttonStyle(DeskButton(wide: true))
+        if !library.games.isEmpty { TodayHabit(library: library) }
+        let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples, includeStudies: includeStudies)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(unlimited ? "Unlimited" : Desk.count(minutes, "minute")).font(.trainingTitle)
+                Spacer()
+                Button("Practice options", systemImage: "slider.horizontal.3") { showingOptions = true }
+                    .buttonStyle(QuietButton())
+                    .help("Change session length and positions")
+                    .popover(isPresented: $showingOptions) { practiceOptions }
             }
-        } else {
-            if !library.games.isEmpty { TodayHabit(library: library) }
-            let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples,
-                                       includeEndgames: includeEndgames, includeStudies: includeStudies)
-            VStack(alignment: .leading, spacing: 12) {
+            if samples {
                 HStack {
-                    Text(unlimited ? "Unlimited" : Desk.count(minutes, "minute")).font(.trainingTitle)
+                    Text("Samples only").foregroundStyle(Desk.muted)
                     Spacer()
-                    Button("Practice options", systemImage: "slider.horizontal.3") { showingOptions = true }
+                    Button("Use automatic") { samples = false }
                         .buttonStyle(QuietButton())
-                        .help("Change session length and positions")
-                        .popover(isPresented: $showingOptions) { practiceOptions }
-                }
-                if samples {
-                    HStack {
-                        Text("Samples only").foregroundStyle(Desk.muted)
-                        Spacer()
-                        Button("Use automatic") { samples = false }
-                            .buttonStyle(QuietButton())
-                    }.font(.callout)
-                }
-                TodayStart(library: library, sync: $sync, options: options, now: now, training: $training)
-                    .id(options)
-                    .disabled(showingOptions)
+                }.font(.callout)
             }
-            practiceLink
+            TodayStart(library: library, sync: $sync, options: options, now: now, training: $training)
+                .id(options)
+                .disabled(showingOptions)
         }
-        if library.practice.active == nil {
-            if library.lab.current != nil { practiceLink }
-            if let last = library.practice.attempts.last {
-                Button { history = true } label: {
-                    HStack {
-                        Label("Practice history", systemImage: "clock.arrow.circlepath")
-                        Spacer()
-                        Text(last.submitted, format: .dateTime.month().day())
-                    }.font(.callout).foregroundStyle(Desk.muted).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
+        practiceLink
+        if let last = library.practice.attempts.last {
+            Button { history = true } label: {
+                HStack {
+                    Label("Practice history", systemImage: "clock.arrow.circlepath")
+                    Spacer()
+                    Text(last.submitted, format: .dateTime.month().day())
+                }.font(.callout).foregroundStyle(Desk.muted).contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
-    }
-
-    private var recent: LibraryGame? {
-        guard library.practice.daily == nil, library.practice.active == nil, library.lab.current == nil else { return nil }
-        return library.games.max { ($0.game.playedAt ?? $0.imported) < ($1.game.playedAt ?? $1.imported) }
     }
 
     private func latestGame(_ item: LibraryGame) -> some View {
@@ -184,7 +178,7 @@ struct StartView: View {
     }
 
     var practiceLink: some View {
-        Button { page = .train } label: {
+        Button { focus = .chooser; page = .train } label: {
             Text("Practice something else…").font(.headline)
                 .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
@@ -193,70 +187,77 @@ struct StartView: View {
     }
 
     var puzzleLink: some View {
-        Button { page = .puzzles } label: {
-            HStack(spacing: 12) {
-                Image(systemName: Page.puzzles.icon).font(.title2).foregroundStyle(Desk.accent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Puzzles").font(.trainingTitle)
-                    Text("Start a mix, pick a skill or solve positions from your games.").foregroundStyle(Desk.muted)
-                }
-                Spacer()
-                Text(Page.puzzles.shortcut.commandLabel).foregroundStyle(Desk.muted).accessibilityHidden(true)
-                Image(systemName: "chevron.right").foregroundStyle(Desk.accent)
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).deskPanel(16)
-    }
-
-    private var chooser: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            puzzleLink
-            HStack(alignment: .top, spacing: 24) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Review").font(.headline).foregroundStyle(Desk.muted).padding(6)
-                    choice(.games, "rectangle.stack")
-                    choice(.saved, "bookmark")
-                    Text("Training").font(.headline).foregroundStyle(Desk.muted).padding(6).padding(.top, 10)
-                    choice(.calculation, "hourglass")
-                    choice(.punish, "arrow.left.arrow.right")
-                    choice(.endings, "flag.checkered")
-                    choice(.coordinates, "square.grid.3x3")
-                }.frame(width: 210)
-                VStack(alignment: .leading, spacing: 14) {
-                    switch focus {
-                    case .games:
-                        if let available {
-                            sessionPanel(personal: available, samplesOnly: !available || samples)
-                        } else {
-                            ProgressView("Checking your games…").controlSize(.small)
-                        }
-                    case .saved:
-                        savedPanel
-                        ConfidentReview(library: library, training: $training)
-                    case .calculation: ThinkingLaunch(library: library, training: $training)
-                    case .punish: PairLaunch(library: library, training: $training, now: now)
-                    case .endings: LabLaunch(library: library, inTrain: true)
-                    case .coordinates: CoordinateOptions(start: startCoordinates)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .deskPanel(20)
-            }
+        choice("Puzzles", Page.puzzles.icon, "Pick a skill or start a mix.", shortcut: Page.puzzles.shortcut.commandLabel) {
+            page = .puzzles
         }
     }
 
-    private func choice(_ item: Focus, _ icon: String) -> some View {
-        Button { focus = item } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 18)
-                Text(item.rawValue).fontWeight(item == focus ? .semibold : .regular)
-                Spacer(minLength: 0)
+    @ViewBuilder private var chooser: some View {
+        switch focus {
+        case .chooser:
+            Text("Choose practice").font(.displayTitle).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                choice("My mistakes", "rectangle.stack", "Revisit decisions from your games.") { focus = .games }
+                Divider()
+                choice("Train a skill", "scope", "Puzzles, calculation and coordinates.") { focus = .skills }
+                Divider()
+                choice("Saved reviews", "bookmark", "Return to a saved position.") { focus = .saved }
             }
-            .foregroundStyle(item == focus ? Desk.accent : Color.primary)
-            .padding(.horizontal, 10).frame(height: 36)
-            .background(item == focus ? Desk.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(item == focus ? .isSelected : [])
+            Divider()
+            choice("Endgame Lab", "flag.checkered", "Open in Play") { showLabSetup() }
+        case .games:
+            Group {
+                if let available {
+                    sessionPanel(personal: available, samplesOnly: !available || samples)
+                } else {
+                    ProgressView("Checking your games…").controlSize(.small)
+                }
+            }
+            .task(id: "\(library.changeNumber)-\(now.timeIntervalSince1970)") {
+                let found = await library.hasPersonalPractice()
+                if !Task.isCancelled {
+                    available = found || library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
+                        .contains { $0.gameID != nil }
+                }
+            }
+            Divider()
+            choice("Punish my mistakes", "arrow.left.arrow.right", "Find the reply or prevent the mistake.") { focus = .punish }
+        case .skills:
+            Text("Train a skill").font(.displayTitle).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                puzzleLink
+                Divider()
+                choice("Calculation", "hourglass", "Plan a line and predict the reply.") { focus = .calculation }
+                Divider()
+                choice("Coordinates", "square.grid.3x3", "Find squares and follow moves.") { focus = .coordinates }
+            }
+        case .saved:
+            savedPanel
+            ConfidentReview(library: library, training: $training)
+        case .calculation: ThinkingLaunch(library: library, training: $training)
+        case .punish: PairLaunch(library: library, training: $training, now: now)
+        case .coordinates: CoordinateOptions(start: startCoordinates)
+        }
+    }
+
+    private func choice(_ title: String, _ icon: String, _ detail: String, shortcut: String? = nil,
+                        action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.title3).frame(width: 20)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline).foregroundStyle(.primary)
+                    Text(detail).font(.callout).foregroundStyle(Desk.muted)
+                }
+                Spacer(minLength: 0)
+                if let shortcut { Text(shortcut).foregroundStyle(Desk.muted) }
+                Image(systemName: "chevron.forward").font(.caption.bold())
+            }
+            .padding(.vertical, 14).padding(.horizontal, 4)
+        }
+        .buttonStyle(BoardControlStyle())
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
     }
 
     @ViewBuilder private func sessionPanel(personal: Bool, samplesOnly: Bool) -> some View {
@@ -312,8 +313,6 @@ struct StartView: View {
                     .font(.callout).foregroundStyle(Desk.muted)
                 Toggle("Include scheduled study lines", isOn: $includeStudies)
                     .help("Only lines you chose to review. Recall is separate from move quality.")
-                Toggle("Include Endgame Lab", isOn: $includeEndgames)
-                    .help("Add full play-outs and count due endings on Today and the Dock.")
             }
         }
         .padding(20).frame(width: 350).fixedSize(horizontal: false, vertical: true)

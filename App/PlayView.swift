@@ -2,34 +2,76 @@ import AppKit
 import SwiftUI
 import TrainerCore
 
-private enum Destination: String, CaseIterable {
-    case lichess = "Lichess", sparring = "Sparring"
+enum PlayDestination: String, CaseIterable {
+    case sparring = "Sparring", lab = "Endgame Lab", lichess = "Lichess"
 }
 
 struct PlayView: View {
     let library: Library
     @Binding var page: Page?
     @Environment(OnlinePlay.self) private var play
+    @Environment(LocalEngine.self) private var engine: LocalEngine?
     @Environment(\.chessnutEnabled) private var chessnutEnabled
-    @State private var destination = Destination.lichess
+    @Binding var destination: PlayDestination
     @State private var confirmRated = false
 
+    private struct LabRequest: Equatable {
+        let practice: Int
+        let games: Int
+        let engine: URL?
+        let tables: Int
+    }
+    @State private var preview: (request: LabRequest, next: LabSuggestion?, confident: LabSuggestion?)?
+
+    // Original diagrams outside the drill catalog. Keep the lobby useful offline
+    // without exposing the next blind position or needing to start Stockfish.
+    private static let examples = [
+        "8/5pk1/1r4p1/1p6/3P4/2R3P1/5PK1/8 w - - 0 1",
+        "8/5p2/3k2p1/p7/7P/2K2P2/P7/8 w - - 0 1"
+    ].compactMap { try? Position(fen: $0) }
+
     var body: some View {
+        let game = destination == .lichess ? play.game : nil
+        let request = destination == .lab && library.lab.current == nil
+            ? LabRequest(practice: library.practiceChangeNumber, games: library.games.count, engine: engine?.url,
+                         tables: EndgameTables.shared.installationGeneration) : nil
+        let current = preview?.request == request ? preview : nil
+        let next = current?.next.flatMap { library.validForLab($0.exercise) ? $0 : nil }
         TrainingLayout(inspectorWidth: 332) {
-            ChessBoard(position: play.game?.position ?? Position(), side: play.game?.side ?? .white,
-                       highlight: play.game?.moves.last, showsCheck: false)
+            if destination == .lab {
+                let saved = library.standaloneLab
+                let board = saved?.line.board ?? next?.exercise.line.board ?? Self.examples.first(where: library.canPreviewLab)
+                if let board {
+                    ChessBoard(position: board, side: saved?.side ?? board.turn, showsCheck: false)
+                }
+            } else {
+                ChessBoard(position: game?.position ?? Position(), side: game?.side ?? .white,
+                           highlight: game?.moves.last, showsCheck: false)
+            }
         } inspector: {
-            if play.phase == .finished, let game = play.game {
+            if play.phase == .finished, let game {
                 WorkspaceBackButton("Back to Play", wide: true, action: play.reset)
                     .disabled(play.importingResult)
                 finish(game)
             } else {
                 Text("Play").font(.displayTitle).accessibilityAddTraits(.isHeader)
                 SegmentedChoice(title: "Play mode", selection: $destination,
-                                options: Destination.allCases.map { ($0.rawValue, $0) })
+                                options: PlayDestination.allCases.map { ($0.rawValue, $0) })
                 Divider()
                 switch destination {
                 case .lichess: lobby
+                case .lab:
+                    LabLaunch(library: library, preview: next, confident: current?.confident) { preview = nil }
+                        .task(id: request) {
+                            guard let request else { preview = nil; return }
+                            let linked = await ReferenceShelf.linkedCollections()
+                            let ready = try? await library.labPreview(linked: linked, engineAvailable: request.engine != nil)
+                            guard !Task.isCancelled else { return }
+                            preview = (request, ready, nil)
+                            let miss = try? await library.confidentLabReview(linked: linked, engineAvailable: request.engine != nil)
+                            if !Task.isCancelled { preview?.confident = miss }
+                        }
+                        .onDisappear { preview = nil }
                 case .sparring:
                     SparringSetup(openGames: library.games.isEmpty ? nil : { page = .games })
                         .fixedSize(horizontal: false, vertical: true)

@@ -90,8 +90,11 @@ public final class Library {
         }
     }
     public private(set) var gamesByID: [String: LibraryGame] = [:]
+    /// View lifetime only. Restoring a saved run never puts it on screen.
+    package var labOnScreen = false
     public private(set) var practice = Practice() {
         didSet {
+            if labOnScreen && practice.lab.current == nil { labOnScreen = false }
             // Replay saves share the unchanged arrays. Only issued exercises
             // and deferred attempts can change which reviews are protected.
             if oldValue.active?.items != practice.active?.items || oldValue.attempts != practice.attempts {
@@ -838,7 +841,7 @@ extension Library {
     public func retryEpisodes() { episodeProblem = nil }
 
     private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> GameAnalysis? {
-        guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
+        guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
               reportRequests.isEmpty, engine == nil || engine?.backgroundSession == ticket.engineSession,
               let job = analyses[ticket.gameID], job.generation == ticket.generation, job.state == .idle,
               !job.disputed(ticket.ply) else { return nil }
@@ -873,7 +876,7 @@ extension Library {
 
     public func nextEpisode(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
         guard ready, busy == nil, !temporary, analysisProblem == nil,
-              episodeProblem == nil, practice.active == nil, lab.current == nil,
+              episodeProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
               let session = engine.backgroundSession else { return nil }
         return candidates(session: session, now: now).episode(skipping: skipping)
     }
@@ -884,7 +887,7 @@ extension Library {
 
     public func nextPuzzle(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
         guard ready, busy == nil, !temporary, analysisProblem == nil,
-              puzzleProblem == nil, practice.active == nil, lab.current == nil,
+              puzzleProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
               let session = engine.backgroundSession else { return nil }
         return candidates(session: session, now: now).puzzle(skipping: skipping)
     }
@@ -895,7 +898,7 @@ extension Library {
 
     public func nextMixed(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
         guard ready, busy == nil, !temporary, analysisProblem == nil,
-              mixedProblem == nil, practice.active == nil, lab.current == nil,
+              mixedProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
               let session = engine.backgroundSession else { return nil }
         return candidates(session: session, now: now).mixed(skipping: skipping)
     }

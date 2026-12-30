@@ -11,6 +11,61 @@ public extension Library {
         try await labJobs.suggestLab(using: engine, linked: linked, at: now)
     }
 
+    /// Only show positions the player has already encountered. Looking at Play
+    /// must not run a search, expose a transfer test or spend a practice turn.
+    func labPreview(linked: Set<String>, engineAvailable: Bool, at now: Date = .now) async throws -> LabSuggestion? {
+        try Task.checkCancellation()
+        guard lab.current == nil else { return nil }
+        if let due = try await dueLabReview(linked: linked, engineAvailable: engineAvailable, at: now) {
+            return due
+        }
+
+        // Leave progression and any unseen material to the normal draw at Start.
+        guard !lab.cards.values.contains(where: { card in
+            guard let path = card.path else { return false }
+            return path.stage != nil && path.available <= now
+        }) else { return nil }
+        // nextLab considers personal positions before studies. Without a search
+        // we can only promise a study when no personal candidate can precede it.
+        guard lab.catalogCount > 0 else { return nil }
+        let seen = lab.seenPositions
+        let saved = lab.positions(linked: linked).flatMap(\.choices)
+        guard let seed = saved.first(where: {
+            (games.isEmpty || $0.source.gameID != nil) && !seen.contains($0.line.key) &&
+                ($0.line.board.smallEnding || engineAvailable) && validForLab($0)
+        }), seed.savedByPlayer == true,
+            !practice.reservedReviewBoards(in: gamesByID, at: now).contains(seed.line.board.practiceKey)
+        else { return nil }
+        return try await labReview([seed], selection: .fresh, linked: linked, engineAvailable: engineAvailable)
+    }
+
+    /// Preview and launch must agree on eligibility, even if a collection or its tables are offline.
+    func dueLabReview(linked: Set<String>, engineAvailable: Bool, at now: Date = .now) async throws -> LabSuggestion? {
+        try await labReview(practice.dueLabReviews(in: gamesByID, at: now), selection: .due,
+                            linked: linked, engineAvailable: engineAvailable)
+    }
+
+    func confidentLabReview(linked: Set<String>, engineAvailable: Bool) async throws -> LabSuggestion? {
+        let practice = practice, analyses = analyses
+        let misses = await Task.detached { practice.confidentEndings(analyses: analyses) }.value
+        return try await labReview(misses, selection: .chosen, linked: linked, engineAvailable: engineAvailable)
+    }
+
+    private func labReview(_ candidates: [LabExercise], selection: LabSelection,
+                           linked: Set<String>, engineAvailable: Bool) async throws -> LabSuggestion? {
+        guard lab.current == nil else { return nil }
+        for seed in candidates {
+            try Task.checkCancellation()
+            guard validForLab(seed), seed.source.collection.map(linked.contains) ?? true,
+                  seed.line.board.smallEnding || engineAvailable else { continue }
+            do { try await seed.checkTables() } catch { continue }
+            try Task.checkCancellation()
+            return LabSuggestion(exercise: seed, selection: selection, relatedTo: nil)
+        }
+        try Task.checkCancellation()
+        return nil
+    }
+
     func nextLab(using engine: LocalEngine, linked: Set<String> = [], at now: Date = .now) async throws -> LabExercise? {
         try await labJobs.nextLab(using: engine, linked: linked, at: now)
     }
@@ -82,8 +137,8 @@ private struct LabJobs {
             library.validForLab(seed) && (seed.source.collection.map(linked.contains) ?? true)
                 && (seed.line.board.smallEnding || engine.url != nil)
         }
-        if let due = library.lab.due(at: now).first(where: { available($0) }) {
-            return LabSuggestion(exercise: due, selection: .due, relatedTo: nil)
+        if let due = try await library.dueLabReview(linked: linked, engineAvailable: engine.url != nil, at: now) {
+            return due
         }
         let next = library.lab.cards.values.compactMap { card -> (LabExercise,LabPath)? in
             guard let path = card.path, path.stage != nil, path.available <= now, available(card.exercise) else { return nil }
@@ -124,7 +179,9 @@ private struct LabJobs {
             library.validForLab($0) && ($0.line.board.smallEnding ? !starters.isEmpty : engine.url != nil)
         }
         starters.insert(contentsOf: saved, at: 0)
-        if let personal = starters.first(where: { $0.source.gameID != nil && !seen.contains($0.line.key) }) {
+        if let personal = starters.first(where: {
+            $0.source.gameID != nil && !seen.contains($0.line.key) && library.validForLab($0)
+        }) {
             return personal
         }
         if engine.url != nil {

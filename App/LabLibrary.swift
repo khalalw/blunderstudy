@@ -113,7 +113,7 @@ struct LabLibrary: View {
             if !filters.isEmpty {
                 Text(filters).foregroundStyle(Desk.muted).font(.callout).lineLimit(2)
             }
-            if library.lab.current != nil || library.practice.daily != nil {
+            if library.lab.current != nil {
                 Text("Finish or end your saved attempt before starting another position.").foregroundStyle(Desk.muted)
             }
             if published == request {
@@ -228,7 +228,7 @@ struct LabLibrary: View {
     }
 
     private func available(_ seed: LabExercise) -> Bool {
-        library.practice.daily == nil && library.lab.current == nil &&
+        library.lab.current == nil &&
             library.validForLab(seed) && (seed.line.board.smallEnding || engine.url != nil)
     }
 

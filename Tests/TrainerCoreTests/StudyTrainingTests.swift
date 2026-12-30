@@ -48,15 +48,15 @@ struct StudyTrainingTests {
         try #require(library.saveStudy(value))
         let drill = try StudyDrill(study: value, item: nil, side: .black, start: ["e2e4"], lines: [value.mainLine])
         try #require(library.enrollStudy(drill))
-        let off = await library.practice.dueReviews(games: [], analyses: [:], linked: [], engineAvailable: false, store: references)
-        let on = await library.practice.dueReviews(games: [], analyses: [:], linked: [], engineAvailable: false,
+        let off = await library.practice.dueReviews(games: [], analyses: [:], linked: [], store: references)
+        let on = await library.practice.dueReviews(games: [], analyses: [:], linked: [],
                                                    store: references, includeStudies: true)
         #expect(off.studies.isEmpty && on.studies.count == 1)
         let samples = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
-            linked: [], engineAvailable: false, range: 900...1300, store: references, includeStudies: true))
+            linked: [], range: 900...1300, store: references, includeStudies: true))
         #expect(samples.daily?.first.slot.kind != .study)
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
-            linked: [], engineAvailable: false, range: 900...1300, store: references, includeStudies: true))
+            linked: [], range: 900...1300, store: references, includeStudies: true))
         #expect(plan.daily?.first.slot.kind == .study)
         try #require(await library.beginToday(plan))
         let pending = try #require(library.practice.daily)

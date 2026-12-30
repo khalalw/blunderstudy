@@ -470,6 +470,52 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func dailyFeedbackChecksEachBoardAgainstThePausedEnding(overlap: Bool) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "showThreats")
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample("sample-09")
+        let root = try #require(Decision(exercise, library: [])?.position)
+        let move = try #require(root.parse("h3"))
+        // A legal daily answer can transpose into a reserved ending even when
+        // the exercise itself was correctly selected from a different board.
+        let ending = try overlap ? root.playing(move) : Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")
+        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start: ending), goal: .draw, evidence: "Fixture")
+        try #require(library.startLab(seed))
+        let run = try #require(library.lab.current)
+        try #require(library.leaveLab(run.token, end: false))
+        try #require(library.edit { $0.start(items: [exercise], minutes: 0) })
+        var daily = DailySession(minutes: 10, count: 1, samples: true, seed: 1)
+        daily.slot = DailySlot(kind: .sample, due: false, reason: "")
+        daily.current = .personal(try #require(library.practice.active?.observationID))
+        try #require(library.edit { $0.daily = daily })
+        library.displayExercise(exercise, rate: 0)
+        try await mounted(TodayPractice(library: library, session: daily, close: {}), library: library, storage: defaults) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 1380, height: 1060))
+            @MainActor func has(_ label: String) -> Bool { whyNotControl(label, in: host) != nil }
+            try await host.waitForUI { has("h2, White Pawn") }
+            #expect(!has("Show threats") && !has("Inspect a piece"))
+            try #require(library.edit { $0.submit(move, library: []) })
+            try await host.waitForUI { has("Analyze from here") && has("h3, White Pawn") }
+            if !overlap { try await host.waitForUI { has("Inspect a piece") } }
+            #expect(has("Show threats") == !overlap && has("Inspect a piece") == !overlap)
+            try await press(window, "Analyze from here")
+            try await host.waitForUI { has("Back to practice") }
+            #expect(has("Show threats") == !overlap)
+            try #require(try await key(window, "\u{f702}", code: 123))
+            try await host.waitForUI { has("Inspect a piece") && has("h2, White Pawn") }
+            try #require(try await key(window, "\u{f703}", code: 124))
+            try await host.waitForUI { has("h3, White Pawn") }
+            #expect(has("Show threats") == !overlap)
+            #expect(library.lab.current?.id == run.id && !library.showsOpeningNames)
+        }
+    }
+
     @Test func practiceThreatsWaitForASolutionOrAnAcceptedMove() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

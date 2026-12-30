@@ -130,18 +130,20 @@ struct TodayStartTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func connectingDuringFirstPreviewReplacesTheOfflineRequest() async throws {
+    func connectingDuringFirstPreviewLeavesTheDailyRequestAlone() async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
         let engine = LocalEngine()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let options = TodayOptions(minutes: 10, unlimited: false, samples: false, includeEndgames: true)
+        let options = TodayOptions(minutes: 10, unlimited: false, samples: false)
         var gate: CheckedContinuation<Void, Never>?
         var requests = [Bool]()
+        var returned = false
         var cancelled = false
         let view = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
                               training: .constant(false), store: ReferencePuzzleStore(file: file)) {
+            defer { returned = true }
             requests.append(engine.url != nil)
             if requests.count == 1 {
                 await withCheckedContinuation { gate = $0 }
@@ -150,7 +152,7 @@ struct TodayStartTests {
             return []
         }
         .environment(engine)
-        .environment(\.reviewBadge, ReviewBadge(endings: 1).replacing(nil))
+        .environment(\.reviewBadge, ReviewBadge(studies: 1).replacing(nil))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { gate?.resume(); window.contentView = nil; engine.disconnect() }
@@ -159,11 +161,11 @@ struct TodayStartTests {
         try await waitFor { gate != nil }
         let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
         try await engine.connect(URL(fileURLWithPath: path))
-        try await waitFor { requests.count == 2 }
+        window.contentView?.layoutSubtreeIfNeeded()
         gate?.resume()
         gate = nil
-        try await waitFor { cancelled }
-        #expect(requests == [false, true])
+        try await waitFor { returned }
+        #expect(!cancelled && requests == [false])
         #expect(library.practice.daily == nil)
     }
 
@@ -211,7 +213,7 @@ struct TodayStartTests {
             let session = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
                                      training: Binding(get: { started }, set: { started = $0 }),
                                      store: store)
-                .environment(\.reviewBadge, ReviewBadge(decisions: 1, endings: 1, puzzles: 1))
+                .environment(\.reviewBadge, ReviewBadge(decisions: 1, puzzles: 1, studies: 1))
             let window = try pressReturn(session)
             defer { window.contentView = nil }
             // The queued start needs another layout after the preview finishes.
@@ -235,7 +237,7 @@ struct TodayStartTests {
         let library = Library()
         library.useTemporaryLibrary()
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
-                                                        linked: [], engineAvailable: false, range: 1000...1600,
+                                                        linked: [], range: 1000...1600,
                                                         store: store))
         try #require(await library.beginToday(plan))
         let daily = try #require(library.practice.daily)
@@ -319,29 +321,89 @@ struct TodayStartTests {
         #expect(library.practice.attempts.last?.activeSeconds == 11)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func endgamePreviewFollowsAvailabilityAndLaunchesTheDisplayedBoard() async throws {
+        _ = NSApplication.shared
+        let id = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let library = Library(preferences: defaults)
+        library.useTemporaryLibrary()
+        let engine = LocalEngine(preferences: defaults)
+        defer { engine.disconnect() }
+        let engineURL = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"]))
+        let line = try LabLine(start: Position(fen: "8/5pk1/1r4p1/3p4/3P4/2R3P1/5PK1/8 b - - 0 1"))
+        var seed = LabExercise(source: .study("Private title"), line: line, goal: .draw, evidence: "Fixture")
+        seed.savedByPlayer = true
+        try #require(library.edit { $0.editLab { $0.insert(seed) } })
+        let revision = library.changeNumber
+        let view = PlayView(library: library, page: .constant(.play), destination: .constant(.lab))
+            .environment(OnlinePlay(defaults: defaults)).environment(engine)
+            .environment(\.accessibilityEnabled, true).defaultAppStorage(defaults)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+        func visible(_ label: String) -> Bool { whyNotControl(label, in: host) != nil }
+        try await host.waitForUI { visible("b5, Black Pawn") && !visible("d5, Black Pawn") }
+        try await engine.connect(engineURL)
+        try await host.waitForUI { visible("d5, Black Pawn") }
+        let king = try #require(whyNotControl("g7, Black King", in: host)?.accessibilityFrame?())
+        let other = try #require(whyNotControl("g2, White King", in: host)?.accessibilityFrame?())
+        #expect(king.midY < other.midY)
+        #expect(!visible("Private title") && !visible("Defend a draw") && !visible("Best move"))
+        engine.disconnect()
+        try await host.waitForUI { visible("b5, Black Pawn") && !visible("d5, Black Pawn") }
+        try await engine.connect(engineURL)
+        try await host.waitForUI { visible("d5, Black Pawn") }
+        #expect(library.changeNumber == revision && library.lab.current == nil)
+        try #require(try sendReturn(window))
+        try await waitFor { library.lab.current != nil }
+        #expect(library.lab.current?.seed == seed && library.lab.current?.side == .black)
+        #expect(library.practice.attempts.isEmpty && library.lab.cards.isEmpty)
+    }
+
     @Test func dueEndingLaunchChecksEligibilityAndPreservesTheCard() async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let date = Date.now.addingTimeInterval(-172800)
-        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
-            Position(fen: "4k3/pp6/8/8/4P3/8/P6P/4K3 w - - 0 1")), goal: .draw, evidence: "Fixture")
+        let pgn = """
+        [SetUp "1"]
+        [FEN "4k3/pp6/8/8/4P3/8/P6P/4K3 w - - 0 1"]
+        [Result "1/2-1/2"]
+
+        1. e5 Ke7 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: date)
+        library.confirmImport([item])
+        let decision = Exercise.game(item.id, 0)
+        let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start: game.positions[0]),
+                               goal: .draw, evidence: "Fixture")
         try #require(library.edit { practice in
+            practice.scheduleReview(decision, days: 7, now: date)
+            practice.start(items: [decision], minutes: 5, games: [item])
             practice.editLab {
                 $0.schedule(seed, success: false, at: date, in: LabRun(seed: seed, selection: .fresh, now: date))
             }
         })
-        await #expect(throws: LabError.self) {
-            try await library.startReviewedEnding(settings: LabSettings()) { false }
-        }
+        try #require(library.practice.active?.current == decision)
+        #expect(try await library.dueLabReview(linked: [], engineAvailable: true) == nil)
+        try #require(library.finishPracticeSet())
+        #expect(library.practice.dueDate(decision) == date.addingTimeInterval(7 * 86400))
+        #expect(try await library.dueLabReview(linked: [], engineAvailable: false) == nil)
         #expect(library.lab.current == nil)
-        try await library.startReviewedEnding(settings: LabSettings()) { true }
+        let due = try #require(try await library.dueLabReview(linked: [], engineAvailable: true))
+        try #require(library.startLab(due.exercise, selection: due.selection))
         let run = try #require(library.lab.current)
         #expect(run.seed.key == seed.key && run.selection == .due)
         #expect(library.lab.cards[seed.key]?.card.due == date.addingTimeInterval(86400))
         #expect(library.practice.attempts.isEmpty)
     }
 
-    @Test func pausedPracticeTakesPrecedenceWithoutReplacingAnEnding() throws {
+    @Test func returnOnTodayStartsOrResumesPracticeWithoutReplacingAnEnding() async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
@@ -353,7 +415,7 @@ struct TodayStartTests {
                 if both { $0.start(items: [.sample("sample-01")], minutes: 5) }
                 else { $0.finish() }
             }
-            let revision = library.changeNumber
+            #expect(library.hasPausedLab && library.hasPausedPractice == both)
             var session = false
             var ending = false
             let view = StartView(library: library, sync: .constant(SyncRequests()), manual: false,
@@ -362,9 +424,10 @@ struct TodayStartTests {
                 .environment(\.openLab, { ending = true })
             let window = try pressReturn(view)
             defer { window.contentView = nil }
-            #expect(session == both)
-            #expect(ending != both)
-            #expect(library.lab.current?.id == id && library.changeNumber == revision)
+            let host = try #require(window.contentView)
+            try await host.waitForUI { session }
+            #expect(!ending && (library.practice.daily == nil) == both)
+            #expect(library.lab.current?.id == id && library.hasPausedLab)
         }
     }
 
@@ -388,11 +451,7 @@ struct TodayStartTests {
         let promotion = try #require(position.parse("c7c8r"))
         try #require(library.revealLabHint(promotion, token: original.token))
         let hinted = try #require(library.lab.current)
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "p", charactersIgnoringModifiers: "p",
-            isARepeat: false, keyCode: 35))
-        try #require(window.performKeyEquivalent(with: event))
+        try pressPause(in: window)
         let paused = try #require(library.lab.current)
         #expect(closed && paused.id == original.id && paused.assisted)
         #expect(original.token != hinted.token && hinted.token != paused.token)

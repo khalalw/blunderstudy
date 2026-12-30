@@ -152,10 +152,10 @@ public extension Library {
     func endFailedConfidence(_ id: UUID, now: Date = .now) -> Bool {
         let ending = practice.labConfidencePrompt?.id == id
         guard ending || practice.confidencePrompt?.id == id else { return false }
+        if ending, !practice.dailyOwnsLab, let run = lab.current { return leaveLab(run.token, end: true, now: now) }
         if practice.daily != nil {
             return edit { $0.closeDailyTurn(completed: false, finish: true, now: now) }
         }
-        if ending, let run = lab.current { return leaveLab(run.token, end: true, now: now) }
         return edit { $0.finish() }
     }
 

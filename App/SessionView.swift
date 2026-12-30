@@ -336,7 +336,7 @@ struct DecisionView: View {
     private var unscored: Bool { !history && library.practice.active?.unscored == true }
     private var threatAccess: ThreatAccess {
         guard let answer, answer.exercise == exercise, !history || answer.uci != nil else { return .hidden }
-        return history || library.lab.current != nil ? .review : .feedback
+        return history ? .review : .feedback(for: decision, in: library)
     }
 
     var body: some View {

@@ -5,6 +5,11 @@ import TrainerCore
 /// Browsing a report or a saved answer must also respect paused practice.
 enum ThreatAccess {
     case hidden, review, feedback
+
+    // A replay or analysis link can outlive the original decision frame.
+    @MainActor static func feedback(for decision: Decision, in library: Library) -> Self {
+        library.labHidesFeedback(on: decision.position) ? .hidden : .feedback
+    }
 }
 
 extension EnvironmentValues {
@@ -80,8 +85,11 @@ private struct ThreatReview: ViewModifier {
     func body(content: Content) -> some View {
         // Only the practice board waits for a solution. An explicit Analyze link
         // keeps its usual access even while the player is considering a retry.
+        // Recheck each visible ply, including comparisons and linked variations.
+        // The Lab itself owns its post-game feedback.
+        let feedback = access == .feedback && (library?.labOnScreen == true || library?.labHidesFeedback(on: position) != true)
         let allowed = settled && visible && !blocked && online?.locked != true &&
-            (access == .feedback || (access == .review && library?.showsOpeningNames == true))
+            (feedback || (access == .review && library?.showsOpeningNames == true))
         let frame = allowed && showThreats
             ? Frame(position: position, previous: previous, connection: offlineOnly ? nil : engine?.interactiveSession) : nil
         // A stale map must never render, even for the first frame of a retry.

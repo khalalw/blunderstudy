@@ -268,7 +268,7 @@ struct PuzzleRefillHost: ViewModifier {
         if !library.ready || library.busy != nil { return "Waiting for your library." }
         if library.temporary { return "Automatic preparation needs a saved library." }
         if let hold { return hold.rawValue }
-        if library.gameAnalysisActive || library.practice.active != nil || library.lab.current != nil {
+        if library.gameAnalysisActive || library.practice.active != nil || library.labBlocksBackgroundWork {
             return "Personal games and training take priority."
         }
         return nil

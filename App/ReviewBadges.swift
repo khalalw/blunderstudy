@@ -5,7 +5,6 @@ import TrainerCore
 
 struct ReviewBadge: Equatable {
     var decisions = 0
-    var endings = 0
     var puzzles = 0
     var studies = 0
     // The first measurement describes the snapshot already being planned.
@@ -19,7 +18,7 @@ struct ReviewBadge: Equatable {
         return next
     }
 
-    var count: Int { decisions + endings + puzzles + studies }
+    var count: Int { decisions + puzzles + studies }
 
     var label: String? {
         guard count > 0 else { return nil }
@@ -42,24 +41,20 @@ extension Notification.Name {
 /// session duration and background analysis checkpoints.
 struct ReviewBadges: ViewModifier {
     let library: Library
-    @Environment(LocalEngine.self) private var engine
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
-    @AppStorage(TodayOptions.includeEndgamesKey) private var includeEndgames = false
     @State private var badge: ReviewBadge?
     @State private var refresh = Date.now
 
     private struct Request: Equatable {
         let ready: Bool
         let revision: Int
-        let engineAvailable: Bool
-        let includeEndgames: Bool
         let includeStudies: Bool
         let refresh: Date
     }
 
     func body(content: Content) -> some View {
         let request = Request(ready: library.ready, revision: library.practiceChangeNumber,
-                              engineAvailable: engine.url != nil, includeEndgames: includeEndgames, includeStudies: includeStudies, refresh: refresh)
+                              includeStudies: includeStudies, refresh: refresh)
         content
             .environment(\.reviewBadge, badge ?? ReviewBadge())
             .onChange(of: badge?.label, initial: true) { NSApp.dockTile.badgeLabel = badge?.label }
@@ -80,9 +75,9 @@ struct ReviewBadges: ViewModifier {
                 let linked: Set<String> = library.temporary ? [] : await ReferenceShelf.linkedCollections()
                 let due = await library.practice.dueReviews(
                     games: library.games, analyses: library.analyses, linked: linked,
-                    engineAvailable: request.engineAvailable, includeEndgames: request.includeEndgames, includeStudies: request.includeStudies)
+                    includeStudies: request.includeStudies)
                 guard !Task.isCancelled else { return }
-                badge = ReviewBadge(decisions: due.decisions.count, endings: due.endings.count,
+                badge = ReviewBadge(decisions: due.decisions.count,
                                     puzzles: due.puzzles.count, studies: due.studies.count).replacing(badge)
             }
     }

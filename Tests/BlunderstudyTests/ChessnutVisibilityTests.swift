@@ -51,7 +51,7 @@ struct ChessnutVisibilityTests {
         let play = OnlinePlay(defaults: defaults)
         let library = Library()
         library.useTemporaryLibrary()
-        let lobby = PlayView(library: library, page: .constant(.play)).environment(play)
+        let lobby = PlayView(library: library, page: .constant(.play), destination: .constant(.lichess)).environment(play)
         try mounted(lobby) { window, update in
             #expect(hasSwitch(window.contentView))
             play.setChessnut(true)

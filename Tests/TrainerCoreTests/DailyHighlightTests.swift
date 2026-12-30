@@ -13,7 +13,7 @@ struct DailyHighlightTests {
         let first = Library()
         await first.open(file: file)
         let plan = try #require(await first.todayPlan(minutes: 10, unlimited: false, samples: true,
-                                                       linked: [], engineAvailable: false, range: 1000...1600, store: store))
+                                                       linked: [], range: 1000...1600, store: store))
         try #require(await first.beginToday(plan))
         let exercise = try #require(first.practice.active?.current)
         try #require(first.edit {

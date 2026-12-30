@@ -15,6 +15,14 @@ import Testing
     return window.performKeyEquivalent(with: event)
 }
 
+@MainActor func pressPause(in window: NSWindow) throws {
+    let event = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: "p", charactersIgnoringModifiers: "p",
+        isARepeat: false, keyCode: 35))
+    try #require(window.performKeyEquivalent(with: event))
+}
+
 extension NSView {
     var replaySurface: ReplayLayer.Surface? {
         if let overlay = self as? ReplayLayer.Surface { return overlay }

@@ -293,7 +293,7 @@ private struct StudyEnding: View {
 
     private var detail: some View {
         let seed = match.seed
-        let available = library.practice.daily == nil && library.practice.active == nil && library.lab.current == nil &&
+        let available = library.lab.current == nil &&
             library.validForLab(seed) && (seed.line.board.smallEnding || engine.url != nil)
         return VStack(alignment: .leading, spacing: 16) {
             LabDetails(match: match, details: match.metadata, available: available,
@@ -324,7 +324,7 @@ private struct StudyEnding: View {
                 try await seed.checkTables()
                 try Task.checkCancellation()
                 try checkLabSource(seed)
-                guard library.lab.contains(match), library.practice.active == nil,
+                guard library.lab.contains(match),
                       library.canPreviewLab(seed.line.board),
                       library.startLab(seed, selection: .chosen, settings: options.settings) else { throw LabError.changed }
                 close()

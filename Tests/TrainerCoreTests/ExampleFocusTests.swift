@@ -109,7 +109,7 @@ struct ExampleFocusTests {
         let available: [ExampleSkill] = [.fork, .endgame, .mate]
         #expect((0..<6).compactMap { focus.select(from: available, ticket: $0) } == available + available)
         let store = ReferencePuzzleStore(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources, now: .now,
                                    session: .init(minutes: 20, count: 10, samples: false, seed: 7))
         let choices = planner.examples([.fork: 40, .endgame: 40, .mate: 40], focus: focus)

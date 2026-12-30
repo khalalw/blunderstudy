@@ -214,7 +214,7 @@ extension LabProgressionTests {
         let count = lib.games.count
         let exact = try await EndgameTables.shared.starters(games: lib.games, practice: lib.practice, analyses: lib.analyses)
         let own = exact.filter { $0.source.gameID != nil }
-        let eligible = own.allSatisfy { lib.validForLab($0) }
+        let eligible = own.allSatisfy { $0.valid && $0.eligible(in: lib.games, practice: lib.practice, analyses: lib.analyses) }
         #expect(eligible)
         let larger = try await LabCandidate.personal(in: lib.games, analyses: lib.analyses, practice: lib.practice, at: .now)
         print("Sampled personal endings", own.count, "exact and", larger.count, "larger candidates")
@@ -240,19 +240,8 @@ extension LabProgressionTests {
             let groups = lib.lab.positions(linked: linked)
             print("Verified local queue", groups.count, "positions across", linked.count, "linked collections")
         }
-        if let seed = own.first, lib.lab.current == nil {
-            // A snapshot may include a paused Today turn. Verify the interlock
-            // before leaving Today on the disposable test copy only.
-            if let session = lib.practice.daily {
-                let blocked = !lib.startLab(seed) && lib.practice.daily?.id == session.id
-                try #require(blocked)
-                if !session.finished {
-                    let closed = lib.advanceToday(session, seconds: 0, completed: false, finish: true)
-                    try #require(closed)
-                }
-                let ended = lib.endToday(try #require(lib.practice.daily))
-                try #require(ended)
-            }
+        let daily = lib.practice.daily
+        if let seed = own.first(where: { lib.validForLab($0) }), lib.lab.current == nil {
             let started = lib.startLab(seed)
             try #require(started)
             let run = try #require(lib.lab.current)
@@ -271,6 +260,7 @@ extension LabProgressionTests {
         }
         let reopened = Library()
         await reopened.open(file: scratch)
+        #expect(reopened.practice.daily == daily)
         let preserved = reopened.ready && reopened.games.count == count && reopened.practice.attempts.count == previous &&
             reopened.lab.current?.id == lib.lab.current?.id && reopened.lab.current?.ply == lib.lab.current?.ply
         #expect(preserved)

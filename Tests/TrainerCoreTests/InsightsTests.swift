@@ -369,6 +369,12 @@ struct InsightsTests {
         let available = initial.reviewItems(practice: practice, games: games, analyses: jobs, now: due)
         #expect(available.count == 5 && Set(available.compactMap(\.gameID)).count == 5)
         #expect(available.contains(key))
+        let line = try LabLine(start: games[12].game.positions[2])
+        let seed = LabExercise(source: .study("Fixture"), line: line, goal: .draw, evidence: "Fixture")
+        var paused = practice
+        paused.editLab { $0.start(seed, selection: .chosen, relatedTo: nil, settings: .init(), now: due) }
+        let reserved = initial.reviewItems(practice: paused, games: games, analyses: jobs, now: due)
+        #expect(reserved.count == 5 && !reserved.contains(key))
         practice.scheduleReview(key, days: 4, now: due)
         #expect(!initial.reviewItems(practice: practice, games: games, analyses: jobs, now: due).contains(key))
         practice.toggleFinding(context, at: key)

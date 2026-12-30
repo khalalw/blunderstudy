@@ -219,17 +219,9 @@ struct ConfidentReview: View {
     let library: Library
     @Binding var training: Bool
     @State private var items = [Exercise]()
-    @State private var endings = [LabExercise]()
-    @Environment(\.openLab) private var openLab
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !endings.isEmpty && library.lab.current == nil && library.practice.daily == nil {
-                Button("Review a confident endgame miss") {
-                    if let seed = endings.first(where: { library.validForLab($0) }),
-                       library.startLab(seed, selection: .chosen) { openLab() }
-                }.buttonStyle(DeskButton(wide: true))
-            }
             if !items.isEmpty && library.practice.daily == nil {
                 Text("Confident misses").font(.trainingTitle)
                 Text("Revisit first moves you rated 75% or 90%. Your previous answer stays hidden until you commit.")
@@ -245,9 +237,9 @@ struct ConfidentReview: View {
         .task(id: library.changeNumber) {
             let games = library.games, jobs = library.analyses, practice = library.practice
             let current = await Task.detached {
-                (practice.confidentMisses(games: games, analyses: jobs), practice.confidentEndings(analyses: jobs))
+                practice.confidentMisses(games: games, analyses: jobs)
             }.value
-            if !Task.isCancelled { items = current.0; endings = current.1 }
+            if !Task.isCancelled { items = current }
         }
     }
 }

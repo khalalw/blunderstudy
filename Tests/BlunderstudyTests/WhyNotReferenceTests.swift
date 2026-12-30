@@ -6,6 +6,52 @@ import Testing
 
 @MainActor
 struct WhyNotReferenceTests {
+    @Test func referenceRoundCanStartBesideAPausedEndingAndSkipsItsBoard() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        func save(_ fen: String, row: Int) async throws -> LabLine {
+            let line = try LabLine(start: Position(fen: fen))
+            let origin = ReferenceOrigin(digest: String(repeating: "a", count: 64), row: row, ply: 0, label: "Fixture")
+            let candidate = ReferenceCandidate(line: line, origin: origin, priority: 9)
+            let choices = ["a1a8", "a1a2"].map { move in
+                Assessment(best: "a1a8", bestLine: ["a1a8"], playedLine: [move], verdict: "Fixture", detail: "",
+                           stable: true, grade: move == "a1a8" ? .sound : .miss,
+                           witness: SearchWitness(discovery: "a1a8", best: ["a1a8"], played: [move]),
+                           comparisonBudgets: MixedSearch.budgets)
+            }
+            let proof = MixedProof(kind: .tactic, choices: choices, exact: false,
+                                   uniqueness: .engine(gap: 300, runner: ["a1a2"]))
+            let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture"))
+            try await store.finish(candidate, puzzle: puzzle)
+            return line
+        }
+        _ = try await save("7k/6pp/8/8/3P4/8/6PP/R5K1 w - - 0 1", row: 1)
+        let protected = try await save("7k/6pp/8/8/8/8/6PP/R5K1 w - - 0 1", row: 2)
+        let library = Library()
+        library.useTemporaryLibrary()
+        try #require(library.startLab(LabExercise(source: .study("Hidden"), line: protected, goal: .win, evidence: "Fixture")))
+        let run = try #require(library.standaloneLab)
+        library.labOnScreen = true
+        let view = ReferencePuzzles(sources: [], source: nil, rows: [], fromGame: false, store: store, close: {})
+            .environment(library).environment(LocalEngine()).environment(PuzzleRefill(store: store))
+            .environment(\.accessibilityEnabled, true)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1040, height: 720),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func button() -> AnyObject? { whyNotControl("Practice up to 5", in: host) }
+        try await host.waitForUI { button()?.isAccessibilityEnabled?() == false }
+        try #require(library.leaveLab(run.token, end: false))
+        try await host.waitForUI { button()?.isAccessibilityEnabled?() == true }
+        try #require(button()?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("d4, White Pawn", in: host) != nil }
+        #expect(accessiblePracticeText(host).contains("1 remaining"))
+        #expect(library.hasPausedLab && library.standaloneLab?.id == run.id)
+    }
+
     // ReferenceTurn records display and feedback in the shared store. Use the disposable test home.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil))
     func resumedDailyMissKeepsThreatsInAnalysisUntilReveal() async throws {

@@ -517,7 +517,7 @@ private struct StudyEditor: View {
                 cancel()
                 verifying.toggle()
             }.buttonStyle(DeskButton(wide: true))
-            .disabled(library.lab.current != nil || library.practice.daily != nil || library.practice.active != nil)
+            .disabled(library.lab.current != nil || !library.canPreviewLab(board))
             .task(id: verifying) {
                 guard verifying else { return }
                 defer { if !Task.isCancelled { verifying = false } }

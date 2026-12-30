@@ -65,7 +65,7 @@ private extension PreparationSearch {
                            practice: Practice, sources: [ReferenceSource], directory: URL,
                            store: ReferencePuzzleStore, now: Date) async throws -> Self {
         let lines = try PreparationLines.collect(target: target, side: side, pool: pool, games: index,
-                                                 practice: practice, hidden: [], now: now, analyses: analyses)
+                                                 practice: practice, hidden: practice.labProtectedBoards, now: now, analyses: analyses)
         var skipping = lines.covered
         if let results = practice.preparationResults { skipping.formUnion(results.keys) }
         skipping.formUnion(practice.attempts.compactMap { $0.exercise.practiceKey(in: index) })
@@ -122,7 +122,7 @@ private extension PreparationSearch {
 
     public var available: Bool {
         guard library.ready, library.practiceChangeNumber == revision, library.practice.active == nil,
-              library.practice.daily?.finished != false, library.lab.current == nil else { return false }
+              library.practice.daily?.finished != false, !library.labBlocksOtherPractice else { return false }
         return current?.check.available(in: library, engine: engine) ?? true
     }
 

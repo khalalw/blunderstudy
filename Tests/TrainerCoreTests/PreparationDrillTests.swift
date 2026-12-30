@@ -79,6 +79,27 @@ struct PreparationDrillTests {
         #expect(retry.current == nil && !retry.hasMore)
     }
 
+    @Test(arguments: [true, false])
+    func pausedEndingReservesOnlyItsOwnDrillPosition(matching: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.useTemporaryLibrary()
+        let item = try game()
+        let entry = try saved(item, at: 2)
+        let target = try LabLine(start: item.game.positions[0], moves: Array(item.game.moves.prefix(4)))
+        let other = try LabLine(start: Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1"))
+        let seed = LabExercise(source: .study("Fixture"), line: matching ? target : other, goal: .draw, evidence: "Fixture")
+        try #require(library.startLab(seed))
+        let drill = PreparationDrill(target: .response(entry.id), side: .white, pool: MaterialPool(item),
+                                     library: library, engine: engine, store: store)
+        try #require(drill.available)
+        try await drill.next(sources: [], directory: folder) { line in
+            #expect(!matching)
+            return try verify(line)
+        }
+        #expect(drill.current?.position == (matching ? nil : target.board))
+        #expect(library.hasPausedLab)
+    }
+
     @Test func chapterUsesLocalReferenceAndRecordsExposureWithoutPersonalImport() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         await library.open(file: file)

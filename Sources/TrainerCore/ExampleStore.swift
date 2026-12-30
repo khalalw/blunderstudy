@@ -288,7 +288,8 @@ extension ReferencePuzzleStore {
             } else if source == .lichess || !links.collectionIDs.contains(key) || linked != nil && !connected.contains(key) { return }
             if combinationsOnly && (example.solution?.count ?? 0) < 3 { return }
             for skill in example.skills { summary.verified[skill, default: 0] += 1 }
-            guard example.puzzle.proof == nil || example.puzzle.eligibleForStudy, links.fresh(example.puzzle, excluding: history) else { return }
+            guard example.puzzle.proof == nil || example.puzzle.eligibleForStudy,
+                  links.fresh(example.puzzle, excluding: history, solution: example.solution) else { return }
             onReady(example)
             for skill in example.skills { summary.available[skill, default: 0] += 1 }
         }
@@ -401,7 +402,8 @@ extension ReferencePuzzleStore {
                     try read(key, data)
                 }
             }, onPuzzle: { puzzle, keys in
-                if let date = puzzle.due, date <= now, puzzle.valid, puzzle.eligibleForStudy {
+                if let date = puzzle.due, date <= now, puzzle.valid, puzzle.eligibleForStudy,
+                   !puzzle.exposes(history.labProtectedBoards) {
                     due.append(puzzle)
                     sources[puzzle.id] = keys
                 }

@@ -44,12 +44,12 @@ struct StarterPuzzleTests {
         let original = folder.appendingPathComponent("old.sqlite")
         await library.open(file: original)
         let preview = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
-                                 linked: [], engineAvailable: false, range: 1000...1600, store: reference))
+                                 linked: [], range: 1000...1600, store: reference))
         #expect(preview.count > 0 && preview.daily?.first.slot.kind == .reference)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         try #require(await library.beginToday(preview))
         let before = try #require(library.practice.daily)
-        try #require(try await library.nextToday(before, linked: [], engineAvailable: false,
+        try #require(try await library.nextToday(before, linked: [],
                                                 range: 1000...1600, store: reference))
         let id = before.nextID
         let first = try #require(try await reference.dailyReference(id)?.invitation)

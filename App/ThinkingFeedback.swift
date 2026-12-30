@@ -119,7 +119,7 @@ struct ThinkingFeedback: View {
             }
         }
         .threatReview(replay.position, previous: replay.previous ?? decision.previous,
-                      access: next != nil && library.lab.current == nil ? .feedback : .review)
+                      access: next != nil ? .feedback(for: decision, in: library) : .review)
         .onAppear { library.displayedFeedback(answer.id) }
         .onChange(of: answer.checks[0]?.grade, initial: true) { _, grade in
             if next != nil, grade != nil { library.displayedSkillFeedback(answer.id) }

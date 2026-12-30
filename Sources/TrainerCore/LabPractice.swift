@@ -251,8 +251,27 @@ extension Practice {
 public extension Library {
     var lab: LabBook { practice.lab }
 
+    // Older daily sessions own their ending until that turn closes.
+    var standaloneLab: LabRun? { practice.dailyOwnsLab ? nil : lab.current }
+    var labCheckPending: Bool { lab.current?.waiting != nil || lab.current?.pending != nil }
+    var hasPausedLab: Bool {
+        guard !labOnScreen, let run = standaloneLab else { return false }
+        return run.finished == nil || labCheckPending
+    }
+
+    var labBlocksBackgroundWork: Bool { labOnScreen }
+    var labBlocksOtherPractice: Bool { labOnScreen || practice.dailyOwnsLab }
+
+    func labHidesFeedback(on board: Position) -> Bool {
+        let protected = practice.labProtectedBoards
+        return !protected.isEmpty && protected.contains(board.practiceKey)
+    }
+
     func validForLab(_ exercise: LabExercise) -> Bool {
-        exercise.valid && exercise.eligible(in: games, practice: practice, analyses: analyses)
+        // A paused puzzle can block a new launch. Once playing, the Lab
+        // protects its own board too, so don't apply the preview gate again.
+        exercise.valid && exercise.eligible(in: games, practice: practice, analyses: analyses) &&
+            (lab.current != nil || canPreviewLab(exercise.line.board))
     }
 
     func chooseLab(_ candidates: [LabExercise]) -> LabExercise? {
@@ -264,9 +283,8 @@ public extension Library {
 
     @discardableResult
     func startLab(_ exercise: LabExercise, selection: LabSelection = .fresh, relatedTo: String? = nil,
-                  settings: LabSettings = LabSettings(), now: Date = .now, after session: PracticeSet? = nil) -> Bool {
-        guard practice.daily == nil, lab.current == nil, validForLab(exercise) else { return false }
-        if let session, !practice.completed(session) { return false }
+                  settings: LabSettings = LabSettings(), now: Date = .now) -> Bool {
+        guard lab.current == nil, validForLab(exercise) else { return false }
         if selection == .due {
             guard let card = lab.cards[exercise.key], card.card.due <= now, card.exercise.source == exercise.source,
                   card.exercise.line.boards[0] == exercise.line.boards[0],
@@ -277,7 +295,6 @@ public extension Library {
                   path.stage == selection || (selection == .defense && path.stage == .leadIn) else { return false }
         }
         return edit { practice in
-            if session != nil { practice.finish() }
             practice.editLab { $0.start(exercise, selection: selection, relatedTo: relatedTo, settings: settings, now: now) }
         }
     }
@@ -349,8 +366,10 @@ public extension Library {
 
     @discardableResult
     func leaveLab(_ token: UUID, end: Bool, seconds: Double = 0, now: Date = .now) -> Bool {
-        guard lab.current?.token == token, !end || practice.daily == nil else { return false }
-        return edit { $0.labRecord?.leave(end: end, seconds: seconds, now: now) }
+        guard lab.current?.token == token, !end || !practice.dailyOwnsLab else { return false }
+        guard edit({ $0.labRecord?.leave(end: end, seconds: seconds, now: now) }) else { return false }
+        labOnScreen = false
+        return true
     }
 }
 

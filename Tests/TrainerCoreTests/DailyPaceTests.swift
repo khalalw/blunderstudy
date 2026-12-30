@@ -14,8 +14,7 @@ struct DailyPaceTests {
             practice.scheduleReview(item, days: 1, now: now.addingTimeInterval(-86400))
         }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600,
-                                       settings: .init(), store: ReferencePuzzleStore(file: file))
+        let resources = DailyResources(linked: [], range: 1000...1600, store: ReferencePuzzleStore(file: file))
         var session = DailySession(minutes: 15, count: 4, samples: false, seed: 42)
         session.referencesUnavailable = true
         practice.dailyCosts = [.sample: [50, 60, 70]]

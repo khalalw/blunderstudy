@@ -63,7 +63,7 @@ public struct PairDeck {
         let paused = practice.familyHolds(at: now)
         let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
-        var blocked = Set(practice.ambiguousPuzzles.union(paused).compactMap(key))
+        var blocked = practice.labProtectedBoards.union(practice.ambiguousPuzzles.union(paused).compactMap(key))
         for (exercise, reminder) in schedule where reminder.due > now {
             if let position = key(exercise) { blocked.insert(position) }
         }

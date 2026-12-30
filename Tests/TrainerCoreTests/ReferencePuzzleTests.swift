@@ -166,7 +166,7 @@ struct ReferencePuzzleTests {
         #expect(stale.isEmpty)
     }
 
-    @Test func futurePersonalReminderProtectsTheSameBoardInReferenceBadgeAndToday() async throws {
+    @Test func personalRemindersAndPausedEndingsProtectReferenceReviewsInTheBadgeAndToday() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles.sqlite"))
@@ -181,11 +181,10 @@ struct ReferencePuzzleTests {
         let personal = LibraryGame(game: game, side: .black, imported: .distantPast)
         let reminder = Exercise.game(personal.id, 3)
         try #require(reminder.practiceKey(in: [personal]) == scheduled.board.practiceKey)
-        let resources = DailyResources(linked: [digest], engineAvailable: false, range: 1000...1600,
-                                       settings: .init(), store: store)
+        let resources = DailyResources(linked: [digest], range: 1000...1600, store: store)
         func today(_ practice: Practice) async -> (DueReviews, [DailyChoice]) {
             let due = await practice.dueReviews(games: [personal], analyses: [:], linked: [digest],
-                                                engineAvailable: false, store: store, now: now)
+                                                store: store, now: now)
             let session = DailySession(minutes: 10, count: 1, samples: false, seed: 1)
             let planner = DailyPlanner(practice: practice, games: [personal], analyses: [:],
                                        resources: resources, now: now, session: session)
@@ -203,6 +202,16 @@ struct ReferencePuzzleTests {
         let (released, ready) = await today(practice)
         #expect(released.count == 1 && released.puzzles.first?.id == scheduled.id)
         #expect(ready.first?.slot.referenceKey == scheduled.id && ready.first?.due == now)
+
+        // The reference prompt is different, but its opponent lead-in would
+        // reveal the exact position reserved by the paused ending.
+        let seed = LabExercise(source: .study("Fixture"), line: scheduled.line.prefix(2), goal: .draw, evidence: "Fixture")
+        practice.editLab { $0.start(seed, selection: .chosen, relatedTo: nil, settings: .init(), now: now) }
+        let (paused, protected) = await today(practice)
+        #expect(paused.puzzles.isEmpty && !protected.contains { $0.slot.referenceKey == scheduled.id })
+        practice.editLab { $0.leave(end: true, now: now) }
+        let (resumed, offered) = await today(practice)
+        #expect(resumed.puzzles.first?.revision == scheduled.revision && offered.first?.due == now)
     }
 
     @Test func dueCountIncludesOnlyLinkedCardsOnceWithoutDrawingOrCreatingStorage() async throws {
@@ -221,11 +230,10 @@ struct ReferencePuzzleTests {
         practice.editLab {
             $0.schedule(ending, success: false, at: start, in: LabRun(seed: ending, selection: .fresh, now: start))
         }
-        func reviews(_ linked: Set<String>, engine: Bool = true, now: Date) async -> DueReviews {
-            await practice.dueReviews(games: [], analyses: [:], linked: linked, engineAvailable: engine,
-                                      store: store, now: now, includeEndgames: true)
+        func reviews(_ linked: Set<String>, now: Date) async -> DueReviews {
+            await practice.dueReviews(games: [], analyses: [:], linked: linked, store: store, now: now)
         }
-        #expect(await reviews([digest], now: due).count == 2)
+        #expect(await reviews([digest], now: due).count == 1)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         try await store.finish(candidate, puzzle: puzzle)
         let link = ReferenceOrigin(digest: other, row: 22, ply: 3, label: "Second source")
@@ -234,24 +242,20 @@ struct ReferencePuzzleTests {
         let saved = try await store.answer(fresh, move: nil, result: nil, blind: true, now: start)
         #expect(await reviews([digest, other], now: start).count == 0)
         #expect(await reviews([], now: due).count == 1)
-        #expect(await reviews([other], now: due).endings.isEmpty)
-        #expect(await reviews([digest], engine: false, now: due).count == 2)
-        let automatic = await practice.dueReviews(games: [], analyses: [:], linked: [digest, other],
-                                                  engineAvailable: true, store: store, now: due)
-        #expect(automatic.endings.isEmpty && automatic.count == 2)
-        #expect(automatic.decisions == [.sample("sample-01")] && automatic.puzzles.first?.revision == saved.revision)
+        #expect(await reviews([other], now: due).count == 2)
+        #expect(await reviews([digest], now: due).count == 2)
         #expect(practice.lab.cards[ending.key]?.card.due == due)
         let all = await reviews([digest, other], now: due)
-        #expect(all.count == 3)
+        #expect(all.count == 2)
         #expect(all.decisions == [.sample("sample-01")])
-        #expect(all.endings.map(\.key) == [ending.key])
+        #expect(practice.dueLabReviews(in: [], at: due).map(\.key) == [ending.key])
         #expect(all.puzzles.map(\.revision) == [saved.revision])
         let unchanged = try await store.load()
         #expect(unchanged.seen.isEmpty && unchanged.puzzles.first?.revision == saved.revision)
         let next = try await store.answer(saved, move: nil, result: nil, blind: false, now: due)
         let nextDue = try #require(next.due)
         #expect(await reviews([digest, other], now: due).puzzles.isEmpty)
-        #expect(await reviews([digest, other], now: nextDue).count == 3)
+        #expect(await reviews([digest, other], now: nextDue).count == 2)
         let cancelled = Task { [digest] in
             withUnsafeCurrentTask { $0?.cancel() }
             return try await store.dueReviews(linked: [digest], now: nextDue)

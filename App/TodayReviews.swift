@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 enum DueActivity: Equatable {
-    case decisions, endings, puzzles, studies
+    case decisions, puzzles, studies
 }
 
 struct TodayReviews: View {
@@ -28,7 +28,6 @@ struct TodayReviews: View {
                 VStack(spacing: 6) {
                     row(.decisions, "Saved decisions", "bookmark", badge.decisions)
                     row(.studies, "Study lines", "books.vertical", badge.studies)
-                    row(.endings, "Endgames", "flag.checkered", badge.endings)
                     row(.puzzles, "Reference puzzles", "puzzlepiece.extension", badge.puzzles)
                 }
                 Text(scope)
@@ -43,7 +42,6 @@ struct TodayReviews: View {
         if badge.decisions > DueReviews.decisionLimit {
             text += " Up to \(DueReviews.decisionLimit) decisions per set."
         }
-        if badge.endings > 1 { text += " One endgame at a time." }
         if badge.puzzles > 1 { text += " Up to five puzzles per set, one per game." }
         return text
     }
