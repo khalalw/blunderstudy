@@ -128,6 +128,15 @@ public struct PuzzleRun: Codable, Equatable, Sendable {
         return false
     }
 
+    /// Validate the check at this turn before prefixing earlier moves. Only
+    /// mixed practice allows a new comparison to prefer a third move.
+    func validates(_ check: Assessment, on board: Position, mixed: Bool = false) -> Bool {
+        guard let pending, line.indices.contains(ply), check.playedLine.first == pending, check.bestLine.first == check.best,
+              check.stable == (check.grade != nil), mixed || check.best == pending || check.best == line[ply],
+              let move = board.parse(pending) else { return false }
+        return Decision.validate(check, on: board, for: move)
+    }
+
     public func position(from root: Position) -> Position? {
         guard ply >= 0, ply.isMultiple(of: 2), line.indices.contains(ply),
               line.count <= 11, !line.count.isMultiple(of: 2), (0...518400).contains(seconds),
@@ -165,11 +174,8 @@ public struct PuzzleResult: Sendable, Codable, Equatable {
     /// from the original board, keeping the grade for the whole puzzle.
     func assessment(_ check: Assessment?, root: Position) -> Assessment? {
         guard let position = run.position(from: root), let first = run.line.first else { return nil }
-        if let pending = run.pending {
-            guard let check, check.playedLine.first == pending, check.bestLine.first == check.best,
-                  check.best == run.line[run.ply] || check.best == pending,
-                  let move = position.parse(pending), Decision.validate(check, on: position, for: move),
-                  check.stable == (check.grade != nil) else { return nil }
+        if run.pending != nil {
+            guard let check, run.validates(check, on: position) else { return nil }
             let verdict = check.grade == .sound ? "Good alternative" :
                 check.grade == .miss ? "Missed on move \(run.ply / 2 + 1)" : "Ungraded"
             // The checker can prefer the submitted move. It grades that answer

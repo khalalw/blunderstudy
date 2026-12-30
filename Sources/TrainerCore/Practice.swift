@@ -377,27 +377,8 @@ public struct Practice: Codable, Sendable, Equatable {
         let scheduled = reminders?[exercise] != nil
         commit(Attempt(id: id, exercise: exercise, submitted: now, uci: move.uci,
                        san: decision.position.san(move), revisit: scheduled, puzzleSet: active?.puzzleSet, mixed: mixed))
-        // Commit an instant match and its scheduling update with the answer.
-        if let replay = decision.originalAnswer(move, in: analyses) {
-            record(replay, for: id, library: library, analyses: analyses)
-        } else if let mixed {
-            let proof = mixed.proof
-            if let result = proof.trainingMatch(move) {
-                record(result, for: id, library: library, analyses: analyses)
-            } else if let best = decision.position.parse(proof.best),
-                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: proof.uniqueness != nil) {
-                record(result, for: id, library: library, analyses: analyses)
-            }
-        } else {
-            let solution = active?.puzzleSet != nil
-                ? PersonalPuzzles.solution(for: exercise, games: library, analyses: analyses, issuedIn: active)
-                : decision.savedReview(in: analyses)
-            if let result = solution?.matchingSolution(move) {
-                record(result, for: id, library: library, analyses: analyses)
-            } else if active?.puzzleSet != nil, let solution, let best = decision.position.parse(solution.best),
-                      let result = try? decision.replayLine().mateAssessment(move: move, solution: best, verified: true) {
-                record(result, for: id, library: library, analyses: analyses)
-            }
+        if let result = decision.instantAssessment(move, mixed: mixed, set: active, library: library, analyses: analyses) {
+            record(result, for: id, library: library, analyses: analyses)
         }
         return true
     }
@@ -424,36 +405,19 @@ public struct Practice: Codable, Sendable, Equatable {
 
     public mutating func record(_ assessment: Assessment, for id: UUID, library: some GameLookup,
                                 analyses: [String: GameAnalysis] = [:], disputed: Bool = false) {
-        if let replay = active?.continuous?.answer, replay.id == id {
-            guard replay.assessment == nil, let decision = Decision(replay.exercise, library: library),
-                  let uci = replay.uci, let move = decision.position.parse(uci),
-                  decision.validate(assessment, for: move) else { return }
-            active?.continuous?.answer?.assessment = assessment
+        if active?.continuous?.answer?.id == id {
+            active?.continuous?.answer?.accept(assessment, library: library)
             return
         }
         guard let index = attempts.lastIndex(where: { $0.id == id }),
-              let decision = Decision(attempts[index].exercise, library: library),
-              let uci = attempts[index].uci, let move = decision.position.parse(uci),
-              decision.validate(assessment, for: move) else { return }
-        guard attempts[index].assessment == nil else { return }
-        attempts[index].assessment = assessment
-        attachSoundness(assessment, answer: id, board: decision.position)
-        if attempts[index].pair?.guided == true || (attempts[index].pair != nil && pairDisputed(attempts[index].exercise)) { return }
-        if !disputed, attempts[index].puzzle?.retry != true,
-           attempts[index].mixed == nil || !mixedDisputed(attempts[index].exercise), assessment.stable, let result = assessment.grade {
-            grade(attempts[index], result: result, library: library, analyses: analyses)
+              let root = attempts[index].accept(assessment, library: library) else { return }
+        attachSoundness(assessment, answer: id, board: root)
+        let effects = attempts[index].grading(in: self, root: root, disputed: disputed)
+        if let review = effects.review {
+            grade(attempts[index], result: review, library: library, analyses: analyses)
             attempts[index].revisit = schedule[attempts[index].exercise] != nil
         }
-        // Hold the played position for feedback until manual or timed takeback.
-        // Reuse the terminal retry state so a relaunch cannot start another check.
-        if !disputed, assessment.stable, assessment.grade == .miss, let answer, answer.id == id,
-           answer.puzzle != nil || answer.mixed != nil, var run = answer.retryStart,
-           let played = answer.moves.last, let board = run.position(from: decision.position),
-           let missed = board.parse(played), missed.uci != run.line[run.ply] {
-            _ = run.accept(missed)
-            active?.retry = ImmediateRetry(run: run, showingHint: false, outcome: .missed,
-                                           puzzleFeedback: assessment.puzzleFeedback)
-        }
+        if let retry = effects.retry { active?.retry = retry }
     }
 
     public mutating func sawPairFeedback(_ id: UUID, now: Date = .now) {
@@ -629,18 +593,9 @@ public extension Practice {
             return complete(run, plan: plan, decision: decision, check: nil,
                             library: library, analyses: analyses, now: now)
         }
-        if run.ply == 0, run.pending != nil,
-           let saved = decision.originalAnswer(move, in: analyses) ?? active?.pair?.line(for: exercise).alternatives?.trainingMatch(move),
-           saved.best == run.line.first {
-            return complete(run, plan: plan, decision: decision, check: saved,
+        if let check = decision.instantPuzzleCheck(move, run: run, pair: active?.pair, analyses: analyses) {
+            return complete(run, plan: plan, decision: decision, check: check,
                             library: library, analyses: analyses, now: now)
-        }
-        if run.pending != nil {
-            let verified = active?.pair?.line(for: exercise).proof.accepted ?? decision.verifiedPuzzle(run, in: analyses)
-            if let local = decision.mateAssessment(move, run: run, verified: verified) {
-                return complete(run, plan: plan, decision: decision, check: local,
-                                library: library, analyses: analyses, now: now)
-            }
         }
         active?.run = run
         return true
@@ -708,71 +663,10 @@ public extension Practice {
         active = PracticeSet(items: missed, minutes: 0, puzzleSet: UUID(), retryOf: active?.retryOf ?? id,
                              combinationsOnly: active?.combinationsOnly)
     }
-}
 
-/// A practice board attached to an already committed miss. Even a perfect
-/// continuation can only change this board, never the original result.
-public struct ImmediateRetry: Codable, Sendable, Equatable {
-    public enum Outcome: String, Codable, Sendable { case matched, alternative, missed, unclear }
-    public fileprivate(set) var run: PuzzleRun
-    public fileprivate(set) var showingHint: Bool
-    public fileprivate(set) var outcome: Outcome?
-    public fileprivate(set) var puzzleFeedback: PuzzleFeedback?
-    /// Keep the latest branch across pause and resume, separate from the scored attempt.
-    public fileprivate(set) var missedMove: String?
-    public fileprivate(set) var turnCheck: Assessment?
-    fileprivate(set) var awaitingRetryInput: Bool?
-
-    public func hintSquare(from root: Position) -> Int? {
-        guard showingHint, outcome == nil, run.pending == nil,
-              let board = run.position(from: root) else { return nil }
-        return board.parse(run.line[run.ply])?.from
-    }
-}
-
-extension Attempt {
-    var retryStart: PuzzleRun? {
-        guard score == .miss || (pair?.guided == true && hint != nil) else { return nil }
-        if let run = puzzle?.run { return PuzzleRun(line: run.line, ply: run.ply) }
-        // A later mixed proof may have chosen the very move the saved game searches refute.
-        let prepared = mixed?.proof.best
-        guard let move = hint ?? (prepared == uci ? nil : prepared) ?? assessment?.best else { return nil }
-        return PuzzleRun(line: [move])
-    }
-
-    fileprivate func savedRetry(_ move: Move, run: PuzzleRun, decision: Decision) -> Assessment? {
-        guard run.pending == move.uci else { return nil }
-        // The original check is stored from the puzzle root. Only reuse its
-        // feedback for the exact deviation, including every preceding reply.
-        guard hint == nil, let assessment, assessment.stable, assessment.grade == .miss,
-              let start = retryStart, start.line == run.line, start.ply == run.ply,
-              puzzle == nil || assessment.bestLine == run.line,
-              moves == run.prefix + [move.uci], assessment.playedLine.starts(with: moves),
-              let uci, let first = decision.position.parse(uci), decision.validate(assessment, for: first)
-        else {
-            return savedAlternative(move, at: run.ply)
-        }
-        return assessment
-    }
-
-    fileprivate func savedAlternative(_ move: Move, at ply: Int) -> Assessment? {
-        guard ply == 0 else { return nil }
-        return mixed?.proof.trainingMatch(move) ?? pair?.line(for: exercise).alternatives?.trainingMatch(move)
-    }
-}
-
-public extension Practice {
-    /// An instant retry grade never passes through the engine callback. Look up
-    /// the actual retry move again after takeback, even on a resumed board.
     func savedRetryAnalysis(for decision: Decision, analyses: [String: GameAnalysis]) -> Assessment? {
-        guard let answer, answer.exercise == decision.exercise, let retry = active?.retry,
-              retry.run.ply == 0, let missed = retry.missedMove,
-              let move = decision.position.parse(missed) else { return nil }
-        if let saved = answer.savedAlternative(move, at: retry.run.ply) { return saved }
-        // The practice grade for the game move can omit the original search lines.
-        guard move == decision.example, let saved = decision.savedReview(in: analyses),
-              saved.best == retry.run.line.first, saved.grade == .miss, saved.trainingGrade == .miss else { return nil }
-        return saved
+        guard let answer else { return nil }
+        return active?.retry?.savedAnalysis(for: answer, decision: decision, analyses: analyses)
     }
 
     /// For ordinary decisions, never use the actual game move as a fallback.
@@ -829,73 +723,44 @@ public extension Practice {
     @discardableResult
     mutating func retryNow(_ id: UUID, library: some GameLookup, automatic: Bool = false) -> Bool {
         guard let answer, answer.id == id, answer.exercise == active?.current,
-              var run = answer.retryStart, let root = Decision(answer.exercise, library: library)?.position else { return false }
-        var missed = answer.hint == nil ? answer.moves.last : nil
-        var turnCheck: Assessment?
-        if let retry = active?.retry, retry.outcome == .missed {
-            run = PuzzleRun(line: run.line, ply: retry.run.ply)
-            missed = retry.run.pending
-            turnCheck = retry.turnCheck
-        }
-        guard run.position(from: root) != nil else { return false }
+              let root = Decision(answer.exercise, library: library)?.position,
+              let retry = ImmediateRetry.takeback(for: answer, from: active?.retry, root: root, automatic: automatic)
+        else { return false }
         if !automatic, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
-        active?.retry = ImmediateRetry(run: run, showingHint: false, missedMove: missed, turnCheck: turnCheck,
-                                       awaitingRetryInput: automatic ? true : nil)
+        active?.retry = retry
         return true
     }
 
     mutating func endRetry() { active?.retry = nil }
 
-    mutating func showRetryHint() {
-        guard let retry = active?.retry, retry.run.pending == nil, retry.outcome == nil else { return }
-        active?.retry?.showingHint = true
-    }
+    mutating func showRetryHint() { active?.retry?.showHint() }
 
     @discardableResult
     mutating func playRetry(_ move: Move, attempt: UUID, expectedPly: Int, library: some GameLookup,
                             analyses: [String: GameAnalysis] = [:]) -> Bool {
-        guard let answer, answer.id == attempt, var retry = active?.retry, retry.outcome == nil,
-              retry.run.pending == nil, retry.run.ply == expectedPly,
-              let decision = Decision(answer.exercise, library: library),
-              let board = retry.run.position(from: decision.position), board.legalMoves.contains(move) else { return false }
-        if retry.awaitingRetryInput == true, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
-        retry.awaitingRetryInput = nil
-        retry.missedMove = nil
-        retry.turnCheck = nil
-        retry.showingHint = false
-        if retry.run.accept(move) { retry.outcome = .matched }
-        else if let result = answer.savedRetry(move, run: retry.run, decision: decision) {
-            retry.outcome = result.grade == .sound ? .alternative : .missed
-            retry.puzzleFeedback = result.puzzleFeedback
-        }
+        guard let answer, answer.id == attempt, var retry = active?.retry,
+              let decision = Decision(answer.exercise, library: library) else { return false }
+        let firstInput = retry.awaitingRetryInput == true
+        guard retry.play(move, expectedPly: expectedPly, answer: answer, decision: decision) else { return false }
+        if firstInput, active?.unscored != true { attempts[attempts.count - 1].pair?.retried = .now }
         active?.retry = retry
-        if retry.outcome == nil, let id = retry.run.requestID {
-            let verified = answer.pair?.line(for: answer.exercise).proof.accepted
-                ?? answer.mixed.map { $0.proof.uniqueness != nil && $0.proof.best == retry.run.line.first }
-                ?? decision.verifiedPuzzle(retry.run, in: analyses)
-            if let local = decision.mateAssessment(move, run: retry.run, verified: verified) {
-                return resolveRetry(id, check: local, library: library)
-            }
+        if let id = retry.run.requestID,
+           let local = retry.mateCheck(move, answer: answer, decision: decision, analyses: analyses) {
+            return resolveRetry(id, check: local, library: library)
         }
         return true
     }
 
     @discardableResult
     mutating func resolveRetry(_ id: UUID, check: Assessment, library: some GameLookup) -> Bool {
-        guard let answer, let retry = active?.retry, retry.outcome == nil, retry.run.requestID == id,
-              let pending = retry.run.pending, let root = Decision(answer.exercise, library: library)?.position,
-              let board = retry.run.position(from: root), check.playedLine.first == pending,
-              check.bestLine.first == check.best, check.stable == (check.grade != nil),
-              answer.mixed != nil || check.best == pending || check.best == retry.run.line[retry.run.ply],
-              let move = board.parse(pending), Decision.validate(check, on: board, for: move) else { return false }
-        if active?.unscored != true, answer.puzzle != nil || answer.mixed?.proof.uniqueness != nil,
-           answer.pair?.line(for: answer.exercise).alternatives == nil, check.grade == .sound {
+        guard let answer, var retry = active?.retry,
+              let root = Decision(answer.exercise, library: library)?.position,
+              retry.resolve(id, check: check, root: root, mixed: answer.mixed != nil) else { return false }
+        active?.retry = retry
+        if active?.unscored != true, answer.retiresPuzzleOnAlternative, retry.outcome == .alternative {
             if puzzleAlternatives == nil { puzzleAlternatives = [] }
             puzzleAlternatives?.insert(answer.exercise)
         }
-        active?.retry?.outcome = check.grade == .sound ? .alternative : check.grade == .miss ? .missed : .unclear
-        active?.retry?.puzzleFeedback = check.puzzleFeedback
-        if check.grade == .miss { active?.retry?.turnCheck = check }
         return true
     }
 }
