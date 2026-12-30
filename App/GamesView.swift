@@ -429,17 +429,20 @@ struct GameReview: View {
     let library: Library
     let back: () -> Void
     @State private var ply: Int
+    @State private var initialMove: Move?
     @State private var inspecting = false
     private let backTitle: String
     private let fromEvidence: Bool
 
-    init(item: LibraryGame, library: Library, startPly: Int = 0, backTitle: String? = nil, back: @escaping () -> Void) {
+    init(item: LibraryGame, library: Library, startPly: Int = 0, initialMove: Move? = nil,
+         backTitle: String? = nil, back: @escaping () -> Void) {
         self.item = item
         self.library = library
         self.back = back
-        fromEvidence = startPly > 0 && backTitle != "Today"
+        fromEvidence = startPly > 0 && backTitle != "Today" && backTitle != "Practice"
         self.backTitle = backTitle ?? (fromEvidence ? "Evidence" : "Games")
         _ply = State(initialValue: startPly)
+        _initialMove = State(initialValue: initialMove)
     }
     @State private var checking = false
     @State private var work: Task<Void, Never>?
@@ -494,6 +497,11 @@ struct GameReview: View {
                 .preference(key: ReportPracticeKey.self, value: true)
         } else {
             reviewWorkspace
+                .onAppear {
+                    guard let move = initialMove else { return }
+                    initialMove = nil
+                    play(move, from: game.positions[ply], preview: nil)
+                }
                 .whyNot($whyNot)
                 .preference(key: ReportPracticeKey.self, value: whyNot != nil)
                 .onChange(of: decisionIndex, initial: true) { _, index in

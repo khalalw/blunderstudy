@@ -50,7 +50,6 @@ extension Binding where Value == LinkedAnalysis? {
 /// Place this around the whole workspace, including any controls above the board.
 private struct AnalysisHost: ViewModifier {
     let backTitle: String
-    let gameReview: Bool
     @State private var active: LinkedAnalysis?
 
     func body(content: Content) -> some View {
@@ -61,7 +60,7 @@ private struct AnalysisHost: ViewModifier {
                 if let active {
                     AnalysisBoardView(session: active.session, perspective: active.side,
                                       library: active.library, gameID: active.gameID, reference: active.reference,
-                                      gameReview: gameReview, threatAccess: active.threatAccess,
+                                      threatAccess: active.threatAccess,
                                       backTitle: backTitle, onBack: { self.active = nil })
                 }
             }
@@ -69,8 +68,8 @@ private struct AnalysisHost: ViewModifier {
 }
 
 extension View {
-    @ViewBuilder func analysisHost(_ backTitle: String, enabled: Bool = true, gameReview: Bool = false) -> some View {
-        if enabled { modifier(AnalysisHost(backTitle: backTitle, gameReview: gameReview)) }
+    @ViewBuilder func analysisHost(_ backTitle: String, enabled: Bool = true) -> some View {
+        if enabled { modifier(AnalysisHost(backTitle: backTitle)) }
         else { self }
     }
 }
@@ -143,7 +142,6 @@ struct AnalysisBoardView: View {
     let library: Library?
     var gameID: String?
     var reference = false
-    var gameReview = false
     var threatAccess = ThreatAccess.review
     var backTitle = "Back"
     @State private var reading: AnalysisReading?
@@ -200,7 +198,7 @@ struct AnalysisBoardView: View {
                 VStack(spacing: 8) {
                     ChessBoard(position: tree.position, side: side,
                                highlight: tree.lastMove, replayPly: tree.ply,
-                               sound: perspective == nil || gameReview ? .analysis : nil,
+                               sound: perspective == nil ? .analysis : nil,
                                play: tree.canPlay ? { play($0) } : nil)
                         .evaluationBar(boardScore, side: side)
                     navigation(moves).frame(height: 32)
@@ -222,7 +220,7 @@ struct AnalysisBoardView: View {
                                 .font(.callout).foregroundStyle(Desk.muted)
                         }
                     }.frame(minHeight: 26)
-                    if (perspective == nil || gameReview), let library, !library.showsOpeningNames {
+                    if perspective == nil, let library, !library.showsOpeningNames {
                         HiddenOpening(library: library)
                     }
                     if tree.canPlay && setup == nil { analysis }
@@ -247,7 +245,7 @@ struct AnalysisBoardView: View {
     }
 
     private var boardScore: WhiteEvaluation? {
-        guard (perspective == nil || gameReview), library?.showsOpeningNames != false,
+        guard perspective == nil, library?.showsOpeningNames != false,
               tree.canPlay, setup == nil, !session.paused, let reading,
               reading.search == AnalysisSearch(tree, engine: engine) else { return nil }
         return reading.score

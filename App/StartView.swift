@@ -25,7 +25,14 @@ struct StartView: View {
     }
     @State private var history = false
     @State private var latestPly = 0
-    @State private var review: LibraryGame?
+    @State private var review: Review?
+
+    private struct Review: Identifiable {
+        let item: LibraryGame
+        let ply: Int
+        var move: Move?
+        var id: String { item.id }
+    }
 
     private var savedSession: Bool { library.practice.daily != nil || library.practice.active != nil }
 
@@ -49,8 +56,10 @@ struct StartView: View {
         GeometryReader { bounds in
             let width = min(460, max(344, bounds.size.width * 0.36))
             HStack(spacing: 0) {
-                RecentBoard(item: latest, library: library) { latestPly = $0 }
-                    .padding(.horizontal, 18).padding(.vertical, 22)
+                RecentBoard(item: latest, library: library, onSeek: { latestPly = $0 }) { item, ply, move in
+                    review = Review(item: item, ply: ply, move: move)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 22)
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: manual ? 16 : 22) {
@@ -82,10 +91,9 @@ struct StartView: View {
                 .background(Desk.surface)
             }
         }
-        .analysisHost(manual ? "Back to practice" : "Back to Today", gameReview: true)
-        .workspaceDestination(item: $review) { item in
-            GameReview(item: item, library: library, startPly: min(latestPly, item.game.moves.count),
-                       backTitle: "Today") { review = nil }
+        .workspaceDestination(item: $review) { request in
+            GameReview(item: request.item, library: library, startPly: request.ply, initialMove: request.move,
+                       backTitle: manual ? "Practice" : "Today") { review = nil }
         }
         .workspaceDestination(isPresented: $history) {
             VStack(alignment: .leading, spacing: 0) {
@@ -167,12 +175,13 @@ struct StartView: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Latest game · \(result) · \(item.timeControl)").font(.headline)
-                    Text(report.hasReview ? Desk.count(report.turningPoints.count, "key moment") : item.date)
+                    Text(library.showsOpeningNames && report.hasReview ? Desk.count(report.turningPoints.count, "key moment") : item.date)
                         .font(.callout).foregroundStyle(Desk.muted)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Review") { review = item }.buttonStyle(DeskButton())
-                    .accessibilityLabel("Review game")
+                Button("Review") {
+                    review = Review(item: item, ply: min(latestPly, item.game.moves.count))
+                }.buttonStyle(DeskButton()).accessibilityLabel("Review game")
             }
         }
     }

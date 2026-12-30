@@ -205,7 +205,9 @@ Click the **Analyze** icon at the top right or press **⌘6** to play either sid
 
 Use the controls below the board or press ← and → to step through moves. Step back and try another reply. **End** takes you to the last move of the recorded game or, in free analysis, your latest line. The list pairs White and Black moves by turn. Alternate lines appear below the turn where they start. Click any move to jump to it, or select a Stockfish line above the list to try its first move. Click **Stockfish** to hide suggestions while the evaluation keeps updating. Use the sliders to change the search settings.
 
-[Game review](#review-a-game) keeps analysis on the same board. From Today’s latest game or a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
+On Today’s latest game, play the recorded move to step forward. Play a different move to open [game review](#review-a-game) with your move already on the board. **Back to Today** returns to the position you left. **Review** opens the recorded game at the current position. While practice hides opening names and analysis, you can only play the recorded next move.
+
+In a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
 
 ## Study notebook
 

@@ -1024,6 +1024,50 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func latestGameTriesMovesInReviewAndReturnsToTheFork() async throws {
+        let (library, _) = try gameWithSavedMiss()
+        let today = StartView(library: library, sync: .constant(SyncRequests()), manual: false, training: .constant(false),
+                              page: .constant(.today), focus: .constant(.games), startCoordinates: { _ in })
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(today, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 780, height: 542))
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await host.pressSquare("f2", dragTo: "f3")
+            try await host.pressSquare("e7", dragTo: "e5")
+            #expect(whyNotControl("Review game", in: host) != nil)
+            let variation = "Variation, move 2, White, Nc3"
+            try await host.pressSquare("b1", dragTo: "c3")
+            try await host.waitForUI { whyNotControl(variation, in: host)?.isAccessibilitySelected?() == true }
+            #expect(try analysisEnabled(in: host))
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            try await press(window, "Back to Today")
+            try await host.waitForUI { whyNotControl("Review game", in: host) != nil }
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            #expect(whyNotControl("e5, Black Pawn", in: host) != nil)
+
+            try await press(window, "Review game")
+            try await host.waitForUI { whyNotControl("Back to Today", in: host) != nil }
+            #expect(whyNotControl(variation, in: host) == nil)
+            #expect(try !analysisEnabled(in: host))
+            #expect(whyNotControl("e5, Black Pawn", in: host) != nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+
+            let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
+                Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")), goal: .win, evidence: EndgameTables.catalog)
+            try #require(library.startLab(seed))
+            await refresh(window)
+            try await host.pressSquare("b1", dragTo: "c3")
+            #expect(whyNotControl("Review game", in: host) != nil)
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            try await host.pressSquare("g2", dragTo: "g4")
+            #expect(whyNotControl("g4, White Pawn", in: host) != nil)
+            #expect(whyNotControl("Engine", in: host) == nil)
+        }
+    }
+
     @Test func replayCountsAsExposureOnlyAfterNavigating() async throws {
         let library = Library()
         library.useTemporaryLibrary()
