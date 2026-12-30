@@ -213,7 +213,7 @@ Use the controls below the board or press ← and → to step through moves. Ste
 
 On Today’s latest game, play the recorded move to step forward. Play a different move to open [game review](#review-a-game) with your move already on the board. **Back to Today** returns to the position you left. **Review** opens the recorded game at the current position. While practice hides opening names and analysis, you can only play the recorded next move.
 
-In a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
+In a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. After solving a puzzle, play a reply or choose **Analyze from here** to explore from the moves already shown. The board stays in place and the move controls appear in the side panel. Press Escape to return to feedback.
 
 ## Study notebook
 

@@ -195,13 +195,18 @@ struct AnalysisBoardView: View {
             TrainingLayout(inspectorWidth: perspective == nil ? 300 : TrainingInspector.practice,
                            allowsFocus: true, fillsHeight: true) {
                 let side = perspective ?? (session.flipped ? BoardPerspective.black : .white)
-                VStack(spacing: 8) {
-                    ChessBoard(position: tree.position, side: side,
-                               highlight: tree.lastMove, replayPly: tree.ply,
-                               sound: perspective == nil ? .analysis : nil,
-                               play: tree.canPlay ? { play($0) } : nil)
-                        .evaluationBar(boardScore, side: side)
-                    navigation(moves).frame(height: 32)
+                let board = ChessBoard(position: tree.position, side: side,
+                                       highlight: tree.lastMove, replayPly: tree.ply,
+                                       sound: perspective == nil ? .analysis : nil,
+                                       play: tree.canPlay ? { play($0) } : nil)
+                if perspective == nil {
+                    VStack(spacing: 8) {
+                        board.evaluationBar(boardScore, side: side)
+                        navigation(moves).frame(height: 32)
+                    }
+                } else {
+                    // Keep the puzzle's exact board area when a reply opens analysis.
+                    board
                 }
             } inspector: {
                 VStack(alignment: .leading, spacing: 8) {
@@ -211,6 +216,7 @@ struct AnalysisBoardView: View {
                             Spacer()
                             CopyFEN(position: tree.position).buttonStyle(DeskButton())
                         }
+                        navigation(moves)
                     }
                     HStack {
                         Text(tree.turnStatus).font(.title2.bold()).accessibilityAddTraits(.isHeader)
@@ -245,7 +251,7 @@ struct AnalysisBoardView: View {
     }
 
     private var boardScore: WhiteEvaluation? {
-        guard perspective == nil, library?.showsOpeningNames != false,
+        guard library?.showsOpeningNames != false,
               tree.canPlay, setup == nil, !session.paused, let reading,
               reading.search == AnalysisSearch(tree, engine: engine) else { return nil }
         return reading.score

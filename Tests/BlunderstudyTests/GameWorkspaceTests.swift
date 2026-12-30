@@ -87,6 +87,17 @@ struct GameWorkspaceTests {
         await refresh(window)
     }
 
+    private func play(_ from: String, to: String, in window: NSWindow) async throws {
+        let host = try #require(window.contentView)
+        for square in [from, to] {
+            let cell = try #require(whyNotControl(square, in: host))
+            let actions = try #require(cell.accessibilityCustomActions?())
+            let select = try #require(actions.first { $0.name == "Select \(square)" })
+            try #require(select.handler?() == true)
+            await refresh(window)
+        }
+    }
+
     private func refresh(_ window: NSWindow) async {
         window.contentView?.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -277,13 +288,7 @@ struct GameWorkspaceTests {
         try await host.waitForUI { whyNotControl("Exit Focus", in: host) != nil && !engine.interactiveAnalysisActive }
         #expect(labels(host).contains(score))
 
-        for square in ["b1", "c3"] {
-            let cell = try #require(whyNotControl(square, in: host))
-            let actions = try #require(cell.accessibilityCustomActions?())
-            let select = try #require(actions.first { $0.name == "Select \(square)" })
-            try #require(select.handler?() == true)
-            await refresh(window)
-        }
+        try await play("b1", to: "c3", in: window)
         try await host.waitForUI { whyNotControl("c3, White Knight", in: host) != nil }
         #expect(!labels(host).contains { $0.hasPrefix("White evaluation ") })
         try #require(try await key(window, "\u{f702}", code: 123))
@@ -1748,15 +1753,35 @@ struct GameWorkspaceTests {
                                 verdict: "Best", detail: "", stable: true, grade: .sound)
         try #require(library.edit { $0.record(result, for: id, library: [item]) })
         let session = try #require(library.practice.active)
-        try await mounted(SessionView(library: library, session: session, close: {}), library: library, storage: defaults) { window in
+        defaults.set(true, forKey: "evaluationBar")
+        let practice = SessionView(library: library, session: session, close: {})
+            .environment(OnlinePlay(defaults: defaults))
+        try await mounted(practice, library: library, storage: defaults) { window in
             let host = try #require(window.contentView)
             try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
+            let frame = try boardFrame(in: host)
             let link = try #require(whyNotControl("Analyze from here", in: host))
             try #require(link.accessibilityPerformPress?() == true)
             try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            #expect(try boardFrame(in: host) == frame)
             try await step(window, side: .black)
             try #require(try await key(window, "\u{1b}", code: 53))
             #expect(whyNotControl("Analyze from here", in: host) != nil)
+            #expect(try boardFrame(in: host) == frame)
+
+            // Enter by playing a reply on a width-limited board as well.
+            window.setContentSize(NSSize(width: 860, height: 760))
+            await refresh(window)
+            let narrow = try boardFrame(in: host)
+            try await play("b1", to: "c3", in: window)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            #expect(try boardFrame(in: host) == narrow)
+            #expect(try replayFrames(in: host).allSatisfy { $0.minX > narrow.maxX })
+            try expectBottom(.black, in: controls(window))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            #expect(try boardFrame(in: host) == narrow)
             #expect(library.practice.attempts.map(\.id) == [id])
         }
     }
