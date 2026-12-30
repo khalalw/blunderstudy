@@ -116,6 +116,9 @@ public final class Library {
     /// Adding or resuming work can move the scheduler back to an earlier
     /// phase. Ordinary saves within a game leave the current refill valid.
     package private(set) var queueRevision = 0
+    /// Idle results include finished games, rechecks and saved puzzle proofs.
+    /// Individual moves in a running job cannot unlock a personal puzzle.
+    private(set) var puzzleInputsRevision = 0
     @ObservationIgnored private var clearedNewestAt: Int?
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
@@ -822,7 +825,10 @@ extension Library {
 
     public func retryMixed() { mixedProblem = nil }
     public func retryPuzzles() { puzzleProblem = nil }
-    public func retryTables() { waitingForTables.removeAll() }
+    public func retryTables() {
+        if !waitingForTables.isEmpty { puzzleInputsRevision += 1 }
+        waitingForTables.removeAll()
+    }
     public var needsPracticeTables: Bool { !waitingForTables.isEmpty }
 
     public func retryEpisodes() { episodeProblem = nil }
@@ -992,6 +998,7 @@ extension Library {
             return prior?.generation != job.generation || prior?.analyzesBothSides != job.analyzesBothSides
         }) { queueRevision += 1 }
         for job in changes {
+            if job.state == .idle { puzzleInputsRevision += 1 }
             #if os(macOS)
             if murphyWatchEnabled, observedPlies[job.gameID]?.contains(where: {
                 analyses[job.gameID]?.grade(at: $0) != job.grade(at: $0)

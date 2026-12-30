@@ -185,6 +185,21 @@ struct PuzzleTests {
         }
     }
 
+    @Test func puzzleSearchWaitsForBothNewEvidenceAndItsCooldown() {
+        let start = ContinuousClock.now
+        var search = PuzzleSearch()
+        #expect(search.due(revision: 1, at: start))
+        search.searched(revision: 1, found: false, at: start)
+        #expect(!search.due(revision: 2, at: start + .seconds(2)))
+        #expect(!search.due(revision: 1, at: start + .seconds(30)))
+        #expect(search.due(revision: 2, at: start + .seconds(3)))
+        search.searched(revision: 2, found: true, at: start + .seconds(3))
+        #expect(!search.due(revision: 2, at: start + .seconds(5)))
+        search.finished(at: start + .seconds(12))
+        #expect(!search.due(revision: 3, at: start + .seconds(12)))
+        #expect(search.due(revision: 3, at: start + .seconds(15)))
+    }
+
     @MainActor @Test func onlyOneMacSlotChecksFinishedGamesDuringBothOlderPhases() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -221,6 +236,7 @@ struct PuzzleTests {
         let recent = await refill()
         #expect(!recent.searched && recent.work.allSatisfy { $0.1 == .screen })
         try save(games[14], finish: true)
+        let revision = library.puzzleInputsRevision
         for phase in [AnalysisPhase.players, .replies] {
             let jobs = library.candidates(session: session, now: clock)
             #expect(jobs.screeningQueue.stage == phase)
@@ -236,6 +252,7 @@ struct PuzzleTests {
             #expect(!busy.searched && busy.work.allSatisfy { $0.1 == .screen })
             if phase == .players {
                 for item in games.prefix(14) { try save(item, finish: false) }
+                #expect(library.puzzleInputsRevision == revision)
             }
         }
     }

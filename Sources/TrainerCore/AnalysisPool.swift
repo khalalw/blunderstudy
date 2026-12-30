@@ -18,6 +18,28 @@ public struct AnalysisThermals: Sendable {
     }
 }
 
+/// A refill is not evidence of a new puzzle. Remember empty scans until
+/// a game finishes or practice changes. A completed check can unlock a
+/// follow-up even if no game has finished since the last scan.
+struct PuzzleSearch {
+    private var emptyRevision: Int?
+    private var next: ContinuousClock.Instant?
+
+    func due(revision: Int, at now: ContinuousClock.Instant = .now) -> Bool {
+        emptyRevision != revision && (next.map { now >= $0 } ?? true)
+    }
+
+    mutating func searched(revision: Int, found: Bool, at now: ContinuousClock.Instant = .now) {
+        emptyRevision = found ? nil : revision
+        next = now + .seconds(3)
+    }
+
+    // Even with a single Mac slot a long puzzle cannot take the next turn.
+    mutating func finished(at now: ContinuousClock.Instant = .now) {
+        next = now + .seconds(3)
+    }
+}
+
 /// One owner for the window. Reconcile only invalid reservations, so a save in
 /// one lane never restarts an unrelated search. SQLite remains single-writer.
 @MainActor @Observable
@@ -34,6 +56,7 @@ public final class AnalysisPool {
     @ObservationIgnored private var confirming = [AnalysisTicket: Work]()
     @ObservationIgnored private var request = UUID()
     @ObservationIgnored private var nextKind = 0
+    @ObservationIgnored private var puzzleSearch = PuzzleSearch()
     package private(set) var preparingPersonalPuzzle = false
     public private(set) var completions = 0
     public init() {}
@@ -109,17 +132,24 @@ public final class AnalysisPool {
         guard !local.isEmpty || !remote.isEmpty else { return }
         let queueRevision = library.queueRevision
         let jobs = library.candidates(session: epoch, now: now)
-        let allowed = Set(Kind.allCases.filter(enabled))
+        var allowed = Set(Kind.allCases.filter(enabled))
+        let puzzleRevision = library.puzzleInputsRevision + library.practiceChangeNumber
+        if active && (keepPuzzle || !puzzleSearch.due(revision: puzzleRevision)) {
+            allowed.remove(.puzzle)
+        }
         let pending = running.values.map(\.ticket) + confirming.keys
         let reserved = Set(pending.filter { !$0.isDraft }.map { Exercise.game($0.gameID, $0.ply) })
         let drawing = Set(running.values.filter { $0.ticket.isDraft }.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
         let preparing = Set(running.values.filter { $0.kind != .screen }.map { $0.ticket.gameID })
-        let (plan, _) = await jobs.select(local: local, remote: remote, worker: worker?.plan,
+        let (plan, searched) = await jobs.select(local: local, remote: remote, worker: worker?.plan,
                                                   allowed: allowed, starting: nextKind,
                                                   reserved: reserved, drawing: drawing, preparing: preparing)
         guard request == id, !Task.isCancelled, engine.backgroundSession == epoch,
               library.queueRevision == queueRevision, jobs.reporting == library.reportingGames,
               jobs.reviewSources == library.reviewSources, jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
+        if searched {
+            puzzleSearch.searched(revision: puzzleRevision, found: plan.contains { $0.1 == .puzzle })
+        }
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next
@@ -144,6 +174,7 @@ public final class AnalysisPool {
                 guard !Task.isCancelled, let self else { return }
                 if self.confirming.removeValue(forKey: ticket) == nil { self.running[slot] = nil }
                 if kind == .puzzle {
+                    self.puzzleSearch.finished()
                     self.preparingPersonalPuzzle = self.running.values.contains { $0.kind == .puzzle }
                 }
                 self.completions += 1
