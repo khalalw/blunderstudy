@@ -60,6 +60,15 @@ struct SettingsPageTests {
 
         host.rootView = settings(.board)
         await refresh()
+        let options = try #require(host.segments(containing: "Click only"))
+        #expect(options.map { $0.accessibilityLabel?() } == ["Click only", "Drag only", "Both"])
+        #expect(options.last?.isAccessibilitySelected?() == true)
+        for label in ["Drag only", "Click only", "Both"] {
+            let option = try #require(options.first { $0.accessibilityLabel?() == label })
+            try #require(option.accessibilityPerformPress?() == true, "Could not select \(label)")
+            await refresh()
+            #expect(defaults.string(forKey: "pieceMovement") == label)
+        }
         let hardware = try #require(input(NSSwitch.self, in: host))
         hardware.state = .on
         try #require(hardware.sendAction(hardware.action, to: hardware.target))

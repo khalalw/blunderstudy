@@ -175,6 +175,7 @@ struct ThreatDisplay {
 struct ThreatControls: View {
     @Environment(\.showThreats) private var toggle
     @Environment(\.threatDisplay) private var display
+    @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
 
     var body: some View {
         if let toggle {
@@ -187,7 +188,9 @@ struct ThreatControls: View {
                     .accessibilityValue(toggle.wrappedValue ? "On" : "Off")
                     .accessibilityAddTraits(.isToggle)
                     .accessibilityAction { toggle.wrappedValue.toggle() }
-                    .help("Show mate in one and immediate material gains. Click a piece to inspect it. Drag to move.")
+                    .help(pieceMovement == .clickOnly
+                          ? "Show mate in one and immediate material gains. Choose Inspect a piece for details."
+                          : "Show mate in one and immediate material gains. Click a piece to inspect it. Drag to move.")
                 if let display {
                     details(display)
                 } else if toggle.wrappedValue {
@@ -298,7 +301,9 @@ struct ThreatControls: View {
             Label("Inspect a piece", systemImage: "magnifyingglass")
         }
         .menuStyle(.borderlessButton).fixedSize()
-        .help("Click a piece on the board or choose it here. Drag to move.")
+        .help(pieceMovement == .clickOnly
+              ? "Choose a piece to see its attackers, defenders and pins."
+              : "Click a piece on the board or choose it here. Drag to move.")
     }
 
     private func sources(_ title: String, icon: String, squares: [Int],
