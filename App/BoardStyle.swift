@@ -40,6 +40,11 @@ enum BoardTheme: String, CaseIterable {
         }
     }
 
+    func rimOpacity(for piece: Character) -> Double {
+        guard self != .sage, piece.isLowercase else { return 0 }
+        return self == .dusk ? 0.85 : 0.65
+    }
+
     var dark: Bool { self == .dusk || self == .slate || self == .blueprint }
     var highlight: Color {
         if self == .dusk { return Color(nsColor: BoardAnnotations.Ink.lilac.color) }
@@ -202,9 +207,8 @@ struct BoardSquareContent: View {
 
     @ViewBuilder func figure(_ piece: Character, on theme: BoardTheme) -> some View {
         if let image = figureImage(piece) {
-            let rim = Color.white.opacity(theme == .dusk ? 0.85 : 0.65)
             Image(nsImage: image).resizable().scaledToFit()
-                .shadow(color: theme != .sage && piece.isLowercase ? rim : .clear, radius: 0.7)
+                .shadow(color: .white.opacity(theme.rimOpacity(for: piece)), radius: 0.7)
         }
     }
 }

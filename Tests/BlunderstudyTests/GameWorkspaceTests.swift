@@ -220,6 +220,40 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func moveListUpdatesOpponentAnalysisAndHidesItDuringPractice() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item], analyze: true)
+        var job = try #require(library.analyses[item.id])
+        let generation = job.generation
+        let line = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv e7e5"))
+        let pair = ReviewStanding(Comparison(best: line, played: line, practiceTolerance: false))
+        let result = Assessment(best: line.root, bestLine: line.moves, playedLine: line.moves,
+                                verdict: "", detail: "", stable: true, grade: .sound,
+                                scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 1000, agreed: true),
+                                reviewEvidence: .init(early: pair, late: pair, playedWasBest: true))
+        try job.recordReply(.init(assessment: result, engine: "Fixture", checked: .now), at: 1, in: item, screening: true)
+        try #require(job.generation == generation)
+
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            let host = try #require(window.contentView)
+            let plain = "Move 1, black, e5, Clock 0:09:51"
+            let scored = "Move 1, black, e5, Best, White evaluation 0.0, Clock 0:09:51"
+            try await host.waitForUI { whyNotControl(plain, in: host) != nil }
+            library.checkpoint([job])
+            try await host.waitForUI { whyNotControl(scored, in: host) != nil }
+            let move = try #require(whyNotControl(scored, in: host))
+            try #require(move.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("e5, Black Pawn", in: host) != nil }
+
+            try #require(library.edit { $0.start(items: [.game(item.id, 2)], minutes: 0) })
+            try await host.waitForUI { whyNotControl(plain, in: host) != nil }
+            #expect(whyNotControl(scored, in: host) == nil)
+        }
+    }
+
     @Test func currentMissAndOpponentCommentFollowReplayButStayOutOfPractice() async throws {
         let library = Library()
         library.useTemporaryLibrary()

@@ -112,11 +112,20 @@ struct PuzzleTests {
         #expect(library.nextAnalysis(session: session) == nil)
         #expect(library.analyses[item.id]?.results[2]?.stale == true && library.practice.active == nil)
 
+        // Stepping through the game publishes both replay records without
+        // changing the outstanding answer. Grading it edits the same attempt.
+        let revision = library.practiceChangeNumber
+        library.sawDecision(.game(item.id, 0))
+        library.revealedSolution(.game(item.id, 0))
+        #expect(library.practiceChangeNumber == revision + 2)
+        #expect(library.reviewSources == [item.id: [2]])
+
         let check = Assessment(best: "b1c3", bestLine: ["b1c3"], playedLine: [answer.uci],
                                verdict: "", detail: "", stable: true, grade: .sound)
         try #require(library.edit {
             $0.recordDeferredPuzzle(check, for: attempt, library: library.games, analyses: library.analyses)
         })
+        #expect(library.practice.attempts.count == 1 && library.reviewSources.isEmpty)
         #expect(library.gameAnalysisActive && phase() == .recent)
         let ticket = try #require(library.nextAnalysis(session: session))
         #expect(ticket.gameID == item.id && ticket.ply == 2 && library.validScreen(ticket, nil))

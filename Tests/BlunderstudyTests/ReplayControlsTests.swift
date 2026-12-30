@@ -85,6 +85,60 @@ struct ReplayControlsTests {
         }
     }
 
+    @MainActor @Test func reviewRefreshKeepsTheSlideAndReversingReplacesIt() async throws {
+        let game = try #require(PGN.parse(Data("1.e4 d5 2.exd5 Qxd5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .now)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
+        let review = GameReview(item: item, library: library, startPly: 2, back: {})
+        let window = window(review.environment(LocalEngine(preferences: defaults))
+            .environment(library).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
+        defer { window.contentView = nil }
+        window.setContentSize(NSSize(width: 1140, height: 760))
+        let host = try #require(window.contentView)
+        func surface(_ view: NSView) -> ReplayLayer.Surface? {
+            if let overlay = view as? ReplayLayer.Surface { return overlay }
+            return view.subviews.lazy.compactMap(surface).first
+        }
+
+        // Check the submitted animations directly so the test needs no frame-rate threshold.
+        try #require(try press(NSRightArrowFunctionKey, in: window))
+        host.refreshHost()
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(surface(host) == nil)
+            return
+        }
+        let forward = try #require(surface(host))
+        let layers = try #require(forward.layer?.sublayers)
+        try #require(layers.count == 2)
+        let slide = try #require(layers[1].animation(forKey: "position") as? CABasicAnimation)
+        #expect(slide.duration == ReplaySpeed.slow.duration)
+        #expect(layers[0].animation(forKey: "opacity") != nil && layers[0].opacity == 0)
+        #expect(layers[0].position == layers[1].position)
+        let origin = try #require((slide.fromValue as? NSValue)?.pointValue)
+        #expect(origin.x < layers[1].position.x && origin.y < layers[1].position.y)
+        library.revealedSolution(.game(item.id, 1))
+        host.refreshHost()
+        #expect(surface(host) === forward)
+        #expect(forward.layer?.sublayers?.last === layers[1])
+        #expect(layers[1].animation(forKey: "position") === slide)
+
+        try #require(try press(NSLeftArrowFunctionKey, in: window))
+        host.refreshHost()
+        let reverse = try #require(surface(host))
+        #expect(reverse !== forward)
+        #expect(reverse.layer?.sublayers?.first?.opacity == 1)
+        #expect(reverse.layer?.sublayers?.last?.position == origin)
+        try await host.waitForUI { surface(host) == nil }
+        #expect(whyNotControl("e4, White Pawn", in: host) != nil)
+        #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
+    }
+
     @MainActor @Test func puzzleHistoryShortcutsStepAndJumpWithinThePlayedLine() throws {
         let rewind = PuzzleRewind()
         let window = window(PuzzleMoveControls(rewind: rewind, count: 3))

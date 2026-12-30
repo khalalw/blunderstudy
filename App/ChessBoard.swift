@@ -141,7 +141,6 @@ struct ChessBoard: View {
 
     private struct Motion: Identifiable {
         let id = UUID()
-        let start = ProcessInfo.processInfo.systemUptime
         let transition: ReplayFrame.Transition
         let duration: Double
     }
@@ -190,19 +189,18 @@ struct ChessBoard: View {
                     }
                 }
                 if let motion {
-                    TimelineView(.animation) { _ in
-                        let elapsed = ProcessInfo.processInfo.systemUptime - motion.start
-                        let t = min(1, max(0, elapsed / motion.duration))
-                        ReplayLayer(transition: motion.transition, side: side, pieces: pieces,
-                                    theme: theme, size: size, progress: t * t * (3 - 2 * t))
-                    }
-                    .task(id: motion.id) {
-                        do { try await Task.sleep(for: .seconds(motion.duration)) }
-                        catch { return }
-                        if self.motion?.id == motion.id { self.motion = nil }
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    ReplayLayer(transition: motion.transition, side: side, pieces: pieces, theme: theme,
+                                size: size, duration: motion.duration)
+                        .frame(width: size * 8, height: size * 8)
+                        .id(motion.id)
+                        .onChange(of: size) { self.motion = nil }
+                        .task(id: motion.id) {
+                            do { try await Task.sleep(for: .seconds(motion.duration)) }
+                            catch { return }
+                            if self.motion?.id == motion.id { self.motion = nil }
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 // Badges can straddle several squares. Keep the entire badge above the ink.
                 BoardAnnotationLayer(side: side, position: position, feedback: feedback, pieces: pieces,
@@ -558,35 +556,59 @@ struct ChessBoard: View {
     }
 }
 
-/// Only these sprites animate. The board, labels and inspector always reflect
-/// the selected ply, even when the next keystroke interrupts a move.
-private struct ReplayLayer: View {
+/// Let the compositor slide the pieces while SwiftUI lays out the inspector.
+/// The board and accessibility tree already describe the selected position.
+struct ReplayLayer: NSViewRepresentable {
     let transition: ReplayFrame.Transition
     let side: BoardPerspective
     let pieces: PieceSet
     let theme: BoardTheme
     let size: CGFloat
-    let progress: Double
+    let duration: Double
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            if let capture = transition.captured {
-                pieces.figure(capture.piece, on: theme)
-                    .frame(width: size, height: size)
-                    .position(center(capture.square))
-                    .opacity(transition.backwards ? progress : 1 - progress)
-            }
-            ForEach(transition.slides, id: \.from) { slide in
-                let from = center(slide.from)
-                let to = center(slide.to)
-                pieces.figure(slide.piece, on: theme)
-                    .frame(width: size, height: size)
-                    .position(x: from.x + (to.x - from.x) * progress,
-                              y: from.y + (to.y - from.y) * progress)
-            }
-        }
-        .frame(width: size * 8, height: size * 8)
+    final class Surface: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
+
+    func makeNSView(context: Context) -> Surface {
+        let view = Surface(frame: .zero)
+        view.wantsLayer = true
+        func sprite(_ piece: Character, at square: Int) -> CALayer {
+            let layer = CALayer()
+            layer.bounds.size = CGSize(width: size, height: size)
+            layer.position = center(square)
+            layer.contents = pieces.figureImage(piece)
+            layer.contentsGravity = .resizeAspect
+            layer.contentsScale = context.environment.displayScale
+            layer.shadowColor = NSColor.white.cgColor
+            layer.shadowOpacity = Float(theme.rimOpacity(for: piece))
+            layer.shadowRadius = 0.7
+            layer.shadowOffset = .zero
+            view.layer?.addSublayer(layer)
+            return layer
+        }
+        func animate(_ layer: CALayer, _ key: String, from: Any) {
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = from
+            animation.duration = duration
+            // Linear time with the same smoothstep easing as the original slide.
+            animation.timingFunction = CAMediaTimingFunction(controlPoints: 1 / 3, 0, 2 / 3, 1)
+            layer.add(animation, forKey: key)
+        }
+        if let capture = transition.captured {
+            let layer = sprite(capture.piece, at: capture.square)
+            layer.opacity = transition.backwards ? 1 : 0
+            animate(layer, "opacity", from: 1 - layer.opacity)
+        }
+        for slide in transition.slides {
+            animate(sprite(slide.piece, at: slide.to), "position", from: center(slide.from))
+        }
+        return view
+    }
+
+    // Each motion owns a fresh surface. Unrelated view updates must not restart it.
+    func updateNSView(_ view: Surface, context: Context) {}
 
     private func center(_ square: Int) -> CGPoint {
         let cell = side.cell(for: square)
