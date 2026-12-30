@@ -77,6 +77,7 @@ struct StudyCard: Codable, Sendable, Equatable {
     var due: Date
     var card: Card?
     var lastContext: TrainingContext?
+    var lastMiss: Bool?
 }
 
 public struct StudyPrompt: Sendable, Identifiable {
@@ -85,14 +86,18 @@ public struct StudyPrompt: Sendable, Identifiable {
     public let position: Position
     public let path: [String]
     public internal(set) var answers: [Move]
+    public internal(set) var previous: Position?
+    public internal(set) var lastMove: Move?
+    public internal(set) var history: [StudyRecallStep] = []
     var linkedIDs: [UUID] = []
     var relatedGames = Set<String>()
-    public let due: Date
+    public internal(set) var due: Date
     public let gameID: String?
 }
 
 struct StudyReturn: Codable, Sendable, Equatable {
     let cardID: UUID
+    var continuation: StudyContinuation?
     // A single chapter already owns its replies. Only persist a snapshot
     // when the prompt also draws from another chapter.
     var linkedIDs: [UUID]?
@@ -180,28 +185,36 @@ extension Practice {
         }
     }
 
-    func prompt(_ card: StudyCard, games: [String: LibraryGame]) -> StudyPrompt? {
+    func prompt(_ card: StudyCard, games: [String: LibraryGame], continuation: StudyContinuation? = nil) -> StudyPrompt? {
         guard let study = studies.first(where: { $0.id == card.studyID }) else { return nil }
         let item = study.gameID.flatMap { games[$0] }
         let decision = card.decision
-        guard let position = study.position(in: item, at: decision.prefix), position.practiceKey == decision.key,
+        let path = continuation?.path ?? decision.prefix
+        guard let position = study.position(in: item, at: path), position.practiceKey == decision.key,
               !decision.answers.isEmpty else { return nil }
         let moves = decision.answers.compactMap { position.parse($0) }
         guard moves.count == decision.answers.count else { return nil }
-        return StudyPrompt(id: card.id, studyID: study.id, position: position, path: decision.prefix,
-                           answers: moves, due: card.due, gameID: item?.id)
+        var prompt = StudyPrompt(id: card.id, studyID: study.id, position: position, path: path,
+                                 answers: moves, due: card.due, gameID: item?.id)
+        if let continuation {
+            guard decision.paths.contains(where: { $0.dropLast() == path[...] }),
+                  prompt.restore(continuation, in: study, item: item) else { return nil }
+        }
+        return prompt
     }
 
     /// Identical blind prompts accept any enrolled reply in the same source
     /// pool. Only due links share the next interval. Future cards stay intact.
-    func studyDue(games: [String: LibraryGame], at date: Date) -> [StudyPrompt] {
+    func studyDue(games: [String: LibraryGame], at date: Date,
+                  following branches: [UUID: StudyContinuation]? = nil) -> [StudyPrompt] {
         struct Group: Hashable {
             let board: String
             let pool: MaterialPool?
         }
         guard let cards = studyCards, !cards.isEmpty else { return [] }
         let reserved = reservedReviewBoards(in: games, at: date)
-        let pending = Set(cards.lazy.filter { $0.due <= date }.map { $0.decision.key })
+        let pending = Set(cards.lazy.filter { $0.due <= date && (branches == nil || branches?[$0.id] != nil) }
+            .map { $0.decision.key })
         let sources = Dictionary(studies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var groups = [Group: [StudyCard]]()
         for card in cards where pending.contains(card.decision.key) && !reserved.contains(card.decision.key) {
@@ -213,13 +226,17 @@ extension Practice {
             groups[group, default: []].append(card)
         }
         return groups.values.compactMap { group -> StudyPrompt? in
-            guard !Task.isCancelled, let first = group.min(by: { $0.due < $1.due }), first.due <= date,
-                  var value = prompt(first, games: games) else { return nil }
+            // Keep the actual move order as the anchor, even if another
+            // chapter's equivalent decision has an earlier review date.
+            let eligible = group.lazy.filter { branches == nil || branches?[$0.id] != nil }
+            guard !Task.isCancelled, let first = eligible.min(by: { $0.due < $1.due }), first.due <= date,
+                  var value = prompt(first, games: games, continuation: branches?[first.id]) else { return nil }
             for other in group where other.id != first.id {
                 for answer in other.decision.answers {
                     if let move = value.position.parse(answer), !value.answers.contains(move) { value.answers.append(move) }
                 }
                 if other.due <= date {
+                    value.due = min(value.due, other.due)
                     value.linkedIDs.append(other.id)
                     if let id = sources[other.studyID]?.gameID { value.relatedGames.insert(id) }
                 }
@@ -239,6 +256,17 @@ extension Practice {
         guard shared.count == ids.count, let primary = shared.first(where: { $0.id == response.cardID }),
               shared.allSatisfy({ $0.decision.key == primary.decision.key && pool($0) == pool(primary) }),
               daily?.slot?.use.game == sources[primary.studyID]?.gameID else { return false }
+        if let continuation = response.continuation {
+            guard let prompt = prompt(primary, games: games, continuation: continuation),
+                  let daily, daily.results.count >= continuation.count else { return false }
+            let prior = daily.results.suffix(continuation.count)
+            for (i, pair) in zip(prior, prompt.history).enumerated() {
+                guard case .study(let previous) = pair.0.review, previous.answer == pair.1.move.uci,
+                      (previous.continuation?.count ?? 0) == i else { return false }
+                if let prefix = previous.continuation?.path,
+                   prefix != Array(continuation.path.dropLast((continuation.count - i) * 2)) { return false }
+            }
+        }
         guard let responses = response.responses else { return ids.count == 1 }
         guard Set(shared.flatMap({ $0.decision.answers })).isSubset(of: responses) else { return false }
         let compatible = (studyCards ?? []).filter { $0.decision.key == primary.decision.key && pool($0) == pool(primary) }
@@ -293,7 +321,7 @@ public extension Library {
     var studyPrompt: StudyPrompt? {
         guard let turn = practice.daily?.slot?.study,
               let card = practice.studyCards?.first(where: { $0.id == turn.cardID }),
-              var prompt = practice.prompt(card, games: gamesByID) else { return nil }
+              var prompt = practice.prompt(card, games: gamesByID, continuation: turn.continuation) else { return nil }
         prompt.linkedIDs = turn.linkedIDs ?? []
         let board = prompt.position
         if let responses = turn.responses { prompt.answers = responses.compactMap { board.parse($0) } }
@@ -302,8 +330,10 @@ public extension Library {
 
     @discardableResult
     func answerStudy(_ prompt: StudyPrompt, move: Move?, session: DailySession,
-                     context: TrainingContext? = nil, now: Date = .now) -> Bool {
-        guard session.matches(practice.daily), case .study(let id) = session.current, id == prompt.id,
+                     context: TrainingContext? = nil, seconds: Double = 0, playableSeconds: Double = 0,
+                     now: Date = .now) -> Bool {
+        guard !Task.isCancelled, seconds.isFinite, seconds >= 0, playableSeconds.isFinite, playableSeconds >= 0,
+              session.matches(practice.daily), case .study(let id) = session.current, id == prompt.id,
               practice.daily?.slot?.study?.finished == false,
               let index = practice.studyCards?.firstIndex(where: { $0.id == id }),
               let card = practice.studyCards?[index], card.due <= now,
@@ -326,21 +356,34 @@ public extension Library {
             updated[i].card = next
             updated[i].due = next.due
             updated[i].lastContext = context
+            updated[i].lastMiss = !recalled
             changed += 1
         }
         guard changed == shared.count else { return false }
-        return edit { state in
-            state.studyCards = updated
-            if let source = state.studies.first(where: { $0.id == current.studyID }) {
-                var shown = Set(current.answers)
-                if let move { shown.insert(move) }
-                for answer in shown {
-                    state.exposeStudy(source, board: current.position.playing(answer), ply: current.path.count + 1, at: now)
-                }
+        var draft = practice
+        draft.addDailyTime(seconds)
+        draft.daily?.playableSeconds += playableSeconds
+        draft.studyCards = updated
+        draft.daily?.slot?.study?.answer = move?.uci
+        draft.daily?.slot?.study?.revealed = move == nil
+        let next = recalled ? move.flatMap { draft.nextStudy(after: current, move: $0, games: gamesByID, now: now) } : nil
+        if let source = draft.studies.first(where: { $0.id == current.studyID }) {
+            // The line continues blind. Only terminal feedback shows other answers.
+            var shown = next == nil ? Set(current.answers) : []
+            if let move { shown.insert(move) }
+            for answer in shown {
+                draft.exposeStudy(source, board: current.position.playing(answer), ply: current.path.count + 1, at: now)
             }
-            state.daily?.slot?.study?.answer = move?.uci
-            state.daily?.slot?.study?.revealed = move == nil
         }
+        if let next, let move {
+            // The recap can replay only the reply shown on this turn.
+            draft.daily?.slot?.study?.responses = [move.uci]
+            draft.closeDailyTurn(completed: true, finish: false, now: now)
+            guard let daily = draft.daily, !daily.finished,
+                  draft.installStudy(next, in: daily, games: gamesByID, now: now) else { return false }
+        }
+        guard !Task.isCancelled else { return false }
+        return edit { $0 = draft }
     }
 }
 
