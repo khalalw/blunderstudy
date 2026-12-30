@@ -61,6 +61,9 @@ struct QuietCommentTests {
         }
         let pinned = try comment("4kr2/8/8/2b5/3P4/8/8/5KN1 w - - 0 1", "g1f3")
         #expect(pinned.protection == nil)
+        // Only ...Bxe4 clears the diagonal for Bxe4. ...Nxe4 leaves d5 occupied.
+        let diagonal = try comment("7k/3B4/5n2/3b4/4P3/8/8/K7 w - - 0 1", "d7c6")
+        #expect(diagonal.protection == "Bc6 defends the pawn on e4 against the bishop on d5.")
     }
 
     @Test func aFreshAttackNeedsALegalFollowUp() throws {

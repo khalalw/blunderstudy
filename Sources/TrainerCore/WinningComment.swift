@@ -124,7 +124,7 @@ extension MoveComment {
         }
         guard "QqRrBbNn".contains(piece), reply.change < 0, last.recapture, reply.move.to == move.to,
               let king = last.position.checkedKing,
-              ThreatMap(last.position).inspect(king)?.attackers.contains(last.move.to) == true,
+              last.position.attackers(to: king, by: before.turn).contains(last.move.to),
               let line = clearance(from: last.move.to, to: king, gap: reply.move.from)
         else { return nil }
         return "\(san) offers the \(role). In the game, \(reply.san) opened the \(line) for \(last.san)."

@@ -236,25 +236,33 @@ unsafe extern "C" fn st_moves(board: Frame, out: *mut WireMove, cap: usize) -> i
     }) - 1
 }
 
+fn attackers_to(board: Frame, square: u8, black: u8) -> Option<shakmaty::Bitboard> {
+    if square >= 64 {
+        return None;
+    }
+    let pos = board.position()?;
+    let side = if black == 0 {
+        Color::White
+    } else {
+        Color::Black
+    };
+    let pieces = pos.board();
+    Some(pieces.attacks_to(Square::new(square.into()), side, pieces.occupied()))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn st_attacked(board: Frame, square: u8, black: u8) -> i32 {
+    guard(|| Some(1 + attackers_to(board, square, black)?.any() as i32)) - 1
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn st_attackers_to(board: Frame, square: u8, black: u8) -> u64 {
     guard(|| {
-        if square >= 64 {
+        if black > 1 {
             return None;
         }
-        let pos = board.position()?;
-        let side = if black == 0 {
-            Color::White
-        } else {
-            Color::Black
-        };
-        Some(
-            1 + pos
-                .board()
-                .attacks_to(Square::new(square.into()), side, pos.board().occupied())
-                .any() as i32,
-        )
-    }) - 1
+        Some(attackers_to(board, square, black)?.0)
+    })
 }
 
 #[unsafe(no_mangle)]

@@ -105,7 +105,8 @@ extension ReviewAction {
                 guard !saved.candidates.contains(where: { $0.target == destination }),
                       proof.best.early.steps.dropFirst(2).first?.target != square,
                       proof.best.late.steps.dropFirst(2).first?.target != square,
-                      reply.from == square || saved.inspect(square)?.defenders.contains(reply.to) == true
+                      reply.from == square ||
+                        defense.position.captureFact(candidate.move)?.recapturers.contains(reply.to) == true
                 else { return false }
                 return allowsCapture(candidate, ignoring: reply)
             }) else { return nil }

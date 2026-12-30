@@ -525,6 +525,7 @@ public enum PracticeLesson {
             if frames.dropFirst(ply + 1).first?.move.to != first.move.to, let change = note.captureStructure {
                 return change
             }
+            if let check = note.uncoveredCheck { return check }
             let piece = before.pieces[first.move.to]
             let target = piece == " " ? "pawn en passant" : TacticalOpportunity.role(piece)
             return "\(first.san) takes the \(target)" + (first.position.inCheck ? " with check." : ".")
@@ -545,7 +546,7 @@ public enum PracticeLesson {
         if let idea = note.openingIdea { return idea }
         if let plan = note.quietPurpose(allowAttack: false, opening: opening) { return plan }
         if let activity = note.activity, !first.position.inCheck { return activity }
-        if first.position.inCheck { return "\(first.san) gives check." }
+        if first.position.inCheck { return note.uncoveredCheck ?? "\(first.san) gives check." }
         if before.inCheck { return "\(first.san) gets the king out of check." }
         return nil
     }

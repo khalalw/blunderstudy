@@ -1,5 +1,44 @@
 import CBlunderstudy
 
+extension Position {
+    /// Geometric control includes pinned pieces and empty destinations.
+    /// Use legal captures for claims about taking a piece.
+    func attackers(to square: Int, by side: BoardPerspective) -> [Int] {
+        guard pieces.indices.contains(square) else { return [] }
+        return RustBoard.squares(in: st_attackers_to(native.state, UInt8(square), side == .black ? 1 : 0))
+    }
+
+    func pinner(of square: Int) -> Int? {
+        guard pieces.indices.contains(square) else { return nil }
+        let from = Int(st_pinner(native.state, UInt8(square)))
+        return from < 64 ? from : nil
+    }
+
+    struct CaptureFact {
+        let move: Move
+        /// The victim's square. Recaptures land on move.to, even for en passant.
+        let target: Int
+        let recapturers: [Int]
+        /// Unknown if the bounded exchange search did not finish.
+        let gain: Int?
+    }
+
+    func captureFact(_ move: Move) -> CaptureFact? {
+        let row = st_capture_fact(native.state, move.wire)
+        guard row.target < 64 else { return nil }
+        return CaptureFact(move: move, target: Int(row.target), recapturers: RustBoard.squares(in: row.recapturers),
+                           gain: row.gain == .min ? nil : Int(row.gain))
+    }
+
+    func captures(of square: Int, among replies: [Move]) -> [CaptureFact] {
+        replies.compactMap { reply in
+            guard reply.to == square || reply.to == native.state.ep,
+                  let fact = captureFact(reply), fact.target == square else { return nil }
+            return fact
+        }
+    }
+}
+
 /// Mate in one and immediate material gains. Supply the predecessor for new threats.
 public struct ThreatMap: Equatable, Sendable {
     public struct Threat: Equatable, Sendable {

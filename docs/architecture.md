@@ -60,6 +60,8 @@ Local Stockfish uses both practice search budgets and review tolerances. After s
 
 A mistake can name a fork when both saved searches give the same reply only after the mistake. The moved piece must check the king or win material on each of two non-pawn targets, and every legal capture of the attacker must lose material. Each line must show the attacker taking one of those targets on its next turn. The defenses can differ. These checks affect commentary only.
 
+For explanations, ChessCore identifies geometric attackers and the piece pinning a target to its king. A legal capture has its own victim square, recapturers and bounded exchange result. En passant removes the pawn beside the mover, and any recapture lands on the mover’s destination. The board inspector combines defenders across captures, so a note about a specific line checks that capture directly. Historical grading keeps its occupied-square exchange rules.
+
 Count opportunities before scoring the response. A fork, pin or skewer needs a new threat and material support in both saved comparisons. Include newly opened lines and the rook in castling. Keep separate whether the opportunity existed, whether the player initiated it and whether a later capture realized the gain. Another defense, a truncated game or an unresolved exchange may leave that last question open.
 
 [Attacked-piece evidence](../Sources/TrainerCore/Material.swift) compares a plausible neglect with a defense. A geometric attack alone is insufficient. Preserve the detector revision, target, proof type, exclusions and dispute state. Recheck old examples under their recorded rules. Hold stale or disputed examples out where current evidence is required without deleting their reviews.

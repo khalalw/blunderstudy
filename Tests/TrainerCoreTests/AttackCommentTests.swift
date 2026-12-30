@@ -47,6 +47,20 @@ struct AttackCommentTests {
         #expect(note.exploitedPins.isEmpty)
     }
 
+    @Test func anEvenEnPassantExchangeStillLeavesThePinWorthExplaining() throws {
+        let note = try observation("4k3/8/8/4p3/6p1/8/5PP1/4R1K1 w - - 0 1", "f2f4")
+        let after = note.after
+        // e5 attacks f4 geometrically, but only the g4 pawn can capture the pawn on f4.
+        #expect(after.attackers(to: note.move.to, by: .black) == [36])
+        #expect(after.pinner(of: 36) == 4) // e1
+        let reply = try #require(after.parse("gxf3"))
+        let fact = try #require(after.captureFact(reply))
+        #expect(fact.target == note.move.to)
+        #expect(fact.recapturers == [14]) // g2 can take back on f3.
+        #expect(fact.gain == 0)
+        #expect(note.exploitedPins.map(\.target) == [36])
+    }
+
     @Test func operaGameChecksAndAttacksTheQueenWithoutPromisingAWin() throws {
         let fen = "4kb1r/p2r1ppp/4qn2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 2 15"
         #expect(try comment(fen, "b5d7") == "Bxd7+ forks the king on e8 and the queen on e6.")

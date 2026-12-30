@@ -149,6 +149,8 @@ After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the 
 
 Capture notes name the piece taken before explaining a follow-up. Quiet moves can guard a fork square, add a defender, free a bishop or bring the rooks together. An attack names a target. A gain needs a line that shows what happens after the reply.
 
+A move can uncover a second attack on a piece that was already under pressure. For a discovered check, the note can name the piece whose line opened. For a double check, it can name both checkers and explain why the king must move.
+
 In practice and game review, **f4** might attack a pawn on e5 and give the king room on f2. If a rook pins that pawn to its king, the note can explain why it can’t take on f4. When the displayed line shows **fxe5** next, the note can also show the capture and any immediate recapture. The escape square is a fallback when there’s no more specific idea.
 
 In practice and game review, a note can explain what a quiet pawn move prevents. For example, **h3** can prepare **Nf3** when White could answer a pin by **…Bg4** with **hxg4**. If there’s no more specific explanation, the note can show how **h3** keeps a knight from settling on g4.

@@ -90,7 +90,7 @@ struct WinningCommentTests {
         ("4q2k/8/8/4p3/8/8/5PPP/4R1K1", "f4"),    // A relative pin permits exf4.
         ("4k3/8/8/4n3/8/8/5PPP/4R1K1", "f4"),    // A knight never attacks f4.
         ("4k3/8/8/4p1p1/8/8/5PPP/4R1K1", "f4"),  // Another pawn can take.
-        ("4k3/8/8/4p3/6p1/8/5PPP/4R1K1", "f4"),  // The other pawn can take en passant.
+        ("4k3/8/8/4p3/6p1/8/5P1P/4R1K1", "f4"),  // No g2 pawn to recapture after en passant.
         ("7k/8/8/2B1b3/8/8/8/B5K1", "Bcd4")      // The bishop can take along the diagonal.
     ])
     func anIncidentalPinMustNotExplainTheMoveInEitherView(_ setup: String, _ san: String) throws {
@@ -101,6 +101,34 @@ struct WinningCommentTests {
         for text in [lesson ?? "", review] {
             #expect(!text.contains("can’t take") && !text.contains("pin"))
         }
+    }
+
+    @Test func enPassantRefutesAnApparentPawnForkInBothViews() throws {
+        for (rank, line, fork) in [("6p1", "1.f4 gxf3", false), ("6p1", "1.f4", false), ("8", "1.f4", true)] {
+            let fen = "k7/8/8/4r1r1/\(rank)/8/5P2/7K w - - 0 1"
+            let pgn = "[SetUp \"1\"]\n[FEN \"\(fen)\"]\n\n\(line) 1/2-1/2"
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            let lesson = PracticeLesson.line(from: game.positions[0], moves: game.moves.map(\.uci))
+            let review = try #require(game.reviewExplanation(at: 0, analysis: nil))
+            for text in [lesson ?? "", review] {
+                #expect(text.contains("fork") == fork)
+            }
+            if game.moves.count == 2 {
+                #expect(review == "In the game, f4 was met by gxf3, taking the pawn on f4 en passant.")
+            }
+        }
+    }
+
+    @Test func anEvenEnPassantReplyDoesNotHideThePin() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "4k3/8/8/4p3/6p1/8/5PPP/4R1K1 w - - 0 1"]
+
+        1.f4 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        #expect(PracticeLesson.line(from: game.positions[0], moves: ["f2f4"]) == pin)
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == pin)
     }
 
     @Test func aPinnedKnightOnlyExplainsTheBranchThatAttacksIt() throws {
