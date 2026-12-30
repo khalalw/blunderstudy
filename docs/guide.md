@@ -159,9 +159,9 @@ On a successful move, a comment can show how a fork pays off, what a sacrifice m
 
 For a mistake, the app explains the tactic or trade when the saved lines agree. An even trade alone doesn’t explain a mistake. A net material cost requires a settled trade in both saved lines. If the cause is unclear, you may see a reply both searches found and the better move. The reply is a possibility, even when your opponent played something else. A move can have a comment even when its score is missing from the graph. Disputed moves have no commentary. In endgames, notes can show opposition, a blockade, the promotion square or whether a king can catch a pawn advancing straight ahead. The tablebase result takes precedence. When the table confirms a change of result, Game report can show which move would have kept the win or draw. The original report stays hidden during practice.
 
-Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once on this Mac, including moves first checked by a private worker. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
+Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once, using the same worker permissions as for new games. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
 
-Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides locally. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
@@ -279,7 +279,7 @@ For a source build, install Stockfish with `brew install stockfish`. Open **Sett
 
 Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately.
 
-Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public game collection scans require separate approval. Puzzle CSVs stay on your Mac. Select **Use this Mac** to return pending work to local analysis.
+Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) can share checks of both sides, drafts, reports and rechecks for eligible completed games. The positions and move histories it receives can identify a game. If you enabled a worker in an earlier version, review its expanded scope in Settings to reconnect. Public game collection scans require separate approval. Puzzle CSVs stay on your Mac. Select **Use this Mac** to return pending work to local analysis.
 
 ### Maia
 

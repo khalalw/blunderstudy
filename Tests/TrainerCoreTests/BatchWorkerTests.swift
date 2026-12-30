@@ -303,8 +303,7 @@ struct BatchWorkerTests {
             try #require(engine.remoteScreening)
             let saved = try #require(library.analyses[item.id]?.results[ply])
             #expect(saved.engine.hasPrefix(batch.provenance))
-            let decision = try #require(Decision(.game(item.id, ply), library: [item]))
-            let local = try await engine.evaluateInBackground(decision)
+            let local = try await engine.reviewMove(item, ply: ply, kind: .screen, remote: false) { true }.assessment
             #expect(local == saved.assessment)
             if ply == 2 {
                 #expect(local.grade == .miss)
@@ -319,9 +318,9 @@ struct BatchWorkerTests {
             try #require(!item.playerPlies.contains(ticket.ply))
             await library.analyze(ticket, using: engine)
             let reply = try #require(library.analyses[item.id]?.reportMove(at: ticket.ply))
-            #expect(reply.engine == engine.name && library.analyses[item.id]?.results[ticket.ply] == nil)
+            #expect(reply.engine.hasPrefix(batch.provenance) && library.analyses[item.id]?.results[ticket.ply] == nil)
         }
-        #expect(engine.workerReturned == 2 && engine.workerVerified == 2)
+        #expect(engine.workerReturned == 4 && engine.workerVerified == 4)
         engine.useLocalAnalysis()
         let reopened = try await open()
         #expect(reopened.analyses[item.id]?.results.count == 2)

@@ -982,7 +982,9 @@ extension Library {
     }
 
     public func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
-        await analysisJobs.analyze(ticket, using: engine)
+        guard let item = gamesByID[ticket.gameID] else { return }
+        let remote = !temporary && engine.remoteName(for: item) != nil
+        await analysisJobs.analyze(ticket, using: engine, remote: remote)
     }
 
     func validScreen(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
@@ -1009,23 +1011,32 @@ extension Library {
     public func buildReport(for item: LibraryGame, using engine: LocalEngine,
                             onVerifying: () -> Void = {},
                             draft: ((Int, Double) -> Void)? = nil) async throws {
+        let (request, current) = try reserveReview(item, using: engine)
+        defer { releaseReview(item.id, request) }
+        try await analysisJobs.buildReport(for: current, using: engine,
+            ownsReservation: { [self] in reportRequests[item.id] == request }, onVerifying: onVerifying, draft: draft)
+    }
+
+    public func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
+        let (request, current) = try reserveReview(item, using: engine)
+        defer { releaseReview(item.id, request) }
+        try await analysisJobs.checkMove(ply, in: current, using: engine,
+            ownsReservation: { [self] in reportRequests[item.id] == request })
+    }
+
+    private func reserveReview(_ item: LibraryGame, using engine: LocalEngine) throws -> (UUID, LibraryGame) {
         try Task.checkCancellation()
-        guard let name = engine.name, let epoch = engine.backgroundSession else { throw EngineProbe.Failure.invalidRequest }
-        guard reportRequests[item.id] == nil, gamesByID[item.id]?.imported == item.imported else {
+        guard engine.backgroundSession != nil else { throw EngineProbe.Failure.invalidRequest }
+        finishPendingWrite()
+        guard reportRequests[item.id] == nil, let current = gamesByID[item.id], current.imported == item.imported else {
             throw CancellationError()
         }
         let request = UUID()
         reportRequests[item.id] = request
-        defer {
-            if reportRequests[item.id] == request { reportRequests[item.id] = nil }
-        }
-
-        try await analysisJobs.buildReport(for: item, using: engine, name: name, epoch: epoch,
-                                           ownsReservation: { reportRequests[item.id] == request },
-                                           onVerifying: onVerifying, draft: draft)
+        return (request, current)
     }
 
-    public func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
-        try await analysisJobs.checkMove(ply, in: item, using: engine)
+    private func releaseReview(_ id: String, _ request: UUID) {
+        if reportRequests[id] == request { reportRequests[id] = nil }
     }
 }

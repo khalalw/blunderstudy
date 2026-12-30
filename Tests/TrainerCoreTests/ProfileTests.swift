@@ -55,8 +55,7 @@ import Testing
         catch is CancellationError {}
         #expect(engine.backgroundSession != nil)
         let item = LibraryGame(game: game, side: .white, imported: .now)
-        let decision = try #require(Decision(.game(item.id, 2), library: [item]))
-        let check = try await engine.evaluateInBackground(decision)
+        let check = try await engine.reviewMove(item, ply: 2, kind: .screen, remote: false) { true }.assessment
         #expect(check.grade == .miss)
         #expect(check.witness != nil)
         #expect(engine.automatic.preset == .quick)

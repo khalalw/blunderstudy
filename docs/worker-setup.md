@@ -6,6 +6,12 @@ Your Mac checks eligibility. FEN, reversible history and comparison moves can id
 
 **Updates and key rotation.** Install once per host. Differently named deployments remain undetected with independent slot limits. Before replacement or client IP changes, [verify revocation](#revoke-access-and-stop-costs) using the original reviewed installer and instructions. Reenroll with a fresh key.
 
+## Updating an existing worker
+
+Game analysis now shares drafts, both sides of a completed game, explicit report searches and move rechecks between the Mac and the worker. On the first launch after upgrading from player-only screening, the Mac keeps the saved destination but runs locally. Review the new scope in **Settings → Analysis** and enable the worker again. Public scans still need separate approval. Personal puzzle verification and confirmation of proposed misses stay on the Mac.
+
+These searches use the same v1 protocol. A compatible host needs no reinstall. Keep matching slot counts on both ends. For more than eight slots, use the app and host versions that support 24 slots. A matching parity receipt remains valid with unchanged pins, settings and search rules. Repeat the synthetic checks below after changing any of them.
+
 ## Local checks
 
 [Build the Mac checkout](release.md#reproduce-ci). Preview paths without changes. Test locally with trusted Stockfish 19.

@@ -426,8 +426,7 @@ extension GameAnalysisTests {
         let item = try game()
         var baseline = [Int: Assessment]()
         for ply in item.playerPlies.reversed() {
-            let decision = try #require(Decision(.game(item.id, ply), library: [item]))
-            baseline[ply] = try await engine.evaluateInBackground(decision)
+            baseline[ply] = try await engine.reviewMove(item, ply: ply, kind: .screen, remote: false) { true }.assessment
         }
         let lib = try await open()
         lib.confirmImport([item], analyze: true)

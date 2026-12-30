@@ -31,6 +31,8 @@ final class AnalysisWorkers {
     private var paused = false
 
     var waitingCount: Int { pending.count }
+    var capacity: Int { reduced ? max(1, limit / 2) : limit }
+    var available: Int { paused ? 0 : max(0, capacity - active.count - pending.count) }
 
     let batch: BatchWorker?
 
@@ -116,7 +118,6 @@ final class AnalysisWorkers {
 
     private func admit() {
         guard !paused else { return }
-        let capacity = reduced ? max(1, limit / 2) : limit
         while active.count < capacity, !pending.isEmpty {
             let index = pending.firstIndex { $0.priority == .requested }
                 ?? pending.firstIndex { $0.priority == .routine } ?? 0

@@ -196,11 +196,10 @@ struct OfflineAnalysisCoverageTests {
                     let work = await jobs.select(local: Array(0..<12), remote: Array(12..<24), worker: plan,
                                                  allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
                     let remote = work.filter { $0.0 >= 12 }.map(\.2)
-                    #expect(remote.count == 3)
-                    for move in remote {
-                        #expect(!move.isDraft && library.gamesByID[move.gameID]?.playerPlies.contains(move.ply) == true)
+                    #expect(!remote.isEmpty)
+                    for move in remote where !move.isDraft {
+                        #expect(library.gamesByID[move.gameID]?.playerPlies.contains(move.ply) == true)
                     }
-                    #expect(work.allSatisfy { $0.0 >= 12 || $0.2.isDraft })
                     #expect(work.allSatisfy { $0.2.gameID != games[2].id })
                 }
             }
@@ -214,7 +213,7 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
-    @Test func draftsStayLocalAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
+    @Test func draftsShareBothPoolsAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
         try await withEngine { engine, folder in
             let item = try example(.white)
             let library = Library()
@@ -228,9 +227,10 @@ struct OfflineAnalysisCoverageTests {
                                          starting: 0, reserved: [], drawing: [], preparing: [])
             let local = work.filter { $0.0 < 4 }.map(\.2)
             let remote = work.filter { $0.0 >= 4 }.map(\.2)
-            #expect(remote.map(\.ply) == [0, 2] && !remote.contains(where: \.isDraft))
-            #expect(local.map(\.ply) == [0, 1, 2, 3] && local.allSatisfy(\.isDraft))
-            let first = try #require(local.first)
+            #expect(remote.count == 2 && local.count == 2)
+            let boards = remote + local
+            #expect(boards.map(\.ply).sorted() == [0, 1, 2, 3] && boards.allSatisfy(\.isDraft))
+            let first = try #require(boards.first { $0.ply == 0 })
             await library.analyze(first, using: engine)
             #expect(library.draftScores(for: item, using: engine) == [0: 75])
             #expect(!library.validScreen(first, engine))
@@ -273,15 +273,15 @@ struct OfflineAnalysisCoverageTests {
             engine.useBatchWorker(worker, plan: plan)
             let pool = AnalysisPool()
             defer { pool.stop() }
-            // A private slot must wait for the local replies of the newest
-            // ten, even if every eligible player move is already in flight.
+            // A private slot must wait for the newest ten even if every
+            // eligible board is already in flight.
             let recent = Set(games.suffix(10).map(\.id))
             let reserved = Set(games.suffix(10).flatMap { item in
-                item.playerPlies.map { Exercise.game(item.id, $0) }
+                item.game.positions.indices.map { Exercise.game(item.id, $0) }
             })
             let candidates = library.candidates(session: try #require(engine.backgroundSession), now: .now)
             let overflow = await candidates.select(local: [], remote: [1], worker: plan, allowed: [.screen],
-                                                   starting: 0, reserved: reserved, drawing: [], preparing: [])
+                                                   starting: 0, reserved: [], drawing: reserved, preparing: [])
             #expect(overflow.isEmpty)
             // Inspect reservations on the main actor, then cancel before any search starts.
             for reduced in [true, false] {
@@ -293,7 +293,7 @@ struct OfflineAnalysisCoverageTests {
                 #expect(reservations.values.allSatisfy { recent.contains($0.ticket.gameID) })
                 #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[13].id })
                 let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
-                #expect(remote.allSatisfy { !$0.isDraft && $0.ply.isMultiple(of: 2) })
+                #expect(remote.allSatisfy { $0.isDraft })
                 let positions = remote.map { Exercise.game($0.gameID, $0.ply) }
                 #expect(Set(positions).count == positions.count)
             }

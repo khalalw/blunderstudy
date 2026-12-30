@@ -381,7 +381,7 @@ public struct GameAnalysis: Codable, Sendable {
     }
 }
 
-public struct AnalysisTicket: Equatable, Sendable {
+public struct AnalysisTicket: Hashable, Sendable {
     public let gameID: String
     public let ply: Int
     let generation: UUID

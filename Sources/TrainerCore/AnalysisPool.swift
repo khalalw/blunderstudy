@@ -29,6 +29,9 @@ public final class AnalysisPool {
         let task: Task<Void, Never>
     }
     @ObservationIgnored private(set) var running = [Int: Work]()
+    // A returned search can still be awaiting independent local confirmation.
+    // Keep its move reserved without tying up the freed private slot.
+    @ObservationIgnored private var confirming = [AnalysisTicket: Work]()
     @ObservationIgnored private var request = UUID()
     @ObservationIgnored private var nextKind = 0
     public private(set) var completions = 0
@@ -38,6 +41,8 @@ public final class AnalysisPool {
         request = UUID()
         for work in running.values { work.task.cancel() }
         running.removeAll()
+        for work in confirming.values { work.task.cancel() }
+        confirming.removeAll()
     }
 
     public func stopWitnessChecks() {
@@ -79,6 +84,10 @@ public final class AnalysisPool {
                 running[slot] = nil
             }
         }
+        for (ticket, work) in confirming where !library.validScreen(ticket, engine) {
+            work.task.cancel()
+            confirming[ticket] = nil
+        }
         let id = UUID()
         request = id
         // Reduce admission separately for each pool without cancelling valid work.
@@ -92,7 +101,8 @@ public final class AnalysisPool {
         guard !local.isEmpty || !remote.isEmpty else { return }
         let jobs = library.candidates(session: epoch, now: now)
         let allowed = Set(Kind.allCases.filter(enabled))
-        let reserved = Set(running.values.filter { !$0.ticket.isDraft }.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
+        let pending = running.values.map(\.ticket) + confirming.keys
+        let reserved = Set(pending.filter { !$0.isDraft }.map { Exercise.game($0.gameID, $0.ply) })
         let drawing = Set(running.values.filter { $0.ticket.isDraft }.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
         let preparing = Set(running.values.filter { $0.kind != .screen }.map { $0.ticket.gameID })
         let plan = await jobs.select(local: local, remote: remote, worker: worker?.plan,
@@ -102,18 +112,26 @@ public final class AnalysisPool {
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next
+            let remote = remoteSlots.contains(slot)
             let task = Task(priority: .utility) { [weak self] in
                 guard !Task.isCancelled else { return }
                 switch kind {
-                case .screen: await library.analyze(ticket, using: engine)
+                case .screen:
+                    await AnalysisJobs(library: library).analyze(ticket, using: engine, remote: remote) { [weak self] in
+                        guard let self, !Task.isCancelled, self.confirming.count < engine.remoteCapacity,
+                              let work = self.running[slot], work.ticket == ticket else { return }
+                        self.confirming[ticket] = work
+                        self.running[slot] = nil
+                        self.completions += 1
+                    }
                 case .episode: await library.prepareEpisode(ticket, using: engine)
                 case .mixed: await library.prepareMixed(ticket, using: engine)
                 case .puzzle: await library.preparePuzzle(ticket, using: engine)
-                case .witness: await AnalysisJobs(library: library).recheckWitness(ticket, using: engine)
+                case .witness: await AnalysisJobs(library: library).recheckWitness(ticket, using: engine, remote: remote)
                 }
                 // Cancelled tasks may have already been replaced in this slot.
                 guard !Task.isCancelled, let self else { return }
-                self.running[slot] = nil
+                if self.confirming.removeValue(forKey: ticket) == nil { self.running[slot] = nil }
                 self.completions += 1
             }
             running[slot] = Work(kind: kind, ticket: ticket, task: task)
@@ -208,14 +226,27 @@ struct AnalysisCandidates: Sendable {
                 ready.removeAll { $0.gameID == ticket.gameID }
             }
         }
+        // Historical checks must not displace a ready personal puzzle.
+        if allowed.contains(.witness), let worker, remote.count > plan.remote.count {
+            var blocked = preparing
+            if allowed.contains(.puzzle), let next = puzzle(skipping: preparing) {
+                blocked.insert(next.gameID)
+            }
+            let next = choices.last?.3 ?? starting
+            for slot in remote.dropFirst(plan.remote.count) {
+                guard let ticket = witness(skipping: blocked, worker: worker) else { break }
+                blocked.insert(ticket.gameID)
+                choices.append((slot, .witness, ticket, next))
+            }
+        }
         return choices
     }
 
     // Never put a partially reviewed game back in the player screening queue.
-    func witness(skipping: Set<String>) -> AnalysisTicket? {
+    func witness(skipping: Set<String>, worker: BatchPlan? = nil) -> AnalysisTicket? {
         for item in games {
             guard !Task.isCancelled else { return nil }
-            guard !reporting.contains(item.id), !skipping.contains(item.id),
+            guard !reporting.contains(item.id), !skipping.contains(item.id), worker?.permits(item) != false,
                   let job = analyses[item.id], job.state == .idle else { continue }
             for ply in item.game.moves.indices where job.needsWitnessCheck(at: ply) &&
                 !practice.needsReviewSource(item.id, ply: ply) {
@@ -265,14 +296,13 @@ struct AnalysisCandidates: Sendable {
     private func screens(in queue: ScreeningQueue, excluding: Set<Exercise>, drawing: Set<Exercise>,
                          skipping: Set<String>, local: Int, remote: Int, worker: BatchPlan?,
                          direct: Bool = false) -> (local: [AnalysisTicket], remote: [AnalysisTicket]) {
-        var local = ScreenSlots(limit: local)
-        var remote = ScreenSlots(limit: worker == nil ? 0 : remote)
+        var slots = ScreenSlots(localLimit: local, remoteLimit: worker == nil ? 0 : remote)
         var reply: AnalysisTicket?
         for item in queue.games {
-            guard !Task.isCancelled, !local.full || !remote.full else { break }
+            guard !Task.isCancelled, !slots.full else { break }
             guard !skipping.contains(item.id), let job = analyses[item.id] else { continue }
             let eligible = worker?.permits(item) == true
-            if local.full && !eligible { continue }
+            if !slots.available(eligible) { continue }
             let draft = drafts[item.id].flatMap { $0.session == session ? $0 : nil }
             var moves = queue.stage == .players ? job.pending(in: item) : job.pendingAnalysis(in: item)
             func ticket(_ index: Int, isDraft: Bool = false) -> AnalysisTicket {
@@ -288,14 +318,12 @@ struct AnalysisCandidates: Sendable {
                     for index in ply...(ply + 1) where last != index && draft?.attempted(index) != true {
                         last = index
                         waiting = true
-                        if !drawing.contains(.game(item.id, index)) { local.offer(ticket(index, isDraft: true)) }
-                        if local.full { break boards }
+                        if !drawing.contains(.game(item.id, index)) { slots.offer(ticket(index, isDraft: true), eligible) }
+                        if !slots.available(eligible) { break boards }
                     }
                 }
             }
-            // Until workers support drafts and replies, their player checks
-            // can proceed in parallel with the Mac's draft.
-            if waiting && (!eligible || remote.full) { continue }
+            if waiting { continue }
             if let draft { moves = DraftPass.order(moves, scores: draft.scores) }
             for ply in moves where !excluding.contains(.game(item.id, ply)) {
                 let player = item.game.positions[ply].turn == item.side
@@ -306,34 +334,50 @@ struct AnalysisCandidates: Sendable {
                 }
                 let upgrade = job.reportMove(at: ply) != nil
                 if upgrade && practice.needsReviewSource(item.id, ply: ply) { continue }
-                if eligible && player {
-                    remote.offer(ticket(ply), upgrade: upgrade)
-                } else if !waiting {
-                    local.offer(ticket(ply), upgrade: upgrade)
-                }
-                if local.full && (!eligible || remote.full) { break }
+                slots.offer(ticket(ply), eligible, upgrade: upgrade)
+                if !slots.available(eligible) { break }
             }
         }
-        if let reply, local.tickets.isEmpty { local.offer(reply) }
-        return (local.tickets, remote.tickets)
+        slots.fillUpgrades()
+        if let reply, slots.local.isEmpty { slots.offer(reply, false) }
+        return (slots.local, slots.remote)
     }
 }
 
-/// Keep at most one window of fallbacks. Unchecked moves take precedence
-/// over upgrading old detector results, even when the latter are newer.
+/// Offer the same ordered work to both pools. Prefer private capacity for
+/// authorized games so the Mac can also work on local-only positions.
 private struct ScreenSlots {
-    let limit: Int
-    var fresh = [AnalysisTicket]()
-    var upgrades = [AnalysisTicket]()
-    var full: Bool { fresh.count == limit }
-    var tickets: [AnalysisTicket] { fresh + upgrades.prefix(limit - fresh.count) }
+    let localLimit: Int
+    let remoteLimit: Int
+    var local = [AnalysisTicket]()
+    var remote = [AnalysisTicket]()
+    var upgrades = [(AnalysisTicket, Bool)]()
+    var authorizedUpgrades = 0
 
-    mutating func offer(_ ticket: AnalysisTicket, upgrade: Bool = false) {
+    var full: Bool { !available(true) }
+
+    func available(_ authorized: Bool) -> Bool {
+        local.count < localLimit || (authorized && remote.count < remoteLimit)
+    }
+
+    mutating func offer(_ ticket: AnalysisTicket, _ authorized: Bool, upgrade: Bool = false) {
         if upgrade {
-            if upgrades.count < limit { upgrades.append(ticket) }
-        } else if !full {
-            fresh.append(ticket)
+            // Unchecked moves come first. Bound fallback storage to a window
+            // for each eligibility group, even in an entire library upgrade.
+            if authorized {
+                guard authorizedUpgrades < remoteLimit + localLimit else { return }
+                authorizedUpgrades += 1
+            } else if upgrades.count - authorizedUpgrades >= localLimit { return }
+            upgrades.append((ticket, authorized))
+        } else if authorized && remote.count < remoteLimit {
+            remote.append(ticket)
+        } else if local.count < localLimit {
+            local.append(ticket)
         }
+    }
+
+    mutating func fillUpgrades() {
+        for (ticket, authorized) in upgrades where !full { offer(ticket, authorized) }
     }
 }
 

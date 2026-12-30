@@ -58,6 +58,8 @@ public final class EngineConnection {
         var enabled: Bool
         // Old choices authorize only completed-game screening.
         var publicPuzzles: Bool?
+        // Earlier disclosures promised local drafts, opponent checks and reports.
+        var bothSides: Bool?
 
         init(_ endpoint: BatchEndpoint, plan: BatchPlan, enabled: Bool, publicPuzzles: Bool = false) {
             path = endpoint.configPath
@@ -65,6 +67,7 @@ public final class EngineConnection {
             hostKeySHA256 = endpoint.hostKeySHA256
             self.plan = plan
             self.enabled = enabled
+            bothSides = enabled ? true : nil
             self.publicPuzzles = enabled && publicPuzzles ? true : nil
         }
     }
@@ -103,11 +106,17 @@ public final class EngineConnection {
             let selected = try BatchEndpoint.selected(arguments: arguments)
             if let endpoint = try selected ?? saved.map({ try BatchEndpoint(file: $0.path) }) {
                 let plan = try BatchPlan.read(for: endpoint)
-                let matches = saved == WorkerChoice(endpoint, plan: plan, enabled: saved?.enabled == true,
-                                                   publicPuzzles: saved?.publicPuzzles == true)
+                var expected = WorkerChoice(endpoint, plan: plan, enabled: saved?.enabled == true,
+                                            publicPuzzles: saved?.publicPuzzles == true)
+                expected.bothSides = saved?.bothSides
+                let matches = saved == expected
                 guard selected != nil || matches else { throw BatchWorker.Failure.unavailable }
                 batch = (endpoint, plan)
-                workerRemembered = matches && saved?.enabled == true && plan.persistent == true && remembered
+                workerRemembered = matches && saved?.enabled == true && saved?.bothSides == true &&
+                    plan.persistent == true && remembered
+                if matches, saved?.enabled == true, saved?.bothSides != true {
+                    workerConfigurationError = "Review your worker to allow checks for both sides, drafts, reports and rechecks."
+                }
                 publicPuzzles = workerRemembered && saved?.publicPuzzles == true
             } else {
                 batch = nil

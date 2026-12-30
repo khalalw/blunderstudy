@@ -124,7 +124,7 @@ struct EngineSettings: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 ProfileEditor(title: "Automatic analysis", profile: $engine.automatic, interactive: false)
-                Text("This preset checks your moves. Drafts run on this Mac, and opponent moves use the local Standard preset.")
+                Text("This preset checks your moves. Opponent moves and reports use Standard. Private workers require Standard with default memory.")
                     .font(.callout).foregroundStyle(Desk.muted)
                 Stepper("Local workers  \(engine.workerCount)", value: $engine.workerCount,
                         in: 1...LocalEngine.workerLimit)
@@ -232,7 +232,7 @@ struct EngineSettings: View {
     private var workerDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(connection.workerSummary ?? "")
-            Text("Positions and recent moves can identify a game. Practice, reports and storage stay on this Mac.")
+            Text("The worker can check both sides of completed games, including drafts, reports and rechecks. Positions and recent moves can identify a game. Practice, grading and storage stay on this Mac.")
             if connection.publicPuzzles { Text(puzzleConsent) }
         }.font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
     }
