@@ -164,12 +164,17 @@ public final class LocalEngine {
         useLocalAnalysis(reason: nil)
     }
 
-    func workerFailed(_ error: Error) {
+    /// A remote ticket may have failed after the private search succeeded.
+    /// Return false to let its caller handle an independent Mac failure.
+    @discardableResult
+    func workerFailed(_ error: Error) -> Bool {
+        guard !(error is LocalConfirmationFailure) else { return false }
         let failure = error as? EngineProbe.Failure
         let retry = plan?.persistent == true && (failure == .timedOut || failure == .disconnected)
         useLocalAnalysis(reason: retry
             ? "Analysis continues on this Mac while the worker reconnects. If the worker is on your network, check System Settings → Privacy & Security → Local Network."
             : "Worker unavailable or result invalid. Analysis continues locally.", retry: retry)
+        return true
     }
 
     private func useLocalAnalysis(reason: String?, retry: Bool = false) {
@@ -820,6 +825,20 @@ public final class LocalEngine {
         }
     }
 
+    /// The private process has already returned its result. A failure in
+    /// the independent Mac search must not disconnect the private pool.
+    struct LocalConfirmationFailure: LocalizedError {
+        let cause: Error
+
+        var errorDescription: String? {
+            switch cause as? EngineProbe.Failure {
+            case .timedOut: "Stockfish on this Mac timed out while confirming the worker’s result. Try again."
+            case .disconnected: "Stockfish on this Mac stopped responding while confirming the worker’s result. Try again."
+            default: "This Mac couldn’t confirm the worker’s result. " + cause.localizedDescription
+            }
+        }
+    }
+
     func reviewMove(_ item: LibraryGame, ply: Int, kind: GameReview, remote: Bool,
                     onConfirmation: @escaping @MainActor @Sendable () -> Void = {},
                     current: @escaping @MainActor @Sendable () -> Bool) async throws -> ReviewedMove {
@@ -833,7 +852,7 @@ public final class LocalEngine {
         defer { if kind.priority == .manual { foregroundChecks -= 1 } }
 
         // Turn affects the evidence we collect, never which pool runs it.
-        func compare(remote: Bool, reuse: Bool) async throws -> Assessment {
+        @MainActor func compare(remote: Bool, reuse: Bool) async throws -> Assessment {
             try await gameSearch(item, priority: kind.priority, remote: remote, current: current) { [self] _, worker, lines in
                 let cache = reuse ? lines : nil
                 if let decision {
@@ -852,6 +871,25 @@ public final class LocalEngine {
             }
         }
 
+        @MainActor func confirmLocally() async throws -> Assessment {
+            var retried = false
+            while !Task.isCancelled, current(), epoch == backgroundSession {
+                do {
+                    return try await compare(remote: false, reuse: false)
+                } catch let failure as EngineProbe.Failure
+                    where !retried && (failure == .timedOut || failure == .disconnected) {
+                    // Keep the original reservation and retry only the Mac search.
+                    retried = true
+                    try await Task.sleep(for: .seconds(1))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw LocalConfirmationFailure(cause: error)
+                }
+            }
+            throw CancellationError()
+        }
+
         let result = try await compare(remote: remote, reuse: kind == .screen || kind == .report)
         if remote {
             guard current(), epoch == backgroundSession else { throw CancellationError() }
@@ -865,7 +903,7 @@ public final class LocalEngine {
             // The reservation remains pending but the SSH slot can now be reused.
             if result.requiresMissConfirmation {
                 onConfirmation()
-                let local = try await compare(remote: false, reuse: false)
+                let local = try await confirmLocally()
                 guard local == result else { throw EngineProbe.Failure.invalidResponse }
                 source += " · verified locally"
             }

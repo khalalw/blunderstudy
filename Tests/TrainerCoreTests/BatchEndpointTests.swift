@@ -615,7 +615,12 @@ struct BatchEndpointTests {
         await connection.usePersistentWorker()
         try #require(connection.engine.remoteScreening)
         connection.setPublicPuzzles(true)
-        connection.engine.workerFailed(failure)
+        let epoch = connection.engine.backgroundSession
+        let confirmation = LocalEngine.LocalConfirmationFailure(cause: failure)
+        #expect(!connection.engine.workerFailed(confirmation))
+        #expect(connection.engine.backgroundSession == epoch && connection.engine.remoteScreening)
+        #expect(connection.workerRemembered && connection.engine.remotePuzzles)
+        #expect(connection.engine.workerFailed(failure))
         let reconnect = failure == .disconnected || failure == .timedOut
         #expect(!connection.engine.remoteScreening)
         #expect(connection.workerRemembered == reconnect)
