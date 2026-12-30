@@ -2,6 +2,21 @@
 import CSQLite
 import Foundation
 
+/// Only these failures offer a retry that omits the optional collections.
+package enum CollectionBackupError: LocalizedError, Equatable {
+    case catalog
+    case unavailable(String)
+    case tooLarge(String)
+
+    package var errorDescription: String? {
+        switch self {
+        case .catalog: "The reference collection list changed or couldn’t be read."
+        case .unavailable(let name): "The collection “\(name)” is missing, damaged or unreadable."
+        case .tooLarge(let name): "Adding “\(name)” would make the backup too large. \(PortableFile.sizeLimitMessage)"
+        }
+    }
+}
+
 /// Keep the original record numbers (including gaps from skipped games).
 /// Paths, SQLite schemas and derived indexes never come from the backup.
 struct CollectionBackup: Codable, Sendable {
@@ -15,7 +30,7 @@ struct CollectionBackup: Codable, Sendable {
     private let excluded: Int?
     private let packID: String?
     private let retained: Bool?
-    private let rows: [Row]
+    private var rows = [Row]()
 
     private static let invalid = StorageError("A reference collection could not be verified. Check the linked files in Reference games.")
     static let catalog = "collections-v2.json"
@@ -25,36 +40,67 @@ struct CollectionBackup: Codable, Sendable {
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
-    static func capture(in directory: URL) throws -> [Self] {
-        let bytes = try catalogBytes(in: directory)
-        var remaining = PortableFile.maximumBytes
-        let output = try ReferenceSource.catalog(bytes).map { source in
+    static func capture(in directory: URL, using encoder: JSONEncoder,
+                        available: () throws -> Int) throws -> [Self] {
+        let bytes: Data?
+        let sources: [ReferenceSource]
+        do {
+            bytes = try catalogBytes(in: directory)
+            sources = try ReferenceSource.catalog(bytes)
+        } catch { throw CollectionBackupError.catalog }
+        guard !sources.isEmpty else { return [] }
+        var remaining = try available()
+        guard remaining >= 0 else { throw StorageError(PortableFile.sizeLimitMessage) }
+        var output = [Self]()
+        for source in sources {
             try Task.checkCancellation()
-            guard source.file.resolvingSymlinksInPath().path.hasPrefix(directory.resolvingSymlinksInPath().path + "/")
-            else { throw invalid }
-            let rows = try source.read { db, version in
-                sqlite3_limit(db.handle, SQLITE_LIMIT_LENGTH, 40 << 20)
-                return try db.statement("SELECT raw,id FROM games ORDER BY id") { statement in
-                    var result = [Row]()
-                    while true {
-                        try Task.checkCancellation()
-                        let status = sqlite3_step(statement)
-                        guard status != SQLITE_DONE else { return result }
-                        guard status == SQLITE_ROW else { throw invalid }
-                        let raw = try ReferenceSource.original(statement, version: version)
-                        let data = try ReferenceSource.convertPGN(raw, decompress: false)
-                        remaining -= data.count
-                        guard remaining >= 0 else { throw StorageError("Reference files exceed the 512 MiB backup limit.") }
-                        result.append(Row(number: Int(sqlite3_column_int64(statement, 1)), compressed: data))
-                    }
+            if !output.isEmpty { remaining -= 1 } // Array separator.
+            do {
+                guard source.file.resolvingSymlinksInPath().path.hasPrefix(directory.resolvingSymlinksInPath().path + "/")
+                else { throw invalid }
+                let collection = try Self(source, encoder: encoder, remaining: &remaining)
+                try collection.replay { _, _ in }
+                output.append(collection)
+            } catch let error as CollectionBackupError {
+                throw error
+            } catch {
+                try Task.checkCancellation()
+                throw CollectionBackupError.unavailable(source.name)
+            }
+        }
+        guard (try? catalogBytes(in: directory)) == bytes else { throw CollectionBackupError.catalog }
+        return output
+    }
+
+    /// The personal snapshot already includes the empty array brackets. Charge
+    /// each element's actual JSON size, including metadata, base64 and commas.
+    private init(_ source: ReferenceSource, encoder: JSONEncoder, remaining: inout Int) throws {
+        id = source.id
+        title = source.title
+        excluded = source.excluded
+        packID = source.packID
+        retained = source.retained
+        remaining -= try encoder.encode(self).count
+        guard remaining >= 0 else { throw CollectionBackupError.tooLarge(source.name) }
+        rows = try source.read { db, version in
+            sqlite3_limit(db.handle, SQLITE_LIMIT_LENGTH, 40 << 20)
+            return try db.statement("SELECT raw,id FROM games ORDER BY id") { statement in
+                var result = [Row]()
+                while true {
+                    try Task.checkCancellation()
+                    let status = sqlite3_step(statement)
+                    guard status != SQLITE_DONE else { return result }
+                    guard status == SQLITE_ROW else { throw Self.invalid }
+                    let raw = try ReferenceSource.original(statement, version: version)
+                    let row = try Row(number: Int(sqlite3_column_int64(statement, 1)),
+                                      compressed: ReferenceSource.convertPGN(raw, decompress: false))
+                    remaining -= try encoder.encode(row).count + (result.isEmpty ? 0 : 1)
+                    guard remaining >= 0 else { throw CollectionBackupError.tooLarge(source.name) }
+                    result.append(row)
                 }
             }
-            guard rows.count == source.count, rows.last?.number == source.maximumID else { throw invalid }
-            return Self(id: source.id, title: source.title, excluded: source.excluded,
-                        packID: source.packID, retained: source.retained, rows: rows)
         }
-        guard try catalogBytes(in: directory) == bytes else { throw invalid }
-        return output
+        guard rows.count == source.count, rows.last?.number == source.maximumID else { throw Self.invalid }
     }
 
     func replay(_ visit: (ReferenceReplay, Int) throws -> Void) throws {

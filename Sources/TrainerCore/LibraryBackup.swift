@@ -17,6 +17,7 @@ public struct LibraryBackupPreview: Sendable {
     public var attempts: Int { document.practice.attempts.count }
     public var reviews: Int { document.practice.schedule.count }
     public var puzzleVisits: Int { document.puzzles.count }
+    public var includesReferenceCollections: Bool { document.includesReferenceCollections }
     public var collections: Int { document.collections.count }
 }
 
@@ -24,13 +25,15 @@ public struct LibraryBackupPreview: Sendable {
 /// credentials and the device's permission to contact providers stay behind.
 struct LibraryBackup: Codable, Sendable {
     let version: Int
+    let schemaVersion: Int
     let created: Date
     let games: [StoredGame]
     let analyses: [GameAnalysis]
     let practice: Practice
     let accounts: Data
     let puzzles: PuzzleArchive
-    let collections: [CollectionBackup]
+    let includesReferenceCollections: Bool
+    private(set) var collections: [CollectionBackup] = []
 
     private static let invalid = StorageError("The backup failed validation. Your current library is unchanged.")
     private static let changed = StorageError("Your library changed. Open the backup again to review it.")
@@ -82,35 +85,48 @@ struct LibraryBackup: Codable, Sendable {
         }
     }
 
-    static func export(_ file: URL, to destination: URL, password: String) throws {
+    @discardableResult
+    static func export(_ file: URL, to destination: URL, password: String,
+                       includeReferenceCollections: Bool = true) throws -> URL {
         let home = file.deletingLastPathComponent().resolvingSymlinksInPath().path
         let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath().path
         guard destination.pathExtension.lowercased() == "blunderstudy",
               parent != home, !parent.hasPrefix(home + "/") else {
             throw StorageError("Choose a new .blunderstudy file outside your live library folder.")
         }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
         let snapshot = try withStores(file) { db in
             let state = try HistoryCleanup.audit(db)
             let puzzles = try PuzzleArchive.read(db)
             try puzzles.validate(for: state.practice)
-            return LibraryBackup(version: 1, created: .now, games: state.games.map(\.record),
-                                 analyses: Array(state.analyses.values), practice: state.practice,
-                                 accounts: try state.accounts.forBackup().encoded(), puzzles: puzzles,
-                                 collections: try CollectionBackup.capture(in: references(file)))
+            var snapshot = LibraryBackup(version: 1, schemaVersion: LocalStore.schemaVersion,
+                                         created: .now, games: state.games.map(\.record),
+                                         analyses: Array(state.analyses.values), practice: state.practice,
+                                         accounts: try state.accounts.forBackup().encoded(), puzzles: puzzles,
+                                         includesReferenceCollections: includeReferenceCollections)
+            if includeReferenceCollections {
+                snapshot.collections = try CollectionBackup.capture(in: references(file), using: encoder) {
+                    PortableFile.maximumBytes - (try encoder.encode(snapshot).count)
+                }
+            }
+            return snapshot
         }
-        // A damaged reference record must fail the export, not the move.
-        for collection in snapshot.collections { try collection.replay { _, _ in } }
         try Task.checkCancellation()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
         let bytes = try encoder.encode(snapshot)
-        try PortableFile.write(bytes, to: destination, password: password)
+        return try PortableFile.write(bytes, to: destination, password: password)
     }
 
     static func preview(_ url: URL, password: String, destination: URL, revision: Int) throws -> LibraryBackupPreview {
-        let bytes = try PortableFile.read(from: url, password: password)
-        guard let document = try? JSONDecoder().decode(Self.self, from: bytes), document.version == 1,
-              document.practice.historyLengths == nil,
+        let document: Self
+        do {
+            let bytes = try PortableFile.read(from: url, password: password)
+            document = try JSONDecoder().decode(Self.self, from: bytes)
+        } catch let error as StorageError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw invalid }
+        guard document.practice.historyLengths == nil,
+              document.includesReferenceCollections || document.collections.isEmpty,
               Set(document.collections.map(\.id)).count == document.collections.count,
               Set(document.analyses.map(\.gameID)).count == document.analyses.count else { throw invalid }
         var data = LocalStore.Snapshot(games: document.games, analyses: document.analyses, practice: document.practice,
@@ -128,7 +144,7 @@ struct LibraryBackup: Codable, Sendable {
 
     /// Both databases share the writer lock until their rollback copies have
     /// been read back and the incoming records pass the same strict audit.
-    private static func rollback(_ db: Connection, at file: URL, state: HistoryCleanup.CheckedLibrary,
+    private static func rollback(_ db: Connection, at file: URL, report: HistoryCleanup.Report,
                                  preview: LibraryBackupPreview) throws {
         let folder = file.deletingLastPathComponent().appendingPathComponent("Before-restore-\(UUID().uuidString)")
         let copy = folder.appendingPathComponent("Library.sqlite")
@@ -144,7 +160,7 @@ struct LibraryBackup: Codable, Sendable {
         try db.backup(to: puzzle, database: "puzzleStore")
         try preview.catalog?.write(to: directory.appendingPathComponent(CollectionBackup.catalog), options: .withoutOverwriting)
         try withStores(copy) { saved in
-            guard try HistoryCleanup.audit(saved).report == state.report,
+            guard try HistoryCleanup.audit(saved).report == report,
                   try PuzzleArchive.read(saved) == preview.previousPuzzles else { throw unavailable }
         }
     }
@@ -160,15 +176,23 @@ struct LibraryBackup: Codable, Sendable {
         var published: Data?
         do {
             return try withStores(file, writing: true) { db in
-                let before = try HistoryCleanup.audit(db)
-                guard before.report.revision == revision, try PuzzleArchive.read(db) == preview.previousPuzzles,
-                      try CollectionBackup.catalogBytes(in: directory) == preview.catalog else { throw changed }
-                try preview.previousPuzzles.validate(for: before.practice)
-                try rollback(db, at: file, state: before, preview: preview)
+                // Release the destination's replay and analysis before reading
+                // the rollback copy. Only its audit report and throttles survive.
+                let report: HistoryCleanup.Report
+                let prior: SyncAccounts
+                do {
+                    let before = try HistoryCleanup.audit(db)
+                    guard before.report.revision == revision, try PuzzleArchive.read(db) == preview.previousPuzzles,
+                          try CollectionBackup.catalogBytes(in: directory) == preview.catalog else { throw changed }
+                    try preview.previousPuzzles.validate(for: before.practice)
+                    report = before.report
+                    prior = before.accounts
+                }
+                try rollback(db, at: file, report: report, preview: preview)
                 var accounts = try SyncAccounts.read(document.accounts).forBackup()
                 // Rate limits survive account removal and must also survive a restore.
-                accounts.chessRetry = [accounts.chessRetryAfter, before.accounts.chessRetryAfter].compactMap { $0 }.max()
-                accounts.lichessRetry = [accounts.lichessRetryAfter, before.accounts.lichessRetryAfter].compactMap { $0 }.max()
+                accounts.chessRetry = [accounts.chessRetryAfter, prior.chessRetryAfter].compactMap { $0 }.max()
+                accounts.lichessRetry = [accounts.lichessRetryAfter, prior.lichessRetryAfter].compactMap { $0 }.max()
                 for table in ["game_analysis", "games", "practice", "sync_state"] + PracticeHistory.Table.allCases.map(\.rawValue) {
                     try db.run("DELETE FROM \(table)")
                 }
@@ -217,6 +241,31 @@ struct LibraryBackup: Codable, Sendable {
             }
             throw error
         }
+    }
+}
+
+extension LibraryBackup {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try fields.decode(Int.self, forKey: .schemaVersion)
+        guard schemaVersion <= LocalStore.schemaVersion else {
+            throw StorageError("Update Blunderstudy to restore this backup.")
+        }
+        // Add explicit upgrades here before decoding legacy records,
+        // even if the current Codable types would accept them.
+        guard schemaVersion == LocalStore.schemaVersion else {
+            throw StorageError("This older backup needs a library upgrade that isn’t supported.")
+        }
+        version = try fields.decode(Int.self, forKey: .version)
+        guard version == 1 else { throw Self.invalid }
+        created = try fields.decode(Date.self, forKey: .created)
+        games = try fields.decode([StoredGame].self, forKey: .games)
+        analyses = try fields.decode([GameAnalysis].self, forKey: .analyses)
+        practice = try fields.decode(Practice.self, forKey: .practice)
+        accounts = try fields.decode(Data.self, forKey: .accounts)
+        puzzles = try fields.decode(PuzzleArchive.self, forKey: .puzzles)
+        includesReferenceCollections = try fields.decode(Bool.self, forKey: .includesReferenceCollections)
+        collections = try fields.decode([CollectionBackup].self, forKey: .collections)
     }
 }
 

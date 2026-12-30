@@ -1069,9 +1069,11 @@ extension Library {
 
 #if os(macOS)
 extension Library {
-    public func exportBackup(to url: URL, password: String) async throws {
+    @discardableResult
+    public func exportBackup(to url: URL, password: String, includeReferenceCollections: Bool = true) async throws -> URL {
         try await backupTask("Creating backup…") { file, _ in
-            try LibraryBackup.export(file, to: url, password: password)
+            try LibraryBackup.export(file, to: url, password: password,
+                                     includeReferenceCollections: includeReferenceCollections)
         }
     }
 

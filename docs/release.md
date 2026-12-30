@@ -89,6 +89,13 @@ swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Ches
 
 The reminder benchmark uses disposable libraries with 50,000 attempts, 50,000 observations, 3,000 completed games and 3,000 analyses. Use the same Mac for both builds. Each workload discards one warm-up and reports 21 samples. Set `MEASURE_REMINDERS=reveal` to time only solution reveals. Main-thread CPU excludes waits. The separate transaction probe includes encoding and comparisons, so the phase times overlap. Memory figures are changes in live heap bytes with the starting snapshot held. The 2 ms sampler can miss brief peaks.
 
+Run the backup benchmark in a fresh process to measure cumulative peak resident memory after opening, exporting, previewing and replacing a full library. It uses 3,000 synthetic completed games with simulated analysis of both sides. For the separate volume test, set `VERIFY_BACKUP_VOLUME` to an existing writable test directory on the mounted drive. The test creates its own temporary subdirectory, checks the saved file and overwrite refusal, then removes that subdirectory. Report disk images separately from physical USB devices.
+
+```sh
+MEASURE_LIBRARY_BACKUP=1 CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --filter LibraryBackupScaleTests
+VERIFY_BACKUP_VOLUME="/Volumes/TestDrive" CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --filter roundTripOnSelectedVolume
+```
+
 To compare explanations on 100 fixed public positions, run the audit below. It uses the bundled solutions and challenger lines, synthetic completed games and a simulated miss verdict for Compare. No engine or personal library is required. The output separates concrete reasons, descriptions of the better move, alternatives named without a description and blank reviews. A blank explanation for a counted mistake fails the audit. Detector counts can overlap.
 
 ```sh

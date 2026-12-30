@@ -1,19 +1,25 @@
-#if canImport(CommonCrypto) && canImport(CryptoKit)
+#if os(macOS)
 import CommonCrypto
+import Compression
 import CryptoKit
 import Darwin
 import Foundation
 import Security
 
 /// Version 1 fixes the KDF and block sizes. A file starts with the versioned
-/// prefix, big-endian plaintext length and salt. Every GCM tag authenticates
+/// prefix, big-endian compressed and original lengths, then salt. Each tag authenticates
 /// that header and its block's byte offset, including the final short block.
 enum PortableFile {
     private static let prefix = Data("Blunderstudy".utf8) + [1]
     private static let saltSize = 16
     private static let blockSize = 1024 * 1024
     private static let overhead = 12 + 16 // CryptoKit's random nonce and tag per block
-    static let maximumBytes = 512 * blockSize
+    // Leave headroom over the two-sided 3,000-game fixture. Even an
+    // incompressible collection may grow slightly in its LZ4 frame.
+    static let maximumBytes = 320 * blockSize
+    static let maximumCompressedBytes = maximumBytes + blockSize
+    static let sizeLimitMessage = "A backup can hold up to \(maximumBytes / blockSize) MiB before compression."
+    private static let headerSize = prefix.count + 8 + saltSize
     private static let invalid = StorageError("Check the password and choose an intact, supported Blunderstudy backup.")
     private static let failed = StorageError("Couldn’t save the encrypted backup. Choose a new filename in a writable folder.")
 
@@ -42,44 +48,67 @@ enum PortableFile {
         return SymmetricKey(data: bytes)
     }
 
-    static func write(_ data: Data, to destination: URL, password: String) throws {
+    @discardableResult
+    static func write(_ data: Data, to destination: URL, password: String,
+                      publication: BackupPublication = .init()) throws -> URL {
         try checkPassword(password)
-        guard (1...maximumBytes).contains(data.count) else {
-            throw StorageError("The backup must contain data and fit within 512 MiB before encryption.")
-        }
-        let name = destination.lastPathComponent
-        guard destination.isFileURL, !destination.hasDirectoryPath, !destination.path.contains("\0"),
-              !name.isEmpty, !name.contains("/") else { throw failed }
-        let directory = open(destination.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard directory >= 0 else { throw failed }
-        defer { close(directory) }
-
+        guard (1...maximumBytes).contains(data.count) else { throw StorageError(sizeLimitMessage) }
+        let compressed = try transform(data, expandingTo: nil)
         var salt = [UInt8](repeating: 0, count: saltSize)
         guard SecRandomCopyBytes(kSecRandomDefault, saltSize, &salt) == errSecSuccess else { throw failed }
-        let header = prefix + word(data.count) + salt
+        let header = prefix + word(compressed.count) + word(data.count) + salt
         let secret = try key(password, salt: salt)
-        let temporary = ".\(UUID().uuidString).tmp"
-        let fd = openat(directory, temporary, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw failed }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        do {
+        return try publication.write(to: destination) { file in
             try file.write(contentsOf: header)
-            for offset in stride(from: 0, to: data.count, by: blockSize) {
+            for offset in stride(from: 0, to: compressed.count, by: blockSize) {
                 try Task.checkCancellation()
-                let start = data.startIndex + offset
-                let block = data[start..<min(start + blockSize, data.endIndex)]
+                let block = compressed[offset..<min(offset + blockSize, compressed.count)]
                 let sealed = try AES.GCM.seal(block, using: secret, authenticating: header + word(offset))
                 guard let combined = sealed.combined else { throw failed }
                 try file.write(contentsOf: combined)
             }
-            try file.synchronize()
-            try file.close()
-            try Task.checkCancellation()
-            guard renameatx_np(directory, temporary, directory, name, UInt32(RENAME_EXCL)) == 0 else { throw failed }
-        } catch {
-            unlinkat(directory, temporary, 0)
-            try Task.checkCancellation()
-            throw failed
+        }
+    }
+
+    /// One bounded LZ4 stream. Require its end marker, exact input
+    /// consumption and exact output size, even for authenticated archives.
+    static func transform(_ data: Data, expandingTo original: Int?) throws -> Data {
+        guard !data.isEmpty else { throw invalid }
+        if let original {
+            guard (1...maximumBytes).contains(original), data.count <= maximumCompressedBytes else { throw invalid }
+        } else if data.count > maximumBytes { throw StorageError(sizeLimitMessage) }
+        let limit = original ?? maximumCompressedBytes
+        let operation = original == nil ? COMPRESSION_STREAM_ENCODE : COMPRESSION_STREAM_DECODE
+        let failure = original == nil ? failed : invalid
+        return try data.withUnsafeBytes { raw in
+            guard let source = raw.bindMemory(to: UInt8.self).baseAddress else { throw failure }
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: blockSize)
+            defer { buffer.deallocate() }
+            var stream = compression_stream(dst_ptr: buffer, dst_size: blockSize,
+                                            src_ptr: source, src_size: data.count, state: nil)
+            guard compression_stream_init(&stream, operation, COMPRESSION_LZ4) == COMPRESSION_STATUS_OK
+            else { throw failure }
+            defer { compression_stream_destroy(&stream) }
+            stream.src_ptr = source
+            stream.src_size = data.count
+            var output = Data()
+            if let original { output.reserveCapacity(original) }
+            while true {
+                try Task.checkCancellation()
+                let before = stream.src_size
+                let room = min(blockSize, limit - output.count + 1)
+                stream.dst_ptr = buffer
+                stream.dst_size = room
+                let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let written = room - stream.dst_size
+                guard status != COMPRESSION_STATUS_ERROR, written <= limit - output.count else { throw failure }
+                output.append(buffer, count: written)
+                if status == COMPRESSION_STATUS_END {
+                    guard stream.src_size == 0, original == nil || output.count == original else { throw failure }
+                    return output
+                }
+                guard written > 0 || stream.src_size < before else { throw failure }
+            }
         }
     }
 
@@ -91,14 +120,14 @@ enum PortableFile {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         var info = stat()
-        let headerSize = prefix.count + 4 + saltSize
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               let header = try? file.read(upToCount: headerSize), header.count == headerSize,
               header.starts(with: prefix) else { throw invalid }
-        let length = header.withUnsafeBytes {
-            Int($0.loadUnaligned(fromByteOffset: prefix.count, as: UInt32.self).bigEndian)
+        let (length, original) = header.withUnsafeBytes { bytes in
+            (Int(bytes.loadUnaligned(fromByteOffset: prefix.count, as: UInt32.self).bigEndian),
+             Int(bytes.loadUnaligned(fromByteOffset: prefix.count + 4, as: UInt32.self).bigEndian))
         }
-        guard (1...maximumBytes).contains(length),
+        guard (1...maximumCompressedBytes).contains(length), (1...maximumBytes).contains(original),
               info.st_size == headerSize + length + ((length + blockSize - 1) / blockSize) * overhead else { throw invalid }
         do {
             let secret = try key(password, salt: Array(header.suffix(saltSize)))
@@ -115,7 +144,7 @@ enum PortableFile {
             }
             guard try file.read(upToCount: 1)?.isEmpty != false else { throw invalid }
             try Task.checkCancellation()
-            return result
+            return try transform(result, expandingTo: original)
         } catch {
             try Task.checkCancellation()
             throw invalid

@@ -25,12 +25,16 @@ struct LibraryBackupSettingsTests {
         let connection = EngineConnection(preferences: preferences)
         let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 560, height: 520),
                               styleMask: .borderless, backing: .buffered, defer: false)
+        // The offscreen host is also the sheet's dismissal target. Reuse it for preview.
+        window.isReleasedWhenClosed = false
         defer { window.contentView = nil }
         let url = directory.appendingPathComponent("Test.blunderstudy")
         var completed = false
+        var saved: URL?
         func display(restoring: Bool, allowed: Bool = true) -> NSView {
             let file = BackupFile(url: url, restoring: restoring)
-            let host = NSHostingView(rootView: LibraryBackupSheet(library: library, file: file, canManage: allowed) {
+            let host = NSHostingView(rootView: LibraryBackupSheet(library: library, file: file, canManage: allowed) { result in
+                saved = result
                 completed = true
             }.environment(connection).environment(\.accessibilityEnabled, true)
                 .environment(\.colorScheme, dark ? .dark : .light))
@@ -51,6 +55,7 @@ struct LibraryBackupSettingsTests {
         let password = UUID().uuidString
         for allowed in [false, true] {
             let host = display(restoring: false, allowed: allowed)
+            try #require(whyNotControl("Include reference collections", in: host) != nil)
             let inputs = fields(host)
             try #require(inputs.count == 2)
             func enabled() -> Bool? { whyNotControl("Create backup", in: host)?.isAccessibilityEnabled?() }
@@ -64,8 +69,27 @@ struct LibraryBackupSettingsTests {
             try await host.waitForUI { enabled() == allowed }
         }
 
-        try await library.exportBackup(to: url, password: password)
+        // The default must try linked collections. Only an explicit retry may omit them.
+        let references = directory.appendingPathComponent("Source/References")
+        let input = directory.appendingPathComponent("Missing.pgn")
+        try Data("1.e4 e5 1-0".utf8).write(to: input)
+        let reference = try await ReferenceSource.importPGN(input, directory: references.appendingPathComponent("Collections"))
+        try JSONEncoder().encode([reference]).write(to: references.appendingPathComponent(CollectionBackup.catalog))
+        try FileManager.default.removeItem(at: reference.file)
+        let form = try #require(window.contentView)
+        try #require(whyNotControl("Create backup", in: form)?.accessibilityPerformPress?() == true)
+        let retry = "Back up without collections"
+        try await form.waitForUI { whyNotControl(retry, in: form)?.isAccessibilityEnabled?() == true }
+        #expect(accessiblePracticeText(form).contains("Missing"))
+        #expect(!completed && !FileManager.default.fileExists(atPath: url.path))
+        try #require(whyNotControl(retry, in: form)?.accessibilityPerformPress?() == true)
+        try await form.waitForUI { completed }
+        #expect(saved == url)
+        let checked = try await library.previewBackup(from: url, password: password)
+        #expect(checked.games == 1 && !checked.includesReferenceCollections)
+        completed = false
         let host = display(restoring: true)
+        #expect(whyNotControl("Include reference collections", in: host) == nil)
         let inputs = fields(host)
         try #require(inputs.count == 1)
         #expect(whyNotControl("Replace library…", in: host) == nil)
@@ -77,6 +101,7 @@ struct LibraryBackupSettingsTests {
         try #require(window.performKeyEquivalent(with: enter))
         try await host.waitForUI { whyNotControl("Replace library…", in: host) != nil }
         #expect(fields(host).isEmpty)
+        #expect(accessiblePracticeText(host).contains("Reference collections were left out"))
         _ = window.performKeyEquivalent(with: enter)
         await Task.yield()
         #expect(!completed && library.games.count == 1)

@@ -177,6 +177,46 @@ struct LibraryBackupTests {
         #expect(source.canCompactHistory && source.games.count == 1)
     }
 
+    @Test func schemaMustBeSupportedBeforeDecodingRecords() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try await open(original)
+        source.confirmImport([try ThinkingTests().timed()])
+        try await source.exportBackup(to: file, password: password)
+        let raw = try PortableFile.read(from: file, password: password)
+        let current = LocalStore.schemaVersion
+        let json = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        #expect(json["schemaVersion"] as? Int == current)
+        let revision = source.changeNumber
+        for version in [current + 1, current - 1, 0] {
+            var modified = json
+            modified["schemaVersion"] = version
+            // A future build can change the game type. The user must still
+            // get the upgrade instruction, before decoding that new shape.
+            if version > current {
+                modified["version"] = "new format"
+                modified["games"] = "new game structure"
+            }
+            let bad = folder.appendingPathComponent("Schema-\(version).blunderstudy")
+            try PortableFile.write(JSONSerialization.data(withJSONObject: modified), to: bad, password: password)
+            do {
+                _ = try await source.previewBackup(from: bad, password: password)
+                Issue.record("Unexpectedly accepted incompatible schema")
+            } catch let error as StorageError {
+                if version > current {
+                    #expect(error.errorDescription == "Update Blunderstudy to restore this backup.")
+                } else {
+                    #expect(error.errorDescription?.contains("older backup") == true)
+                }
+            }
+        }
+        var missing = json
+        missing.removeValue(forKey: "schemaVersion")
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(LibraryBackup.self, from: JSONSerialization.data(withJSONObject: missing))
+        }
+        #expect(source.canCompactHistory && source.changeNumber == revision && source.games.count == 1)
+    }
+
     @Test func cancellationWrongPasswordStalePersonalOrPuzzleStateCannotReplaceAnything() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = try await open(original)
