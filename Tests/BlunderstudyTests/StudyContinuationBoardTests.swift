@@ -29,8 +29,6 @@ struct StudyContinuationBoardTests {
         if physical { lines.append(["e2e4", "e7e5", "f1c4", "g8f6"]) }
         let drill = try StudyDrill(study: study, item: nil, side: .black, start: ["e2e4"], lines: lines)
         try #require(library.enrollStudy(drill))
-        // Give the first reply the oldest due date, independent of card IDs.
-        try #require(library.edit { $0.studyCards?[0].due = .now.addingTimeInterval(-60) })
         try #require(library.beginStudyReviews(minutes: 10))
         if !physical { try #require(library.edit { $0.daily?.studiesOnly = false }) }
 

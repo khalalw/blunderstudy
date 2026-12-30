@@ -16,8 +16,6 @@ struct StudyContinuationTests {
     }
 
     private func begin(_ library: Library, minutes: Int = 10) throws {
-        // Exercise the desired starting board without relying on random UUID ordering.
-        try #require(library.edit { $0.studyCards?[0].due = now.addingTimeInterval(-60) })
         try #require(library.beginStudyReviews(minutes: minutes, now: now))
     }
 
@@ -40,8 +38,8 @@ struct StudyContinuationTests {
         try enroll("1.e4 e5 2.Nf3 *", in: library, at: past)
         // Give exactly one move a real first grade. Make it the second move
         // when testing New, so each case starts with the move at the root.
-        let graded = group == .due ? 0 : 1
-        try #require(library.edit { $0.studyCards?[graded].due = past.addingTimeInterval(-1) })
+        let ungraded = group == .due ? 1 : 0
+        try #require(library.edit { $0.studyCards?[ungraded].due = past.addingTimeInterval(1) })
         try #require(library.beginStudyReviews(minutes: 10, group: .new, now: past))
         let initial = try #require(library.practice.daily)
         let first = try #require(library.studyPrompt)
@@ -168,6 +166,71 @@ struct StudyContinuationTests {
         #expect(Set(next.answers.map(\.uci)) == ["g1f3", "f1c4"])
         #expect(library.practice.daily?.results.first?.due == false)
         #expect(library.practice.daily?.isScheduledReview == true)
+    }
+
+    @Test func newChapterStartsAtItsFirstMoveAndSkipsUnlockTheRest() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try enroll("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.c3 *", in: library)
+        // An earlier enrollment date on a later move must not move it to the front.
+        try #require(library.edit { $0.studyCards?[3].due = now.addingTimeInterval(-60) })
+        try #require(library.beginStudyReviews(minutes: 10, group: .new, now: now))
+        #expect(library.practice.daily?.count == 4)
+        for ply in [0, 2, 4, 6] {
+            let current = try #require(library.practice.daily)
+            let prompt = try #require(library.studyPrompt)
+            #expect(prompt.path.count == ply && prompt.history.isEmpty)
+            try #require(library.advanceToday(current, seconds: 1, completed: false, now: now))
+            let next = try #require(library.practice.daily)
+            try #require(try await library.nextToday(next, linked: [], range: 900...1300, now: now))
+        }
+        #expect(library.practice.daily?.finished == true)
+        #expect(library.practice.availableStudyPrompts(games: [:], at: now, group: .new).count == 4)
+    }
+
+    @Test func sharedFirstMovePrecedesLaterMovesInBothChapters() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try enroll("1.e4 e5 2.Nf3 *", in: library)
+        try enroll("1.e4 c5 2.Nf3 d6 3.d4 *", in: library)
+        let cards = try #require(library.practice.studyCards)
+        let roots = Set(cards.filter { $0.decision.prefix.isEmpty }.map(\.id))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReferencePuzzleStore(file: dir.appendingPathComponent("References.sqlite"))
+        let resources = DailyResources(linked: [], range: 900...1300, store: store, includeStudies: true)
+        for seed in 0..<12 {
+            let session = DailySession(minutes: 10, count: 4, samples: false, seed: UInt64(seed))
+            let planner = DailyPlanner(practice: library.practice, games: [], analyses: [:],
+                                       resources: resources, now: now, session: session)
+            let choices = await planner.choices()
+            #expect(choices.count == 4)
+            let first = try #require(choices.first?.slot.study)
+            #expect(roots.contains(first.cardID))
+        }
+    }
+
+    @Test func newDrawGivesEachChapterEqualOddsRegardlessOfBranchCount() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try enroll("1.e4 c5 *", in: library, side: .black)
+        let small = try #require(library.practice.studyCards?.first?.id)
+        try enroll("1.d4 (1.c4 e5 2.Nc3 Nf6) (1.f4 d5) (1.Nf3 d5) Nf6 2.c4 e6 3.Nc3 Bb4 *",
+                   in: library, side: .black)
+        let cards = try #require(library.practice.studyCards)
+        let starts = Set(cards.filter { $0.decision.prefix.count == 1 }.map(\.id))
+        let resources = DailyResources(linked: [], range: 900...1300, store: .shared)
+        var smallDraws = 0
+        for seed in 0..<100 {
+            let session = DailySession(minutes: 1, count: cards.count, studiesOnly: true, studyGroup: .new,
+                                       samples: false, seed: UInt64(seed))
+            let planner = DailyPlanner(practice: library.practice, games: [], analyses: [:],
+                                       resources: resources, now: now, session: session)
+            let first = try #require(await planner.choices().first?.slot.study)
+            #expect(starts.contains(first.cardID))
+            if first.cardID == small { smallDraws += 1 }
+        }
+        #expect((40...60).contains(smallDraws))
     }
 
     @Test func reenrollingAfterASkipDoesNotRepeatTheBoardInTheSameSession() async throws {

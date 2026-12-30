@@ -164,7 +164,7 @@ struct DailyPlanner: Sendable {
                    origins.contains(where: { blocks(sources[$0], due: card.reviewDate) }) {
                     continue
                 }
-                let slot = card.slot(use: use, turn: StudyReturn(cardID: card.id))
+                let slot = card.slot(use: use, turn: card.startingTurn)
                 candidates.append(DailyChoice(slot: slot, due: card.reviewDate, seconds: pace(.study)))
             }
         }
@@ -361,6 +361,7 @@ extension DailyPlanner {
 
     func select(_ choices: [DailyChoice], using rng: inout DailyRandom) -> [DailyChoice] {
         var pool = choices.shuffled(using: &rng)
+        lazy var starts = NewStudyStarts(practice, turns: choices.compactMap { $0.slot.due ? nil : $0.slot.study })
         var remaining = session.remaining
         var selected = [DailyChoice]()
         var counts = Dictionary(grouping: session.results, by: \.kind).mapValues(\.count)
@@ -405,9 +406,11 @@ extension DailyPlanner {
                     let a = gameRank($0), b = gameRank($1)
                     return a == b ? rank($0) < rank($1) : a < b
                 }
-                // Give the shuffled study pool one entry in a tie with the
-                // best game, regardless of how many openings were enrolled.
-                let study = pool.firstIndex { $0.slot.kind == .study }
+                // Choose from the remaining positions, including after a skip.
+                // The entire repertoire still gets one entry against the best game.
+                let studyIDs = Set(pool.compactMap { $0.slot.study?.cardID })
+                let start = starts.pick(among: studyIDs, using: &rng)
+                let study = pool.firstIndex { $0.slot.kind == .study && $0.slot.study?.cardID == start }
                 let local = [game, study].compactMap { $0 }.shuffled(using: &rng).min { rank($0) < rank($1) }
                 return pool.indices.filter {
                     let kind = pool[$0].slot.kind

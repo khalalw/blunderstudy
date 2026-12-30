@@ -243,6 +243,8 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
+When starting a new line, Today gives each eligible chapter an equal chance and starts with the first available new position on a branch. If you skip that position, you can still practice later moves in the same session.
+
 In Today, play up to five of your moves in a row. After a correct move, Blunderstudy can play an opponent reply from your saved branches if time remains. The reply can vary each time. In **Start practice**, a new move can lead to another new move or a due review. After a review, the line continues only if the next position is also due. Otherwise the line ends and **Next** checks for waiting reviews before introducing any new moves. Feedback at the end shows the moves you played and your notes.
 
 Each position counts separately. It stays new until your first graded attempt sets its review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) keeps a new position new and a due review due.

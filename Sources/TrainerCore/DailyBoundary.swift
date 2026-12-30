@@ -115,11 +115,16 @@ extension Library {
     public func beginStudyReviews(minutes: Int, group: StudyReviewGroup? = nil, now: Date = .now) -> Bool {
         guard ready, !practice.hasSavedSession else { return false }
         let prompts = practice.availableStudyPrompts(games: gamesByID, at: now, group: group)
-        guard let first = prompts.first else { return false }
+        guard !prompts.isEmpty else { return false }
         let session = DailySession(minutes: minutes, count: prompts.count, studiesOnly: true, studyGroup: group,
                                    samples: false, seed: .random(in: .min ... .max))
+        var random = DailyRandom(state: session.seed)
+        let first = prompts.first { $0.group == .due } ??
+            NewStudyStarts(practice, turns: prompts.map(\.startingTurn)).pick(using: &random).flatMap { id in
+                prompts.first { $0.id == id }
+            }
         var draft = practice
-        guard draft.installStudy(first, in: session, games: gamesByID, now: now) else { return false }
+        guard let first, draft.installStudy(first, in: session, games: gamesByID, now: now) else { return false }
         return edit { $0 = draft }
     }
 

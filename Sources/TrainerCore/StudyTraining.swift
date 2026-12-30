@@ -106,6 +106,10 @@ public struct StudyPrompt: Sendable, Identifiable {
     public internal(set) var due: Date
     var reviewDate: Date? { group == .due ? due : nil }
     public let gameID: String?
+
+    var startingTurn: StudyReturn {
+        StudyReturn(cardID: id, linkedIDs: linkedIDs.isEmpty ? nil : linkedIDs)
+    }
 }
 
 struct StudyReturn: Codable, Sendable, Equatable {
@@ -118,6 +122,48 @@ struct StudyReturn: Codable, Sendable, Equatable {
     var answer: String?
     var revealed = false
     var finished: Bool { answer != nil || revealed }
+}
+
+/// Group shared prompts once per preview. Selecting a chapter before
+/// a branch gives small and large chapters the same chance.
+struct NewStudyStarts {
+    private typealias Entry = (prompt: UUID, paths: [[String]])
+    private let chapters: [[Entry]]
+
+    init(_ practice: Practice, turns: [StudyReturn]) {
+        guard !turns.isEmpty else { chapters = []; return }
+        var primary = [UUID: UUID]()
+        for turn in turns {
+            primary[turn.cardID] = turn.cardID
+            for id in turn.linkedIDs ?? [] { primary[id] = turn.cardID }
+        }
+        var grouped = [UUID: [Entry]]()
+        for card in practice.studyCards ?? [] {
+            if let id = primary[card.id] {
+                grouped[card.studyID, default: []].append((id, card.decision.paths))
+            }
+        }
+        // Use saved chapter order so the same seed gives the same result.
+        chapters = practice.studies.compactMap { grouped[$0.id] }
+    }
+
+    func pick(among remaining: Set<UUID>? = nil, using random: inout DailyRandom) -> UUID? {
+        func available(_ entry: Entry) -> Bool { remaining?.contains(entry.prompt) ?? true }
+        let eligible = chapters.filter { $0.contains(where: available) }
+        guard let chapter = eligible.randomElement(using: &random) else { return nil }
+
+        // Each path includes the answer. Only an earlier available board
+        // on that move order blocks a start, never a skipped move or a sibling.
+        let entries = chapter.filter(available)
+        let positions = Set(entries.flatMap { $0.paths.map { $0.dropLast() } })
+        let starts = entries.filter { entry in
+            entry.paths.contains { path in
+                let prefix = path.dropLast()
+                return prefix.indices.allSatisfy { !positions.contains(prefix.prefix($0)) }
+            }
+        }
+        return starts.randomElement(using: &random)?.prompt
+    }
 }
 
 extension Practice {
