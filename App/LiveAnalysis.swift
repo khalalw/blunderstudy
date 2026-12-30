@@ -58,14 +58,14 @@ struct LiveAnalysis: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 if let toggle {
-                    Toggle("Analysis", isOn: toggle).toggleStyle(.switch).controlSize(.small)
+                    Toggle("Engine", isOn: toggle).toggleStyle(.switch).controlSize(.small)
                         .font(.headline).fixedSize()
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Analysis")
+                        .accessibilityLabel("Engine")
                         .accessibilityValue(toggle.wrappedValue ? "On" : "Off")
                         .accessibilityAddTraits(.isToggle)
                         .accessibilityAction { toggle.wrappedValue.toggle() }
-                        .help("Analyze the current position as you step through the game")
+                        .help("Run the engine on the current position as you step through the game")
                     Spacer(minLength: 0)
                 }
                 let title = Text("Stockfish").font(toggle == nil ? .headline : .callout)
@@ -95,10 +95,10 @@ struct LiveAnalysis: View {
                     Spacer()
                     Button("Pause", systemImage: "pause.fill", action: pause)
                         .labelStyle(.iconOnly).buttonStyle(.plain)
-                        .help("Pause automatic analysis on this board")
+                        .help("Pause the engine on this board")
                 }
-                Button("Analysis settings", systemImage: "slider.horizontal.3") { showSettings = true }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Stockfish settings")
+                Button("Engine settings", systemImage: "slider.horizontal.3") { showSettings = true }
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Engine settings")
                     .popover(isPresented: $showSettings) {
                         ProfileEditor(title: "Stockfish", profile: $settings.interactive, interactive: true)
                             .frame(width: 280).padding().onExitCommand { showSettings = false }

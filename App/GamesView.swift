@@ -429,17 +429,20 @@ struct GameReview: View {
     let library: Library
     let back: () -> Void
     @State private var ply: Int
+    @State private var initialMove: Move?
     @State private var inspecting = false
     private let backTitle: String
     private let fromEvidence: Bool
 
-    init(item: LibraryGame, library: Library, startPly: Int = 0, backTitle: String? = nil, back: @escaping () -> Void) {
+    init(item: LibraryGame, library: Library, startPly: Int = 0, initialMove: Move? = nil,
+         backTitle: String? = nil, back: @escaping () -> Void) {
         self.item = item
         self.library = library
         self.back = back
-        fromEvidence = startPly > 0 && backTitle != "Today"
+        fromEvidence = startPly > 0 && backTitle != "Today" && backTitle != "Practice"
         self.backTitle = backTitle ?? (fromEvidence ? "Evidence" : "Games")
         _ply = State(initialValue: startPly)
+        _initialMove = State(initialValue: initialMove)
     }
     @State private var checking = false
     @State private var work: Task<Void, Never>?
@@ -468,6 +471,7 @@ struct GameReview: View {
     @State private var tree: AnalysisBoard?
     @State private var invalidLine = false
     @State private var analyzing = false
+    @State private var autoStartEngine = true
     @State private var showSettings = false
     @State private var linesHidden = false
     @State private var reading: AnalysisReading?
@@ -493,6 +497,11 @@ struct GameReview: View {
                 .preference(key: ReportPracticeKey.self, value: true)
         } else {
             reviewWorkspace
+                .onAppear {
+                    guard let move = initialMove else { return }
+                    initialMove = nil
+                    play(move, from: game.positions[ply], preview: nil)
+                }
                 .whyNot($whyNot)
                 .preference(key: ReportPracticeKey.self, value: whyNot != nil)
                 .onChange(of: decisionIndex, initial: true) { _, index in
@@ -617,6 +626,10 @@ struct GameReview: View {
                     ReferenceLink(side: item.side, gameID: item.id) {
                         try AnalysisBoard(game: game, ply: ply)
                     }.labelStyle(.iconOnly).help("Find this position in reference games")
+                } else if library.showsOpeningNames, let tree, let fork = tree.gameFork {
+                    StudyLink(library: library, item: item, ply: fork, side: item.side, label: "Save line to Studies",
+                              prepare: { try library.reviewStudy(item, variation: tree) })
+                        .fixedSize()
                 }
                 Divider().frame(height: 18)
                 GameAnalysisActions(primary: !ready && !reportMode, item: item, library: library)
@@ -812,6 +825,8 @@ struct GameReview: View {
     }
 
     private func toggle(_ enabled: Bool, preview: Replay?) {
+        // Practice and automatic draws can stop a search without changing this choice.
+        autoStartEngine = enabled
         if !enabled { analyzing = false; return }
         do {
             show(try analysisTree(preview: preview))
@@ -830,7 +845,7 @@ struct GameReview: View {
         do {
             var next = try analysisTree(preview: preview)
             guard next.position == position, next.play(move) else { throw LabError.invalid }
-            if !branching { analyzing = true }
+            if !branching && autoStartEngine { analyzing = true }
             show(next)
         } catch { invalidLine = true }
     }

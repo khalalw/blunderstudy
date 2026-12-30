@@ -267,7 +267,7 @@ struct GameWorkspaceTests {
         let host = controller.view
         let score = "White evaluation -1.5"
         try await host.waitForUI { labels(host).contains(score) }
-        try await press(window, "Analysis")
+        try await press(window, "Engine")
         #expect(try analysisEnabled(in: host))
         if engine.url != nil {
             try await host.waitForUI { engine.interactiveAnalysisActive }
@@ -1024,6 +1024,50 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func latestGameTriesMovesInReviewAndReturnsToTheFork() async throws {
+        let (library, _) = try gameWithSavedMiss()
+        let today = StartView(library: library, sync: .constant(SyncRequests()), manual: false, training: .constant(false),
+                              page: .constant(.today), focus: .constant(.games), startCoordinates: { _ in })
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(today, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 780, height: 542))
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await host.pressSquare("f2", dragTo: "f3")
+            try await host.pressSquare("e7", dragTo: "e5")
+            #expect(whyNotControl("Review game", in: host) != nil)
+            let variation = "Variation, move 2, White, Nc3"
+            try await host.pressSquare("b1", dragTo: "c3")
+            try await host.waitForUI { whyNotControl(variation, in: host)?.isAccessibilitySelected?() == true }
+            #expect(try analysisEnabled(in: host))
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            try await press(window, "Back to Today")
+            try await host.waitForUI { whyNotControl("Review game", in: host) != nil }
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            #expect(whyNotControl("e5, Black Pawn", in: host) != nil)
+
+            try await press(window, "Review game")
+            try await host.waitForUI { whyNotControl("Back to Today", in: host) != nil }
+            #expect(whyNotControl(variation, in: host) == nil)
+            #expect(try !analysisEnabled(in: host))
+            #expect(whyNotControl("e5, Black Pawn", in: host) != nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+
+            let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
+                Position(fen: "8/k1P5/2K5/8/8/8/8/8 w - - 0 1")), goal: .win, evidence: EndgameTables.catalog)
+            try #require(library.startLab(seed))
+            await refresh(window)
+            try await host.pressSquare("b1", dragTo: "c3")
+            #expect(whyNotControl("Review game", in: host) != nil)
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            try await host.pressSquare("g2", dragTo: "g4")
+            #expect(whyNotControl("g4, White Pawn", in: host) != nil)
+            #expect(whyNotControl("Engine", in: host) == nil)
+        }
+    }
+
     @Test func replayCountsAsExposureOnlyAfterNavigating() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -1105,7 +1149,7 @@ struct GameWorkspaceTests {
     }
 
     private func analysisEnabled(in host: NSView) throws -> Bool {
-        let toggle = try #require(whyNotControl("Analysis", in: host))
+        let toggle = try #require(whyNotControl("Engine", in: host))
         let value: String? = toggle.accessibilityValue?()
         try #require(value == "On" || value == "Off")
         return value == "On"
@@ -1152,14 +1196,14 @@ struct GameWorkspaceTests {
             @MainActor func candidates() -> [String] {
                 labels(host).filter { $0.hasPrefix("White evaluation ") && $0.contains(", ") }
             }
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI { engine.interactiveAnalysisActive && !candidates().isEmpty }
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI { !engine.interactiveAnalysisActive && candidates().isEmpty }
 
             try #require(try await key(window, "\u{f703}", code: 124))
             engine.interactive = AnalysisProfile(.quick, interactive: true)
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI {
                 !engine.interactiveAnalysisActive && candidates().contains("White evaluation −M1, Qh4#")
             }
@@ -1181,7 +1225,7 @@ struct GameWorkspaceTests {
             @MainActor func hasLines() -> Bool {
                 !host.visibleControls { $0.hasPrefix("White evaluation ") && $0.contains(", ") }.isEmpty
             }
-            if review { try await press(window, "Analysis") }
+            if review { try await press(window, "Engine") }
             try await host.waitForUI { !engine.interactiveAnalysisActive && hasLines() }
             let board = try boardFrame(in: host)
             let buttons = try replayFrames(in: host)
@@ -1227,13 +1271,13 @@ struct GameWorkspaceTests {
             #expect(whyNotControl("g4, White Pawn", in: host) != nil)
             let frame = try boardFrame(in: host)
             #expect(try !analysisEnabled(in: host))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             try #require(try await key(window, "\u{f702}", code: 123))
             #expect(whyNotControl("g2, White Pawn", in: host) != nil)
             try #require(try await key(window, "\u{f703}", code: 124))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try !analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             #expect(whyNotControl("g4, White Pawn", in: host) != nil)
@@ -1253,7 +1297,7 @@ struct GameWorkspaceTests {
             try #require(best.accessibilityPerformPress?() == true)
             try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
             try #require(try await key(window, "\u{f703}", code: 124))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try boardFrame(in: host) == frame)
             #expect(whyNotControl("f6, Black Knight", in: host) != nil)
             #expect(whyNotControl("Variation, move 2, Black, Nf6", in: host) != nil)
@@ -1290,8 +1334,14 @@ struct GameWorkspaceTests {
             try #require(library.edit { $0.start(items: [.game(item.id, 0)], minutes: 0) })
             try await host.waitForUI { whyNotControl("g1, White Knight", in: host) != nil }
             #expect(whyNotControl(variation, in: host) == nil)
-            #expect(whyNotControl("Analysis", in: host) == nil)
+            #expect(whyNotControl("Engine", in: host) == nil)
             #expect(try await !key(window, "\u{f703}", code: 124))
+
+            try #require(library.edit { $0.finish() })
+            try await host.waitForUI { whyNotControl("Engine", in: host) != nil }
+            #expect(try !analysisEnabled(in: host))
+            try await host.pressSquare("b1", dragTo: "c3")
+            #expect(try analysisEnabled(in: host))
         }
     }
 
@@ -1324,7 +1374,7 @@ struct GameWorkspaceTests {
             #expect(try replayFrames(in: host) == buttons)
             #expect(controls(window)["c3, White Knight"] != nil)
             try expectBottom(.black, in: controls(window))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try !analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             #expect(controls(window)["c3, White Knight"] != nil)
@@ -1356,6 +1406,12 @@ struct GameWorkspaceTests {
             #expect(whyNotControl(variation, in: host) != nil)
             #expect(try boardFrame(in: host) == frame)
 
+            // A new deviation from the recorded game respects the switch too.
+            try await host.pressSquare("d2", dragTo: "d4")
+            #expect(controls(window)["d4, White Pawn"] != nil)
+            #expect(try !analysisEnabled(in: host))
+            try #require(try await key(window, "\u{1b}", code: 53))
+
             // Send repeats without a layout pass between events.
             for (arrow, count, target) in [(NSLeftArrowFunctionKey, 2, "f2, White Pawn"),
                                            (NSRightArrowFunctionKey, 4, "e1, White King, checkmate")] {
@@ -1369,9 +1425,88 @@ struct GameWorkspaceTests {
             try await host.waitForUI { whyNotControl("Move 2, white, g4, Clock 0:09:47", in: host) != nil }
             #expect(whyNotControl(variation, in: host) == nil)
             #expect(try !analysisEnabled(in: host))
+            try await host.pressSquare("d2", dragTo: "d4")
+            #expect(try analysisEnabled(in: host))
             #expect(library.games.first?.game.moves == game.moves)
             #expect(library.practice.attempts.isEmpty && library.practice.studies.isEmpty)
         }
+    }
+
+    @Test func saveReviewLineKeepsTheContinuationAndMergesAtTheGameFork() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let decision = Exercise.game(item.id, 2)
+        try #require(library.edit { $0.scheduleReview(decision, days: 7) })
+        let due = try #require(library.practice.dueDate(decision))
+        let version = try #require(library.analysisVersion(for: item.id))
+        let review = GameReview(item: item, library: library, startPly: 2, backTitle: "Today", back: {})
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 780, height: 542))
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            let save = "Save line to Studies"
+            let first = "Variation, move 2, White, Nc3"
+            let reply = "Variation, move 2, Black, Nc6"
+            #expect(whyNotControl(save, in: host) == nil)
+            let board = try boardFrame(in: host)
+            try await host.pressSquare("b1", dragTo: "c3")
+            try await host.pressSquare("b8", dragTo: "c6")
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(try boardFrame(in: host) == board)
+            #expect(!host.visibleControls(named: save).isEmpty)
+            try await press(window, save)
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            var saved = try #require(library.practice.studies.first)
+            #expect(saved.source == decision)
+            #expect(saved.path == ["b1c3"])
+            #expect(saved.mainLine == ["b1c3", "b8c6"])
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            #expect(whyNotControl("b8, Black Knight", in: host) != nil)
+            saved.note = "Keep this knight here."
+            try #require(library.saveStudy(saved))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            try await host.waitForUI { whyNotControl(first, in: host)?.isAccessibilitySelected?() == true }
+            #expect(whyNotControl(reply, in: host) != nil)
+            try await press(window, "Back to fork")
+            try await host.pressSquare("d2", dragTo: "d4")
+            try await press(window, save)
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            #expect(library.practice.studies.count == 1)
+            var merged = try #require(library.practice.studies.first)
+            #expect(merged.id == saved.id)
+            #expect(merged.path == ["d2d4"])
+            #expect(merged.mainLine == saved.mainLine)
+            merged.go(["b1c3"])
+            #expect(merged.note == saved.note)
+            try await press(window, "Back to game")
+            try await host.waitForUI { whyNotControl("Variation, move 2, White, d4", in: host)?.isAccessibilitySelected?() == true }
+            #expect(whyNotControl(reply, in: host) != nil)
+            #expect(library.games.first?.game.raw == item.game.raw)
+            #expect(library.analysisVersion(for: item.id) == version)
+            #expect(library.practice.attempts.isEmpty)
+            #expect(library.practice.dueDate(decision) == due)
+        }
+    }
+
+    @Test func oversizedReviewLineLeavesTheStudyUntouched() throws {
+        let (library, item) = try gameWithSavedMiss()
+        var tree = try AnalysisBoard(reviewing: item.game, ply: 0)
+        // Separate short knight cycles with pawn moves to avoid an automatic draw.
+        let cycle = ["g1f3", "g8f6", "f3g1", "f6g8"]
+        var moves = [String]()
+        for (index, file) in "abcdehabc".enumerated() {
+            for _ in 0..<3 { moves += cycle }
+            moves += index < 6 ? ["\(file)2\(file)3", "\(file)7\(file)6"] : ["\(file)3\(file)4", "\(file)6\(file)5"]
+        }
+        try tree.openVariation(moves + cycle.prefix(2))
+        try #require(library.saveStudy(try library.reviewStudy(item, variation: tree)))
+        let saved = library.practice.studies
+        tree.goBack(to: 0)
+        try tree.openVariation(moves + cycle.prefix(3))
+        #expect(throws: StorageError.self) { try library.reviewStudy(item, variation: tree) }
+        #expect(library.practice.studies == saved)
     }
 
     @Test func forwardKeepsTheRecordedMoveVisibleAboveATallFork() async throws {

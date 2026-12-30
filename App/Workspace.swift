@@ -469,17 +469,21 @@ struct RecentBoard: View {
     let item: LibraryGame?
     let library: Library
     var onSeek: (Int) -> Void = { _ in }
+    var tryMove: (LibraryGame, Int, Move) -> Void = { _, _, _ in }
     @State private var ply = 0
 
     var body: some View {
         let count = item?.game.moves.count ?? 0
         let index = min(ply, count)
+        let quality = library.showsOpeningNames ? item.flatMap {
+            $0.game.quality(at: index - 1, analysis: library.analyses[$0.id])
+        } : nil
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text(item == nil ? "BLUNDERSTUDY" : "LATEST GAME").font(Desk.caption).tracking(1.2).foregroundStyle(.secondary)
                 Spacer()
                 if let item {
-                    if let quality = item.game.quality(at: index - 1, analysis: library.analyses[item.id]) {
+                    if let quality {
                         Text(quality.rawValue).font(.callout.bold()).lineLimit(1)
                     }
                     Text(item.timeControl).monospacedDigit()
@@ -494,10 +498,15 @@ struct RecentBoard: View {
                 }.padding(.horizontal, 20)
             }
             if let item {
-                GameReplayBoard(item: item, library: library, ply: index,
-                                quality: item.game.quality(at: index - 1, analysis: library.analyses[item.id])) {
-                    go(to: index + 1)
-                }
+                let frame = ReplayFrame(game: item.game, ply: index)
+                ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove, replayPly: index,
+                           sound: .replay, quality: quality, inspectPieces: true, play: { move in
+                    if index < count && move == item.game.moves[index] {
+                        go(to: index + 1)
+                    } else if library.showsOpeningNames {
+                        tryMove(item, index, move)
+                    }
+                })
                 HStack(spacing: 3) {
                     replayButton("Start", "backward.end.fill") { go(to: 0) }.disabled(index == 0)
                     // SwiftUI can keep the shortcut action across renders. Read the live ply in each action.
