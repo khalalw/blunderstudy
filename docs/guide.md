@@ -141,6 +141,10 @@ Variations appear under the turn where they start. Click any move to revisit it.
 
 If you turn **Engine** off, you can keep trying moves and stepping through lines without restarting the search. It stays off until you turn it back on or leave the review. In a new review, trying a different move starts the engine again. Your temporary lines last until you leave the review. Your PGN, report and puzzle grades stay unchanged.
 
+On a variation, choose **Save line to Studies** to keep the whole line shown in the move list, including the moves ahead of you. The study starts where you left the recorded game and opens at the position you’re viewing. Saving another line from the same game and move adds it to that study alongside your notes and other lines. **Back to game** returns to your variation. Saving leaves review dates unchanged.
+
+A study holds up to 511 moves across all branches and 128 half-moves per line. If the line won’t fit, the study stays unchanged.
+
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
 The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. Pausing and resuming keeps the same order.

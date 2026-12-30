@@ -626,6 +626,10 @@ struct GameReview: View {
                     ReferenceLink(side: item.side, gameID: item.id) {
                         try AnalysisBoard(game: game, ply: ply)
                     }.labelStyle(.iconOnly).help("Find this position in reference games")
+                } else if library.showsOpeningNames, let tree, let fork = tree.gameFork {
+                    StudyLink(library: library, item: item, ply: fork, side: item.side, label: "Save line to Studies",
+                              prepare: { try library.reviewStudy(item, variation: tree) })
+                        .fixedSize()
                 }
                 Divider().frame(height: 18)
                 GameAnalysisActions(primary: !ready && !reportMode, item: item, library: library)

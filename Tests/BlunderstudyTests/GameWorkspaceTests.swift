@@ -1432,6 +1432,83 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func saveReviewLineKeepsTheContinuationAndMergesAtTheGameFork() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let decision = Exercise.game(item.id, 2)
+        try #require(library.edit { $0.scheduleReview(decision, days: 7) })
+        let due = try #require(library.practice.dueDate(decision))
+        let version = try #require(library.analysisVersion(for: item.id))
+        let review = GameReview(item: item, library: library, startPly: 2, backTitle: "Today", back: {})
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 780, height: 542))
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            let save = "Save line to Studies"
+            let first = "Variation, move 2, White, Nc3"
+            let reply = "Variation, move 2, Black, Nc6"
+            #expect(whyNotControl(save, in: host) == nil)
+            let board = try boardFrame(in: host)
+            try await host.pressSquare("b1", dragTo: "c3")
+            try await host.pressSquare("b8", dragTo: "c6")
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(try boardFrame(in: host) == board)
+            #expect(!host.visibleControls(named: save).isEmpty)
+            try await press(window, save)
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            var saved = try #require(library.practice.studies.first)
+            #expect(saved.source == decision)
+            #expect(saved.path == ["b1c3"])
+            #expect(saved.mainLine == ["b1c3", "b8c6"])
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            #expect(whyNotControl("b8, Black Knight", in: host) != nil)
+            saved.note = "Keep this knight here."
+            try #require(library.saveStudy(saved))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            try await host.waitForUI { whyNotControl(first, in: host)?.isAccessibilitySelected?() == true }
+            #expect(whyNotControl(reply, in: host) != nil)
+            try await press(window, "Back to fork")
+            try await host.pressSquare("d2", dragTo: "d4")
+            try await press(window, save)
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            #expect(library.practice.studies.count == 1)
+            var merged = try #require(library.practice.studies.first)
+            #expect(merged.id == saved.id)
+            #expect(merged.path == ["d2d4"])
+            #expect(merged.mainLine == saved.mainLine)
+            merged.go(["b1c3"])
+            #expect(merged.note == saved.note)
+            try await press(window, "Back to game")
+            try await host.waitForUI { whyNotControl("Variation, move 2, White, d4", in: host)?.isAccessibilitySelected?() == true }
+            #expect(whyNotControl(reply, in: host) != nil)
+            #expect(library.games.first?.game.raw == item.game.raw)
+            #expect(library.analysisVersion(for: item.id) == version)
+            #expect(library.practice.attempts.isEmpty)
+            #expect(library.practice.dueDate(decision) == due)
+        }
+    }
+
+    @Test func oversizedReviewLineLeavesTheStudyUntouched() throws {
+        let (library, item) = try gameWithSavedMiss()
+        var tree = try AnalysisBoard(reviewing: item.game, ply: 0)
+        // Separate short knight cycles with pawn moves to avoid an automatic draw.
+        let cycle = ["g1f3", "g8f6", "f3g1", "f6g8"]
+        var moves = [String]()
+        for (index, file) in "abcdehabc".enumerated() {
+            for _ in 0..<3 { moves += cycle }
+            moves += index < 6 ? ["\(file)2\(file)3", "\(file)7\(file)6"] : ["\(file)3\(file)4", "\(file)6\(file)5"]
+        }
+        try tree.openVariation(moves + cycle.prefix(2))
+        try #require(library.saveStudy(try library.reviewStudy(item, variation: tree)))
+        let saved = library.practice.studies
+        tree.goBack(to: 0)
+        try tree.openVariation(moves + cycle.prefix(3))
+        #expect(throws: StorageError.self) { try library.reviewStudy(item, variation: tree) }
+        #expect(library.practice.studies == saved)
+    }
+
     @Test func forwardKeepsTheRecordedMoveVisibleAboveATallFork() async throws {
         let library = Library()
         library.useTemporaryLibrary()

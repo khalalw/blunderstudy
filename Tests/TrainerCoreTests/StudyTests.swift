@@ -43,6 +43,34 @@ struct StudyTests {
         #expect(item.game.raw == original)
     }
 
+    @Test func lineLimitCountsOnlyNewNodesAndRejectsPartialSaves() throws {
+        let item = try fixture.timed()
+        var study = try #require(Study(item: item, ply: 0, title: "Replies"))
+        let start = item.game.positions[0]
+        // Fill 510 moves, leaving room for only the first move of a new branch.
+        outer: for first in start.legalMoves {
+            let after = start.playing(first)
+            for reply in after.legalMoves {
+                for next in after.playing(reply).legalMoves {
+                    study.go([])
+                    try study.add([first, reply, next], in: item)
+                    if study.nodes.count >= 511 { break outer }
+                }
+            }
+        }
+        while study.nodes.count > 511 { study.removeBranch() }
+        study.go([])
+        let saved = study
+        let move = try #require(start.legalMoves.last)
+        let reply = try #require(start.playing(move).legalMoves.first)
+        #expect(throws: StorageError.self) { try study.add([move, reply], in: item) }
+        #expect(study == saved)
+        try study.add(move, in: item)
+        study.go([])
+        try study.add(move, in: item)
+        #expect(study.nodes.count == 512)
+    }
+
     @Test func wrongSourceIllegalAndPartialImportsAreAtomic() throws {
         let item = try fixture.timed()
         var study = try #require(Study(item: item, ply: 1, title: "Black"))

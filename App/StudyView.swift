@@ -8,6 +8,25 @@ private extension LibraryGame {
     }
 }
 
+extension Library {
+    fileprivate func gameStudy(_ item: LibraryGame, at ply: Int) -> Study? {
+        practice.studies.first { $0.gameID == item.id && $0.ply == ply }
+            ?? Study(item: item, ply: ply, title: "\(item.opening) · \(item.date) · ply \(ply)")
+    }
+
+    func reviewStudy(_ item: LibraryGame, variation tree: AnalysisBoard) throws -> Study {
+        guard let fork = tree.gameFork, var study = gameStudy(item, at: fork),
+              let line = tree.variations(after: fork).first(where: { steps in
+                  steps.contains { $0.id == tree.currentID }
+              }) else { throw LabError.invalid }
+        // Add the displayed continuation, then return to the selected move.
+        study.go([])
+        try study.add(line.map(\.move), in: item)
+        study.go(line.prefix(tree.ply - fork).map(\.move.uci))
+        return study
+    }
+}
+
 struct StudyLink: View {
     let library: Library
     var item: LibraryGame?
@@ -47,7 +66,8 @@ struct StudyLink: View {
             Button("OK") {}
         } message: { Text(issue ?? "") }
         .workspaceDestination(isPresented: $showing) {
-            Notebook(library: library, item: item, ply: ply, opened: opened, seed: prepared ?? seed, side: side, repertoire: repertoire, resumePath: resumePath)
+            Notebook(library: library, item: item, ply: ply, opened: opened, seed: seed, prepared: prepared,
+                     side: side, repertoire: repertoire, resumePath: resumePath)
                 .analysisHost("Back to study")
         }
     }
@@ -69,6 +89,7 @@ private struct Notebook: View {
     let ply: Int
     let opened: Date
     let seed: Study?
+    var prepared: Study?
     let side: BoardPerspective?
     let repertoire: Bool
     let resumePath: [String]?
@@ -153,7 +174,7 @@ private struct Notebook: View {
 
     private func editor(_ entry: Study) -> some View {
         StudyDetail(library: library, id: entry.id, side: side, lines: lines,
-                    directBack: directFromGame ? (seed != nil ? "Back" : "Back to game") : nil,
+                    directBack: directFromGame ? (item == nil ? "Back" : "Back to game") : nil,
                     showStudies: showStudies, switchStudy: { selected = $0 })
     }
 
@@ -189,19 +210,20 @@ private struct Notebook: View {
             initialized = true
             lines = repertoire
             chapterSide = side ?? .white
-            if let seed {
-                let existing = library.practice.studies.first { $0.id == seed.id }
-                var entry = existing ?? seed
+            if let source = prepared ?? seed {
+                let existing = library.practice.studies.first { $0.id == source.id }
+                // An ordinary link reopens fresh notes. A prepared line includes edits to that version.
+                var entry = prepared ?? existing ?? source
                 if let resumePath { entry.go(resumePath) }
-                guard library.saveStudy(entry, resumeSeconds: existing == nil ? nil : 0) else { error = true; return }
+                guard library.saveStudy(entry, resumeSeconds: existing == nil ? nil : 0,
+                                        replacing: existing == nil ? nil : prepared?.updated) else { error = true; return }
                 directFromGame = true
                 selected = entry
                 return
             }
             guard let item else { return }
-            let saved = library.practice.studies.first { $0.gameID == item.id && $0.ply == ply }
-            if let entry = saved ?? Study(item: item, ply: ply, title: "\(item.opening) · \(item.date) · ply \(ply)"),
-               library.saveStudy(entry, resumeSeconds: saved == nil ? nil : Date.now.timeIntervalSince(opened)) {
+            if let entry = library.gameStudy(item, at: ply),
+               library.saveStudy(entry, resumeSeconds: Date.now.timeIntervalSince(opened)) {
                 directFromGame = true
                 selected = entry
             } else { error = true }

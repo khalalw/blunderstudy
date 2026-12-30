@@ -102,14 +102,28 @@ public struct Study: Codable, Sendable, Identifiable, Equatable {
     }
 
     public mutating func add(_ move: Move, in item: LibraryGame?) throws {
-        let line = try legalLine(in: item)
-        guard line.ended == nil, line.board.legalMoves.contains(move), path.count < 128 else { throw LabError.invalid }
-        let target = path + [move.uci]
-        if !nodes.contains(where: { $0.id == target }) {
-            guard nodes.count < 512 else { throw StorageError("Start a new study after 511 moves.") }
-            nodes.append(StudyNode(id: target))
+        try add([move], in: item)
+    }
+
+    /// Validate the history once and commit only a complete line.
+    public mutating func add(_ moves: [Move], in item: LibraryGame?) throws {
+        guard path.count + moves.count <= 128 else {
+            throw StorageError("A study line can contain at most 128 half-moves.")
         }
-        path = target
+        var line = try legalLine(in: item)
+        var next = self
+        for move in moves {
+            guard line.ended == nil, line.board.legalMoves.contains(move) else { throw LabError.invalid }
+            line.append(move)
+            next.path.append(move.uci)
+            if !next.nodes.contains(where: { $0.id == next.path }) {
+                guard next.nodes.count < 512 else {
+                    throw StorageError("A study can contain at most 511 moves across all lines.")
+                }
+                next.nodes.append(StudyNode(id: next.path))
+            }
+        }
+        self = next
     }
 
     public mutating func removeBranch() {
