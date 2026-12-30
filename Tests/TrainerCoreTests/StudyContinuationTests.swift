@@ -101,6 +101,45 @@ struct StudyContinuationTests {
         #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [2, 1])
     }
 
+    @Test func mixedReviewStopsBeforeANewMoveAndDrawsTheNextReview() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let past = now.addingTimeInterval(-172800)
+        try enroll("1.e4 e5 2.Nf3 Nc6 3.Bc4 *", in: library, at: past)
+        // Learn moves one and three before the middle move becomes available.
+        try #require(library.edit {
+            $0.studyCards?[1].due = now
+            $0.studyCards?[2].due = past.addingTimeInterval(60)
+        })
+        for date in [past, past.addingTimeInterval(60)] {
+            try #require(library.beginStudyReviews(minutes: 5, group: .new, now: date))
+            let session = try #require(library.practice.daily)
+            let prompt = try #require(library.studyPrompt)
+            try #require(library.answerStudy(prompt, move: nil, session: session, now: date))
+            try #require(library.advanceToday(session, seconds: 1, finish: true, now: date))
+            try #require(library.endToday(try #require(library.practice.daily)))
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReferencePuzzleStore(file: dir.appendingPathComponent("References.sqlite"))
+        let plan = try #require(await library.todayPlan(minutes: 5, unlimited: false, samples: false,
+            linked: [], range: 900...1300, store: store, now: now, includeStudies: true))
+        #expect(plan.due == 2 && plan.count == 3)
+        try #require(await library.beginMixedToday(plan, preview: #require(plan.daily), now: now))
+        let first = try #require(library.practice.daily)
+        #expect(first.isScheduledReview && library.studyPrompt?.path == [])
+        try answer("e4", in: library)
+        try #require(library.practice.daily?.studyAnswered == true)
+        try #require(library.advanceToday(first, seconds: 1, now: now))
+        let next = try #require(library.practice.daily)
+        try #require(try await library.nextToday(next, linked: [], range: 900...1300, store: store,
+                                                now: now, includeStudies: true))
+        #expect(library.practice.daily?.isScheduledReview == true)
+        #expect(library.studyPrompt?.path == ["e2e4", "e7e5", "g1f3", "b8c6"])
+        #expect(library.practice.studyCards?[1].card == nil)
+    }
+
     @Test func mixedLinePrefersDueBranchAndKeepsTheEnrolledMoveOrder() throws {
         let library = Library()
         library.useTemporaryLibrary()

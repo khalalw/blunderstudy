@@ -107,7 +107,9 @@ extension Practice {
         // Never revive a skipped board or another source already used in a
         // mixed session. Within this line the same source is expected.
         let earlier = daily.used.dropLast(prompt.history.count)
-        let prompts = availableStudyPrompts(games: games, at: now, group: daily.studyGroup, following: branches)
+        // Return to the planner before introducing new material after a review.
+        let group = daily.isScheduledReview ? .due : daily.studyGroup
+        let prompts = availableStudyPrompts(games: games, at: now, group: group, following: branches)
         let choices = prompts.filter { candidate in
             let use = candidate.use(in: games)
             let since = candidate.reviewDate ?? .distantPast
