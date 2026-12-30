@@ -684,10 +684,10 @@ struct GameReview: View {
             if let quality = game.quality(at: index, analysis: job) {
                 HStack {
                     QualityMark(quality: quality).accessibilityHidden(true)
-                    Text(quality.rawValue).font(.callout.weight(.medium))
+                    Text(game.missedChance(at: index, analysis: job)?.rawValue ?? quality.rawValue).font(.callout.weight(.medium))
                 }
             } else if job?.disputed(index) != true {
-                Text(result.verdict).font(.callout.weight(.medium))
+                Text(game.missedChance(at: index, analysis: job)?.rawValue ?? result.verdict).font(.callout.weight(.medium))
             }
             if ply != index || line != nil {
                 GameCommentary(item: item, library: library, index: index)
@@ -751,6 +751,10 @@ struct GameReview: View {
         let selected = ply == index + 1
         let san = game.san[index]
         let number = String(game.positions[index].fullmoveNumber)
+        let chance = review == nil ? nil : game.missedChance(at: index, analysis: job)
+        let descriptions: [String?] = ["Move " + number, mover.rawValue, san,
+                                       chance?.rawValue ?? quality?.rawValue,
+                                       score.map { "White evaluation " + $0 }, clock.map { "Clock " + $0 }]
         return Button { go(index + 1) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 3) {
@@ -774,9 +778,7 @@ struct GameReview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(["Move " + number, mover.rawValue, san, quality?.rawValue,
-                             score.map { "White evaluation " + $0 }, clock.map { "Clock " + $0 }]
-            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(descriptions.compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

@@ -269,9 +269,11 @@ struct GameReportView: View {
                         let index = ply - 1
                         HStack {
                             Text(moveLabel(index)).font(.system(size: 16, weight: .semibold))
-                            if let mark = game.quality(at: index, analysis: library.analyses[item.id]) {
-                                QualityMark(quality: mark).accessibilityHidden(true)
-                                Text(mark.rawValue).font(.callout).foregroundStyle(.secondary)
+                            let job = library.analyses[item.id]
+                            let mark = game.quality(at: index, analysis: job)
+                            if let mark { QualityMark(quality: mark).accessibilityHidden(true) }
+                            if let label = game.missedChance(at: index, analysis: job)?.rawValue ?? mark?.rawValue {
+                                Text(label).font(.callout).foregroundStyle(.secondary)
                             }
                         }
                         let row = report.moves[index]
@@ -330,7 +332,7 @@ struct GameReportView: View {
                                 let mine = game.positions[index].turn == item.side
                                 Text(mine ? "You" : "Opponent").foregroundStyle(.secondary)
                                 let mark = game.quality(at: index, analysis: library.analyses[item.id]) ?? .mistake
-                                Text(mark.rawValue)
+                                Text(game.missedChance(at: index, analysis: library.analyses[item.id])?.rawValue ?? mark.rawValue)
                             }
                             .padding(8).background(index + 1 == ply ? Desk.accent.opacity(0.13) : Desk.inset)
                             .contentShape(Rectangle())

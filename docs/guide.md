@@ -133,6 +133,8 @@ In **Games**, search by player, date, result, time control or [opening name or E
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
+**Missed win** means both checks found a winning advantage that slipped to an equal or worse position. This is an engine estimate. **Missed mate** identifies a missed checkmate. **Missed draw** needs a concrete drawing resource, such as a legal draw claim or a tablebase result. A broader **Missed opportunity** can mean you could have punished an earlier mistake. These descriptions leave your practice grades unchanged.
+
 Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** to return. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
 
 Choose **Check** or **Recheck** in the move list for a fresh local comparison of that move. Only your own moves count toward personal practice and statistics.
