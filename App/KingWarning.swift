@@ -50,17 +50,17 @@ enum ResultBadge: Shape {
     private var isPracticeMark: Bool { self == .correct || self == .miss }
 
     func boardDiameter(square: Int, side: BoardPerspective, size: CGFloat) -> CGFloat {
-        // Only the top-right display cell pushes the badge fully onto the piece.
+        // Keep the top-right badge smaller where both board edges meet.
         let topRight = side.cell(for: square) == 7
         if isPracticeMark { return size * (topRight ? 0.28 : 0.35) }
         return size * (topRight ? 0.39 : 0.49)
     }
 
-    func mark(_ square: Int, side: BoardPerspective, size: CGFloat) -> some View {
+    func mark(_ square: Int, side: BoardPerspective, size: CGFloat, padding: CGFloat = 0) -> some View {
         let diameter = boardDiameter(square: square, side: side, size: size)
         return icon(diameter: diameter)
             .shadow(color: .black.opacity(isPracticeMark ? 0.24 : 0.33), radius: diameter * 0.06, y: diameter * 0.04)
-            .position(badgeCenter(square: square, side: side, size: size, diameter: diameter))
+            .position(badgeCenter(square: square, side: side, size: size, diameter: diameter, padding: padding))
     }
 
     func icon(diameter: CGFloat) -> some View {
@@ -122,9 +122,11 @@ enum ResultBadge: Shape {
     }
 }
 
-func badgeCenter(square: Int, side: BoardPerspective, size: CGFloat, diameter: CGFloat) -> CGPoint {
+func badgeCenter(square: Int, side: BoardPerspective, size: CGFloat, diameter: CGFloat, padding: CGFloat = 0) -> CGPoint {
     let cell = side.cell(for: square)
     let x = CGFloat(cell % 8 + 1) * size - diameter * 0.22
     let y = CGFloat(cell / 8) * size + diameter * 0.22
-    return CGPoint(x: min(size * 8 - diameter / 2, x), y: max(diameter / 2, y))
+    // Let move badges straddle the outer grid lines within the board's padding.
+    let limit = diameter / 2 - padding
+    return CGPoint(x: min(size * 8 - limit, x), y: max(limit, y))
 }
