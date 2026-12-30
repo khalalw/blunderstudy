@@ -204,7 +204,7 @@ struct StartView: View {
                 choice("Saved reviews", "bookmark", "Return to a saved position.") { focus = .saved }
             }
             Divider()
-            choice("Endgame Lab", "flag.checkered", "Open in Play", action: showLabSetup)
+            choice("Endgame Lab", "flag.checkered", "Open in Play") { showLabSetup() }
         case .games:
             Group {
                 if let available {

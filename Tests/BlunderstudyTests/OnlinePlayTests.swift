@@ -459,8 +459,12 @@ struct OnlinePlayTests {
             window.contentView = host
             let action = mode == .lab ? "Start endgame" : mode == .sparring ? "Start game" : "Back to Play"
             try await host.waitForUI { whyNotControl(action, in: host) != nil }
-            let pawn = mode == .lichess ? "e4, White Pawn" : "e2, White Pawn"
-            #expect(whyNotControl(pawn, in: host) != nil)
+            let square: String = switch mode {
+            case .sparring: "e2, White Pawn"
+            case .lab: "c3, White Rook"
+            case .lichess: "e4, White Pawn"
+            }
+            #expect(whyNotControl(square, in: host) != nil)
             #expect(play.phase == .finished && play.game?.moves.count == 2)
         }
     }

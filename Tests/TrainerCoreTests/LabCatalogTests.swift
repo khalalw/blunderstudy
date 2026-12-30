@@ -6,6 +6,43 @@ import Testing
 struct LabCatalogTests {
     let fen = "8/k1P5/2K5/8/8/8/8/8 w - - 0 1"
 
+    @Test func previewKeepsBlindPositionsHiddenAndNeverCommitsAReview() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let line = try LabLine(start: Position(fen: "8/5pk1/1r4p1/3p4/3P4/2R3P1/5PK1/8 b - - 0 1"))
+        let blind = LabExercise(source: .reference("fixture", 1, 0), line: line, goal: .draw, evidence: "Fixture")
+        var saved = LabExercise(source: .study("Private title"), line: line, goal: .draw, evidence: "Fixture")
+        saved.savedByPlayer = true
+        func preview() async throws -> LabSuggestion? {
+            try await library.labPreview(linked: ["fixture"], engineAvailable: true, at: now)
+        }
+        try #require(library.edit { $0.editLab { $0.insert(blind) } })
+        #expect(try await preview() == nil)
+        try #require(library.edit { $0.editLab { $0.insert(saved) } })
+        #expect(try await library.labPreview(linked: [], engineAvailable: false, at: now) == nil)
+        // A different source with the same layout must not replace the selected history.
+        #expect(try await preview() == nil)
+        let ready = try #require(try await library.labPreview(linked: [], engineAvailable: true, at: now))
+        #expect(ready.exercise == saved && ready.selection == .fresh && ready.exercise.side == .black)
+        try #require(library.edit { practice in
+            practice.editLab { book in
+                book.schedule(saved, success: false, at: now, in: LabRun(seed: saved, selection: .fresh, now: now))
+            }
+        })
+        let revision = library.changeNumber
+        let book = library.lab
+        #expect(try await preview() == nil)
+        let due = try #require(try await library.labPreview(linked: [], engineAvailable: true,
+                                                         at: now.addingTimeInterval(86400)))
+        #expect(due.selection == .due && due.exercise == saved)
+        let task = Task { try await library.labPreview(linked: [], engineAvailable: true) }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(library.changeNumber == revision && library.lab == book)
+        #expect(library.practice.measurements == nil && library.practice.attempts.isEmpty)
+    }
+
     @Test func studyRequiresACompleteHistoryAndOfflineSource() async throws {
         let study = try await LabStudy.parse(name: "  Composition  ", original: Data(fen.utf8), ply: 0)
         #expect(study.source == .study("Composition"))

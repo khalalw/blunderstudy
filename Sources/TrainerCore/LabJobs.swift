@@ -11,6 +11,34 @@ public extension Library {
         try await labJobs.suggestLab(using: engine, linked: linked, at: now)
     }
 
+    /// Only show positions the player has already encountered. Looking at Play
+    /// must not run a search, expose a transfer test or spend a practice turn.
+    func labPreview(linked: Set<String>, engineAvailable: Bool, at now: Date = .now) async throws -> LabSuggestion? {
+        try Task.checkCancellation()
+        guard lab.current == nil else { return nil }
+        if let due = try await dueLabReview(linked: linked, engineAvailable: engineAvailable, at: now) {
+            return due
+        }
+
+        // Leave progression and any unseen material to the normal draw at Start.
+        guard !lab.cards.values.contains(where: { card in
+            guard let path = card.path else { return false }
+            return path.stage != nil && path.available <= now
+        }) else { return nil }
+        // nextLab considers personal positions before studies. Without a search
+        // we can only promise a study when no personal candidate can precede it.
+        guard lab.catalogCount > 0 else { return nil }
+        let seen = lab.seenPositions
+        let saved = lab.positions(linked: linked).flatMap(\.choices)
+        guard let seed = saved.first(where: {
+            (games.isEmpty || $0.source.gameID != nil) && !seen.contains($0.line.key) &&
+                ($0.line.board.smallEnding || engineAvailable) && validForLab($0)
+        }), seed.savedByPlayer == true,
+            !practice.reservedReviewBoards(in: gamesByID, at: now).contains(seed.line.board.practiceKey)
+        else { return nil }
+        return try await labReview([seed], selection: .fresh, linked: linked, engineAvailable: engineAvailable)
+    }
+
     /// Preview and launch must agree on eligibility, even if a collection or its tables are offline.
     func dueLabReview(linked: Set<String>, engineAvailable: Bool, at now: Date = .now) async throws -> LabSuggestion? {
         try await labReview(practice.dueLabReviews(in: gamesByID, at: now), selection: .due,

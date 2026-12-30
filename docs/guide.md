@@ -101,6 +101,8 @@ Press **⌘8** or choose **Practice something else…** on Today between session
 
 Choose **Play → Endgame Lab** to convert a win or hold a draw. Play opens on Sparring the first time and remembers your last tab. [Syzygy](#syzygy-endgames) gives exact results in supported endings with up to five pieces, counting both kings. Larger supported endings use local Stockfish estimates.
 
+When the board says **White to move** or **Black to move**, Start opens the displayed position. **Example position** marks a sample diagram while your next ending is hidden or unavailable. Previewing an ending leaves your attempt and review date untouched.
+
 1. Choose an opponent strength. This controls the defense. Use **Positions…** to pick a particular starting position. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
 2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses the game. Choose **Play → Endgame Lab → Resume endgame** to continue.
 3. A first verified miss or hint schedules a review in 24 hours. Choose **Review due ending** to update it. Later exercises can vary the defense. Check conversions, holds and assisted attempts in **Progress → Practice history → Endgames**.

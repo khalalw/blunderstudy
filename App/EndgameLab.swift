@@ -31,13 +31,14 @@ struct LabLaunch: View {
     @Environment(LocalEngine.self) private var engine
     var options = LabOptions()
     let library: Library
+    let preview: LabSuggestion?
+    let confident: LabSuggestion?
+    let clearPreview: () -> Void
     @Environment(\.savedPracticePresented) private var training
     @Environment(\.openLab) private var open
     private enum Launch { case next, confident }
     @State private var launch: Launch?
     private var loading: Bool { launch != nil }
-    @State private var review: LabSuggestion?
-    @State private var confident: LabSuggestion?
     @State private var notice: String?
 
     var body: some View {
@@ -45,7 +46,19 @@ struct LabLaunch: View {
             if library.lab.current != nil {
                 PausedPractice(library: library, training: training, labOnly: !library.practice.dailyOwnsLab)
             } else {
-                Label("Endgame Lab", systemImage: "flag.checkered").font(.trainingTitle)
+                HStack {
+                    Label("Endgame Lab", systemImage: "flag.checkered").font(.trainingTitle)
+                    Spacer()
+                    Group {
+                        if let preview {
+                            Text("\(preview.exercise.side.rawValue.capitalized) to move")
+                        } else {
+                            Text("Example position")
+                                .help("Your practice position appears when you start.")
+                        }
+                    }
+                    .font(.callout).foregroundStyle(Desk.muted)
+                }
                 Text(options.mode == .coach
                      ? "Pause after each verified move to learn the idea and compare alternatives."
                      : "Play without interruptions. Review the move that changed the result.")
@@ -62,20 +75,12 @@ struct LabLaunch: View {
                             .font(.callout).foregroundStyle(Desk.muted)
                     }
                 }
-                Button(loading ? "Cancel" : review != nil ? "Review due ending" : "Start endgame") {
+                Button(loading ? "Cancel" : preview?.selection == .due ? "Review due ending" : "Start endgame") {
                     launch = loading ? nil : .next
                 }
                 .buttonStyle(DeskButton(primary: true, wide: true))
                 .keyboardShortcut(.defaultAction)
-                .task(id: engine.url) {
-                    let linked = await ReferenceShelf.linkedCollections()
-                    let next = try? await library.dueLabReview(linked: linked, engineAvailable: engine.url != nil)
-                    guard !Task.isCancelled else { return }
-                    review = next
-                    let miss = try? await library.confidentLabReview(linked: linked, engineAvailable: engine.url != nil)
-                    if !Task.isCancelled { confident = miss }
-                }
-                if let confident, confident.exercise != review?.exercise {
+                if let confident, confident.exercise.line.board != preview?.exercise.line.board {
                     Button("Review a confident endgame miss") { launch = .confident }
                         .buttonStyle(DeskButton(wide: true))
                         .disabled(loading)
@@ -130,14 +135,25 @@ struct LabLaunch: View {
             defer { if !Task.isCancelled { launch = nil } }
             do {
                 let suggestion: LabSuggestion
-                if let selected = request == .confident ? confident : review {
+                if request == .confident, let selected = confident {
                     try await selected.exercise.checkTables()
                     suggestion = selected
                 } else {
                     guard request == .next else { throw LabError.changed }
                     let linked = await ReferenceShelf.linkedCollections()
-                    guard let next = try await library.suggestLab(using: engine, linked: linked) else { throw LabError.noGoal }
-                    suggestion = next
+                    if let preview {
+                        let current = try await library.labPreview(linked: linked, engineAvailable: engine.url != nil)
+                        try Task.checkCancellation()
+                        guard current?.exercise == preview.exercise, current?.selection == preview.selection else {
+                            clearPreview()
+                            notice = "Available positions changed. Start again to load the next ending."
+                            return
+                        }
+                        suggestion = preview
+                    } else {
+                        guard let next = try await library.suggestLab(using: engine, linked: linked) else { throw LabError.noGoal }
+                        suggestion = next
+                    }
                 }
                 try Task.checkCancellation()
                 try checkLabSource(suggestion.exercise)
@@ -147,7 +163,7 @@ struct LabLaunch: View {
                 open()
             } catch {
                 if !Task.isCancelled {
-                    if request == .confident { confident = nil } else { review = nil }
+                    clearPreview()
                     notice = error.localizedDescription
                 }
             }

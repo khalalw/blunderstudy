@@ -321,6 +321,50 @@ struct TodayStartTests {
         #expect(library.practice.attempts.last?.activeSeconds == 11)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func endgamePreviewFollowsAvailabilityAndLaunchesTheDisplayedBoard() async throws {
+        _ = NSApplication.shared
+        let id = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let library = Library(preferences: defaults)
+        library.useTemporaryLibrary()
+        let engine = LocalEngine(preferences: defaults)
+        defer { engine.disconnect() }
+        let engineURL = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"]))
+        let line = try LabLine(start: Position(fen: "8/5pk1/1r4p1/3p4/3P4/2R3P1/5PK1/8 b - - 0 1"))
+        var seed = LabExercise(source: .study("Private title"), line: line, goal: .draw, evidence: "Fixture")
+        seed.savedByPlayer = true
+        try #require(library.edit { $0.editLab { $0.insert(seed) } })
+        let revision = library.changeNumber
+        let view = PlayView(library: library, page: .constant(.play), destination: .constant(.lab))
+            .environment(OnlinePlay(defaults: defaults)).environment(engine)
+            .environment(\.accessibilityEnabled, true).defaultAppStorage(defaults)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+        func visible(_ label: String) -> Bool { whyNotControl(label, in: host) != nil }
+        try await host.waitForUI { visible("b5, Black Pawn") && !visible("d5, Black Pawn") }
+        try await engine.connect(engineURL)
+        try await host.waitForUI { visible("d5, Black Pawn") }
+        let king = try #require(whyNotControl("g7, Black King", in: host)?.accessibilityFrame?())
+        let other = try #require(whyNotControl("g2, White King", in: host)?.accessibilityFrame?())
+        #expect(king.midY < other.midY)
+        #expect(!visible("Private title") && !visible("Defend a draw") && !visible("Best move"))
+        engine.disconnect()
+        try await host.waitForUI { visible("b5, Black Pawn") && !visible("d5, Black Pawn") }
+        try await engine.connect(engineURL)
+        try await host.waitForUI { visible("d5, Black Pawn") }
+        #expect(library.changeNumber == revision && library.lab.current == nil)
+        try #require(try sendReturn(window))
+        try await waitFor { library.lab.current != nil }
+        #expect(library.lab.current?.seed == seed && library.lab.current?.side == .black)
+        #expect(library.practice.attempts.isEmpty && library.lab.cards.isEmpty)
+    }
+
     @Test func dueEndingLaunchChecksEligibilityAndPreservesTheCard() async throws {
         let library = Library()
         library.useTemporaryLibrary()
