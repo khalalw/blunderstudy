@@ -221,7 +221,7 @@ struct GameWorkspaceTests {
         }
     }
 
-    @Test func moveListUpdatesOpponentAnalysisAndHidesItDuringPractice() async throws {
+    private func gameWithScoredReply(centipawns: Int = 0) throws -> (Library, LibraryGame, GameAnalysis) {
         let library = Library()
         library.useTemporaryLibrary()
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
@@ -229,7 +229,7 @@ struct GameWorkspaceTests {
         library.confirmImport([item], analyze: true)
         var job = try #require(library.analyses[item.id])
         let generation = job.generation
-        let line = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv e7e5"))
+        let line = try #require(SearchLine("info depth 12 score cp \(centipawns) wdl 0 1000 0 pv e7e5"))
         let pair = ReviewStanding(Comparison(best: line, played: line, practiceTolerance: false))
         let result = Assessment(best: line.root, bestLine: line.moves, playedLine: line.moves,
                                 verdict: "", detail: "", stable: true, grade: .sound,
@@ -237,6 +237,64 @@ struct GameWorkspaceTests {
                                 reviewEvidence: .init(early: pair, late: pair, playedWasBest: true))
         try job.recordReply(.init(assessment: result, engine: "Fixture", checked: .now), at: 1, in: item, screening: true)
         try #require(job.generation == generation)
+        return (library, item, job)
+    }
+
+    @Test func focusShowsSavedScoreWhileAnalysisIsOn() async throws {
+        _ = NSApplication.shared
+        let (library, item, job) = try gameWithScoredReply(centipawns: 150)
+        library.checkpoint([job])
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "evaluationBar")
+        let engine = LocalEngine(preferences: defaults)
+        if let path = ProcessInfo.processInfo.environment["STOCKFISH_PATH"] {
+            try await engine.connect(URL(fileURLWithPath: path))
+            engine.interactive.preset = .max
+        }
+        defer { engine.disconnect() }
+        let review = GameReview(item: item, library: library, startPly: 2, back: {})
+            .defaultAppStorage(defaults)
+            .environment(OnlinePlay(defaults: defaults)).environment(engine).environment(library)
+            .environment(\.accessibilityEnabled, true)
+        let controller = NSHostingController(rootView: review)
+        let window = NSWindow(contentViewController: controller)
+        window.setFrame(NSRect(x: -3500, y: -3500, width: 1140, height: 760), display: true)
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentViewController = nil }
+        let host = controller.view
+        let score = "White evaluation -1.5"
+        try await host.waitForUI { labels(host).contains(score) }
+        try await press(window, "Analysis")
+        #expect(try analysisEnabled(in: host))
+        if engine.url != nil {
+            try await host.waitForUI { engine.interactiveAnalysisActive }
+        }
+        let button = try #require(window.toolbar?.items.first { $0.label == "Focus mode" }?.view)
+        try #require((whyNotControl("Focus mode", in: button) ?? button).accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("Exit Focus", in: host) != nil && !engine.interactiveAnalysisActive }
+        #expect(labels(host).contains(score))
+
+        for square in ["b1", "c3"] {
+            let cell = try #require(whyNotControl(square, in: host))
+            let actions = try #require(cell.accessibilityCustomActions?())
+            let select = try #require(actions.first { $0.name == "Select \(square)" })
+            try #require(select.handler?() == true)
+            await refresh(window)
+        }
+        try await host.waitForUI { whyNotControl("c3, White Knight", in: host) != nil }
+        #expect(!labels(host).contains { $0.hasPrefix("White evaluation ") })
+        try #require(try await key(window, "\u{f702}", code: 123))
+        #expect(labels(host).contains(score))
+        #expect(!engine.interactiveAnalysisActive)
+        try await press(window, "Exit Focus")
+        #expect(try analysisEnabled(in: host))
+    }
+
+    @Test func moveListUpdatesOpponentAnalysisAndHidesItDuringPractice() async throws {
+        let (library, item, job) = try gameWithScoredReply()
 
         try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
             let host = try #require(window.contentView)

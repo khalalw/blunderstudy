@@ -500,9 +500,9 @@ struct GameReview: View {
         }
     }
 
-    private var boardScore: WhiteEvaluation? {
+    private func boardScore(focused: Bool) -> WhiteEvaluation? {
         guard library.showsOpeningNames, line == nil else { return nil }
-        if analyzing, !reportMode, let tree {
+        if analyzing, !reportMode, !focused, let tree {
             guard let reading, reading.search == AnalysisSearch(tree, engine: engine) else { return nil }
             return reading.score
         }
@@ -545,7 +545,7 @@ struct GameReview: View {
                                sound: preview == nil ? .replay : nil,
                                quality: graded ? game.quality(at: ply - 1, analysis: job) : nil, inspectPieces: true,
                                play: { play($0, from: frame.position, preview: preview) })
-                        .evaluationBar(boardScore, side: item.side)
+                        .evaluationBar(boardScore(focused: focused), side: item.side)
                     Group {
                         if let preview { preview.controls($step) }
                         else { controls(focused: focused) }
