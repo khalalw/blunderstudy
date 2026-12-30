@@ -11,7 +11,7 @@ struct OfflineAnalysisCoverageTests {
 
     // Synthetic UCI scores exercise legal replay and publication rules.
     // These scores provide no evidence of actual move quality.
-    private func withEngine(_ test: (LocalEngine, URL) async throws -> Void) async throws {
+    func withEngine(_ test: (LocalEngine, URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let domain = "OfflineAnalysis-" + UUID().uuidString
@@ -296,6 +296,25 @@ struct OfflineAnalysisCoverageTests {
                 #expect(remote.allSatisfy { $0.isDraft })
                 let positions = remote.map { Exercise.game($0.gameID, $0.ply) }
                 #expect(Set(positions).count == positions.count)
+            }
+            // Once drafts finish, all 24 slots can take either color.
+            let epoch = try #require(engine.backgroundSession)
+            for item in games {
+                let generation = try #require(library.analyses[item.id]?.generation)
+                var draft = BackgroundDraft(generation: generation, session: epoch)
+                draft.unavailable = Set(item.game.positions.indices)
+                library.drafts[item.id] = draft
+            }
+            for reduced in [true, false] {
+                await pool.update(library: library, engine: engine, hold: nil, reduced: reduced)
+                let reservations = pool.running
+                pool.stop()
+                let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
+                #expect(remote.count == (reduced ? 12 : 24))
+                #expect(remote.contains { $0.ply.isMultiple(of: 2) } && remote.contains { !$0.ply.isMultiple(of: 2) })
+                #expect(Set(remote).count == remote.count)
+                #expect(remote.allSatisfy { !$0.isDraft && recent.contains($0.gameID) && $0.gameID != games[13].id })
+                #expect(reservations[0]?.ticket.gameID == games[13].id)
             }
             engine.useLocalAnalysis()
             await pool.update(library: library, engine: engine, hold: nil)

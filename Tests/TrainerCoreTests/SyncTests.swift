@@ -150,6 +150,41 @@ struct SyncTests {
         #expect(final.analyses.count == 1)
     }
 
+    #if DEBUG
+    @Test func attachingLocalOnlyFileRevokesAnInFlightReport() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = await connected()
+        let source = row(105, end: now)
+        await library.refresh(now: now, spacing: .zero, fetch: try fixture([source]))
+        let item = try #require(library.games.first)
+        let generation = try #require(library.analyses[item.id]?.generation)
+        let pgn = try #require(source["pgn"] as? String)
+        let raw = Data(("[OriginalLocalOnly \"yes\"]\n" + pgn).utf8)
+        let files = ImportBatch(report: PGN.parse(raw), existing: library.games).matching("Student", fallback: .black)
+        try await OfflineAnalysisCoverageTests().withEngine { engine, _ in
+            let worker = BatchWorker(testExecutable: URL(fileURLWithPath: "/usr/bin/false"), arguments: [],
+                                     name: "Stockfish simulation", digest: String(repeating: "0", count: 64))
+            let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
+                                 budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
+            engine.useBatchWorker(worker, plan: plan)
+            #expect(plan.permits(item))
+            await #expect(throws: CancellationError.self) {
+                try await library.buildReport(for: item, using: engine, onVerifying: {
+                    library.confirmImport(files)
+                })
+            }
+            let updated = try #require(library.gamesByID[item.id])
+            #expect(updated.imported == item.imported && !plan.permits(updated))
+            #expect(library.analyses[item.id]?.generation == generation && library.reportingGames.isEmpty)
+            // Contacting the failing worker would have disabled the private pool.
+            #expect(engine.remoteScreening && engine.workerReturned == 0)
+            try await library.checkMove(1, in: item, using: engine)
+            #expect(library.analyses[item.id]?.reportMove(at: 1)?.engine == engine.name)
+            #expect(engine.remoteScreening)
+        }
+    }
+    #endif
+
     @Test func ratingsAndControlsStaySeparate() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let lib = await connected()

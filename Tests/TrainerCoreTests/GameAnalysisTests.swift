@@ -42,6 +42,98 @@ struct GameAnalysisTests {
         return request
     }
 
+    // Synthetic comparisons for the four-ply fixture. Each side has one miss.
+    private func backfillReview(_ ply: Int, in item: LibraryGame) throws -> ReviewedMove {
+        let played = item.game.moves[ply].uci
+        let best = [0: "e2e4", 1: "d7d5"][ply] ?? played
+        var result = GameReportTests().move(played: played, best: best, before: 1100,
+                                            after: best == played ? 1100 : 700).assessment
+        if item.game.positions[ply].turn == item.side {
+            let decision = try #require(Decision(.game(item.id, ply), library: [item]))
+            result.material = assessment(decision).material
+        }
+        return ReviewedMove(assessment: result, engine: "Fixture", checked: item.imported)
+    }
+
+    @Test func opponentBackfillPreservesVerifiedPuzzleAndReviewHistory() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let item = try GameReportTests().example(side: .white)
+        let exercise = Exercise.game(item.id, 0)
+        var original = GameAnalysis(item)
+        for ply in item.playerPlies {
+            try original.record(backfillReview(ply, in: item), at: ply, in: item, screening: true)
+        }
+        try original.recordPuzzle(.unique([.engine(gap: 400, runner: ["f2f3"])]), at: 0, in: item)
+        let jobs = [item.id: original]
+        let now = item.imported
+        var practice = Practice()
+        practice.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-86400))
+        let deck = PersonalPuzzles(games: [item], analyses: jobs, practice: practice, now: now)
+        practice.startPuzzles(deck, count: 1)
+        let best = try #require(item.game.positions[0].parse("e2e4"))
+        practice.submit(best, library: [item], analyses: jobs, now: now)
+        try #require(practice.answer?.score == .sound && practice.schedule[exercise]?.card != nil)
+        practice.finish()
+        try LocalStore(file: file).save(adding: [item.record], practice: JSONEncoder().encode(practice),
+                                        revision: 0, analyses: [original])
+
+        let library = try await open()
+        library.queuePlayerMoves(for: library.games)
+        #expect(!library.hasQueuedAnalysis)
+        let request = backfill(library)
+        #expect(request.count == 1 && request.moves.player == 0 && request.moves.opponent == 2)
+        await library.queueMissingMoves(request)
+        for ply in [1, 3] {
+            let ticket = try #require(library.nextAnalysis(session: session))
+            try #require(ticket.ply == ply && library.validScreen(ticket, nil))
+            var job = try #require(library.analyses[item.id])
+            try job.recordReply(backfillReview(ply, in: item), at: ply, in: item, screening: true)
+            library.checkpoint([job])
+        }
+
+        let reopened = try await open()
+        let saved = try #require(reopened.analyses[item.id])
+        #expect(backfill(reopened).count == 0 && saved.state == .idle && saved.earlier == nil)
+        #expect(saved.results.mapValues(\.assessment) == original.results.mapValues(\.assessment))
+        #expect(saved.results.mapValues(\.checked) == original.results.mapValues(\.checked))
+        #expect(item.game.quality(at: 0, analysis: saved) == item.game.quality(at: 0, analysis: original))
+        #expect(saved.puzzleChecks == original.puzzleChecks)
+        #expect(reopened.practice.attempts == practice.attempts && reopened.practice.schedule == practice.schedule)
+        let report = GameReport(item: item, analysis: saved)
+        #expect(report.turningPoints == [0, 1] && report.mistakes(in: item) == [0])
+        #expect(SkillReport(items: [item], analyses: reopened.analyses).checked == item.playerPlies.count)
+        let due = try #require(practice.dueDate(exercise))
+        #expect(await reopened.personalPuzzles(now: due).items == [exercise])
+    }
+
+    @Test func mixedBackfillCountsOnlyGapsAndLeavesCompletedGamesAlone() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let complete = try game(name: "Complete"), partial = try game(name: "Partial")
+        let untouched = try game(.white, name: "Untouched")
+        library.confirmImport([complete, partial, untouched])
+        for item in [complete, partial] {
+            var job = GameAnalysis(item)
+            for ply in item.game.moves.indices.prefix(item.id == complete.id ? 4 : 2) {
+                let review = try backfillReview(ply, in: item)
+                if item.game.positions[ply].turn == item.side {
+                    try job.record(review, at: ply, in: item, screening: true)
+                } else {
+                    try job.recordReply(review, at: ply, in: item, screening: true)
+                }
+            }
+            library.checkpoint([job])
+        }
+        let version = try #require(library.analysisVersion(for: complete.id))
+        let request = backfill(library)
+        #expect(request.count == 2 && request.moves.player == 3 && request.moves.opponent == 3)
+        await library.queueMissingMoves(request)
+        #expect(library.analysisVersion(for: complete.id) == version)
+        #expect(library.analyses[partial.id]?.pendingAnalysis(in: partial) == [2, 3])
+        #expect(library.analyses[untouched.id]?.pendingAnalysis(in: untouched) == [0, 1, 2, 3])
+        #expect(backfill(library).count == 0)
+    }
+
     @Test func libraryBackfillExtendsPlayerRequestsOnceAndKeepsReservationsAndPauses() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let library = try await open()

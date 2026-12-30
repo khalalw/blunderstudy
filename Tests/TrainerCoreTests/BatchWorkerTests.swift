@@ -10,6 +10,149 @@ struct BatchWorkerTests {
     private let stub = BatchWorker(testExecutable: URL(fileURLWithPath: "/usr/bin/false"),
                                    arguments: [], name: "Stockfish 19", digest: String(repeating: "0", count: 64))
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func reportsAndMoveChecksMatchStockfishOverLocalPipes() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game(side: .black)
+        library.confirmImport([item])
+        let engine = try await connected()
+        defer { engine.disconnect() }
+        engine.workerCount = 1
+        let batch = try worker(engine)
+        engine.useBatchWorker(batch, plan: plan())
+
+        // A temporary library must stay local even with a working private pool.
+        let local = Library()
+        local.useTemporaryLibrary()
+        local.confirmImport([item])
+        var expected = [Int: Double]()
+        try await local.buildReport(for: item, using: engine, onVerifying: {}) { expected[$0] = $1 }
+        let baseline = try #require(local.analyses[item.id])
+        #expect(engine.workerReturned == 0 && engine.workerVerified == 0)
+        #expect(await engine.remoteReviewCache.searches == 0)
+
+        // Stop at the phase boundary to prove the private pool ran drafts.
+        var preview = [Int: Double]()
+        let draft = Task {
+            try await library.buildReport(for: item, using: engine, onVerifying: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }) { preview[$0] = $1 }
+        }
+        await #expect(throws: CancellationError.self) { try await draft.value }
+        #expect(preview == expected && preview.count == 5)
+        #expect(await engine.remoteReviewCache.searches > 0)
+        #expect(library.reportingGames.isEmpty && library.analyses[item.id] == nil)
+        #expect(engine.remoteScreening && engine.workerReturned == 0)
+
+        // 2.g4 is the opponent's miss. 2...Qh4# is the player's move.
+        for ply in [2, 3] {
+            try await library.checkMove(ply, in: item, using: engine)
+            let check = try #require(library.analyses[item.id]?.reportMove(at: ply))
+            #expect(check.engine.hasPrefix(batch.provenance))
+            #expect(check.assessment == baseline.reportMove(at: ply)?.assessment)
+        }
+        let miss = try #require(library.analyses[item.id]?.reportMove(at: 2))
+        #expect(miss.assessment.grade == .miss && miss.engine.hasSuffix("verified locally"))
+        #expect(engine.workerVerified == 2)
+        try await library.buildReport(for: item, using: engine)
+        let report = try #require(library.analyses[item.id])
+        #expect(engine.workerVerified > 2 && engine.workerVerified == engine.workerReturned)
+        #expect(Set(report.results.keys) == [1, 3] && report.earlier == nil)
+        for ply in item.game.moves.indices {
+            #expect(report.reportMove(at: ply)?.assessment == baseline.reportMove(at: ply)?.assessment)
+        }
+
+        let hits = await engine.remoteReviewCache.hits
+        let searches = await engine.remoteReviewCache.searches
+        let localHits = await engine.reviewCache.hits
+        let saved = engine.workerVerified
+        for ply in [2, 3] {
+            try await library.checkMove(ply, in: item, using: engine)
+            let job = try #require(library.analyses[item.id])
+            #expect(job.reportMove(at: ply)?.engine.hasPrefix(batch.provenance) == true)
+            #expect(job.earlier?[ply]?.count == 1)
+        }
+        #expect(engine.workerVerified == saved + 2)
+        #expect(await engine.remoteReviewCache.hits == hits)
+        #expect(await engine.remoteReviewCache.searches == searches)
+        #expect(await engine.reviewCache.hits == localHits)
+        #expect(engine.localRunning == 0 && engine.workerRunning == 0)
+    }
+
+    @Test func privateGamesAndInterruptedRequestsKeepLocalEvidence() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let file = dir.appendingPathComponent("simulator")
+        // Simulate a disconnect after the first search request. Only record
+        // that a request arrived, never its contents.
+        let script = """
+        #!/bin/sh
+        if [ "$1" = remote ]; then
+            echo 'blunderstudy-worker-v1 \(stub.digest) \(BatchWorker.network) \(stub.name)'
+            IFS= read -r line || exit 1
+            case "$line" in *'"search"'*) echo x >> "$0.received" ;; esac
+            exit 1
+        fi
+        while IFS= read -r line; do
+            case "$line" in
+                uci) echo 'id name Stockfish 19'
+                     echo 'option name UCI_ShowWDL type check default false'
+                     echo uciok ;;
+                isready) echo readyok ;;
+                position*" moves e2e4") best=d7d5 ;;
+                position*) best=d2d4 ;;
+                go*) root=$best
+                     case "$line" in *searchmoves*) set -- ${line#*searchmoves }; root=$1 ;; esac
+                     echo "info depth 12 score cp 0 wdl 0 1000 0 pv $root"
+                     echo "bestmove $root" ;;
+                quit) exit 0 ;;
+            esac
+        done
+        """
+        try Data(script.utf8).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        let engine = LocalEngine(preferences: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        try await engine.connect(file)
+        defer { engine.disconnect() }
+        let batch = BatchWorker(testExecutable: file, arguments: ["remote"], name: stub.name, digest: stub.digest)
+        let marker = file.appendingPathExtension("received")
+        engine.workerCount = 1
+        engine.useBatchWorker(batch, plan: plan())
+
+        func example(localOnly: Bool) throws -> LibraryGame {
+            let raw = "[BlunderstudyLocalOnly \"\(localOnly ? "yes" : "no")\"]\n\n1.e4 e5 1-0"
+            return LibraryGame(game: try #require(PGN.parse(Data(raw.utf8)).games.first), side: .white, imported: .now)
+        }
+        let item = try example(localOnly: false)
+        let restricted = try example(localOnly: true)
+        let temporary = Library()
+        temporary.useTemporaryLibrary()
+        for (target, game) in [(library, restricted), (temporary, item)] {
+            target.confirmImport([game])
+            try await target.buildReport(for: game, using: engine, onVerifying: {}) { _, _ in }
+            try await target.checkMove(1, in: game, using: engine)
+            #expect(engine.remoteScreening && !FileManager.default.fileExists(atPath: marker.path))
+            #expect(target.analyses[game.id]?.reportMove(at: 1)?.engine == engine.name)
+        }
+
+        library.confirmImport([item])
+        try await library.checkMove(0, in: item, using: engine)
+        let first = try #require(library.analyses[item.id]?.results[0])
+        #expect(!engine.remoteScreening && first.engine == engine.name)
+        engine.useBatchWorker(batch, plan: plan())
+        try await library.buildReport(for: item, using: engine)
+        let job = try #require(library.analyses[item.id])
+        #expect(!engine.remoteScreening && job.reportMove(at: 1)?.engine == engine.name)
+        #expect(job.earlier == nil && job.results[0]?.checked == first.checked)
+        #expect(library.reportingGames.isEmpty && library.analysisProblem == nil)
+        engine.useBatchWorker(batch, plan: plan())
+        try await library.checkMove(1, in: item, using: engine)
+        #expect(!engine.remoteScreening && engine.workerVerified == 0)
+        #expect(library.analyses[item.id]?.earlier?[1]?.count == 1)
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "x\nx\nx\n")
+    }
+
     @Test func coldPoolBoundsSSHHandshakesAndCancelsWaiters() async throws {
         let starts = BatchHandshakes()
         let first = (0..<8).map { _ in
