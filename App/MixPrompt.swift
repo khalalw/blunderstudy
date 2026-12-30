@@ -73,6 +73,7 @@ struct DecisionPrompt: View {
     let unscored: Bool
     let hint: () -> Void
     @State private var noReplacement = false
+    @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -88,7 +89,7 @@ struct DecisionPrompt: View {
             if noReplacement {
                 Text("No other eligible position right now.").font(.callout).foregroundStyle(.secondary)
             }
-            Text("Click two squares or drag a piece.").font(.callout).foregroundStyle(.secondary)
+            Text(pieceMovement.guidance).font(.callout).foregroundStyle(.secondary)
         }
     }
 

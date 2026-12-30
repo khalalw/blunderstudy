@@ -128,6 +128,7 @@ struct ChessBoard: View {
     @GestureState private var drag: DragGesture.Value? = nil
 
     @AppStorage("pieceSet") private var pieces = PieceSet.defaultSet
+    @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
     @AppStorage("boardTheme") private var theme = BoardTheme.defaultTheme
     @AppStorage("boardArrowColor") private var arrowColor = ""
     @Environment(\.colorSchemeContrast) private var contrast
@@ -172,8 +173,8 @@ struct ChessBoard: View {
             let pressed = cancelledDrag ? nil : drag.flatMap { square($0.startLocation, size) }
             let source = input?.source(pressed: pressed, selected: selected)
             let targets = showsTargets ? (input?.targets(from: source) ?? [:]) : [:]
-            let lift = pressed == source ? pressed : nil
-            let hover = cancelledDrag ? nil : drag.flatMap { square($0.location, size) }
+            let lift = pieceMovement != .clickOnly && pressed == source ? pressed : nil
+            let hover = cancelledDrag || pieceMovement == .clickOnly ? nil : drag.flatMap { square($0.location, size) }
             ZStack(alignment: .topLeading) {
                 theme.surface(size: size, lastMove: lastMoveTint)
                 VStack(spacing: 0) {
@@ -260,15 +261,7 @@ struct ChessBoard: View {
                 .onEnded { value in
                     guard interactive, promotion == nil, !cancelledDrag, let start = square(value.startLocation, size) else { return }
                     focused = true
-                    let end = square(value.location, size)
-                    if let pick {
-                        if let end { pick(end) }
-                    } else if let threats, start == end || !isDragging(value) {
-                        selected = nil
-                        threats.inspect(start)
-                    } else if threats == nil || play != nil {
-                        release(start, end, dragged: isDragging(value))
-                    }
+                    pointerRelease(start, square(value.location, size), dragged: isDragging(value))
                 }, including: (interactive || input != nil) && promotion == nil ? .all : .none)
             .overlay {
                 if let selected = threats?.selected, let inspection = threats?.inspection {
@@ -315,6 +308,10 @@ struct ChessBoard: View {
             return .handled
         }
         .onChange(of: threats != nil) { selected = nil }
+        .onChange(of: pieceMovement) {
+            selected = nil
+            if drag != nil { cancelledDrag = true }
+        }
         .onChange(of: position) { _, _ in
             selected = nil
             promotion = nil
@@ -368,6 +365,25 @@ struct ChessBoard: View {
         return distance.width * distance.width + distance.height * distance.height >= 16
     }
 
+    private func pointerRelease(_ start: Int, _ end: Int?, dragged: Bool) {
+        if let pick {
+            if let end { pick(end) }
+            return
+        }
+        let drop = dragged && start != end
+        // Click-only needs both clicks for a move. The inspector still offers its piece menu.
+        if pieceMovement == .clickOnly, play != nil {
+            guard !drop else { return }
+            threats?.select(nil)
+            release(start, end, dragged: false)
+        } else if let threats, !drop {
+            selected = nil
+            threats.inspect(start)
+        } else if play != nil, drop || pieceMovement == .both {
+            release(start, end, dragged: dragged)
+        }
+    }
+
     private func select(_ square: Int) {
         guard interactive, promotion == nil else { return }
         focused = true
@@ -380,7 +396,7 @@ struct ChessBoard: View {
         let drop = immediateDrops && dragged && start != end
         switch input.release(from: start, to: end, selected: selected, dragged: dragged, onIllegal: { illegal?() }) {
         case .select(let square):
-            selected = threats != nil && dragged ? nil : square
+            selected = dragged && (threats != nil || pieceMovement == .dragOnly) ? nil : square
         case .play(let move):
             selected = nil
             droppedMoves = drop ? [move] : []
@@ -399,7 +415,8 @@ struct ChessBoard: View {
         guard let pawn = promotion?.moves.first?.from else { return }
         promotion = nil
         droppedMoves = []
-        selected = threats == nil ? pawn : nil
+        let canClickToMove = pieceMovement == .clickOnly || (pieceMovement == .both && threats == nil)
+        selected = canClickToMove ? pawn : nil
         focused = true
     }
 

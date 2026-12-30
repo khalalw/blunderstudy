@@ -1,10 +1,25 @@
 import SwiftUI
 import TrainerCore
 
+enum PieceMovement: String, CaseIterable {
+    case clickOnly = "Click only", dragOnly = "Drag only", both = "Both"
+
+    static let key = "pieceMovement"
+
+    var guidance: String {
+        switch self {
+        case .clickOnly: "Click the piece, then its destination."
+        case .dragOnly: "Drag the piece to its destination."
+        case .both: "Click two squares or drag a piece."
+        }
+    }
+}
+
 struct BoardSettings: View {
     @AppStorage(ChessnutPreference.key) private var chessnutEnabled = ChessnutPreference.enabled()
     @AppStorage("appearance") private var appearance = "System"
     @AppStorage("pieceSet") private var pieces = PieceSet.defaultSet
+    @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
     @AppStorage("boardTheme") private var theme = BoardTheme.defaultTheme
     @AppStorage("boardArrowColor") private var arrowColor = ""
     @AppStorage("boardCoordinatesInside") private var inside = false
@@ -37,6 +52,14 @@ struct BoardSettings: View {
             }
             .pickerStyle(.menu)
             .settingsTarget(.pieces)
+            HStack {
+                Text("Move pieces")
+                Spacer()
+                SegmentedChoice(title: "Move pieces", selection: $pieceMovement,
+                                options: PieceMovement.allCases.map { ($0.rawValue, $0) })
+                    .fixedSize()
+            }
+            .settingsTarget(.pieceMovement)
             Divider()
             palette.settingsTarget(.arrows)
             HStack {

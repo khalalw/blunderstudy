@@ -26,6 +26,8 @@ struct SettingsTopicTests {
         #expect(SettingsTopic.matches("username") == [.chessCom, .lichess])
         #expect(SettingsTopic.matches("chesscom sync") == [.chessCom])
         #expect(SettingsTopic.matches("board dark") == [.appearance])
+        #expect(SettingsTopic.matches("click only") == [.pieceMovement])
+        #expect(SettingsTopic.matches("drag pieces") == [.pieceMovement])
         #expect(SettingsTopic.matches("delete backups") == [.storage])
         #expect(SettingsTopic.matches("analysis trust") == [.stockfish])
         #expect(SettingsTopic.matches("training rating") == [.range])

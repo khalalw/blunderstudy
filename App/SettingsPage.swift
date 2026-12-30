@@ -28,7 +28,7 @@ enum SettingsPane: Int, CaseIterable {
     var subtitle: String {
         switch self {
         case .accounts: "Add your usernames to bring completed games into your library."
-        case .board: "Choose how pieces, squares and moves look across the app."
+        case .board: "Choose how the board looks and how you move pieces."
         case .analysis: "Manage Stockfish on this Mac and optional background analysis."
         case .training: "Customize puzzle preparation, difficulty and feedback."
         case .resources: "Check local engines and manage optional downloads."

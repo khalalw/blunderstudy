@@ -73,6 +73,7 @@ struct CoordinateView: View {
     @State var round: CoordinateRound
     let close: () -> Void
     @AppStorage("coordinateLabels") private var labels = false
+    @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
     @State private var optionHeld = false
     @State private var confirming = false
     @Environment(\.isEnabled) private var enabled
@@ -222,7 +223,7 @@ struct CoordinateView: View {
             } else if trainingBoard?.enabled == true {
                 Text("Play the named move on your board.").font(.headline)
             } else {
-                Text("Click both squares or drag.").font(.headline)
+                Text(pieceMovement.guidance).font(.headline)
                 Text("Hold a piece to see legal moves.").foregroundStyle(.secondary)
             }
         }
