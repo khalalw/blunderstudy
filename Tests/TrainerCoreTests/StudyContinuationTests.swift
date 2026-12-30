@@ -28,6 +28,126 @@ struct StudyContinuationTests {
         try #require(library.answerStudy(prompt, move: move, session: session, seconds: seconds, now: now))
     }
 
+    @Test(arguments: [StudyReviewGroup.new, .due])
+    func focusedGroupSurvivesRelaunchAndStopsBeforeTheOtherGroup(group: StudyReviewGroup) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Practice.sqlite")
+        let store = ReferencePuzzleStore(file: dir.appendingPathComponent("References.sqlite"))
+        let past = now.addingTimeInterval(-172800)
+        var library = Library()
+        await library.open(file: file)
+        try enroll("1.e4 e5 2.Nf3 *", in: library, at: past)
+        // Give exactly one move a real first grade. Make it the second move
+        // when testing New, so each case starts with the move at the root.
+        let graded = group == .due ? 0 : 1
+        try #require(library.edit { $0.studyCards?[graded].due = past.addingTimeInterval(-1) })
+        try #require(library.beginStudyReviews(minutes: 10, group: .new, now: past))
+        let initial = try #require(library.practice.daily)
+        let first = try #require(library.studyPrompt)
+        try #require(library.answerStudy(first, move: nil, session: initial, now: past))
+        try #require(library.advanceToday(initial, seconds: 1, finish: true, now: past))
+        try #require(library.endToday(try #require(library.practice.daily)))
+
+        let snapshot = await library.practice.dueReviews(games: [], analyses: [:], linked: [], store: store,
+                                                         now: now, includeStudies: true)
+        #expect(snapshot.count == 1 && snapshot.studies.map(\.id) == [first.id])
+        #expect(snapshot.newStudies.count == 1 && snapshot.newStudies.first?.id != first.id)
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
+            linked: [], range: 900...1300, store: store, now: now, includeStudies: true))
+        #expect(plan.count == 2 && plan.due == 1)
+        #expect(plan.daily?.first.slot.study?.cardID == first.id)
+
+        try #require(library.beginStudyReviews(minutes: 10, group: group, now: now))
+        let untouched = library.practice.studyCards?[1]
+        library = Library()
+        await library.open(file: file)
+        let session = try #require(library.practice.daily)
+        #expect(session.count == 1 && session.studyGroup == group)
+        #expect(session.isScheduledReview == (group == .due))
+        try answer("e4", in: library)
+        #expect(library.practice.daily?.studyAnswered == true)
+        try #require(library.advanceToday(session, seconds: 1, now: now))
+        let next = try #require(library.practice.daily)
+        #expect(next.results.map(\.due) == [group == .due])
+        try #require(try await library.nextToday(next, linked: [], range: 900...1300, store: store, now: now))
+        #expect(library.practice.daily?.finished == true)
+        #expect(library.practice.studyCards?[1] == untouched)
+    }
+
+    @Test func eligibleReturningLinkWinsOverOlderEnrollmentWithoutDuplicatingTheBoard() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try enroll("1.e4 *", in: library)
+        try begin(library)
+        try answer(nil, in: library)
+        let session = try #require(library.practice.daily)
+        try #require(library.advanceToday(session, seconds: 1, finish: true, now: now))
+        try #require(library.endToday(try #require(library.practice.daily)))
+        try enroll("1.d4 *", in: library)
+        let tomorrow = now.addingTimeInterval(86400)
+        let snapshot = await library.practice.dueReviews(games: [], analyses: [:], linked: [], now: tomorrow,
+                                                         includeStudies: true)
+        #expect(snapshot.count == 1 && snapshot.newStudies.isEmpty)
+        let due = try #require(snapshot.studies.first)
+        #expect(due.due == tomorrow && due.linkedIDs.count == 1)
+        #expect(Set(due.answers.map(\.uci)) == ["d2d4", "e2e4"])
+        #expect(!library.beginStudyReviews(minutes: 10, group: .new, now: tomorrow))
+        try #require(library.beginStudyReviews(minutes: 10, group: .due, now: tomorrow))
+        let review = try #require(library.practice.daily)
+        #expect(review.isScheduledReview && library.studyPrompt?.group == .due)
+        #expect(library.studyPrompt?.due == tomorrow)
+        try #require(library.answerStudy(due, move: due.answers[0], session: review, now: tomorrow))
+        #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [2, 1])
+    }
+
+    @Test func mixedLinePrefersDueBranchAndKeepsTheEnrolledMoveOrder() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        // The returning board was learned in a chapter that starts at move two.
+        // The new chapter reaches it from the root and has a fresh sibling.
+        let earlier = now.addingTimeInterval(-86400 * 30)
+        try enroll("1.e4 e5 2.Nf3 *", in: library, start: ["e2e4", "e7e5"], at: earlier)
+        try #require(library.beginStudyReviews(minutes: 5, group: .new, now: earlier))
+        let initial = try #require(library.practice.daily)
+        let prompt = try #require(library.studyPrompt)
+        try #require(library.answerStudy(prompt, move: prompt.answers[0], session: initial, now: earlier))
+        try #require(library.advanceToday(initial, seconds: 1, finish: true, now: earlier))
+        try #require(library.endToday(try #require(library.practice.daily)))
+        let due = try #require(library.practice.studyCards?.first?.due)
+        try enroll("1.e4 c5 (1...e5 2.Bc4) 2.Nf3 *", in: library)
+        let root = try #require(library.practice.availableStudyPrompts(games: [:], at: now).first { $0.path.isEmpty })
+        let session = DailySession(minutes: 5, count: 3, samples: false, seed: 1)
+        var draft = library.practice
+        let installed = draft.installStudy(root, in: session, games: [:], now: now)
+        try #require(installed)
+        try #require(library.edit { $0 = draft })
+        try answer("e4", in: library)
+        let next = try #require(library.studyPrompt)
+        #expect(next.history.first?.replySAN == "e5")
+        #expect(next.studyID == root.studyID && next.due == due && next.group == .due)
+        #expect(Set(next.answers.map(\.uci)) == ["g1f3", "f1c4"])
+        #expect(library.practice.daily?.results.first?.due == false)
+        #expect(library.practice.daily?.isScheduledReview == true)
+    }
+
+    @Test func reenrollingAfterASkipDoesNotRepeatTheBoardInTheSameSession() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        try enroll("1.e4 *", in: library)
+        try #require(library.beginStudyReviews(minutes: 5, group: .new, now: now))
+        let session = try #require(library.practice.daily)
+        try #require(library.advanceToday(session, seconds: 1, completed: false, now: now))
+        let later = now.addingTimeInterval(5)
+        let study = try #require(library.practice.studies.first)
+        try #require(library.stopStudyReviews(study.id))
+        try enroll("1.d4 *", in: library, at: later)
+        let next = try #require(library.practice.daily)
+        try #require(try await library.nextToday(next, linked: [], range: 900...1300, now: later))
+        #expect(library.practice.daily?.finished == true)
+        #expect(library.practice.availableStudyPrompts(games: [:], at: later, group: .new).count == 1)
+    }
+
     @Test func savedBranchesRequireTheCorrespondingReply() throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -57,7 +177,7 @@ struct StudyContinuationTests {
         try #require(library.advanceToday(end, seconds: 1, finish: true, now: now))
         #expect(library.practice.daily?.results.map(\.seconds) == [6, 6, 7])
         #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [1, 1, 1])
-        #expect(library.practice.studyDue(games: [:], at: now).count == 2)
+        #expect(library.practice.availableStudyPrompts(games: [:], at: now).count == 2)
         #expect(library.practice.attempts.isEmpty && library.practice.schedule.isEmpty)
     }
 
@@ -144,7 +264,7 @@ struct StudyContinuationTests {
             for move in moves { try answer(move, in: library, seconds: timed ? 55 : 5) }
             #expect(library.practice.daily?.studyAnswered == true)
             #expect(library.studyPrompt?.history.count == moves.count - 1)
-            #expect(library.practice.studyDue(games: [:], at: now).count == 6 - moves.count)
+            #expect(library.practice.availableStudyPrompts(games: [:], at: now).count == 6 - moves.count)
         }
     }
 
@@ -162,7 +282,7 @@ struct StudyContinuationTests {
         #expect(next.lastMove?.uci == "c7c5")
         let session = try #require(library.practice.daily)
         try #require(library.advanceToday(session, seconds: 2, completed: false, now: now))
-        #expect(library.practice.studyDue(games: [:], at: now).contains { $0.id == next.id })
+        #expect(library.practice.availableStudyPrompts(games: [:], at: now, group: .new).contains { $0.id == next.id })
         #expect(library.practice.daily?.results.map(\.completed) == [true, false])
         #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [1])
     }

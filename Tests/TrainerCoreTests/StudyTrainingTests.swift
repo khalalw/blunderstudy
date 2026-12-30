@@ -51,15 +51,18 @@ struct StudyTrainingTests {
         let off = await library.practice.dueReviews(games: [], analyses: [:], linked: [], store: references)
         let on = await library.practice.dueReviews(games: [], analyses: [:], linked: [],
                                                    store: references, includeStudies: true)
-        #expect(off.studies.isEmpty && on.studies.count == 1)
+        #expect(off.newStudies.isEmpty && off.studies.isEmpty)
+        #expect(on.newStudies.count == 1 && on.studies.isEmpty && on.count == 0)
+        #expect(!library.beginStudyReviews(minutes: 10, group: .due))
         let samples = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
             linked: [], range: 900...1300, store: references, includeStudies: true))
         #expect(samples.daily?.first.slot.kind != .study)
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
             linked: [], range: 900...1300, store: references, includeStudies: true))
-        #expect(plan.daily?.first.slot.kind == .study)
+        #expect(plan.daily?.first.slot.kind == .study && plan.due == 0)
         try #require(await library.beginToday(plan))
         let pending = try #require(library.practice.daily)
+        #expect(!pending.isScheduledReview)
         #expect(!library.canBrowse(value))
         #expect(!library.advanceToday(pending, seconds: 2))
         library = Library()
@@ -78,6 +81,7 @@ struct StudyTrainingTests {
         #expect(result.studyAnswer == "e7e5")
         try #require(library.advanceToday(result, seconds: 15, finish: true))
         #expect(library.practice.daily?.results.first?.kind == .study)
+        #expect(library.practice.daily?.results.first?.due == false)
         #expect(library.practice.attempts.isEmpty)
         value.title = "Changed"
         value.go(["e2e4"])
@@ -118,14 +122,14 @@ struct StudyTrainingTests {
         let resumed = try #require(library.practice.daily)
         let due = now.addingTimeInterval(86400)
         #expect(resumed.id == first.id)
-        #expect(library.practice.studyDue(games: [:], at: due).map(\.id) == [prompt.id])
+        #expect(library.practice.availableStudyPrompts(games: [:], at: due).map(\.id) == [prompt.id])
         try #require(try await library.nextToday(resumed, linked: [], range: 900...1300, store: store,
                                                 now: due, includeStudies: true))
         let review = try #require(library.practice.daily)
         let returning = try #require(library.studyPrompt)
         #expect(returning.id == prompt.id && review.isScheduledReview)
         try #require(library.answerStudy(returning, move: returning.answers[0], session: review, now: due))
-        #expect(library.practice.studyDue(games: [:], at: due).isEmpty)
+        #expect(library.practice.availableStudyPrompts(games: [:], at: due).isEmpty)
         #expect(library.practice.studyCards?.first?.card?.reps == 2)
     }
 
@@ -201,8 +205,9 @@ struct StudyTrainingTests {
         try answer("e4", at: now)
         let firstDate = try #require(library.practice.studyCards?.first?.due)
         try enroll("1. d4 *", at: now)
-        let ready = library.practice.studyDue(games: [:], at: now)
+        let ready = library.practice.availableStudyPrompts(games: [:], at: now)
         #expect(ready.count == 1)
+        #expect(ready.first?.group == .new)
         #expect(ready.first?.linkedIDs.isEmpty == true)
         #expect(Set(ready.first?.answers.map(\.uci) ?? []) == ["d2d4", "e2e4"])
         try answer("e4", at: now)
@@ -210,8 +215,9 @@ struct StudyTrainingTests {
         #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [1, 1])
         let secondDate = try #require(library.practice.studyCards?.last?.due)
         let date = max(firstDate, secondDate)
-        let together = library.practice.studyDue(games: [:], at: date)
+        let together = library.practice.availableStudyPrompts(games: [:], at: date)
         #expect(together.count == 1)
+        #expect(together.first?.group == .due)
         #expect(together.first?.linkedIDs.count == 1)
         var query = LabSearch()
         query.activity = .due
@@ -219,7 +225,7 @@ struct StudyTrainingTests {
         #expect(due.count == 2)
         try answer("d4", at: date)
         #expect(library.practice.studyCards?.compactMap { $0.card?.reps } == [2, 2])
-        #expect(library.practice.studyDue(games: [:], at: date).isEmpty)
+        #expect(library.practice.availableStudyPrompts(games: [:], at: date).isEmpty)
         #expect(library.practice.measurements?.studyViews?.count == 3)
         query.activity = .attempted
         let attempted = try await library.practice.searchStudies(query, games: [:], now: date)

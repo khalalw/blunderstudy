@@ -13,6 +13,11 @@ struct ReviewBadgeTests {
         #expect(ReviewBadge(decisions: 99).label == "99")
         #expect(ReviewBadge(decisions: 142).label == "99+")
         #expect(ReviewBadge(decisions: 139, puzzles: 1, studies: 2).description == "142 reviews due")
+        let mixed = ReviewBadge(decisions: 3, studies: 2, newStudies: 1000)
+        #expect(mixed.label == "5" && mixed.description == "5 reviews due")
+        let newOnly = ReviewBadge(newStudies: 1000)
+        #expect(newOnly.hasChoices && newOnly.count == 0 && newOnly.label == nil)
+        #expect(!ReviewBadge().hasChoices)
     }
 
     @Test func onlyChangesAfterTheInitialCountRefreshThePreview() {
@@ -25,14 +30,18 @@ struct ReviewBadgeTests {
             #expect(added.previewRevision != unchanged.previewRevision)
             let removed = ReviewBadge(decisions: count).replacing(added)
             #expect(removed.previewRevision != added.previewRevision)
+            let fresh = ReviewBadge(decisions: count, newStudies: 1).replacing(removed)
+            #expect(fresh.previewRevision != removed.previewRevision)
+            let reviewed = ReviewBadge(decisions: count, studies: 1).replacing(fresh)
+            #expect(reviewed.previewRevision != fresh.previewRevision)
         }
     }
 
     private struct BadgeReader: View {
         @Environment(\.reviewBadge) private var badge
-        let report: (Int) -> Void
+        let report: (ReviewBadge) -> Void
         var body: some View {
-            Color.clear.onChange(of: badge.count, initial: true) { report(badge.count) }
+            Color.clear.onChange(of: badge, initial: true) { report(badge) }
         }
     }
 
@@ -45,8 +54,8 @@ struct ReviewBadgeTests {
         let previous = dock.badgeLabel
         let library = Library()
         library.useTemporaryLibrary()
-        var total = -1
-        let view = BadgeReader { total = $0 }
+        var badge: ReviewBadge?
+        let view = BadgeReader { badge = $0 }
             .modifier(ReviewBadges(library: library))
             .environment(LocalEngine(preferences: defaults))
             .defaultAppStorage(defaults)
@@ -58,13 +67,13 @@ struct ReviewBadgeTests {
             dock.badgeLabel = previous
         }
         window.contentView?.layoutSubtreeIfNeeded()
-        func waitForBadge(_ count: Int, _ label: String?) async throws {
+        func waitForBadge(_ count: Int, _ label: String?, new: Int = 0) async throws {
             let deadline = ContinuousClock.now + .seconds(3)
-            while total != count || dock.badgeLabel != label {
+            while badge?.count != count || badge?.newStudies != new || dock.badgeLabel != label {
                 if ContinuousClock.now >= deadline { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            #expect(total == count)
+            #expect(badge?.count == count && badge?.newStudies == new)
             #expect(dock.badgeLabel == label)
         }
         let past = Date.now.addingTimeInterval(-172800)
@@ -81,7 +90,14 @@ struct ReviewBadgeTests {
         try await waitForBadge(2, "2")
         try #require(library.edit { $0.scheduleReview(.sample("sample-01"), days: nil) })
         try await waitForBadge(1, "1")
+        let study = try Study.importing("1. e4 e5 *", metadata: .init(title: "Opening"))
+        let drill = try StudyDrill(study: study, item: nil, side: .black, start: [], lines: [study.mainLine])
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill))
+        try await waitForBadge(1, "1", new: 1)
         try #require(library.edit { $0.scheduleReview(.sample("sample-02"), days: 7) })
+        try await waitForBadge(0, nil, new: 1)
+        try #require(library.stopStudyReviews(study.id))
         try await waitForBadge(0, nil)
         #expect(library.lab.due().map(\.key) == [seed.key])
         #expect(library.practice.active == nil && library.practice.attempts.isEmpty)

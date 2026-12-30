@@ -86,6 +86,8 @@ public struct DailySession: Identifiable, Codable, Sendable, Equatable {
     public var studyAnswered: Bool { slot?.study?.finished == true }
     public var studyAnswer: String? { slot?.study?.answer }
     var studiesOnly: Bool?
+    // Earlier study sessions allowed both first attempts and reviews.
+    var studyGroup: StudyReviewGroup?
     let samples: Bool
     let seed: UInt64
     var slot: DailySlot?
@@ -93,7 +95,7 @@ public struct DailySession: Identifiable, Codable, Sendable, Equatable {
     var referencesUnavailable = false
 
     private enum CodingKeys: String, CodingKey {
-        case studiesOnly, id, minutes, count, elapsed, currentSeconds, playable = "playableSeconds"
+        case studiesOnly, studyGroup, id, minutes, count, elapsed, currentSeconds, playable = "playableSeconds"
         case current, finished, results, nextID, samples, seed, slot, used, referencesUnavailable
     }
 

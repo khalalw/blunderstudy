@@ -154,19 +154,18 @@ struct DailyPlanner: Sendable {
         }
 
         if !session.samples && (resources.includeStudies || session.studiesOnly == true) {
-            for card in practice.studyDue(games: index, at: now) {
+            for card in practice.availableStudyPrompts(games: index, at: now, group: session.studyGroup) {
                 let board = card.position
-                guard available(board, due: card.due) else { continue }
+                guard available(board, due: card.reviewDate) else { continue }
                 let use = card.use(in: index)
                 let origins = use.sources ?? []
                 if session.studiesOnly != true,
-                   use.allGames.contains(where: { blocks(usedGames[$0], due: card.due) }) ||
-                   origins.contains(where: { blocks(sources[$0], due: card.due) }) {
+                   use.allGames.contains(where: { blocks(usedGames[$0], due: card.reviewDate) }) ||
+                   origins.contains(where: { blocks(sources[$0], due: card.reviewDate) }) {
                     continue
                 }
-                let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
-                                     use: use, study: StudyReturn(cardID: card.id))
-                candidates.append(DailyChoice(slot: slot, due: card.due, seconds: pace(.study)))
+                let slot = card.slot(use: use, turn: StudyReturn(cardID: card.id))
+                candidates.append(DailyChoice(slot: slot, due: card.reviewDate, seconds: pace(.study)))
             }
         }
         if session.studiesOnly == true { return select(candidates, using: &random) }
@@ -406,7 +405,14 @@ extension DailyPlanner {
                     let a = gameRank($0), b = gameRank($1)
                     return a == b ? rank($0) < rank($1) : a < b
                 }
-                return pool.indices.filter { $0 == game || !personal(pool[$0].slot.kind) }.min { rank($0) < rank($1) }
+                // Give the shuffled study pool one entry in a tie with the
+                // best game, regardless of how many openings were enrolled.
+                let study = pool.firstIndex { $0.slot.kind == .study }
+                let local = [game, study].compactMap { $0 }.shuffled(using: &rng).min { rank($0) < rank($1) }
+                return pool.indices.filter {
+                    let kind = pool[$0].slot.kind
+                    return $0 == local || (!personal(kind) && kind != .study)
+                }.min { rank($0) < rank($1) }
             }
             guard let i = review ?? freshChoice() else { break }
             let choice = pool.remove(at: i)

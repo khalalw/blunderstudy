@@ -1,14 +1,14 @@
 import SwiftUI
 import TrainerCore
 
-enum DueActivity: Equatable {
-    case decisions, puzzles, studies
+enum TodayActivity: Equatable {
+    case decisions, puzzles, study(StudyReviewGroup)
 }
 
 struct TodayReviews: View {
     let badge: ReviewBadge
     let estimate: String
-    let start: (DueActivity) -> Void
+    let start: (TodayActivity) -> Void
     @State private var expanded = false
 
     var body: some View {
@@ -17,62 +17,77 @@ struct TodayReviews: View {
                 HStack {
                     Text(estimate).fixedSize()
                     Spacer(minLength: 12)
-                    if badge.count > 0 { toggle }
+                    if badge.hasChoices { toggle }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(estimate).fixedSize(horizontal: false, vertical: true)
-                    if badge.count > 0 { toggle }
+                    if badge.hasChoices { toggle }
                 }
             }
-            if expanded, badge.count > 0 {
+            if expanded, badge.hasChoices {
                 VStack(spacing: 6) {
                     row(.decisions, "Saved decisions", "bookmark", badge.decisions)
-                    row(.studies, "Study lines", "books.vertical", badge.studies)
+                    row(.study(.due), "Study reviews", "books.vertical", badge.studies)
                     row(.puzzles, "Reference puzzles", "puzzlepiece.extension", badge.puzzles)
+                    if badge.count > 0 && badge.newStudies > 0 { Divider() }
+                    row(.study(.new), "New study positions", "book", badge.newStudies)
                 }
-                Text(scope)
-                    .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                if !scope.isEmpty {
+                    Text(scope)
+                        .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .onChange(of: badge.count) { if badge.count == 0 { expanded = false } }
+        .onChange(of: badge.hasChoices) { if !badge.hasChoices { expanded = false } }
     }
 
     private var scope: String {
-        var text = "Only due positions."
+        var text = [String]()
         if badge.decisions > DueReviews.decisionLimit {
-            text += " Up to \(DueReviews.decisionLimit) decisions per set."
+            text.append("Up to \(DueReviews.decisionLimit) saved decisions per set.")
         }
-        if badge.puzzles > 1 { text += " Up to five puzzles per set, one per game." }
-        return text
+        if badge.puzzles > 1 { text.append("Up to five reference puzzles per set, one per game.") }
+        if badge.newStudies > 0 { text.append("New positions enter review after your first attempt.") }
+        return text.joined(separator: " ")
+    }
+
+    private var summary: String {
+        guard badge.newStudies > 0 else { return badge.description }
+        guard badge.count > 0 else { return newDescription }
+        return "\(badge.description) · \(badge.newStudies.formatted()) new"
+    }
+
+    private var newDescription: String {
+        badge.newStudies == 1 ? "1 new study position" : "\(badge.newStudies.formatted()) new study positions"
     }
 
     private var toggle: some View {
         Button { expanded.toggle() } label: {
             HStack(spacing: 5) {
-                Text(badge.description)
+                Text(summary)
                 Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.bold())
             }.font(.callout.weight(.semibold)).fixedSize()
         }
         .buttonStyle(QuietButton())
-        .accessibilityLabel(badge.description)
+        .accessibilityLabel(badge.count > 0 && badge.newStudies > 0 ? "\(badge.description), \(newDescription)" : summary)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        .help(expanded ? "Hide review choices" : "Choose what to review")
+        .help(expanded ? "Hide practice choices" : "Choose what to practice")
     }
 
     @ViewBuilder
-    private func row(_ activity: DueActivity, _ title: String, _ symbol: String, _ count: Int) -> some View {
+    private func row(_ activity: TodayActivity, _ title: String, _ symbol: String, _ count: Int) -> some View {
         if count > 0 {
             Button { start(activity) } label: {
                 HStack(spacing: 8) {
                     Image(systemName: symbol).frame(width: 16)
                     Text(title)
                     Spacer()
-                    Text(String(count)).monospacedDigit()
+                    Text(count.formatted()).monospacedDigit()
                     Image(systemName: "chevron.right").font(.caption)
                 }
             }
             .buttonStyle(DeskButton(wide: true))
-            .accessibilityLabel("Review \(title), \(count) due")
+            .accessibilityLabel(activity == .study(.new) ? "\(title), \(count)" : "\(title), \(count) due")
         }
     }
 }

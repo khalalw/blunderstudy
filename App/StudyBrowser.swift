@@ -247,6 +247,7 @@ struct StudyBrowser<Header: View>: View {
             Button { open(study) } label: {
                 label(study.title, pieces: [study.collection, study.metadata.source, study.metadata.location,
                      entry.phase?.rawValue ?? "", Desk.count(study.nodes.count - 1, "move"),
+                     entry.newPositions > 0 ? Desk.count(entry.newPositions, "new position") : "",
                      entry.lastPractice.map { "Practiced " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "",
                      entry.review.map { $0 <= .now ? "Due" : "Review " + $0.formatted(date: .abbreviated, time: .omitted) } ?? ""])
             }.buttonStyle(.plain)

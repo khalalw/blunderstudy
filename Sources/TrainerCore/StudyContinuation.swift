@@ -26,6 +26,11 @@ public extension Study {
 }
 
 extension StudyPrompt {
+    func slot(use: DailyUse, turn: StudyReturn) -> DailySlot {
+        let reason = group == .due ? "A saved study position was due for recall." : "First attempt at a saved study position."
+        return DailySlot(kind: .study, due: group == .due, reason: reason, use: use, study: turn)
+    }
+
     mutating func restore(_ line: StudyContinuation, in study: Study, item: LibraryGame?) -> Bool {
         guard (1..<StudyContinuation.limit).contains(line.count), path.count >= line.count * 2 else { return false }
         let start = path.count - line.count * 2
@@ -67,8 +72,7 @@ extension Practice {
         var current = session
         var use = prompt.use(in: games)
         use.selectedAt = now
-        current.slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
-                                 use: use, study: turn)
+        current.slot = prompt.slot(use: use, turn: turn)
         current.current = .study(prompt.id)
         daily = current
         exposeStudy(source, board: prompt.position, ply: prompt.path.count, at: now)
@@ -103,25 +107,27 @@ extension Practice {
         // Never revive a skipped board or another source already used in a
         // mixed session. Within this line the same source is expected.
         let earlier = daily.used.dropLast(prompt.history.count)
-        let choices = studyDue(games: games, at: now, following: branches).filter { candidate in
+        let prompts = availableStudyPrompts(games: games, at: now, group: daily.studyGroup, following: branches)
+        let choices = prompts.filter { candidate in
             let use = candidate.use(in: games)
+            let since = candidate.reviewDate ?? .distantPast
             guard !daily.used.contains(where: { prior in
-                (prior.selectedAt ?? .distantPast) >= candidate.due &&
+                (prior.selectedAt ?? .distantPast) >= since &&
                 (prior.board == use.board || prior.sibling == use.board || prior.family == candidate.position.labFamily)
             }) else { return false }
             return daily.focusedStudy || !earlier.contains { prior in
-                (prior.selectedAt ?? .distantPast) >= candidate.due &&
+                (prior.selectedAt ?? .distantPast) >= since &&
                 (!use.allGames.isDisjoint(with: prior.allGames) ||
                  !(use.sources ?? []).isDisjoint(with: prior.sources ?? []))
             }
         }
-        // Prefer a missed decision, then less-practiced replies. Break ties
-        // with the session seed so resuming a turn won't reroll the reply.
+        // Prefer due branches, then misses and less-practiced replies.
+        // Break ties with the session seed so a resume won't reroll the reply.
         var random = DailyRandom(state: daily.seed &+ UInt64(daily.results.count))
         let candidates = cards.filter { branches[$0.id] != nil }
-        func rank(_ value: StudyPrompt) -> (Int, Int) {
+        func rank(_ value: StudyPrompt) -> (Int, Int, Int) {
             let card = candidates.first { $0.id == value.id }
-            return (card?.lastMiss == true ? 0 : 1, card?.card?.reps ?? 0)
+            return (value.group == .due ? 0 : 1, card?.lastMiss == true ? 0 : 1, card?.card?.reps ?? 0)
         }
         return choices.shuffled(using: &random).min { rank($0) < rank($1) }
     }
