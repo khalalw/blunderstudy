@@ -187,9 +187,8 @@ struct PuzzleMoveControls: View {
                     .disabled(rewind.distance >= count || playback != nil)
                     .help("Start of puzzle (⌘←)")
             }
-            Button("Back", systemImage: "chevron.left") { rewind.back(limit: count) }
+            MoveStepButton(direction: .back) { rewind.back(limit: count) }
                 .frame(width: multi ? 34 : 42)
-                .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(rewind.distance >= count || playback != nil)
                 .help("Previous move (←)")
             Divider().frame(height: 18)
@@ -202,9 +201,8 @@ struct PuzzleMoveControls: View {
             }
             .disabled(playback != nil && !pausing)
             Divider().frame(height: 18)
-            Button("Forward", systemImage: "chevron.right", action: rewind.forward)
+            MoveStepButton(direction: .forward, action: rewind.forward)
                 .frame(width: multi ? 34 : 42)
-                .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(!rewind.previous || playback != nil)
                 .help("Next move (→)")
             if multi {

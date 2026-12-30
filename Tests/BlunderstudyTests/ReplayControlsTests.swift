@@ -144,8 +144,14 @@ struct ReplayControlsTests {
         let item = LibraryGame(game: game, side: .black, imported: .now)
         let library = Library()
         library.useTemporaryLibrary()
-        let window = window(RecentBoard(item: item, library: library))
+        let window = window(RecentBoard(item: item, library: library).environment(\.accessibilityEnabled, true))
         defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        host.refreshHost()
+        for label in ["Start", "Back", "Forward", "End"] {
+            let frame = try #require(whyNotControl(label, in: host)?.accessibilityFrame?(), "Missing \(label)")
+            #expect(frame.width == 24 && frame.height == 32)
+        }
 
         #expect(try !pressReplayArrow(NSLeftArrowFunctionKey, in: window))
         for key in [NSRightArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey] {
@@ -215,6 +221,22 @@ struct ReplayControlsTests {
         try await host.waitForUI { host.replaySurface == nil }
         #expect(whyNotControl("e4, White Pawn", in: host) != nil)
         #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
+    }
+
+    @MainActor @Test func steppingThroughFeedbackStopsAutomaticPlayback() throws {
+        var step = 1
+        var playback: UUID? = UUID()
+        let replay = Replay(position: Position(), line: ["e2e4", "e7e5"], step: step)
+        let controls = replay.controls(Binding(get: { step }, set: { step = $0 }),
+                                       playback: Binding(get: { playback }, set: { playback = $0 }))
+        let window = window(controls.environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        host.refreshHost()
+        #expect(whyNotControl("Previous", in: host) != nil)
+        #expect(whyNotControl("Next move", in: host) != nil)
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        #expect(step == 2 && playback == nil)
     }
 
     @MainActor @Test func puzzleHistoryShortcutsStepAndJumpWithinThePlayedLine() throws {
