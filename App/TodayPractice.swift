@@ -238,7 +238,8 @@ private struct DailyBoard: View {
         switch session.current {
         case .study:
             if let prompt = library.studyPrompt {
-                StudyReviewBoard(library: library, session: session, prompt: prompt) { advance() }
+                StudyReviewBoard(library: library, session: session, prompt: prompt,
+                                 answer: { answerStudy(prompt, move: $0) }, next: { advance() })
             } else {
                 Button("Study unavailable · Skip") { advance() }
             }
@@ -265,9 +266,22 @@ private struct DailyBoard: View {
     private func saveTime() -> Bool {
         guard library.checkpointToday(session, seconds: delta, playableSeconds: clock.delta)
         else { failed = true; return false }
+        resetTime()
+        return true
+    }
+
+    // A recalled move can install a new turn immediately. Include the last
+    // interval in that same save so it counts toward the session limit.
+    private func answerStudy(_ prompt: StudyPrompt, move: Move?) -> Bool {
+        guard library.answerStudy(prompt, move: move, session: session, context: trainingBoard?.interaction,
+                                  seconds: delta, playableSeconds: clock.delta) else { return false }
+        resetTime()
+        return true
+    }
+
+    private func resetTime() {
         clock.checkpoint(active: phase == .active)
         started = phase == .active ? uptime : nil
-        return true
     }
 
     private func pause() {

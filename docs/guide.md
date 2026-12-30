@@ -239,6 +239,10 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
+In Today, play up to five of your moves in a row. After a correct move, Blunderstudy plays an opponent reply from your saved branches if another position is due along that line and time remains. The reply can vary each time. Some reviews last just one move. Feedback at the end shows the moves you played and your notes.
+
+Each position counts separately and keeps its own review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) leaves that position due.
+
 In **Library → Repertoire**, click the trash button beside a chapter. Choose **Remove from Repertoire** to keep the study, notes and scheduled line reviews. To add the saved study back, open it in **Studies** and choose **White** or **Black** under **Lines → Repertoire**. **Delete Study** deletes the chapter from both lists along with its notes and scheduled line reviews.
 
 For openings you actually face, use **Progress → Openings**. When you play a move from your games, the board updates immediately. You can choose the next reply once the game list refreshes. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result.
