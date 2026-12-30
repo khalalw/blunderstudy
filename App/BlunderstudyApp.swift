@@ -62,12 +62,17 @@ struct BlunderstudyApp: App {
                 if online.locked {
                     OnlineRoom(play: online)
                 } else {
-                    RootView(library: library, imports: imports, page: $page, sync: $sync, training: $training,
-                             playDestination: $playDestination, workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
-                             navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
-                        .modifier(ReviewBadges(library: library))
-                        .modifier(BackgroundAnalysis(library: library, ranks: ranks, murphy: murphy,
-                                                     canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
+                    // Recreate library-specific views and queues after restore,
+                    // keeping the Settings overlay and its completion message alive.
+                    ZStack {
+                        RootView(library: library, imports: imports, page: $page, sync: $sync, training: $training,
+                                 playDestination: $playDestination, workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
+                                 navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
+                            .modifier(ReviewBadges(library: library))
+                            .modifier(BackgroundAnalysis(library: library, ranks: ranks, murphy: murphy,
+                                                         canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
+                            .id(library.restoreGeneration)
+                    }
                         .environment(connection.engine)
                         .environment(connection)
                         .environment(online)
@@ -442,7 +447,7 @@ struct RootView: View {
         })
         .environment(\.openTodayMix, { todayMix = $0; training = true })
         .task {
-            guard !attemptedOpen, !library.ready else { return }
+            guard !attemptedOpen else { return }
             await open()
             attemptedOpen = true
         }
@@ -488,10 +493,12 @@ struct RootView: View {
 
     private func open() async {
         let folder = AppPaths.support
-        await library.open(file: folder.appendingPathComponent("Library.sqlite"))
+        if !library.ready { await library.open(file: folder.appendingPathComponent("Library.sqlite")) }
         if library.ready, !library.temporary {
+            let generation = library.restoreGeneration
             do {
                 let events = try await ReferencePuzzleStore.shared.pendingExampleFeedback()
+                guard generation == library.restoreGeneration else { return }
                 try await library.registerExampleFeedback(events, from: .shared, recovered: true)
             } catch is CancellationError {
                 return

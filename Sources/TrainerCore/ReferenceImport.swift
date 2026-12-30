@@ -31,27 +31,19 @@ extension ReferenceSource {
         var hash = SHA256()
         if let pack { hash.update(data: Data("reference-pack/\(pack.id)\0".utf8)) }
         var number = 0, accepted = 0, maximumID = 0
-        try Connection.transaction(path: stage.path) { db in
-            try db.run("PRAGMA application_id=1398032199")
-            try db.run("PRAGMA user_version=\(collectionVersion)")
-            try db.run("""
-                CREATE TABLE games(id INTEGER PRIMARY KEY,white TEXT,black TEXT,event TEXT,year INTEGER,
-                                   result TEXT,lichess TEXT,fen TEXT,plies INTEGER,moves BLOB,raw BLOB)
-                """)
-            try db.statement("INSERT INTO games VALUES(?,?,?,?,?,?,?,?,?,?,?)") { insert in
-                try PGN.stream {
-                    let chunk = try handle.readImportChunk()
-                    if let chunk { hash.update(data: chunk) }
-                    return chunk
-                } visit: { game in
-                    number += 1
-                    guard number <= Int(Int32.max) else { throw StorageError("Too many games in one collection.") }
-                    defer { if number % 256 == 0 { progress(accepted, number - accepted) } }
-                    guard let game, game.plies > 0, pack?.includes(game) != false else { return }
-                    try insertGame(game, id: number, using: insert, in: db)
-                    accepted += 1
-                    maximumID = number
-                }
+        try buildCollection(at: stage) { db, insert in
+            try PGN.stream {
+                let chunk = try handle.readImportChunk()
+                if let chunk { hash.update(data: chunk) }
+                return chunk
+            } visit: { game in
+                number += 1
+                guard number <= Int(Int32.max) else { throw StorageError("Too many games in one collection.") }
+                defer { if number % 256 == 0 { progress(accepted, number - accepted) } }
+                guard let game, game.plies > 0, pack?.includes(game) != false else { return }
+                try insertGame(game, id: number, using: insert, in: db)
+                accepted += 1
+                maximumID = number
             }
             try Task.checkCancellation()
             guard accepted > 0 else { throw StorageError("No completed, legal games matched. Skipped \(number).") }
@@ -65,6 +57,28 @@ extension ReferenceSource {
         }
         progress(accepted, number - accepted)
         let id = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return try publish(stage, in: directory, id: id, accepted: accepted, maximumID: maximumID,
+                           title: pack?.name ?? file.deletingPathExtension().lastPathComponent,
+                           excluded: number - accepted, packID: pack?.id)
+    }
+
+    static func buildCollection(at stage: URL, add: (Connection, OpaquePointer) throws -> Void) throws {
+        try Connection.transaction(path: stage.path) { db in
+            try db.run("PRAGMA application_id=1398032199")
+            try db.run("PRAGMA user_version=\(collectionVersion)")
+            try db.run("""
+                CREATE TABLE games(id INTEGER PRIMARY KEY,white TEXT,black TEXT,event TEXT,year INTEGER,
+                                   result TEXT,lichess TEXT,fen TEXT,plies INTEGER,moves BLOB,raw BLOB)
+                """)
+            try db.statement("INSERT INTO games VALUES(?,?,?,?,?,?,?,?,?,?,?)") { insert in
+                try add(db, insert)
+            }
+        }
+    }
+
+    static func publish(_ stage: URL, in directory: URL, id: String, accepted: Int, maximumID: Int,
+                        title: String?, excluded: Int?, packID: String?, retained: Bool? = nil) throws -> Self {
+        let fs = FileManager.default
         let target = directory.appendingPathComponent("\(id).stgames")
         try Task.checkCancellation()
         // A hard link publishes without overwriting another window's import.
@@ -82,11 +96,11 @@ extension ReferenceSource {
             throw StorageError("The collection was moved during import.")
         }
         return Self(file: target, id: id, count: accepted, maximumID: maximumID, size: size.intValue,
-                    modified: modified, title: pack?.name ?? file.deletingPathExtension().lastPathComponent,
-                    excluded: number - accepted, packID: pack?.id)
+                    modified: modified, title: title,
+                    excluded: excluded, packID: packID, retained: retained)
     }
 
-    private static func insertGame(_ game: ReferenceReplay, id: Int, using stmt: OpaquePointer, in db: Connection) throws {
+    static func insertGame(_ game: ReferenceReplay, id: Int, using stmt: OpaquePointer, in db: Connection) throws {
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)

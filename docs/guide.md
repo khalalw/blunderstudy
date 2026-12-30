@@ -351,7 +351,7 @@ To update, quit Blunderstudy, download the new version, replace the app in Appli
 
 ## Privacy and recovery
 
-Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Blunderstudy doesn’t encrypt them. Keep them private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.
+Ratings are hidden by default. Your library and backups can still contain names, ratings, original PGNs, notes and practice history. Only the password-protected `.blunderstudy` file is encrypted by Blunderstudy. Keep the working library, automatic backups, local recovery copies and PGN exports private. Deletion can leave older records in backups, caches or unused history. [History cleanup](architecture.md#history-cleanup) is manual and cannot guarantee secure erasure.
 
 ### Storage
 
@@ -362,6 +362,18 @@ Open **Settings → Storage** (⌘,) to see what uses space in the Blunderstudy 
 
 ### Backup and restore
 
-Quit Blunderstudy before copying or restoring data. Back up `~/Library/Application Support/Blunderstudy/` to a private location on another drive. Keep **Library.sqlite**, its companion files and **References** together. Preserve paths and modification dates. PGN alone cannot restore grades or schedules.
+**Moving to a new Mac**
 
-If recovery reports damage, preserve the current files and any automatic backup. Temporary sessions lose changes on quit. To restore, move the current folder aside intact and put a consistent backup at the original path. Never mix files from different copies. Open a compatible build and check games, notes, references, paused sessions and review dates. See [storage and recovery](architecture.md#storage-and-recovery) for details.
+1. On the old Mac, return to the main screen and wait for imports and sync to finish. Open **Settings → Storage → Create backup…**. Choose a new filename outside the live library. A cloud folder may upload the file.
+2. Choose a unique password of at least 12 characters. Store it separately. Blunderstudy can’t recover a lost password. Copy the resulting `.blunderstudy` file to the new Mac. Keep the old Mac’s library until you’ve checked the restore.
+3. Install the same or a compatible version of Blunderstudy on the new Mac. Open **Settings → Storage → Restore backup…**. If a private analysis worker is configured, first choose **Use this Mac** in **Settings → Analysis**.
+4. Enter your password and choose **Preview**. Check the date and counts. **Replace library…** asks for confirmation and replaces the destination games, analysis, studies, practice and puzzle progress. It keeps existing reference collections. Back up any work you want to keep on the destination first.
+5. Check a few games, notes, paused sessions, review dates and reference puzzles. Account names and import history transfer. To resume game sync, reconnect in **Settings → Accounts**. Logins, device preferences, engines, downloaded tools, search indexes and unfinished CSV imports stay on the old Mac.
+
+The same steps work to restore a backup on your current Mac. Before replacing data, Blunderstudy saves an unencrypted local copy in `~/Library/Application Support/Blunderstudy/Before-restore-…/`. These folders count toward **Other** and stay until you remove them. Their reference catalogs use the existing collection files on this Mac. Keep those files in place. See [storage and recovery](architecture.md#storage-and-recovery) for rollback instructions.
+
+**Manual recovery**
+
+The encrypted backup has a 512 MiB limit before encryption and needs a healthy, saved library. For larger libraries or a full copy of local resources, quit Blunderstudy and copy `~/Library/Application Support/Blunderstudy/` to a private location on another drive. Keep **Library.sqlite**, its companion files and **References** together. Preserve paths and modification dates. PGN alone cannot restore grades or schedules.
+
+If the library won’t open, quit and move the entire current folder aside intact before starting with a fresh library and restoring an encrypted backup. For a manual folder backup, put a consistent copy at the original path while the app is closed. Never mix database files from different copies. Changes made in a temporary session disappear on quit.

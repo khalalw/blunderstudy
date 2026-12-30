@@ -201,17 +201,20 @@ public extension Library {
     func registerExampleFeedback(_ events: [ExampleFeedback], from store: ReferencePuzzleStore,
                                  recovered: Bool = false) async throws {
         guard ready, !temporary, !events.isEmpty else { return }
+        let generation = restoreGeneration
         // Advancing Today can temporarily reserve the library during a display.
         // The reference store keeps the original event if the app quits here.
         while busy != nil {
             try await Task.sleep(for: .milliseconds(100))
         }
+        guard generation == restoreGeneration else { return }
         var next = practice
         for event in events {
             next.sawExampleFeedback(event, games: games, analyses: analyses, recovered: recovered)
         }
         guard next.skillBaselines == practice.skillBaselines || save(next) else { return }
         for event in events where event.qualifies {
+            guard generation == restoreGeneration else { return }
             try await store.acknowledgeExampleFeedback(event.id)
         }
     }

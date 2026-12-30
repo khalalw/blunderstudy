@@ -53,7 +53,7 @@ These optional features send data outside your Mac. Online services also see you
 - A [private worker](docs/worker-setup.md), if you set one up, receives positions and move histories that could identify games.
 - Chessnut boards receive light and sound commands over Bluetooth.
 
-Blunderstudy doesn’t encrypt your library. Keep [backups](docs/guide.md#backup-and-restore) and exported games somewhere private.
+Use **Settings → Storage** to [create an encrypted backup or move to another Mac](docs/guide.md#backup-and-restore). Blunderstudy leaves the working library, automatic recovery copies and exported PGNs unencrypted. Keep them private.
 
 ## Fair play
 

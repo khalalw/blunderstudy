@@ -32,7 +32,7 @@ enum SettingsPane: Int, CaseIterable {
         case .analysis: "Manage Stockfish on this Mac and optional background analysis."
         case .training: "Customize puzzle preparation, difficulty and feedback."
         case .resources: "Check local engines and manage optional downloads."
-        case .storage: "Review local file sizes, compact history and manage automatic backups."
+        case .storage: "Back up your library, move to another Mac or free up disk space."
         }
     }
 }

@@ -43,7 +43,7 @@ extension ReferenceSource {
         }
     }
 
-    private static func original(_ stmt: OpaquePointer, version: Int) throws -> Data {
+    static func original(_ stmt: OpaquePointer, version: Int) throws -> Data {
         // A final 1 MiB chunk can complete a 16 MiB carry. Allow frame overhead.
         let length = Int(sqlite3_column_bytes(stmt, 0))
         guard (1...(18 << 20)).contains(length), let bytes = sqlite3_column_blob(stmt, 0) else { throw invalidPGN }

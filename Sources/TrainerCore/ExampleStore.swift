@@ -553,10 +553,7 @@ extension ReferencePuzzleStore {
     // A later display of the same skill may be the first for another pool.
     // Queue every qualifying visit atomically with its feedback. Only the
     // personal library knows which pools were eligible when it was shown.
-    private static let feedbackQueue = """
-        CREATE TABLE IF NOT EXISTS pendingExampleFeedback (
-            id TEXT PRIMARY KEY, exampleID TEXT NOT NULL, shown REAL NOT NULL)
-        """
+    private static let feedbackQueue = PuzzleTable.pendingExampleFeedback.create()
 
     private func enqueueFeedback(_ event: ExampleFeedback, in db: Connection) throws {
         try db.run(Self.feedbackQueue)

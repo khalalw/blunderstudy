@@ -81,7 +81,7 @@ public struct ReferenceCandidate: Sendable {
     }
 }
 
-public struct ReferenceAttempt: Codable, Sendable {
+public struct ReferenceAttempt: Codable, Sendable, Equatable {
     public let date: Date
     public let move: String?
     public let hint: Bool
@@ -275,6 +275,30 @@ public struct ReferenceDeck: Sendable {
     }
 }
 
+/// Both the live store and a restored store use these definitions. Feedback
+/// is optional until a qualifying first attempt has been displayed.
+enum PuzzleTable: String, CaseIterable {
+    case puzzles, visits, checked, seen, related, examples, exampleLinks, classified, invitations, dailyTurns, rotation
+    case pendingExampleFeedback
+
+    var definition: String {
+        switch self {
+        case .puzzles, .dailyTurns: "id TEXT PRIMARY KEY, record BLOB NOT NULL"
+        case .visits: "id TEXT, record BLOB NOT NULL"
+        case .checked, .seen, .related, .classified: "id TEXT PRIMARY KEY"
+        case .examples: "id TEXT PRIMARY KEY, csv INTEGER, record BLOB"
+        case .exampleLinks: "id TEXT, game TEXT, PRIMARY KEY(id, game)"
+        case .invitations: "id TEXT PRIMARY KEY, record BLOB"
+        case .rotation: "id TEXT PRIMARY KEY, cursor INTEGER NOT NULL"
+        case .pendingExampleFeedback: "id TEXT PRIMARY KEY, exampleID TEXT NOT NULL, shown REAL NOT NULL"
+        }
+    }
+
+    func create(attached: Bool = false) -> String {
+        "CREATE TABLE IF NOT EXISTS \(attached ? "puzzleStore." : "")\(rawValue) (\(definition))"
+    }
+}
+
 /// The personal store, its revision and practice blob are never opened here.
 /// One row per verified position and one append per scored visit.
 public actor ReferencePuzzleStore {
@@ -310,17 +334,9 @@ public actor ReferencePuzzleStore {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         return try Connection.transaction(path: file.path) { db in
-            try db.run("CREATE TABLE IF NOT EXISTS puzzles (id TEXT PRIMARY KEY, record BLOB NOT NULL)")
-            try db.run("CREATE TABLE IF NOT EXISTS visits (id TEXT, record BLOB NOT NULL)")
-            try db.run("CREATE TABLE IF NOT EXISTS checked (id TEXT PRIMARY KEY)")
-            try db.run("CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY)")
-            try db.run("CREATE TABLE IF NOT EXISTS related (id TEXT PRIMARY KEY)")
-            try db.run("CREATE TABLE IF NOT EXISTS examples (id TEXT PRIMARY KEY, csv INTEGER, record BLOB)")
-            try db.run("CREATE TABLE IF NOT EXISTS exampleLinks (id TEXT, game TEXT, PRIMARY KEY(id, game))")
-            try db.run("CREATE TABLE IF NOT EXISTS classified (id TEXT PRIMARY KEY)")
-            try db.run("CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY, record BLOB)")
-            try db.run("CREATE TABLE IF NOT EXISTS dailyTurns (id TEXT PRIMARY KEY, record BLOB NOT NULL)")
-            try db.run("CREATE TABLE IF NOT EXISTS rotation (id TEXT PRIMARY KEY, cursor INTEGER NOT NULL)")
+            for table in PuzzleTable.allCases where table != .pendingExampleFeedback {
+                try db.run(table.create())
+            }
             let result = try body(db)
             try Task.checkCancellation()
             return result

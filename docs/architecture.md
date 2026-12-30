@@ -203,7 +203,15 @@ Endgame Lab has one current run and ordered rows for archived runs, views, catal
 
 Up to five damaged records and their dependencies can be isolated after a full `Before-recovery` backup. Stop persistent recovery on wider damage, loss of all games, unsafe history or unreadable sync state. Verify notebook count, order, IDs and replay. Bad structure or a wholly unreadable notebook blocks edits. Temporary changes do not persist. Preserve originals and backups when uncertain.
 
-Quit before copying. From the checkout root, create a consistent snapshot.
+**Settings → Storage** exports a versioned, logical snapshot of the current games, analysis, practice, studies, provider cursors and deletion history, puzzle store and linked reference collections. Keep original PGN bytes and reference ordinals, including gaps. Rebuild collections under the destination support directory. Omit SQLite schemas, obsolete journal rows, external paths, credentials, engine choices, optional tools, search indexes and partially staged CSV downloads. Imported accounts start disconnected. Respect any later provider retry deadline on the destination.
+
+The version 1 `.blunderstudy` file uses a fresh 16-byte salt and PBKDF2-HMAC-SHA256 with 600,000 iterations over the NFC password. Each 1 MiB block uses AES-256-GCM with its own random nonce. Authenticate the format version, full length, salt and block offset. Bound the encoded payload at 512 MiB. Publish only a completed encrypted file under a new name. The password and decrypted preview stay in memory.
+
+The preview validates the records and holds the exact snapshot for confirmation. Restore checks the destination revision, puzzle rows and reference catalog again, saves and verifies both local SQLite copies, then replaces the personal and attached puzzle stores in one rollback-journal transaction. Reopen the records through the strict audit before commit. Reference publication only adds immutable files and updates the catalog. On a normal failure restore the previous catalog and remove only newly linked files. A process or power interruption can leave additional collection files or catalog entries. Existing collection files are kept.
+
+For local rollback, quit and preserve the entire support folder first. From the same `Before-restore-…` directory use `Library.sqlite`, `References/puzzles-v1.sqlite` and the previous `References/collections-v2.json` if present. Move the replaced databases and all matching sidecars and the current catalog aside before copying these files into their corresponding locations. Leave the catalog absent if the rollback copy had none. Keep the existing `References/Collections` files. These private, unencrypted rollback folders stay on the destination Mac until removed.
+
+For a manual database snapshot, quit first. From the checkout root run the following command.
 
 ```sh
 (
