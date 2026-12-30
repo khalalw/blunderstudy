@@ -86,12 +86,14 @@ struct PracticeFeedbackTests {
         #expect(miss.after.pieces[1] == "n")
     }
 
-    @Test(arguments: BoardPerspective.allCases)
-    func onlyTheTopRightBadgeShrinks(side: BoardPerspective) {
+    @Test(arguments: BoardPerspective.allCases, [ResultBadge.correct, .miss, .crown, .checkmate])
+    func onlyTheTopRightBadgeShrinks(side: BoardPerspective, badge: ResultBadge) {
         let topRight = side == .white ? 63 : 0 // h8 or a1
+        let practice = badge == .correct || badge == .miss
+        let (normal, corner): (CGFloat, CGFloat) = practice ? (0.35, 0.28) : (0.49, 0.39)
         for square in 0..<64 {
-            let diameter = ResultBadge.boardDiameter(square: square, side: side, size: 100)
-            #expect(diameter == (square == topRight ? 39 : 49))
+            let diameter = badge.boardDiameter(square: square, side: side, size: 100)
+            #expect(diameter == 100 * (square == topRight ? corner : normal))
             let center = badgeCenter(square: square, side: side, size: 100, diameter: diameter)
             let bounds = (diameter / 2)...(800 - diameter / 2)
             #expect(bounds.contains(center.x) && bounds.contains(center.y))
