@@ -31,30 +31,21 @@ struct LabLaunch: View {
     @Environment(LocalEngine.self) private var engine
     var options = LabOptions()
     let library: Library
-    var inTrain = false
+    @Environment(\.savedPracticePresented) private var training
     @Environment(\.openLab) private var open
-    @State private var loading = false
+    private enum Launch { case next, confident }
+    @State private var launch: Launch?
+    private var loading: Bool { launch != nil }
+    @State private var review: LabSuggestion?
+    @State private var confident: LabSuggestion?
     @State private var notice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Endgame Lab", systemImage: "flag.checkered").font(.trainingTitle)
-                Spacer()
-                if inTrain {
-                    Button("Set up…") { settingUp = true }
-                        .help("Set up an unscored game against Stockfish")
-                        .disabled(loading)
-                }
-                Button("Positions…") { showingLibrary = true }.disabled(loading)
-            }
-            if let run = library.lab.current {
-                Text(run.finished == nil ? "Your board is saved." : "Review your last ending.")
-                    .foregroundStyle(Desk.muted)
-                if inTrain { Spacer(minLength: 0) }
-                Button(run.finished == nil ? "Resume endgame" : "View endgame review", action: open)
-                    .buttonStyle(DeskButton(primary: !inTrain, wide: true))
+            if library.lab.current != nil {
+                PausedPractice(library: library, training: training, labOnly: !library.practice.dailyOwnsLab)
             } else {
+                Label("Endgame Lab", systemImage: "flag.checkered").font(.trainingTitle)
                 Text(options.mode == .coach
                      ? "Pause after each verified move to learn the idea and compare alternatives."
                      : "Play without interruptions. Review the move that changed the result.")
@@ -71,13 +62,34 @@ struct LabLaunch: View {
                             .font(.callout).foregroundStyle(Desk.muted)
                     }
                 }
-                if inTrain { Spacer(minLength: 0) }
-                Button(loading ? "Cancel" : library.lab.due().isEmpty ? "Start endgame" : "Review due ending") {
-                    loading.toggle()
-                }.buttonStyle(DeskButton(primary: !inTrain, wide: true))
+                Button(loading ? "Cancel" : review != nil ? "Review due ending" : "Start endgame") {
+                    launch = loading ? nil : .next
+                }
+                .buttonStyle(DeskButton(primary: true, wide: true))
+                .keyboardShortcut(.defaultAction)
+                .task(id: engine.url) {
+                    let linked = await ReferenceShelf.linkedCollections()
+                    let next = try? await library.dueLabReview(linked: linked, engineAvailable: engine.url != nil)
+                    guard !Task.isCancelled else { return }
+                    review = next
+                    let miss = try? await library.confidentLabReview(linked: linked, engineAvailable: engine.url != nil)
+                    if !Task.isCancelled { confident = miss }
+                }
+                if let confident, confident.exercise != review?.exercise {
+                    Button("Review a confident endgame miss") { launch = .confident }
+                        .buttonStyle(DeskButton(wide: true))
+                        .disabled(loading)
+                }
             }
             if loading { ProgressView("Checking local positions…").controlSize(.small) }
             if let notice { Text(notice).font(.callout).foregroundStyle(Desk.muted) }
+            HStack {
+                Button("Positions…", systemImage: "books.vertical") { showingLibrary = true }
+                Button("Set up…", systemImage: "square.grid.3x3") { settingUp = true }
+                    .help("Set up an unscored game against Stockfish")
+            }
+            .buttonStyle(DeskButton(wide: true))
+            .disabled(loading)
         }
         .workspaceDestination(isPresented: $settingUp) {
             PositionEditor(initial: nil, play: true) { position, side in
@@ -111,22 +123,33 @@ struct LabLaunch: View {
                 }
             }
         }
-        .task(id: loading) {
-            guard loading else { return }
+        .task(id: launch) {
+            guard let request = launch else { return }
             scanning = false
             notice = nil
-            defer { if !Task.isCancelled { loading = false } }
+            defer { if !Task.isCancelled { launch = nil } }
             do {
-                let linked = Set(shelf.sources.filter { (try? $0.checkFile()) != nil }.map(\.id))
-                let suggestion = try await library.suggestLab(using: engine, linked: linked)
+                let suggestion: LabSuggestion
+                if let selected = request == .confident ? confident : review {
+                    try await selected.exercise.checkTables()
+                    suggestion = selected
+                } else {
+                    guard request == .next else { throw LabError.changed }
+                    let linked = await ReferenceShelf.linkedCollections()
+                    guard let next = try await library.suggestLab(using: engine, linked: linked) else { throw LabError.noGoal }
+                    suggestion = next
+                }
                 try Task.checkCancellation()
-                guard let suggestion else { throw LabError.noGoal }
                 try checkLabSource(suggestion.exercise)
-                guard library.startLab(suggestion.exercise, selection: suggestion.selection,
+                guard library.pending == nil, suggestion.exercise.line.board.smallEnding || engine.url != nil,
+                      library.startLab(suggestion.exercise, selection: suggestion.selection,
                                        relatedTo: suggestion.relatedTo, settings: options.settings) else { throw LabError.changed }
                 open()
             } catch {
-                if !Task.isCancelled { notice = error.localizedDescription }
+                if !Task.isCancelled {
+                    if request == .confident { confident = nil } else { review = nil }
+                    notice = error.localizedDescription
+                }
             }
         }
     }
@@ -146,7 +169,8 @@ struct LabReferenceStart: View {
     @State private var notice: String?
 
     var body: some View {
-        if (game.positions[ply].smallEnding || (engine.url != nil && game.positions[ply].labEnding)) && library.lab.current == nil && library.practice.daily == nil {
+        if (game.positions[ply].smallEnding || (engine.url != nil && game.positions[ply].labEnding)) &&
+            library.lab.current == nil && library.canPreviewLab(game.positions[ply]) {
             Button(loading ? "Cancel" : "Practice from here") { loading.toggle() }
                 .buttonStyle(DeskButton())
                 .task(id: loading) {

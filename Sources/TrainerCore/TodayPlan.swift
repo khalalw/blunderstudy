@@ -77,17 +77,16 @@ extension Library {
 }
 
 public extension Library {
-    func todayPlan(minutes: Int, unlimited: Bool, samples: Bool, linked: Set<String>, engineAvailable: Bool,
-                   range: ClosedRange<Int>, settings: LabSettings = .init(), store: ReferencePuzzleStore = .shared,
-                   now: Date = .now, includeEndgames: Bool = false, includeStudies: Bool = false,
+    func todayPlan(minutes: Int, unlimited: Bool, samples: Bool, linked: Set<String>,
+                   range: ClosedRange<Int>, store: ReferencePuzzleStore = .shared,
+                   now: Date = .now, includeStudies: Bool = false,
                    previous: TodayPlan? = nil) async -> TodayPlan? {
         guard !Task.isCancelled, (1...180).contains(minutes) else { return nil }
         var referencesMatch = samples
         if !samples, let prior = previous?.starterLinks {
             referencesMatch = await store.matchesStarterLinks(prior)
         }
-        guard ready, practice.active == nil, practice.daily == nil, lab.current == nil,
-              !Task.isCancelled else { return nil }
+        guard ready, practice.active == nil, practice.daily == nil, !Task.isCancelled else { return nil }
         let revision = changeNumber
         let evidence = TodayPlan.Evidence(practice: practiceChangeNumber, analyses: analysisChangeNumber,
                                           scores: availableMaiaScores)
@@ -97,13 +96,11 @@ public extension Library {
            plan.library == ObjectIdentifier(self), plan.revision == revision, plan.evidence == evidence,
            plan.prepared <= now, now < plan.nextChange, plan.minutes == minutes,
            plan.unlimited == unlimited, plan.samples == samples, prior.store === store,
-           prior.linked == linked, prior.engineAvailable == engineAvailable, prior.range == range,
-           prior.settings == settings, prior.includeEndgames == includeEndgames, prior.includeStudies == includeStudies {
+           prior.linked == linked, prior.range == range, prior.includeStudies == includeStudies {
             plan.prepared = now
             return plan
         }
-        let resources = DailyResources(linked: linked, engineAvailable: engineAvailable, range: range,
-                                       settings: settings, store: store, includeEndgames: includeEndgames, includeStudies: includeStudies)
+        let resources = DailyResources(linked: linked, range: range, store: store, includeStudies: includeStudies)
         let session = DailySession(minutes: unlimited ? 0 : minutes, count: 1, samples: samples, seed: .random(in: .min ... .max))
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
                                    now: now, session: session, maia: evidence.scores, reports: DailyReports(self))
@@ -111,7 +108,7 @@ public extension Library {
         let choices = await planner.choices(starterLinks: &starterLinks)
         guard !Task.isCancelled else { return nil }
         let validity = await planner.previewValidity()
-        guard !Task.isCancelled, practice.active == nil, practice.daily == nil, lab.current == nil else { return nil }
+        guard !Task.isCancelled, practice.active == nil, practice.daily == nil else { return nil }
         let daily = choices.first.map { DailyPreview(resources: resources, seed: session.seed, first: $0) }
         let measured = choices.allSatisfy { (planner.practice.dailyCosts?[$0.slot.kind]?.count ?? 0) >= 3 }
         let estimate = !choices.isEmpty && !unlimited && measured
@@ -156,15 +153,9 @@ private extension DailyPlanner {
         if resources.includeStudies {
             for card in practice.studyCards ?? [] { consider(card.due) }
         }
-        if resources.includeEndgames {
-            for card in practice.lab.cards.values {
-                consider(card.card.due)
-                if let path = card.path, path.stage == .defense { consider(path.available) }
-            }
-        }
         // Table availability has an independent lifetime. A failed starter
         // read must be retried, too.
-        guard resources.linked.isEmpty, !resources.includeEndgames,
+        guard resources.linked.isEmpty,
               !analyses.values.contains(where: { $0.endings?.isEmpty == false }) else { return (next, false) }
         return (next, await resources.store.hasStableTodayExamples)
     }

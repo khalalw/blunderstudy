@@ -132,9 +132,10 @@ public extension Practice {
         let index = games.indexed
         var seen = Set<Exercise>()
         let held = familyHolds(at: now)
+        let protected = labProtectedBoards
         return forecasts(analyses: analyses).compactMap { row in
             guard let item = row.exercise, row.eligible, row.grade != nil, seen.insert(item).inserted,
-                  row.surprise, !held.contains(item) else { return nil }
+                  row.surprise, !held.contains(item), !item.matchesAnyBoard(protected, in: index) else { return nil }
             if let id = item.gameID {
                 guard index[id] != nil, item.eligibleForStudy(in: index, analyses: analyses) else { return nil }
                 if case .punish(_, let ply) = item, analyses[id]?.episode(at: ply)?.punishment.trainable != true { return nil }

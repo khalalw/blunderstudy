@@ -60,29 +60,26 @@ import Foundation
 
 extension Library {
     func beginMixedToday(_ plan: TodayPlan, preview: DailyPreview, now: Date = .now) async -> Bool {
-        guard lab.current == nil else { return false }
         let resources = preview.resources
         var current = plan
         if plan.revision != changeNumber || now < plan.prepared || now >= plan.expires {
             busy = "Choosing positions…"
             let refresh = await todayPlan(minutes: plan.minutes, unlimited: plan.unlimited, samples: plan.samples,
-                                          linked: resources.linked, engineAvailable: resources.engineAvailable,
-                                          range: resources.range, settings: resources.settings, store: resources.store, now: now,
-                                          includeEndgames: resources.includeEndgames, includeStudies: resources.includeStudies)
+                                          linked: resources.linked, range: resources.range, store: resources.store,
+                                          now: now, includeStudies: resources.includeStudies)
             busy = nil
             guard let refresh else { return false }
             current = refresh
         }
         guard let first = current.daily, !Task.isCancelled, current.revision == changeNumber,
-              practice.daily == nil, practice.active == nil, lab.current == nil else { return false }
+              practice.daily == nil, practice.active == nil else { return false }
         let session = DailySession(minutes: current.unlimited ? 0 : current.minutes, count: current.count,
                                    samples: current.samples, seed: first.seed)
-        return install(first.first, session: session, settings: resources.settings, now: now)
+        return install(first.first, session: session, now: now)
     }
 
-    /// Personal and Lab children are committed alongside their owner. A
-    /// reference turn saves its invitation ID before touching the other store.
-    private func install(_ choice: DailyChoice, session: DailySession, settings: LabSettings, now: Date) -> Bool {
+    /// A reference turn saves its invitation ID before touching the other store.
+    private func install(_ choice: DailyChoice, session: DailySession, now: Date) -> Bool {
         var draft = practice
         var daily = session
         daily.slot = choice.slot
@@ -100,11 +97,7 @@ extension Library {
             }
             daily.current = .study(id)
         case .reference: break
-        case .ending:
-            guard let task = choice.lab, validForLab(task.exercise) else { return false }
-            draft.editLab { $0.start(task.exercise, selection: task.selection, relatedTo: task.relatedTo, settings: settings, now: now) }
-            guard let id = draft.lab.current?.id else { return false }
-            daily.current = .ending(id)
+        case .ending: return false // Legacy turns can resume, but never start here.
         default:
             guard let item = choice.exercise else { return false }
             switch choice.slot.kind {
@@ -125,7 +118,7 @@ extension Library {
     }
 
     public func beginStudyReviews(minutes: Int, now: Date = .now) -> Bool {
-        guard ready, practice.daily == nil, practice.active == nil, lab.current == nil else { return false }
+        guard ready, practice.daily == nil, practice.active == nil else { return false }
         let due = practice.studyDue(games: gamesByID, at: now)
         guard let first = due.first else { return false }
         let session = DailySession(minutes: minutes, count: due.count, studiesOnly: true, samples: false,
@@ -134,19 +127,16 @@ extension Library {
         let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
                              use: use, study: StudyReturn(cardID: first.id))
         return install(DailyChoice(slot: slot, due: first.due, seconds: practice.dailyPace(.study)),
-                       session: session, settings: .init(), now: now)
+                       session: session, now: now)
     }
 
     @discardableResult
-    public func nextToday(_ session: DailySession, linked: Set<String>, engineAvailable: Bool,
-                          range: ClosedRange<Int>, settings: LabSettings = .init(),
-                          store: ReferencePuzzleStore = .shared, now: Date = .now,
-                          includeEndgames: Bool = false, includeStudies: Bool = false,
+    public func nextToday(_ session: DailySession, linked: Set<String>, range: ClosedRange<Int>,
+                          store: ReferencePuzzleStore = .shared, now: Date = .now, includeStudies: Bool = false,
                           lookahead: DailyLookahead? = nil) async throws -> Bool {
         guard ready, busy == nil, let live = practice.daily, session.matches(live), live.current == nil else { return false }
         try Task.checkCancellation()
-        let resources = DailyResources(linked: linked, engineAvailable: engineAvailable, range: range,
-                                       settings: settings, store: store, includeEndgames: includeEndgames, includeStudies: includeStudies)
+        let resources = DailyResources(linked: linked, range: range, store: store, includeStudies: includeStudies)
         var examples: ExampleCandidates?
         if live.slot == nil {
             busy = "Choosing a position…"
@@ -162,7 +152,7 @@ extension Library {
             guard let choice = choices.first else {
                 return edit { $0.daily?.finished = true }
             }
-            guard install(choice, session: live, settings: settings, now: now) else { return false }
+            guard install(choice, session: live, now: now) else { return false }
             if choice.slot.kind != .reference { return true }
         }
         guard let slot = practice.daily?.slot, slot.kind == .reference else { return false }

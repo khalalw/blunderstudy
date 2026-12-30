@@ -21,8 +21,10 @@ extension Practice {
         let seen = Set(attempts.map(\.exercise))
         let ready = library.filter(\.automaticPractice)
         let pending = Set(schedule.keys).union(familyHolds(at: now))
+        let protected = labProtectedBoards
         if !personal {
-            let pool = Sample.all.shuffled(using: &rng).map { Exercise.sample($0.id) }
+            let pool = Sample.all.map { Exercise.sample($0.id) }
+                .filter { !$0.matchesAnyBoard(protected, in: library) }.shuffled(using: &rng)
             let reviews = due(at: now).filter { $0.gameID == nil && pool.contains($0) }
             let fresh = pool.filter { !seen.contains($0) && !pending.contains($0) }
             let repeats = pool.filter { seen.contains($0) && !pending.contains($0) }
@@ -30,6 +32,7 @@ extension Practice {
         }
         var selection = PracticeSelection(practice: self, limit: limit, byID: library.indexed,
                                           analyses: analyses, assessed: prior ?? StudyAttempts(attempts), pending: pending)
+        selection.keys = protected
         selection.addDueReviews(dueReviews ?? availableReviews(in: library, analyses: analyses, now: now, dueOnly: true))
         if recommend { selection.addPair(from: library, now: now) }
 

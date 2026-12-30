@@ -5,10 +5,9 @@ import FSRS
 public struct DueReviews: Sendable {
     public static let decisionLimit = 24
     public var decisions = [Exercise]()
-    public var endings = [LabExercise]()
     public var puzzles = [ReferencePuzzle]()
     public var studies = [StudyPrompt]()
-    public var count: Int { decisions.count + endings.count + puzzles.count + studies.count }
+    public var count: Int { decisions.count + puzzles.count + studies.count }
 
     public init() {}
 }
@@ -101,6 +100,7 @@ extension Practice {
         let index = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let holds = familyHolds(at: now)
         let scheduled = schedule
+        let protected = labProtectedBoards
         let retired = ambiguousPuzzles
         let puzzles = Set(attempts.compactMap { $0.puzzle != nil && $0.pair == nil ? $0.exercise : nil })
         var priority = Set<Exercise>()
@@ -116,6 +116,7 @@ extension Practice {
         }
         return scheduled.filter { exercise, reminder in
             guard (!dueOnly || reminder.due <= now), !holds.contains(exercise) else { return false }
+            if exercise.matchesAnyBoard(protected, in: index) { return false }
             guard let id = exercise.gameID, let ply = exercise.sourcePly else { return true }
             guard let item = index[id], analyses[id]?.disputed(ply) != true,
                   item.game.moves.indices.contains(ply), item.game.positions[ply].turn == item.side else { return false }
@@ -172,11 +173,13 @@ extension Practice {
 
     /// Avoid giving away a personal card or its paired position through another source.
     func reservedReviewBoards(in games: some GameLookup, at now: Date) -> Set<String> {
-        Set(familyHolds(at: now).union(schedule.keys).compactMap { $0.practiceKey(in: games) })
+        labProtectedBoards.union(familyHolds(at: now).union(schedule.keys).compactMap { $0.practiceKey(in: games) })
     }
 
-    public func todayEndings(in games: some GameLookup, at now: Date = .now) -> [LabExercise] {
-        let reserved = reservedReviewBoards(in: games, at: now)
+    public func dueLabReviews(in games: some GameLookup, at now: Date = .now) -> [LabExercise] {
+        // A separate decision card may stay in the schedule indefinitely.
+        // Only a current board or a temporary family hold should defer a Lab review.
+        let reserved = labProtectedBoards.union(familyHolds(at: now).compactMap { $0.practiceKey(in: games) })
         return lab.due(at: now).filter { !reserved.contains($0.line.board.practiceKey) }
     }
 
@@ -187,29 +190,16 @@ extension Practice {
     }
 
     /// Return independent review cards, regardless of the time budget for the next set.
-    /// Opening recall stays separate. Endgame Lab cards join Today only by request.
+    /// Endgame Lab and opening recall have their own review queues.
     public func dueReviews(games: [LibraryGame], analyses: [String: GameAnalysis], linked: Set<String>,
-                           engineAvailable: Bool, store: ReferencePuzzleStore = .shared, now: Date = .now,
-                           includeEndgames: Bool = false, includeStudies: Bool = false) async -> DueReviews {
+                           store: ReferencePuzzleStore = .shared, now: Date = .now, includeStudies: Bool = false) async -> DueReviews {
         guard !Task.isCancelled else { return DueReviews() }
         var reviews = DueReviews()
         reviews.decisions = todayDecisions(in: games, analyses: analyses, now: now)
         guard !Task.isCancelled else { return DueReviews() }
         if includeStudies { reviews.studies = studyDue(games: games.indexed, at: now) }
-        guard includeEndgames || !linked.isEmpty else { return reviews }
-        let index = games.indexed
-        if includeEndgames {
-            for seed in todayEndings(in: index, at: now) {
-                guard !Task.isCancelled else { return DueReviews() }
-                guard seed.valid, seed.source.collection.map(linked.contains) ?? true,
-                      seed.line.board.smallEnding || engineAvailable,
-                      seed.eligible(in: games, practice: self, analyses: analyses) else { continue }
-                do { try await seed.checkTables() } catch { continue }
-                reviews.endings.append(seed)
-            }
-        }
         if !linked.isEmpty, !Task.isCancelled {
-            reviews.puzzles = (try? await todayReferenceReviews(in: index, linked: linked, store: store, at: now)) ?? []
+            reviews.puzzles = (try? await todayReferenceReviews(in: games.indexed, linked: linked, store: store, at: now)) ?? []
         }
         return Task.isCancelled ? DueReviews() : reviews
     }
@@ -219,7 +209,7 @@ extension Practice {
     @discardableResult
     public mutating func startDueReviews(minutes: Int, games: [LibraryGame], analyses: [String: GameAnalysis],
                                          now: Date = .now) -> Bool {
-        guard active == nil, daily == nil, lab.current == nil, (0...180).contains(minutes) else { return false }
+        guard active == nil, daily == nil, (0...180).contains(minutes) else { return false }
         let due = todayDecisions(in: games, analyses: analyses, now: now)
         let limit = min(DueReviews.decisionLimit, minutes == 0 ? due.count : capacity(minutes: minutes, personal: true))
         let index = games.indexed

@@ -11,11 +11,8 @@ struct DailyRandom: RandomNumberGenerator {
 
 struct DailyResources: Sendable {
     let linked: Set<String>
-    let engineAvailable: Bool
     let range: ClosedRange<Int>
-    let settings: LabSettings
     let store: ReferencePuzzleStore
-    var includeEndgames = false
     var includeStudies = false
 }
 
@@ -24,7 +21,6 @@ struct DailyChoice: Sendable {
     let due: Date?
     let seconds: Double
     var exercise: Exercise?
-    var lab: LabSuggestion?
     // Fresh reference choices stand for a skill until a real draw reserves the board.
     var available = 1
     var targeted = false
@@ -114,7 +110,7 @@ struct DailyPlanner: Sendable {
             row.exercise.gameID == nil ? Decision(row.exercise, library: index)?.position.practiceKey
                 : row.exercise.practiceKey(in: index)
         }) : []
-        let used = Set(session.used.flatMap { [$0.board, $0.sibling].compactMap { $0 } })
+        let used = practice.labProtectedBoards.union(session.used.flatMap { [$0.board, $0.sibling].compactMap { $0 } })
         let usedGames = Set(session.used.flatMap(\.allGames))
         func linkedGame(_ id: String?) -> String? {
             id.flatMap { index[$0] }.flatMap(ReferenceExposure.gameKey)
@@ -276,48 +272,6 @@ struct DailyPlanner: Sendable {
                     candidates += self.examples(refs.ready, focus: weaknesses, seconds: cost)
                 }
             }
-
-            let endingCost = pace(.ending)
-            // This preference applies only to full Lab runs. Endgame positions
-            // in ordinary decisions and puzzles keep their own eligibility.
-            if resources.includeEndgames, session.remaining >= endingCost {
-                let book = practice.lab
-                let scheduled = Set(book.cards.values.map { $0.exercise.line.key })
-                var endings = book.due(at: now).map { LabSuggestion(exercise: $0, selection: .due, relatedTo: nil) }
-                for (key, card) in book.cards.sorted(by: { $0.key < $1.key }) {
-                    guard let path = card.path, path.available <= now, path.stage == .defense,
-                          card.card.due > now else { continue }
-                    endings.append(LabSuggestion(exercise: card.exercise, selection: .defense, relatedTo: key))
-                }
-                for group in book.positions(linked: resources.linked) where !scheduled.contains(group.id) {
-                    for seed in group.choices {
-                        endings.append(LabSuggestion(exercise: seed, selection: seed.savedByPlayer == true ? .chosen : .fresh, relatedTo: nil))
-                    }
-                }
-                let seen = book.seenPositions
-                for offer in endings {
-                    guard !Task.isCancelled else { return [] }
-                    let seed = offer.exercise
-                    let board = seed.line.board
-                    var origins = seed.referenceGameKeys
-                    if let alias = linkedGame(seed.source.gameID) { origins.insert(alias) }
-                    guard seed.valid, seed.source.collection.map(resources.linked.contains) ?? true,
-                          origins.isDisjoint(with: sources),
-                          seed.line.board.smallEnding || resources.engineAvailable,
-                          !used.contains(board.practiceKey), !reserved.contains(board.practiceKey),
-                          !families.contains(board.labFamily), !(seed.source.gameID.map(usedGames.contains) ?? false),
-                          offer.selection == .due || offer.relatedTo != nil || !seen.contains(seed.line.key),
-                          seed.eligible(in: games, practice: practice, analyses: analyses) else { continue }
-                    do { try await seed.checkTables() } catch { continue }
-                    let due = offer.selection == .due ? book.cards[seed.key]?.card.due : nil
-                    let reason = due != nil ? "A scheduled endgame review was due." :
-                        offer.relatedTo != nil ? "Try a different defense in a related ending." : "Time for an endgame from your library."
-                    let use = DailyUse(game: seed.source.gameID, sources: origins, board: board.practiceKey, family: board.labFamily)
-                    let slot = DailySlot(kind: .ending, due: due != nil, reason: reason, use: use)
-                    candidates.append(DailyChoice(slot: slot, due: due, seconds: endingCost, lab: offer))
-                    break
-                }
-            }
         }
 
         func more(_ pool: ReviewPool) async {
@@ -401,10 +355,7 @@ extension DailyPlanner {
         var references = min(24, pool.filter { $0.slot.skill != nil }.map(\.available).max() ?? 0)
         while !pool.isEmpty, !Task.isCancelled {
             let index = session.results.count + selected.count
-            pool.removeAll { choice in
-                if choice.slot.kind == .ending { return choice.seconds > remaining }
-                return index > 0 && choice.seconds / 2 > remaining
-            }
+            if index > 0 { pool.removeAll { $0.seconds / 2 > remaining } }
             let ticket = draw(fresh, block: 10, seed: session.seed)
             let wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
             func rank(_ i: Int) -> (Int, Int, Int, Int) {
@@ -425,8 +376,7 @@ extension DailyPlanner {
                 let a = pool[$0].due ?? .distantFuture, b = pool[$1].due ?? .distantFuture
                 return a == b ? rank($0) < rank($1) : a < b
             }
-            // Compare originals only within game decisions. Opted-in Lab work
-            // still competes on variety and never takes a personal grade draw.
+            // Compare originals only within game decisions.
             let available = pool.indices.filter { !pool[$0].slot.due }
             func gameRank(_ i: Int) -> (Int, Int, Int) {
                 guard let grade = pool[i].original else { return (2, 0, 0) }
@@ -444,10 +394,8 @@ extension DailyPlanner {
                 let due = index - fresh
                 let needed = (due + 2) / 2 - fresh
                 // A cheap personal turn can be followed by a slower combination.
-                let longest = pool.lazy.filter { !$0.slot.due }.max { $0.seconds < $1.seconds } ?? pool[next]
-                let cost = longest.seconds
-                let allowance = longest.slot.kind == .ending ? 0 : cost / 2
-                let enoughTime = remaining - pool[review].seconds + allowance >= Double(needed) * cost
+                let cost = pool.lazy.filter { !$0.slot.due }.map(\.seconds).max() ?? pool[next].seconds
+                let enoughTime = remaining - pool[review].seconds + cost / 2 >= Double(needed) * cost
                 if session.unlimited ? due >= 2 * (fresh + 1) : needed > 0 && !enoughTime { i = next }
             }
             let choice = pool.remove(at: i)

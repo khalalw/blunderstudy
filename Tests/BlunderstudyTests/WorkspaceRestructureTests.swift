@@ -69,12 +69,80 @@ struct WorkspaceRestructureTests {
         let workspace: WorkspaceNavigation
         @Bindable var route: Route
         @State var training = false
+        @AppStorage("play.destination") private var playDestination = PlayDestination.sparring
         @State var sync = SyncRequests()
         @State var imports = GameImports()
         var body: some View {
             RootView(library: library, imports: imports, page: $route.page, sync: $sync, training: $training,
-                     workspace: workspace, resourceBoard: .constant(nil), analysis: nil)
+                     playDestination: $playDestination, workspace: workspace, resourceBoard: .constant(nil), analysis: nil)
         }
+    }
+
+    @Test func playRemembersModeAndResumesItsOwnBoardWhileTodayIsPaused() async throws {
+        _ = NSApplication.shared
+        let id = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: id))
+        defer { defaults.removePersistentDomain(forName: id) }
+        let library = Library(preferences: defaults)
+        library.useTemporaryLibrary()
+        let route = Route()
+        route.page = .play
+        let online = OnlinePlay(defaults: defaults)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: Shell(library: library, workspace: WorkspaceNavigation(), route: route)
+            .defaultAppStorage(defaults).environment(LocalEngine(preferences: defaults))
+            .environment(online).environment(ExplorerSession(defaults: defaults)).environment(PuzzleRefill())
+            .environment(\.accessibilityEnabled, true))
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+        func press(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            try await host.waitForUI({ whyNotControl(label, in: host) != nil }, sourceLocation: sourceLocation)
+            let control = try #require(whyNotControl(label, in: host))
+            try #require(control.accessibilityPerformPress?() == true)
+            await Task.yield()
+            host.refreshHost()
+        }
+        host.refreshHost()
+        let modes = try #require(host.segments(containing: "Sparring"))
+        #expect(modes.compactMap { $0.accessibilityLabel?() } == ["Sparring", "Endgame Lab", "Lichess"])
+        #expect(modes.first?.isAccessibilitySelected?() == true)
+        try host.pressSegment("Lichess")
+        try await host.waitForUI { whyNotControl("Sign in with Lichess", in: host) != nil }
+        try await press("Today")
+        try await press("Play")
+        #expect(whyNotControl("Sign in with Lichess", in: host) != nil)
+        try await press("Today")
+        try await press("Practice something else…")
+        try await press("Endgame Lab")
+        #expect(route.page == .play)
+        try await host.waitForUI { whyNotControl("Start endgame", in: host) != nil }
+        let position = try Position(fen: "k7/8/PK6/8/8/8/8/8 b - - 0 1")
+        let seed = LabExercise(source: .study("Hidden source"), line: try LabLine(start: position),
+                               goal: .draw, evidence: EndgameTables.catalog)
+        try #require(library.startLab(seed))
+        let saved = try #require(library.standaloneLab)
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
+                                                        linked: [], range: 1000...1600))
+        try #require(await library.beginToday(plan))
+        let daily = try #require(library.practice.daily)
+        try await host.waitForUI { whyNotControl("Resume endgame", in: host) != nil }
+        #expect(whyNotControl("Today, Practice paused", in: host) != nil)
+        #expect(whyNotControl("Play, Endgame paused", in: host) != nil)
+        let black = try #require(whyNotControl("a8, Black King", in: host)?.accessibilityFrame?())
+        let white = try #require(whyNotControl("b6, White King", in: host)?.accessibilityFrame?())
+        #expect(black.midY < white.midY)
+        try await press("Resume endgame")
+        try pressPause(in: window)
+        try await host.waitForUI { whyNotControl("Resume endgame", in: host) != nil }
+        #expect(library.practice.daily == daily)
+        #expect(library.standaloneLab?.id == saved.id)
+        #expect(library.standaloneLab?.token != saved.token)
+        try await press("Today, Practice paused")
+        #expect(whyNotControl("Resume practice", in: host) != nil)
+        #expect(whyNotControl("Resume endgame", in: host) == nil)
+        #expect(!online.locked && online.account == nil && library.practice.attempts.isEmpty)
     }
 
     @Test(arguments: [false, true])

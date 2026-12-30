@@ -117,6 +117,12 @@ public struct DailySession: Identifiable, Codable, Sendable, Equatable {
 }
 
 extension Practice {
+    /// Only saved sessions from before the Play split can own a Lab run.
+    public var dailyOwnsLab: Bool {
+        if case .ending = daily?.current { return true }
+        return false
+    }
+
     var validDaily: Bool {
         guard let daily else { return true }
         guard (0...180).contains(daily.minutes), daily.count > 0,
@@ -127,9 +133,9 @@ extension Practice {
         switch daily.current {
         case nil:
             // A reference ID is persisted before its first, idempotent draw.
-            return active == nil && lab.current == nil && (daily.slot == nil || daily.slot?.kind == .reference)
+            return active == nil && (daily.slot == nil || daily.slot?.kind == .reference)
         case .personal(let id):
-            guard let set = active, set.observationID == id, lab.current == nil,
+            guard let set = active, set.observationID == id,
                   set.items.count == 1, set.current == set.items.first,
                   daily.slot?.use.game == set.current?.gameID else { return false }
             switch daily.slot?.kind {
@@ -147,11 +153,11 @@ extension Practice {
                   let position = try? Position(fen: card.decision.key + " 0 1"),
                   answers.allSatisfy({ position.parse($0)?.uci == $0 }),
                   current.answer.map({ position.parse($0)?.uci == $0 }) ?? true else { return false }
-            return active == nil && lab.current == nil && !(current.revealed && current.answer != nil)
+            return active == nil && !(current.revealed && current.answer != nil)
         case .ending(let id):
             return lab.current?.id == id && active == nil && daily.slot?.kind == .ending
         case .reference(let id):
-            return id == daily.nextID && lab.current == nil && active == nil && daily.slot?.kind == .reference
+            return id == daily.nextID && active == nil && daily.slot?.kind == .reference
         }
     }
 
@@ -174,7 +180,7 @@ extension Practice {
         guard seconds.isFinite, seconds > 0, daily?.current != nil else { return }
         daily?.elapsed += seconds
         daily?.currentSeconds += seconds
-        if case .ending = daily?.current { labRecord?.current?.seconds += seconds }
+        if dailyOwnsLab { labRecord?.current?.seconds += seconds }
     }
 
     mutating func closeDailyTurn(completed: Bool, finish: Bool, now: Date) {
@@ -230,11 +236,14 @@ public extension Library {
     func advanceToday(_ session: DailySession, seconds: Double, completed: Bool = true, finish: Bool = false,
                       abandonPendingLab: Bool = false, now: Date = .now, lookahead: DailyLookahead? = nil) -> Bool {
         guard session.matches(practice.daily), seconds.isFinite, seconds >= 0,
-              practice.confidencePrompt == nil, practice.labConfidencePrompt == nil,
+              practice.confidencePrompt == nil,
               practice.active?.run?.pending == nil else { return false }
         if let retry = practice.active?.retry, retry.outcome == nil && retry.run.pending != nil { return false }
-        if let run = lab.current, run.waiting != nil || run.pending != nil {
-            guard abandonPendingLab && !completed && finish else { return false }
+        if case .ending(let id) = session.current {
+            guard let run = lab.current, run.id == id, practice.labConfidencePrompt == nil else { return false }
+            if run.waiting != nil || run.pending != nil {
+                guard abandonPendingLab && !completed && finish else { return false }
+            }
         }
         if completed {
             switch session.current {

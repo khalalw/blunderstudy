@@ -41,7 +41,7 @@ struct WelcomeTests {
         library.remove(try #require(library.games.first))
         let store = ReferencePuzzleStore(file: dir.appendingPathComponent("examples"))
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: true,
-                                                        linked: [], engineAvailable: false, range: 1000...1600, store: store))
+                                                        linked: [], range: 1000...1600, store: store))
         try #require(await library.beginToday(plan))
         #expect(library.games.isEmpty && library.hasPausedPractice && !welcome())
     }
@@ -82,7 +82,7 @@ struct WelcomeTests {
         var training = false
         let root = RootView(library: library, imports: GameImports(), page: .constant(.today),
                             sync: .constant(SyncRequests()), training: Binding(get: { training }, set: { training = $0 }),
-                            workspace: WorkspaceNavigation(), resourceBoard: .constant(nil), analysis: nil)
+                            playDestination: .constant(.sparring), workspace: WorkspaceNavigation(), resourceBoard: .constant(nil), analysis: nil)
             .environment(check).environment(LocalEngine(preferences: defaults))
             .environment(OnlinePlay(defaults: defaults)).environment(ExplorerSession()).environment(PuzzleRefill())
             .environment(\.showSettingsPage, { pane = $0 })

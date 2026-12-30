@@ -17,7 +17,7 @@ struct TodayContinuationTests {
         return set
     }
 
-    @Test func dueLaunchUsesSameCardAndStaleSummaryCannotReplacePractice() async throws {
+    @Test func labReviewsAreIndependentAndStaleSummaryCannotReplacePractice() async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let fixture = LabProgressionTests()
@@ -34,16 +34,14 @@ struct TodayContinuationTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
-        let automatic = await library.continuation(after: set, linked: [], engineAvailable: false,
-                                                   range: 1000...1600, store: store)
-        guard case .similar = automatic else { Issue.record("Expected a non-Lab follow-up"); return }
-        let result = await library.continuation(after: set, linked: [], engineAvailable: false,
-                                               range: 1000...1600, store: store, includeEndgames: true)
-        guard case .ending(let suggestion) = result else { Issue.record("Expected due ending"); return }
-        #expect(suggestion.exercise.source == seed.source && suggestion.selection == .due)
+        let followUp = await library.continuation(after: set, range: 1000...1600, store: store)
+        guard case .similar = followUp else { Issue.record("Expected a non-Lab follow-up"); return }
         #expect(library.changeNumber == revision)
-        #expect(library.startLab(suggestion.exercise, selection: suggestion.selection, after: set))
-        #expect(library.practice.active == nil && library.practice.attempts.count == 1)
+        let due = try #require(library.practice.dueLabReviews(in: library.gamesByID).first)
+        #expect(due.source == seed.source)
+        #expect(library.startLab(due, selection: .due))
+        #expect(library.practice.completed(set) && library.practice.attempts.count == 1)
+        #expect(library.finishToday(set))
         #expect(library.lab.cards[seed.key]?.card.due == date)
         let newer = try complete(library)
         #expect(!library.finishToday(set))

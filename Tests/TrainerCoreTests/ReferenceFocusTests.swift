@@ -54,8 +54,7 @@ struct ReferenceFocusTests {
         #expect(focus.targets.contains { $0.context == .opening } == qualifies)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600,
-                                       settings: .init(), store: ReferencePuzzleStore(file: file))
+        let resources = DailyResources(linked: [], range: 1000...1600, store: ReferencePuzzleStore(file: file))
         let planner = DailyPlanner(practice: practice, games: games, analyses: jobs, resources: resources, now: ready,
                                    session: .init(minutes: 20, count: 10, samples: false, seed: 7))
         let choices = await planner.choices()

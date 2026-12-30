@@ -52,14 +52,30 @@ extension LabBook {
     }
 }
 
+extension Practice {
+    var labProtectedBoards: Set<String> {
+        guard let run = lab.current else { return [] }
+        return [run.seed.line.board.practiceKey, run.line.board.practiceKey]
+    }
+}
+
+extension Exercise {
+    func matchesAnyBoard(_ boards: Set<String>, in games: some GameLookup) -> Bool {
+        // Sample positions have no game or source ply.
+        guard !boards.isEmpty, let key = practiceKey(in: games) ?? Decision(self, library: games)?.position.practiceKey
+        else { return false }
+        return boards.contains(key)
+    }
+}
+
 public extension Library {
     // A study title, notes or even a result count can cue a paused decision.
     // Include the rest of the set, which has already been selected for play.
     var hiddenLabBoards: Set<String> {
-        var keys = Set<String>()
+        var keys = practice.labProtectedBoards
         if case .study = practice.daily?.current, practice.daily?.studyAnswered == false,
            let key = practice.daily?.slot?.use.board { keys.insert(key) }
-        if case .reference = practice.daily?.current, let slot = practice.daily?.slot {
+        if let slot = practice.daily?.slot, slot.kind == .reference {
             if let key = slot.use.board { keys.insert(key) }
             keys.formUnion(slot.protectedBoards ?? [])
         }
@@ -72,10 +88,6 @@ public extension Library {
                     }
                 }
             }
-        }
-        if let run = lab.current {
-            keys.insert(run.seed.line.board.practiceKey)
-            keys.insert(run.line.board.practiceKey)
         }
         return keys
     }

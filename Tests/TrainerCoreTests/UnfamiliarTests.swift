@@ -251,8 +251,7 @@ struct UnfamiliarTests {
         })
         let summary = try #require(library.practice.active)
         for _ in 0..<2 {
-            let next = await library.continuation(after: summary, linked: [], engineAvailable: false,
-                                                  range: 1000...1600, store: store)
+            let next = await library.continuation(after: summary, range: 1000...1600, store: store)
             guard case .mix = next else { Issue.record("Expected an available mix"); return }
         }
         #expect(try await store.exampleSummary().available == [.mate: 1])

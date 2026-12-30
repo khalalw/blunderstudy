@@ -127,7 +127,7 @@ public struct MixedDeck: Sendable {
         let schedule = practice.schedule
         let puzzles = Set(practice.attempts.filter { $0.puzzle != nil }.map(\.exercise))
         let retired = Set(practice.ambiguousPuzzles.compactMap(key))
-        var blocked = Set(excluding.compactMap(key))
+        var blocked = practice.labProtectedBoards.union(excluding.compactMap(key))
         blocked.formUnion(practice.familyHolds(at: now).compactMap(key))
         let usedGames = Set(excluding.compactMap(\.gameID))
         for (exercise, reminder) in schedule where reminder.due > now || puzzles.contains(exercise) {

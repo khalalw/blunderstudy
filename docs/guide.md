@@ -5,13 +5,13 @@
 | Shortcut | Open | Try this |
 | --- | --- | --- |
 | ⌘1 | [Today](#your-daily-session) | Start or resume daily practice. |
-| ⌘2 | [Play](#play-online) | Play on Lichess or [spar offline](#sparring). |
+| ⌘2 | [Play](#play-online) | [Spar offline](#sparring), play an [ending](#offline-endgames) or play on Lichess. |
 | ⌘3 | [Games](#review-a-game) | Replay a game and find a turning point. |
 | ⌘4 | [Library](#study-notebook) | Annotate a lesson, prepare openings or search [reference games](#local-reference-games). |
 | ⌘5 | [Progress](#explore-your-games) | Review first attempts, recall and later games separately. |
 | ⌘6 | [Analyze](#free-analysis) | Set up a position and try variations. |
 | ⌘7 | [Puzzles](#practice-by-skill) | Solve a mix or focus on one skill. |
-| ⌘8 | [Choose practice](#choose-practice) | Train calculation or play an [ending](#offline-endgames). |
+| ⌘8 | [Choose practice](#choose-practice) | Revisit a mistake, train a skill or open saved reviews. |
 
 Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. **⌘,** opens Settings. Use **⌘F** to find a setting.
 
@@ -60,9 +60,9 @@ For a mistake from your game, **A common choice** offers Maia’s first pick whe
 
 ## Your daily session
 
-**Practice options** sets the session length and positions. The default is ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines or full Endgame Lab games. Turning either off preserves review dates.
+**Practice options** sets the session length and positions. The default is ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines. Turning this off preserves review dates. Short endgame decisions can appear in daily practice. Full endings and their scheduled reviews live in **Play → Endgame Lab**.
 
-A pause mark beside **Today** means practice is still open. Choose **Resume practice** on Today to continue where you left off. **End session** or **End endgame** asks before closing an unfinished position. Saved answers stay in history. Choose **Done** when finished.
+A pause mark beside **Today** means you can **Resume practice**. A pause mark beside **Play** means you can **Resume endgame** in Endgame Lab. You can pause and finish each independently. **End session** and **End endgame** ask before closing an unfinished position. Saved answers stay in history. If an older daily session already contains a full ending, resume that turn from Today.
 
 Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
@@ -91,7 +91,7 @@ In **Puzzles → By skill → Match options → Lichess → Import or resume**, 
 
 ## Choose practice
 
-End any paused daily set, then press **⌘8** or choose **Practice something else…** on Today. **From my games** offers personal decisions. **Saved reviews** lets you practice bookmarks early.
+Press **⌘8** or choose **Practice something else…** on Today between sessions. **My mistakes** offers personal decisions and **Punish my mistakes**. **Train a skill** opens Puzzles, Calculation or Coordinates. **Saved reviews** lets you practice bookmarks early. The **Endgame Lab** shortcut opens Play.
 
 - **Punish my mistakes** asks you to find your opponent’s reply or prevent your mistake a turn earlier. If you play both sides together, the second board is guided and unscored. Choose **Compare both sides** afterward.
 - **Calculation** lets you keep up to three candidates. Enter your move and the reply, then continue up to three or five half-moves. Play both sides on **Board** or type notation in **Visualize** with the board fixed or hidden. Press **⌘Return** to commit. Finish checks in **Progress → Practice history → Thinking history**.
@@ -99,10 +99,10 @@ End any paused daily set, then press **⌘8** or choose **Practice something els
 
 ### Offline endgames
 
-In **Endgame Lab**, convert a win or hold a draw. [Syzygy](#syzygy-endgames) gives exact results in supported endings with up to five pieces, counting both kings. Larger supported endings use local Stockfish estimates.
+Choose **Play → Endgame Lab** to convert a win or hold a draw. Play opens on Sparring the first time and remembers your last tab. [Syzygy](#syzygy-endgames) gives exact results in supported endings with up to five pieces, counting both kings. Larger supported endings use local Stockfish estimates.
 
-1. Choose an opponent strength. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
-2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses and Today resumes the game.
+1. Choose an opponent strength. This controls the defense. Use **Positions…** to pick a particular starting position. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
+2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses the game. Choose **Play → Endgame Lab → Resume endgame** to continue.
 3. A first verified miss or hint schedules a review in 24 hours. Choose **Review due ending** to update it. Later exercises can vary the defense. Check conversions, holds and assisted attempts in **Progress → Practice history → Endgames**.
 
 Under **Positions… → Add study**, paste a six-field FEN diagram or open one completed PGN game. Set **Start after** to zero for FEN or the number of half-moves to replay for PGN. Add a title, then **Verify and save**. If draw history is missing, use a PGN starting earlier. You can also **Save to Endgame Lab** on your turn in Games.

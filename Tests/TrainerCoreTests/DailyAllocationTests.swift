@@ -11,7 +11,7 @@ struct DailyAllocationTests {
         let skills: [ExampleSkill] = [.defense, .fork, .pin, .skewer, .mate]
         let focus = ExampleFocus.fixture([.pin: 8])
         var targeted = 0, own = 0, fresh = 0, mistakes = 0
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         for seed in 0..<200 {
             var session = DailySession(minutes: 10, count: 10, samples: false, seed: UInt64(seed))
             var practice = Practice()
@@ -59,7 +59,7 @@ struct DailyAllocationTests {
     }
 
     @Test func personalDrawsPreferConfirmedMistakesInTheWeakestTheme() {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 5, count: 5, samples: false, seed: 9)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
@@ -74,13 +74,10 @@ struct DailyAllocationTests {
         #expect(mix.filter { $0.original == .sound }.count == 1)
         #expect(planner.select(other, using: &random).allSatisfy { $0.original == .miss })
         #expect(planner.select(choices(nil), using: &random).count == 5)
-        let lab = DailyChoice(slot: DailySlot(kind: .ending, due: false, reason: ""), due: nil, seconds: 60)
-        let optedIn = planner.select(choices(.miss) + choices(.sound) + [lab], using: &random)
-        #expect(optedIn.prefix(2).contains { $0.slot.kind == .ending })
     }
 
     @Test func rankOnlyOrdersNewMistakesAndPreservesHardPositions() {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 10, count: 10, samples: false, seed: 17)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
@@ -103,7 +100,7 @@ struct DailyAllocationTests {
     @Test func originalGameGradeSurvivesAnOppositePracticeResult() async throws {
         let fixture = MixedDecisionTests()
         let item = try fixture.fixture(fixture.spanish)
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         for grade in [Assessment.Grade.miss, .sound] {
             let job = try fixture.prepared(item, original: grade)
             let exercise = Exercise.game(item.id, 4)
@@ -125,7 +122,7 @@ struct DailyAllocationTests {
 
     @Test(arguments: [0, 3, 7, 12])
     func fullBlockFillsMissingGamePositionsWithWeaknessesFirst(available: Int) {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 10, count: 10, samples: false, seed: 71)
         var practice = Practice()
         practice.dailyCosts = [.reference: [60, 60, 60]]
@@ -143,7 +140,7 @@ struct DailyAllocationTests {
     }
 
     @Test func reserveAThirdUnderReviewPressure() throws {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let due = DailySlot(kind: .decision, due: true, reason: "")
         let reviews = (0..<12).map { DailyChoice(slot: due, due: Date(timeIntervalSince1970: Double($0)), seconds: 60) }
         let focus = ExampleFocus(games: 0, pools: [])
@@ -173,7 +170,7 @@ struct DailyAllocationTests {
     }
 
     @Test func aCheapPersonalTurnDoesNotDisplaceSlowerNewPuzzles() {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 10, count: 10, samples: false, seed: 5)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)
@@ -191,7 +188,7 @@ struct DailyAllocationTests {
     }
 
     @Test func availableThemesFillGapsAndOnlyTargetedChoicesCarryTheReason() {
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 20, count: 10, samples: false, seed: 89)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
                                    now: .distantFuture, session: session)

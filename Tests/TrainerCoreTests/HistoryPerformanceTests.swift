@@ -514,7 +514,7 @@ func syntheticAnalyzedYearPerformance() async throws {
         for label in ["first", "next"] {
             let daily = try #require(library.practice.daily)
             let before = clock()
-            let chosen = try await library.nextToday(daily, linked: [], engineAvailable: false, range: 1000...1600,
+            let chosen = try await library.nextToday(daily, linked: [], range: 1000...1600,
                                                        store: store, now: now)
             samples[label, default: []].append(clock() - before)
             try #require(chosen)

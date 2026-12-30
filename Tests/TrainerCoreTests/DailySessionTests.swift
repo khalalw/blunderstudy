@@ -9,16 +9,14 @@ struct DailySessionTests {
     private var references: ReferencePuzzleStore { ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles")) }
 
     private func plan(_ library: Library, minutes: Int = 10, unlimited: Bool = false,
-                      samples: Bool = false, engine: Bool = false, includeEndgames: Bool = false) async throws -> TodayPlan {
+                      samples: Bool = false) async throws -> TodayPlan {
         try #require(await library.todayPlan(minutes: minutes, unlimited: unlimited, samples: samples,
-                                             linked: [], engineAvailable: engine, range: 1000...1600, store: references,
-                                             includeEndgames: includeEndgames))
+                                             linked: [], range: 1000...1600, store: references))
     }
 
-    private func next(_ library: Library, engine: Bool = false, includeEndgames: Bool = false) async throws -> DailySession {
+    private func next(_ library: Library) async throws -> DailySession {
         let session = try #require(library.practice.daily)
-        try #require(try await library.nextToday(session, linked: [], engineAvailable: engine, range: 1000...1600,
-                                                store: references, includeEndgames: includeEndgames))
+        try #require(try await library.nextToday(session, linked: [], range: 1000...1600, store: references))
         return try #require(library.practice.daily)
     }
 
@@ -107,9 +105,10 @@ struct DailySessionTests {
         try #require(library.advanceToday(first, seconds: 52, lookahead: lookahead))
         #expect(library.practice.answer == nil && library.practice.daily?.completed == 1)
         #expect(!library.edit { $0.start(items: [.sample(Sample.all[0].id)], minutes: 5) })
-        #expect(!library.startLab(try LabTests().sample()))
+        try #require(library.startLab(try LabTests().sample()))
+        let paused = try #require(library.lab.current)
         let boundary = try #require(library.practice.daily)
-        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false, range: 1000...1600,
+        try #require(try await library.nextToday(boundary, linked: [], range: 1000...1600,
                                                   store: references, lookahead: lookahead))
         let second = try #require(library.practice.daily)
         #expect(second.current != first.current && second.results.first?.kind == .practical)
@@ -118,6 +117,7 @@ struct DailySessionTests {
         try #require(library.advanceToday(second, seconds: 3, completed: false, finish: true))
         #expect(library.practice.daily?.completed == 1 && library.practice.attempts.count == 1)
         #expect(library.practice.daily?.elapsed == 55 && library.practice.daily?.finished == true)
+        #expect(library.lab.current == paused)
     }
 
     @Test(arguments: ["ready", "cancelled", "changed", "due", "finished"])
@@ -171,7 +171,7 @@ struct DailySessionTests {
         })
         let store = references
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: unlimited, samples: false,
-                                                       linked: [], engineAvailable: false, range: 1000...1600,
+                                                       linked: [], range: 1000...1600,
                                                        store: store, now: start))
         let preview = try #require(plan.daily)
         #expect(plan.due == 2 && preview.first.exercise == cards[0])
@@ -180,7 +180,7 @@ struct DailySessionTests {
         // Both later cards mature while the first decision is still on screen.
         let first = try #require(library.practice.daily)
         let later = start.addingTimeInterval(30)
-        let replaced = try await library.nextToday(first, linked: [], engineAvailable: false, range: 1000...1600,
+        let replaced = try await library.nextToday(first, linked: [], range: 1000...1600,
                                                    store: store, now: later)
         #expect(!replaced && library.practice.daily?.current == first.current)
         #expect(library.practice.active?.current == cards[0])
@@ -202,7 +202,7 @@ struct DailySessionTests {
             }
             try #require(library.advanceToday(session, seconds: index == 0 ? 30 : 10, completed: index == 1, now: now))
             let boundary = try #require(library.practice.daily)
-            try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false,
+            try #require(try await library.nextToday(boundary, linked: [],
                                                     range: 1000...1600, store: store, now: now))
         }
         #expect(library.practice.attempts.map(\.exercise) == [cards[1]])
@@ -222,7 +222,7 @@ struct DailySessionTests {
         try #require(library.edit { $0.scheduleReview(card, days: 1, now: due.addingTimeInterval(-86400)) })
         let store = references
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: samples,
-                                                       linked: [], engineAvailable: false, range: 1000...1600,
+                                                       linked: [], range: 1000...1600,
                                                        store: store, now: fixture.now))
         let preview = try #require(plan.daily)
         #expect(plan.due == 0 && preview.first.slot.kind == .sample)
@@ -230,7 +230,7 @@ struct DailySessionTests {
         let first = try #require(library.practice.daily)
         try #require(library.advanceToday(first, seconds: 30, completed: false, now: due))
         let boundary = try #require(library.practice.daily)
-        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false,
+        try #require(try await library.nextToday(boundary, linked: [],
                                                 range: 1000...1600, store: store, now: due))
         let current = try #require(library.practice.active?.current)
         if samples {
@@ -252,9 +252,9 @@ struct DailySessionTests {
         try #require(library.edit { $0.scheduleReview(sample, days: 1, now: fixture.now.addingTimeInterval(-86400)) })
         let store = references
         let badge = await library.practice.dueReviews(games: library.games, analyses: [:], linked: [],
-                                                      engineAvailable: false, store: store, now: fixture.now)
+                                                      store: store, now: fixture.now)
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
-                                                       linked: [], engineAvailable: false, range: 1000...1600,
+                                                       linked: [], range: 1000...1600,
                                                        store: store, now: fixture.now))
         let preview = try #require(plan.daily)
         #expect(badge.decisions == [sample] && plan.due == badge.count)
@@ -265,7 +265,7 @@ struct DailySessionTests {
         let later = fixture.now.addingTimeInterval(20)
         try #require(library.advanceToday(first, seconds: 20, completed: false, now: later))
         let boundary = try #require(library.practice.daily)
-        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false,
+        try #require(try await library.nextToday(boundary, linked: [],
                                                 range: 1000...1600, store: store, now: later))
         #expect(library.practice.active?.current == .game(item.id, 2) && library.practice.daily?.slot?.due == false)
     }
@@ -287,14 +287,14 @@ struct DailySessionTests {
         })
         let store = references
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
-                                                       linked: [], engineAvailable: false, range: 1000...1600,
+                                                       linked: [], range: 1000...1600,
                                                        store: store, now: fixture.now))
         try #require(await library.beginMixedToday(plan, preview: #require(plan.daily), now: fixture.now))
         let first = try #require(library.practice.daily)
         #expect(library.practice.active?.current == .game(item.id, 4))
         try #require(library.advanceToday(first, seconds: 10, completed: false, now: fixture.now))
         let boundary = try #require(library.practice.daily)
-        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false, range: 1000...1600,
+        try #require(try await library.nextToday(boundary, linked: [], range: 1000...1600,
                                                 store: store, now: fixture.now))
         #expect(library.practice.active?.current == .game(item.id, 6))
         #expect(library.practice.daily?.slot?.kind == .practical && library.practice.active?.mixed != nil)
@@ -317,30 +317,101 @@ struct DailySessionTests {
         try #require(library.edit { $0.scheduleReview(exercise, days: 1, now: .distantPast) })
         let preview = try await plan(library)
         #expect(preview.daily?.first.exercise == exercise && preview.daily?.first.slot.due == true)
+        let line = try LabLine(start: game.positions[0], moves: Array(game.moves.prefix(2)))
+        let sameBoard = LabExercise(source: .study("Same position"), line: line, goal: .draw, evidence: "Fixture")
+        try #require(library.startLab(sameBoard))
+        let held = try await plan(library)
+        #expect(held.due == 0 && library.practice.dueDate(exercise) != nil)
+        let token = try #require(library.lab.current?.token)
+        try #require(library.leaveLab(token, end: true))
         try #require(await library.beginToday(preview))
         #expect(library.practice.active?.current == exercise && library.lab.current == nil)
+        #expect(!library.startLab(sameBoard))
     }
 
-    @Test func savedLabRequiresEnoughTimeAndInterruptedCheckCannotGrade() async throws {
+    @Test(arguments: [false, true])
+    func dailyAndPendingLabSurviveRestartAndCloseIndependently(labFirst: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: file)
+        let seed = try LabTests().sample()
+        let move = try #require(seed.line.board.parse("c8=R"))
+        func pauseEnding() throws {
+            try #require(library.startLab(seed))
+            let token = try #require(library.lab.current?.token)
+            try #require(library.playLab(move, token: token))
+            let pending = try #require(library.lab.current)
+            try #require(library.leaveLab(pending.token, end: false, seconds: 13))
+        }
+        // Keep the first daily turn distinct from the promotion ending in either launch order.
+        try #require(library.edit { $0.scheduleReview(.sample("sample-01"), days: 1, now: .distantPast) })
+        if labFirst { try pauseEnding() }
+        let preview = try await plan(library, samples: true)
+        try #require(await library.beginToday(preview))
+        let daily = try #require(library.practice.daily)
+        try #require(library.checkpointToday(daily, seconds: 9))
+        if !labFirst { try pauseEnding() }
+        let saved = try #require(library.lab.current)
+        #expect(saved.pending == move.uci && saved.seconds == 13)
+        #expect(!library.practice.dailyOwnsLab)
+
+        let resumed = Library()
+        await resumed.open(file: file)
+        try #require(resumed.problem == nil && resumed.practice.daily == library.practice.daily)
+        try #require(resumed.lab.current == saved)
+        if !labFirst {
+            try #require(resumed.leaveLab(saved.token, end: true))
+            #expect(resumed.practice.daily == library.practice.daily)
+        }
+        try submit(resumed)
+        try #require(resumed.advanceToday(daily, seconds: 6, finish: true))
+        let summary = try #require(resumed.practice.daily)
+        #expect(summary.elapsed == 15 && summary.completed == 1)
+        try #require(resumed.endToday(summary))
+        if labFirst {
+            #expect(resumed.lab.current == saved)
+            try #require(resumed.leaveLab(saved.token, end: true))
+        }
+        #expect(resumed.practice.daily == nil && resumed.lab.current == nil)
+        #expect(resumed.lab.history.last?.seconds == 13 && resumed.practice.attempts.count == 1)
+    }
+
+    @Test func labConfidenceNeverBlocksOrEndsAnIndependentDailyTurn() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let seed = try LabTests().sample()
+        try #require(library.startLab(seed))
+        let run = try #require(library.lab.current)
+        library.displayLab(run, rate: 100)
+        try #require(library.playLab(try #require(seed.line.board.parse("c8=R")), token: run.token))
+        let pending = try #require(library.practice.labConfidencePrompt)
+        let preview = try await plan(library, samples: true)
+        try #require(await library.beginToday(preview))
+        let daily = try #require(library.practice.daily)
+        try submit(library)
+        try #require(library.advanceToday(daily, seconds: 10))
+        let second = try await next(library)
+        #expect(second.current != nil && second.completed == 1)
+        try #require(library.endFailedConfidence(pending.id))
+        #expect(library.lab.current == nil && library.practice.daily == second)
+    }
+
+    @Test func legacyDailyLabOwnsItsRunAndInterruptedCheckCannotGrade() async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let board = try Position(fen: "4k3/pp6/8/8/4P3/8/P6P/4K3 w - - 0 1")
         let seed = LabExercise(source: .study("Local"), line: try LabLine(start: board), goal: .draw,
                                evidence: "Fixture", savedByPlayer: true)
         try #require(library.edit { $0.editLab { $0.insert(seed) } })
-        let automatic = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                                                            engineAvailable: true, range: 1000...1600, store: references))
-        #expect(!automatic.personal && automatic.daily?.first.slot.kind == .sample)
-        #expect(try await !plan(library, minutes: 4, engine: true, includeEndgames: true).personal)
-        #expect(try await !plan(library, engine: false, includeEndgames: true).personal)
-        // A stale preview is recomputed at Start with the same opt-in.
-        let preview = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                                                          engineAvailable: true, range: 1000...1600, store: references,
-                                                          now: .now.addingTimeInterval(-120), includeEndgames: true))
-        try #require(await library.beginToday(preview))
-        let session = try #require(library.practice.daily)
+        try #require(library.startLab(seed))
         let run = try #require(library.lab.current)
-        #expect(session.current == .ending(run.id) && library.practice.active == nil)
+        var session = DailySession(minutes: 10, count: 1, samples: false, seed: 0)
+        session.slot = DailySlot(kind: .ending, due: false, reason: "Legacy endgame")
+        session.current = .ending(run.id)
+        try #require(library.edit { $0.daily = session })
+        #expect(library.practice.dailyOwnsLab && library.practice.active == nil)
+        #expect(!library.startLab(seed))
+        #expect(!library.leaveLab(run.token, end: true))
         try #require(library.checkpointToday(session, seconds: 30))
         try #require(library.playLab(try #require(board.parse("e5")), token: run.token))
         #expect(!library.advanceToday(session, seconds: 5))
@@ -363,7 +434,7 @@ struct DailySessionTests {
             await restored.open(file: file)
             #expect(restored.practice.active?.current == item && restored.practice.daily == nil && !restored.temporary)
             #expect(await restored.todayPlan(minutes: 5, unlimited: false, samples: true, linked: [],
-                                              engineAvailable: false, range: 1000...1600, store: references) == nil)
+                                              range: 1000...1600, store: references) == nil)
         }
         let copies = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("Before-v18-") }
@@ -396,7 +467,7 @@ extension DailySessionTests {
         try #require(attempts.count == 1 && attempts[0].assessment == nil)
         let store = references
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
-                                                       linked: [], engineAvailable: false, range: 1000...1600,
+                                                       linked: [], range: 1000...1600,
                                                        store: store, now: now))
         let preview = try #require(plan.daily)
         #expect(preview.first.exercise == card && preview.first.slot.due)
@@ -404,7 +475,7 @@ extension DailySessionTests {
         let first = try #require(library.practice.daily)
         try #require(library.advanceToday(first, seconds: 5, completed: false, now: now))
         let boundary = try #require(library.practice.daily)
-        try #require(try await library.nextToday(boundary, linked: [], engineAvailable: false, range: 1000...1600,
+        try #require(try await library.nextToday(boundary, linked: [], range: 1000...1600,
                                                 store: store, now: now))
         #expect(library.practice.active?.current == .game(games[1].id, 2))
         #expect(library.practice.attempts == attempts && library.practice.due(at: now) == [card])
@@ -457,7 +528,7 @@ extension DailySessionTests {
         let revision = library.changeNumber
         let task = Task { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
-            _ = try await library.nextToday(boundary, linked: [], engineAvailable: false, range: 1000...1600, store: self.references)
+            _ = try await library.nextToday(boundary, linked: [], range: 1000...1600, store: self.references)
         }
         do {
             try await task.value
@@ -494,8 +565,7 @@ extension DailySessionTests {
         #expect(practice.dailyPace(.reference) == 120)
         #expect(practice.dailyPace(.ending) == 220)
         let session = DailySession(minutes: 7, count: 4, samples: false, seed: 9)
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600,
-                                       settings: .init(), store: references)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: references)
         let planner = DailyPlanner(practice: practice, games: [], analyses: [:], resources: resources, now: .now, session: session)
         func choice(_ kind: DailyKind, due: Date? = nil, focus: DecisionContext? = nil) -> DailyChoice {
             let slot = DailySlot(kind: kind, due: due != nil, reason: "", use: DailyUse(focus: focus))
@@ -700,7 +770,7 @@ extension DailySessionTests {
         let item = LibraryGame(game: game, side: .white, imported: now)
         library.games = [item]
         let preview = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                                                          engineAvailable: false, range: 1000...1600, store: references,
+                                                          range: 1000...1600, store: references,
                                                           now: now))
         #expect(preview.personal && preview.expires == now.addingTimeInterval(60))
         try #require(await library.beginToday(preview))
@@ -712,8 +782,7 @@ extension DailySessionTests {
 
 #if os(macOS)
 extension DailySessionTests {
-    @Test(arguments: [false, true])
-    func oneStartInterleavesIndependentGradingSystems(includeEndgames: Bool) async throws {
+    @Test func oneStartInterleavesIndependentGradingSystemsAndSkipsSavedLab() async throws {
         let fixture = UnfamiliarTests()
         defer {
             try? FileManager.default.removeItem(at: folder)
@@ -734,15 +803,15 @@ extension DailySessionTests {
             $0.scheduleReview(.game(ordinary.id, 2), days: 1, now: .distantPast)
             $0.editLab { $0.insert(seed) }
         })
-        let count = includeEndgames ? 5 : 4
-        let preview = try await plan(library, minutes: 30, engine: true, includeEndgames: includeEndgames)
+        let count = 4
+        let preview = try await plan(library, minutes: 30)
         try #require(preview.count == count && preview.due == 1)
         try #require(await library.beginToday(preview))
         let first = try #require(library.practice.daily)
         var turns = Set<DailyKind>()
         for index in 0..<count {
             if library.practice.daily?.current == nil {
-                _ = try await next(library, engine: true, includeEndgames: includeEndgames)
+                _ = try await next(library)
             }
             let session = try #require(library.practice.daily)
             #expect(session.id == first.id && session.completed == index)
@@ -770,14 +839,7 @@ extension DailySessionTests {
                 try #require(library.edit { _ = $0.submit(move, library: library.games, analyses: library.analyses) })
                 #expect(library.practice.answer?.mixed != nil)
             case .ending:
-                let run = try #require(library.lab.current)
-                let move = try #require(board.parse("Re8#"))
-                try #require(library.playLab(move, token: run.token))
-                let check = try #require(library.lab.current?.waiting)
-                let verdict = LabDecision(ply: check.ply, submitted: check.submitted, before: .win, after: .win,
-                                          best: move.uci, reply: nil, evidence: "Simulation")
-                try #require(library.finishLabCheck(verdict, id: check.id))
-                #expect(library.lab.current?.reachedGoal == true)
+                Issue.record("Today must never assign a full Endgame Lab run")
             case .reference:
                 let invitation = try #require(try await store.dailyReference(session.nextID)?.invitation)
                 #expect(try await store.playExample(invitation, at: 0, move: nil) == .missed)
@@ -786,10 +848,10 @@ extension DailySessionTests {
             }
             try #require(library.advanceToday(session, seconds: 60))
         }
-        let summary = try await next(library, engine: true, includeEndgames: includeEndgames)
+        let summary = try await next(library)
         #expect(summary.finished && summary.completed == count && summary.elapsed == Double(count * 60))
-        #expect(turns.contains(.ending) == includeEndgames)
-        #expect(library.practice.attempts.count == 3 && library.lab.history.count == (includeEndgames ? 1 : 0))
+        #expect(!turns.contains(.ending))
+        #expect(library.practice.attempts.count == 3 && library.lab.history.isEmpty)
         #expect(try await store.difficulty().graded == 1)
     }
 }

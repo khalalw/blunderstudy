@@ -35,7 +35,7 @@ extension Practice {
         func key(_ exercise: Exercise) -> String? {
             sampleKeys[exercise] ?? exercise.practiceKey(in: byID)
         }
-        let held = Set(familyHolds(at: now).compactMap(key))
+        let held = labProtectedBoards.union(familyHolds(at: now).compactMap(key))
         let reserved = Set(scheduled.keys.compactMap(key))
         var attempted = [String: Date]()
         var indexed = Set<Exercise>()

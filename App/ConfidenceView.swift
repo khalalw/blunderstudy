@@ -79,7 +79,8 @@ struct ConfidenceView: View {
         }
         .confirmSessionEnd(isPresented: $confirming, endgame: endgame,
                            message: "Earlier answers are saved. The current position will close without saving this answer.") {
-            if library.endFailedConfidence(prompt.id), library.practice.daily == nil { close() }
+            let standalone = endgame && library.standaloneLab != nil
+            if library.endFailedConfidence(prompt.id), standalone || library.practice.daily == nil { close() }
         }
         .onAppear { library.displayedConfidence(prompt.id); skipFocused = true }
     }

@@ -55,7 +55,7 @@ public struct PersonalPuzzles: Sendable {
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: byID) }
         let schedule = practice.schedule
         let retired = practice.ambiguousPuzzles.union(practice.familyHolds(at: now))
-        var blocked = Set(excluding.compactMap(key))
+        var blocked = practice.labProtectedBoards.union(excluding.compactMap(key))
         blocked.formUnion(retired.compactMap(key))
         let excludedGames = Set(excluding.compactMap(\.gameID))
         // Don't reconstruct the history of every board for an empty deck.

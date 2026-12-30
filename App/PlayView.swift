@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TrainerCore
 
-private enum Destination: String, CaseIterable {
-    case lichess = "Lichess", sparring = "Sparring"
+enum PlayDestination: String, CaseIterable {
+    case sparring = "Sparring", lab = "Endgame Lab", lichess = "Lichess"
 }
 
 struct PlayView: View {
@@ -11,25 +11,31 @@ struct PlayView: View {
     @Binding var page: Page?
     @Environment(OnlinePlay.self) private var play
     @Environment(\.chessnutEnabled) private var chessnutEnabled
-    @State private var destination = Destination.lichess
+    @Binding var destination: PlayDestination
     @State private var confirmRated = false
 
     var body: some View {
+        let game = destination == .lichess ? play.game : nil
         TrainingLayout(inspectorWidth: 332) {
-            ChessBoard(position: play.game?.position ?? Position(), side: play.game?.side ?? .white,
-                       highlight: play.game?.moves.last, showsCheck: false)
+            if destination == .lab, let saved = library.standaloneLab {
+                ChessBoard(position: saved.line.board, side: saved.side, highlight: saved.line.moves.last, showsCheck: false)
+            } else {
+                ChessBoard(position: game?.position ?? Position(), side: game?.side ?? .white,
+                           highlight: game?.moves.last, showsCheck: false)
+            }
         } inspector: {
-            if play.phase == .finished, let game = play.game {
+            if play.phase == .finished, let game {
                 WorkspaceBackButton("Back to Play", wide: true, action: play.reset)
                     .disabled(play.importingResult)
                 finish(game)
             } else {
                 Text("Play").font(.displayTitle).accessibilityAddTraits(.isHeader)
                 SegmentedChoice(title: "Play mode", selection: $destination,
-                                options: Destination.allCases.map { ($0.rawValue, $0) })
+                                options: PlayDestination.allCases.map { ($0.rawValue, $0) })
                 Divider()
                 switch destination {
                 case .lichess: lobby
+                case .lab: LabLaunch(library: library)
                 case .sparring:
                     SparringSetup(openGames: library.games.isEmpty ? nil : { page = .games })
                         .fixedSize(horizontal: false, vertical: true)

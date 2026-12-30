@@ -360,6 +360,7 @@ struct WorkspaceRail: View {
     @Environment(\.reviewBadge) private var badge
     @Binding var page: Page?
     let paused: Bool
+    var labPaused = false
 
     var body: some View {
         VStack(spacing: 3) {
@@ -370,13 +371,14 @@ struct WorkspaceRail: View {
             ForEach(Page.rail, id: \.self) { item in
                 let selected = item == page?.destination
                 let reviews = item == .today && badge.count > 0
-                let pausedHere = item == .today && paused
-                let name = [item.rawValue, pausedHere ? "Practice paused" : nil, reviews ? badge.description : nil]
+                let pauseLabel = item == .today && paused ? "Practice paused" :
+                    item == .play && labPaused ? "Endgame paused" : nil
+                let name = [item.rawValue, pauseLabel, reviews ? badge.description : nil]
                     .compactMap { $0 }.joined(separator: ", ")
                 Button { page = item } label: {
                     symbol(item.rawValue, item.icon, selected: selected, shortcut: item.shortcut)
                         .overlay {
-                            if pausedHere {
+                            if pauseLabel != nil {
                                 Image(systemName: "pause.fill").font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.white.opacity(0.85))
                                     .offset(x: -23, y: -14)

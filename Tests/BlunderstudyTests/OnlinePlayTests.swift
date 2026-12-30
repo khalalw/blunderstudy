@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 import TrainerCore
@@ -435,8 +437,31 @@ struct OnlinePlayTests {
             try await until { play.phase == .finished }
             #expect(!play.locked && !OnlinePlay(defaults: defaults).locked)
             #expect(play.game?.moves.count == 2 && play.game?.result == "0-1")
+            try await checkFinishedGameTabs(play, defaults: defaults)
             play.reset()
             #expect(play.canSearch && !play.rated && play.game == nil)
+        }
+    }
+
+    private func checkFinishedGameTabs(_ play: OnlinePlay, defaults: UserDefaults) async throws {
+        _ = NSApplication.shared
+        let library = Library(preferences: defaults)
+        library.useTemporaryLibrary()
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        for mode in PlayDestination.allCases {
+            let host = NSHostingView(rootView:
+                PlayView(library: library, page: .constant(.play), destination: .constant(mode))
+                    .defaultAppStorage(defaults).environment(play).environment(LocalEngine(preferences: defaults))
+                    .environment(\.accessibilityEnabled, true))
+            host.sizingOptions = []
+            window.contentView = host
+            let action = mode == .lab ? "Start endgame" : mode == .sparring ? "Start game" : "Back to Play"
+            try await host.waitForUI { whyNotControl(action, in: host) != nil }
+            let pawn = mode == .lichess ? "e4, White Pawn" : "e2, White Pawn"
+            #expect(whyNotControl(pawn, in: host) != nil)
+            #expect(play.phase == .finished && play.game?.moves.count == 2)
         }
     }
 

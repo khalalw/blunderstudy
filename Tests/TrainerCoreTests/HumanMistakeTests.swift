@@ -33,7 +33,7 @@ struct HumanMistakeTests {
         let jobs = [item.id: job]
         var practice = Practice()
         let store = ReferencePuzzleStore(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
-        let resources = DailyResources(linked: [], engineAvailable: false, range: 1000...1600, settings: .init(), store: store)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let planner = DailyPlanner(practice: practice, games: [item], analyses: jobs, resources: resources,
                                    now: .now, session: DailySession(minutes: 5, count: 1, samples: false, seed: 1))
         let options = await planner.choices()

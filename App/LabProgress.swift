@@ -36,7 +36,7 @@ struct LabProgress: View {
                 }
                 if history.isEmpty {
                     EmptyPane("No attempts in this view", systemImage: "flag.checkered",
-                        description: Text("Start an ending in Choose practice → Endgame Lab or change the filters above."))
+                        description: Text("Start an ending in Play → Endgame Lab or change the filters above."))
                 } else {
                     results(runs)
                     let recalls = runs.compactMap(\.recall)

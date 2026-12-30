@@ -6,7 +6,6 @@ import TrainerCore
     @AppStorage("examples.lower") private var low = 1000
     @AppStorage("examples.upper") private var high = 1600
     @State var shelf = ReferenceShelf()
-    var lab = LabOptions()
 
     var range: ClosedRange<Int> { min(low, high)...max(low, high) }
     var engineAvailable: Bool { engine?.url != nil }
@@ -46,7 +45,6 @@ private struct TodayTurn: View {
     @Binding var shownReferences: Set<UUID>
     var resources = TodayResources()
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
-    @AppStorage(TodayOptions.includeEndgamesKey) private var includeEndgames = false
     @State private var reference: DailyReference?
     @State private var failed = false
     @State private var retry = 0
@@ -86,10 +84,8 @@ private struct TodayTurn: View {
                 guard let saved = try await ReferencePuzzleStore.shared.dailyReference(id) else { throw LabError.changed }
                 if !Task.isCancelled { reference = saved }
             } else {
-                let ready = try await library.nextToday(session, linked: resources.linked, engineAvailable: resources.engineAvailable,
-                                                        range: resources.range, settings: resources.lab.settings,
-                                                        includeEndgames: includeEndgames, includeStudies: includeStudies,
-                                                        lookahead: lookahead)
+                let ready = try await library.nextToday(session, linked: resources.linked, range: resources.range,
+                                                        includeStudies: includeStudies, lookahead: lookahead)
                 if !ready && !Task.isCancelled { failed = true }
             }
         } catch {
@@ -169,7 +165,7 @@ private struct DailyBoard: View {
     private var uptime: TimeInterval { recall?.uptime() ?? ProcessInfo.processInfo.systemUptime }
     private var delta: Double { started.map { max(0, uptime - $0) } ?? 0 }
     private var mayFinish: Bool {
-        !library.practiceCheckPending && library.practice.labConfidencePrompt == nil &&
+        !library.practiceCheckPending && (!library.practice.dailyOwnsLab || library.practice.labConfidencePrompt == nil) &&
             !(referenceChecking ?? (reference?.cursor.pending != nil))
     }
 
@@ -218,7 +214,7 @@ private struct DailyBoard: View {
                     if answeredPosition && timeUp { advance(finish: true) } else { confirming = true }
                 }, togglePause: pause)
             }
-            .confirmSessionEnd(isPresented: $confirming, pendingCheck: library.labCheckPending) { advance(finish: true) }
+            .confirmSessionEnd(isPresented: $confirming, pendingCheck: library.dailyLabCheckPending) { advance(finish: true) }
             .alert("Couldn’t save practice. Try again.", isPresented: $failed) { Button("OK") {} }
             .analysisHost("Back to practice")
             .onChange(of: trainingBoard?.awaitingSync == true, initial: true) { _, waiting in
@@ -283,9 +279,14 @@ private struct DailyBoard: View {
 
     private func advance(finish: Bool = false, previous: PreviousPuzzle? = nil) {
         guard !finish || mayFinish else { return }
-        let reviewed = previous ?? PreviousPuzzle(study: library) ?? library.lab.current.flatMap { PreviousPuzzle(ending: $0) }
+        let reviewed: PreviousPuzzle?
+        switch session.current {
+        case .ending: reviewed = library.lab.current.flatMap { PreviousPuzzle(ending: $0) }
+        case .study: reviewed = PreviousPuzzle(study: library)
+        default: reviewed = previous
+        }
         guard library.advanceToday(session, seconds: delta, completed: complete, finish: finish,
-                                   abandonPendingLab: finish && library.labCheckPending, lookahead: lookahead) else {
+                                   abandonPendingLab: finish && library.dailyLabCheckPending, lookahead: lookahead) else {
             failed = true
             return
         }

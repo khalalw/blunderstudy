@@ -14,12 +14,12 @@ struct TodayPlanReuseTests {
         library.useTemporaryLibrary()
     }
 
-    private func plan(_ previous: TodayPlan? = nil, after seconds: Double = 0, engine: Bool = false,
-                      studies: Bool = false, endings: Bool = false, linked: Set<String> = [],
+    private func plan(_ previous: TodayPlan? = nil, after seconds: Double = 0,
+                      studies: Bool = false, linked: Set<String> = [],
                       range: ClosedRange<Int> = 1000...1600) async throws -> TodayPlan {
         try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: linked,
-            engineAvailable: engine, range: range, store: store, now: now.addingTimeInterval(seconds),
-            includeEndgames: endings, includeStudies: studies, previous: previous))
+            range: range, store: store, now: now.addingTimeInterval(seconds),
+            includeStudies: studies, previous: previous))
     }
 
     @Test func unchangedTickRenewsOnlyUntilTheNextDueReview() async throws {
@@ -48,7 +48,7 @@ struct TodayPlanReuseTests {
         let cancelled = Task { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
             return await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                engineAvailable: false, range: 1000...1600, store: store, now: now, previous: first)
+                range: 1000...1600, store: store, now: now, previous: first)
         }
         #expect(await cancelled.value == nil)
         let retry = try await plan(first)
@@ -83,10 +83,10 @@ struct TodayPlanReuseTests {
         let until = now.addingTimeInterval(10)
         try #require(library.edit { $0.reservations = [.game(game.id, 12): until] })
         let held = try #require(await library.todayPlan(minutes: 45, unlimited: false, samples: true, linked: [],
-            engineAvailable: false, range: 1000...1600, store: store, now: now))
+            range: 1000...1600, store: store, now: now))
         #expect(held.expires == until)
         let fresh = try #require(await library.todayPlan(minutes: 45, unlimited: false, samples: true, linked: [],
-            engineAvailable: false, range: 1000...1600, store: store, now: until, previous: held))
+            range: 1000...1600, store: store, now: until, previous: held))
         #expect(held.count == Sample.all.count - 1 && fresh.count == Sample.all.count)
     }
 
@@ -120,7 +120,7 @@ struct TodayPlanReuseTests {
         #expect(disputed.due == 1 && disputed.daily?.first.exercise == item)
     }
 
-    @Test func stockfishComingOnlineAddsAnEngineDependentEnding() async throws {
+    @Test func dueLabReviewStaysOutOfNewAndReusedPreviews() async throws {
         let seed = LabExercise(source: .study("Fixture"), line: try LabLine(start:
             Position(fen: "4k3/pp6/8/8/4P3/8/P6P/4K3 w - - 0 1")), goal: .draw, evidence: "Fixture")
         let past = now.addingTimeInterval(-172800)
@@ -129,10 +129,11 @@ struct TodayPlanReuseTests {
                 $0.schedule(seed, success: false, at: past, in: LabRun(seed: seed, selection: .fresh, now: past))
             }
         })
-        let offline = try await plan(endings: true)
-        #expect(offline.due == 0)
-        let online = try await plan(offline, engine: true, endings: true)
-        #expect(online.due == 1 && online.daily?.first.lab?.exercise == seed)
+        let initial = try await plan()
+        let reused = try await plan(initial, after: 10)
+        #expect(initial.due == 0 && reused.daily?.seed == initial.daily?.seed)
+        #expect(reused.daily?.first.slot.kind == .sample)
+        #expect(library.practice.dueLabReviews(in: [], at: now) == [seed])
     }
 
     @Test func referenceAvailabilityAndSettingsAreIndependentOfLibraryRevision() async throws {
@@ -154,7 +155,7 @@ struct TodayPlanReuseTests {
         let bundled = ReferencePuzzleStore(file: file, includeStarters: true)
         func draw(_ previous: TodayPlan? = nil, after seconds: Double = 0) async throws -> TodayPlan {
             try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                engineAvailable: false, range: 1000...1600, store: bundled,
+                range: 1000...1600, store: bundled,
                 now: now.addingTimeInterval(seconds), previous: previous))
         }
         let original = try await draw()

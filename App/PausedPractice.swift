@@ -20,6 +20,15 @@ extension Library {
         lab.current?.waiting != nil || lab.current?.pending != nil
     }
 
+    // Older saved daily sessions can own an ending until that turn closes.
+    var standaloneLab: LabRun? { practice.dailyOwnsLab ? nil : lab.current }
+    var dailyLabCheckPending: Bool { practice.dailyOwnsLab && labCheckPending }
+
+    var hasPausedLab: Bool {
+        guard let run = standaloneLab else { return false }
+        return run.finished == nil || labCheckPending
+    }
+
     func dailyTurnComplete(_ session: DailySession, referenceAnswered: Bool) -> Bool {
         switch session.current {
         case .study: practice.daily?.studyAnswered == true
@@ -40,13 +49,12 @@ extension Library {
         }
         guard !Task.isCancelled else { return false }
         return advanceToday(session, seconds: 0, completed: dailyTurnComplete(session, referenceAnswered: answered),
-                            finish: true, abandonPendingLab: labCheckPending)
+                            finish: true, abandonPendingLab: dailyLabCheckPending)
     }
 
     var hasPausedPractice: Bool {
         if let daily = practice.daily { return !daily.finished }
-        return (practice.active != nil && !practiceSetAnswered) ||
-            (lab.current != nil && (lab.current?.finished == nil || labCheckPending))
+        return practice.active != nil && !practiceSetAnswered
     }
 }
 
@@ -71,15 +79,16 @@ struct PausedPractice: View {
     let library: Library
     @Binding var training: Bool
     var openingLabel: String?
+    var labOnly = false
     @Environment(\.openLab) private var openLab
     @State private var showing = false
     @State private var confirming = false
     @State private var finishing = false
     @State private var failed = false
 
-    private var daily: DailySession? { library.practice.daily }
-    private var set: PracticeSet? { daily == nil ? library.practice.active : nil }
-    private var ending: LabRun? { daily == nil && set == nil ? library.lab.current : nil }
+    private var daily: DailySession? { labOnly ? nil : library.practice.daily }
+    private var set: PracticeSet? { !labOnly && daily == nil ? library.practice.active : nil }
+    private var ending: LabRun? { daily == nil && set == nil ? library.standaloneLab : nil }
     private var complete: Bool {
         if let daily { return daily.finished }
         if set != nil { return library.practiceSetAnswered }
@@ -145,7 +154,8 @@ struct PausedPractice: View {
             }
         }
         .disabled(finishing)
-        .confirmSessionEnd(isPresented: $confirming, endgame: ending != nil, pendingCheck: library.labCheckPending) {
+        .confirmSessionEnd(isPresented: $confirming, endgame: ending != nil,
+                           pendingCheck: ending != nil ? library.labCheckPending : library.dailyLabCheckPending) {
             finishing = true
         }
         .task(id: finishing) {

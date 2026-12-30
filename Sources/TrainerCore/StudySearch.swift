@@ -132,7 +132,6 @@ public extension Library {
         seed.studyID = study.id
         guard let current = practice.studies.first(where: { $0.id == study.id }),
               current.document == document, current.path == saved.path, current.updated == saved.updated,
-              practice.active == nil, canPreviewLab(line.board),
               startLab(seed, selection: .chosen, settings: settings) else { throw LabError.changed }
     }
 

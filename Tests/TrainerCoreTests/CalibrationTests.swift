@@ -52,6 +52,71 @@ struct CalibrationTests {
         #expect(TransferPeriod().sensitivity == nil)
     }
 
+    @MainActor @Test func confidentEndingStaysInLabWithoutSpendingTheScheduledReview() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let line = try LabLine(start: Position(fen: "7k/8/6p1/8/8/8/1PP5/R5K1 w - - 0 1"))
+        let seed = LabExercise(source: .study("Fixture"), line: line, goal: .win, evidence: "simulation")
+        try #require(library.startLab(seed))
+        let run = try #require(library.lab.current)
+        library.displayLab(run, rate: 100)
+        let move = try #require(line.board.parse("Ra3"))
+        try #require(library.playLab(move, token: run.token))
+        let prompt = try #require(library.practice.labConfidencePrompt)
+        try #require(library.respondToConfidence(prompt.id, probability: 90))
+        let check = try #require(library.lab.current?.waiting)
+        let best = try #require(SearchLine("info depth 18 score cp 700 wdl 1000 0 0 pv a1a7 h8g8"))
+        let played = try #require(SearchLine("info depth 18 score cp 0 wdl 0 1000 0 pv a1a3 h8g8"))
+        let estimate = LabEstimate(budgets: [100, 200], best: [best, best], played: [played, played], identity: "Fixture")
+        let result = LabDecision(ply: 0, submitted: check.submitted, before: .win, after: .draw,
+                                 best: best.root, reply: nil, evidence: seed.evidence, estimate: estimate)
+        try #require(library.finishLabCheck(result, id: check.id))
+        let completed = try #require(library.lab.current)
+        try #require(library.leaveLab(completed.token, end: true))
+        let card = try #require(library.lab.cards[seed.key])
+        #expect(library.practice.confidentMisses(games: [], analyses: [:]).isEmpty)
+        #expect(try await library.confidentLabReview(linked: [], engineAvailable: false) == nil)
+        let next = try #require(try await library.confidentLabReview(linked: [], engineAvailable: true))
+        #expect(next.exercise == seed && next.selection == .chosen)
+        #expect(library.startLab(next.exercise, selection: next.selection))
+        #expect(library.lab.cards[seed.key] == card)
+    }
+
+    @MainActor @Test func pausedLabWithholdsTheSamePositionFromSamplesAndConfidentMisses() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = Exercise.sample("sample-11")
+        let board = try #require(Decision(item, library: [])?.position)
+        let seed = try LabTests().sample()
+        try #require(board.practiceKey == seed.line.board.practiceKey)
+        let queen = try #require(board.parse("c8=Q"))
+        try #require(library.edit { $0.start(items: [item], minutes: 5) })
+        library.displayExercise(item, rate: 100)
+        try #require(library.edit { _ = $0.submit(queen, library: []) })
+        let id = try #require(library.practice.confidencePrompt?.id)
+        library.displayedConfidence(id)
+        try #require(library.respondToConfidence(id, probability: 90))
+        let answer = try #require(library.practice.answer)
+        let check = Assessment(best: "c7c8r", bestLine: ["c7c8r"], playedLine: [queen.uci],
+            verdict: "Fixture", detail: "", stable: true, grade: .miss, firstMove: .init(.table, .miss))
+        try #require(library.edit { $0.record(check, for: answer.id, library: []) })
+        try #require(library.edit { $0.finish() })
+        let due = try #require(library.practice.dueDate(item))
+        func samples() -> [Exercise] { library.practice.queue(personal: false, library: [], minutes: 180, now: due) }
+        func misses() -> [Exercise] { library.practice.confidentMisses(games: [], analyses: [:], now: due) }
+        try #require(samples().contains(item) && misses() == [item])
+
+        try #require(library.startLab(seed))
+        let run = try #require(library.lab.current)
+        #expect(!samples().contains(item) && misses().isEmpty)
+        #expect(library.practice.availableReviews(in: [], analyses: [:], now: due).isEmpty)
+        try #require(library.edit { $0.start(items: [item], minutes: 5) })
+        #expect(library.practice.active == nil && library.lab.current == run)
+        try #require(library.leaveLab(run.token, end: true))
+        #expect(samples().contains(item) && misses() == [item])
+        #expect(library.practice.dueDate(item) == due)
+    }
+
     @MainActor @Test func onlyVerifiedMissBreaksDueTieAndSecondReviewStaysSeparate() throws {
         let library = Library()
         library.useTemporaryLibrary()
