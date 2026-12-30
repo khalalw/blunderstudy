@@ -827,6 +827,8 @@ struct GameReview: View {
         work = Task {
             do {
                 try await library.checkMove(index, in: item, using: engine)
+            } catch is CancellationError {
+                // Navigation or changed analysis superseded this check.
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }

@@ -165,7 +165,9 @@ Games queued for both sides get a report automatically. The dashed graph shows a
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
-**Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
+**Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Add your own explanation under **What happened?**
+
+Use the circular arrow to recheck a move. If a report is running for that game, finish or cancel it first. You can start a new check immediately after cancelling a check or report. It starts once the previous work stops.
 
 ### Free analysis
 
