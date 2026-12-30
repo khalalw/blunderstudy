@@ -497,6 +497,11 @@ public enum PracticeLesson {
         }
         if let trap = note.trappedPiece(in: Array(frames.dropFirst(ply + 1))) { return trap }
         if !capture, let stop = note.preventsMate { return stop }
+        // Verified lines have already checked for a pin and hidden recaptures.
+        if proof == nil {
+            let replies = frames.dropFirst(ply + 1).prefix(3).map { ($0.move, $0.san) }
+            if let idea = note.pinIdea(following: replies) { return idea }
+        }
         if let attack = note.freshAttack {
             if follow != nil { return withPayoff(attack) }
             // Keep passed-pawn placement ahead of an incidental attack.

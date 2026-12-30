@@ -2,10 +2,49 @@ import Testing
 @testable import TrainerCore
 
 struct AttackCommentTests {
-    private func comment(_ fen: String, _ uci: String) throws -> String? {
+    private func observation(_ fen: String, _ uci: String) throws -> MoveComment {
         let board = try Position(fen: fen)
         let move = try #require(board.parse(uci))
-        return MoveComment(before: board, move: move, after: board.playing(move)).doubleAttack
+        return MoveComment(before: board, move: move, after: board.playing(move))
+    }
+
+    private func comment(_ fen: String, _ uci: String) throws -> String? {
+        try observation(fen, uci).doubleAttack
+    }
+
+    @Test(arguments: [
+        ("4k3/8/8/4p3/8/8/5P2/4R1K1 w - - 0 1", "f2f4", "e5", "e1"),
+        ("4r1k1/5p2/8/8/4P3/8/8/4K3 b - - 0 1", "f7f5", "e4", "e8"),
+        ("4k3/8/8/4n3/8/8/8/4R1NK w - - 0 1", "g1f3", "e5", "e1"),
+        ("8/8/7B/Q3b2k/8/8/8/6K1 w - - 0 1", "h6f4", "e5", "a5"),
+        ("7k/8/8/4r3/R7/8/8/B5K1 w - - 0 1", "a4a5", "e5", "a1"),
+        ("4k3/8/8/4q3/2Q5/8/8/4R1K1 w - - 0 1", "c4c5", "e5", "e1"),
+        // A capture can require promotion in either direction.
+        ("R3b2k/8/5P2/8/8/8/8/6K1 w - - 0 1", "f6f7", "e8", "a8"),
+        ("4k3/8/8/8/8/7B/4p3/4R1K1 w - - 0 1", "h3f1", "e2", "e1")
+    ])
+    func newAttackExploitsAnExistingPin(_ fen: String, move: String, target: String, pinner: String) throws {
+        let note = try observation(fen, move)
+        let pin = try #require(note.exploitedPins.first)
+        #expect(squareName(pin.target) == target)
+        #expect(squareName(pin.pinner) == pinner)
+    }
+
+    @Test(arguments: [
+        ("4q2k/8/8/4p3/8/8/5P2/4R1K1 w - - 0 1", "f2f4"),   // A pin to the queen still permits exf4.
+        ("4k3/8/8/4n3/8/8/5P2/4R1K1 w - - 0 1", "f2f4"),    // The knight never attacks f4.
+        ("7k/8/8/2B1b3/8/8/8/B5K1 w - - 0 1", "c5d4"),      // Bxd4 stays on the pin line.
+        ("4kr2/8/8/4p3/8/6P1/5P2/4RK2 w - - 0 1", "f2f4"),  // White's own pawn is pinned.
+        ("4k3/8/8/4b3/8/6B1/8/4R1K1 w - - 0 1", "g3f4"),    // Bxe5 was already legal.
+        ("4k3/8/8/4n3/8/4N3/8/4R1K1 w - - 0 1", "e3c4"),    // Nc4 creates the pin.
+        ("4k3/8/8/4p1p1/8/8/5P2/4R1K1 w - - 0 1", "f2f4"),  // g5 can take instead.
+        ("4k3/8/8/4p3/6p1/8/5P2/4R1K1 w - - 0 1", "f2f4"),  // g4 can take en passant.
+        ("8/8/8/R3b1k1/8/6P1/5P2/6K1 w - - 0 1", "f2f4"),   // f4 gives check.
+        ("3B4/4bP2/5k2/8/8/8/8/6K1 w - - 0 1", "f7f8b")     // The attacker promotes.
+    ])
+    func pinAloneCannotExplainTheAttack(_ fen: String, move: String) throws {
+        let note = try observation(fen, move)
+        #expect(note.exploitedPins.isEmpty)
     }
 
     @Test func operaGameChecksAndAttacksTheQueenWithoutPromisingAWin() throws {

@@ -1,10 +1,10 @@
 extension MoveComment {
     /// A structural change is an observation, never a verdict.
-    var structure: String? {
+    func structure(escape: inout String?) -> String? {
         guard !Task.isCancelled, !after.inCheck, move.promotion == nil, !san.hasPrefix("O-O"),
               !after.legalMoves.isEmpty else { return nil }
         if !after.pieces.contains(where: { "RrBbNnQq".contains($0) }) { return pawnStructure }
-        return kingLine ?? kingSafety ?? pawnStructure
+        return kingLine ?? kingSafety(escape: &escape) ?? pawnStructure
     }
 
     var captureStructure: String? {
@@ -12,7 +12,8 @@ extension MoveComment {
               move.promotion == nil, !after.inCheck else { return nil }
         // Leave room for the capture itself and one concrete consequence.
         if "Pp".contains(before.pieces[move.to]), let file = activity, file.contains("-file") { return file }
-        return structure
+        var escape: String?
+        return structure(escape: &escape) ?? escape
     }
 
     /// A legal capture can uncover an immediate checkmate. This is a

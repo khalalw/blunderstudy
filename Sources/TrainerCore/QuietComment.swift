@@ -66,7 +66,8 @@ extension MoveComment {
         if "Kk".contains(piece), let attack { return attack }
         if let ending = endingIdea { return ending }
         if "Nn".contains(piece), attack == nil, let post = placement { return protection ?? post }
-        if describeStructure, let change = structure {
+        var escape: String?
+        if describeStructure, let change = structure(escape: &escape) {
             // A new line beside the king can be the same attack as above.
             return attack ?? change
         }
@@ -80,8 +81,8 @@ extension MoveComment {
             return String(attack.dropLast()) + " and " + plan.dropFirst(san.count + 1)
         }
         if let idea = attack ?? plan { return idea }
-        guard let entry = knightEntry else { return nil }
-        return activity ?? entry
+        guard let fallback = knightEntry ?? escape else { return nil }
+        return activity ?? fallback
     }
 }
 

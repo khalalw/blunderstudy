@@ -5,7 +5,9 @@ struct KingSafetyCommentTests {
     private func note(_ fen: String, _ uci: String) throws -> String? {
         let board = try Position(fen: fen)
         let move = try #require(board.parse(uci))
-        return MoveComment(before: board, move: move, after: board.playing(move)).kingSafety
+        let note = MoveComment(before: board, move: move, after: board.playing(move))
+        var escape: String?
+        return note.kingSafety(escape: &escape) ?? escape
     }
 
     @Test func actualRightsNotJustHomeSquares() throws {
@@ -21,9 +23,9 @@ struct KingSafetyCommentTests {
 
     @Test func onlyLegalBackRankEscapes() throws {
         #expect(try note("k7/8/8/8/8/8/5PPP/6K1 w - - 0 1", "h2h3") ==
-                "h3 gives the king on g1 an escape from the back rank on h2.")
+                "h3 gives the king room on h2.")
         #expect(try note("1k6/ppp5/8/8/8/8/8/7K b - - 0 1", "a7a6") ==
-                "a6 gives the king on b8 an escape from the back rank on a7.")
+                "a6 gives the king room on a7.")
         #expect(try note("k7/8/3b4/8/8/8/5PPP/6K1 w - - 0 1", "h2h3") == nil)
         #expect(try note("1k6/ppp5/8/8/8/4B3/8/7K b - - 0 1", "a7a6") == nil)
     }

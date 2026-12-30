@@ -65,6 +65,17 @@ struct TacticalShape: Equatable {
         return shapes
     }
 
+    /// Identify the slider behind an existing absolute pin, including a
+    /// slider that is itself pinned and cannot legally take the target.
+    static func pinner(of target: Int, in pieces: BoardPieces) -> Int? {
+        pieces.indices.first { from in
+            "RrBbQq".contains(pieces[from]) && pieces[from].isUppercase != pieces[target].isUppercase &&
+                scan(pieces, from: from).contains {
+                    $0.skill == .pin && $0.first == target && "Kk".contains(pieces[$0.second])
+                }
+        }
+    }
+
     /// A move can uncover another piece's ray, even on an en passant capture.
     /// Castling also moves a rook. Inspect only sliders on newly vacated lines.
     static func candidates(on root: Position, move: Move, after next: Position, includeExisting: Bool = false) -> [Self] {
