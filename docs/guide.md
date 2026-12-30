@@ -131,7 +131,9 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Play a move on the board to try it. The next move in the replay advances the game. A different move opens [temporary analysis](#free-analysis) with your move already played. This also works on Today’s latest game, in reference games and while stepping through a suggested line.
+Switch on **Analysis** above the move list to see live Stockfish suggestions as you step through a game. Select a suggestion to play its first move, or play a different move on the board to start a temporary variation and switch analysis on. Playing the next recorded move advances the replay. The sliders beside Stockfish change search settings.
+
+Variations appear under the turn where they start. Click any move to revisit it. Use **Back to fork** (⌘←) or Escape to return to the position where you left the game. From there, → follows the recorded move. Turning **Analysis** off stops the live search and keeps your lines until you leave the review. Your PGN, report and puzzle grades stay unchanged.
 
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
@@ -173,7 +175,7 @@ Some older mistakes have scores but lack the earlier lines. With Stockfish conne
 
 Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
-The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
+The report graph uses your perspective. Scores in the move list, live analysis and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
 **Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Add your own explanation under **What happened?**
 
@@ -197,9 +199,7 @@ Click the **Analyze** icon at the top right or press **⌘6** to play either sid
 
 Step back with ← and try another reply. The list pairs White and Black moves by turn. Alternate lines appear below the turn where they start. Click any move to jump to it, or select a Stockfish line above the list to try its first move. Use the sliders beside Stockfish to change the search settings.
 
-In game review, **Explore → Analyze from here** opens at the position on the board. You can step all the way back to the start and forward through the recorded game. After trying a variation, use **Back to fork** (⌘←) to jump to the position where you left the game. At that fork, → follows the recorded game. Click a move on an indented line to revisit your variation.
-
-Escape returns to the same move in review or feedback and discards the temporary lines. Your game, report and puzzle grades stay unchanged.
+[Game review](#review-a-game) keeps analysis on the same board. From Today’s latest game or a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
 
 ## Study notebook
 

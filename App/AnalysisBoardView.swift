@@ -115,6 +115,28 @@ struct AnalysisLink: View {
     }
 }
 
+extension AnalysisBoard {
+    var turnStatus: String {
+        if history.ended != nil {
+            if position.legalMoves.isEmpty { return position.inCheck ? "Checkmate" : "Stalemate" }
+            return "Draw"
+        }
+        if !canPlay { return "End of line" }
+        return "\(position.turn.rawValue.capitalized) to move"
+    }
+}
+
+struct CopyFEN: View {
+    let position: Position
+
+    var body: some View {
+        Button("Copy FEN", systemImage: "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(position.fen, forType: .string)
+        }.help("Copy the current position as FEN")
+    }
+}
+
 struct AnalysisBoardView: View {
     let session: AnalysisSession
     var perspective: BoardPerspective?
@@ -124,7 +146,7 @@ struct AnalysisBoardView: View {
     var gameReview = false
     var threatAccess = ThreatAccess.review
     var backTitle = "Back"
-    @State private var reading: Reading?
+    @State private var reading: AnalysisReading?
     var onBack: (() -> Void)?
     private var tree: AnalysisBoard { session.tree }
     @Environment(LocalEngine.self) private var engine
@@ -133,13 +155,6 @@ struct AnalysisBoardView: View {
     @State private var showSettings = false
     @State private var notice: String?
     @State private var setup: PositionEditor.Source?
-
-    private var copyFEN: some View {
-        Button("Copy FEN") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(tree.position.fen, forType: .string)
-        }
-    }
 
     @ViewBuilder private var back: some View {
         if let onBack {
@@ -155,7 +170,7 @@ struct AnalysisBoardView: View {
                     Text("Analyze").font(.displayTitle)
                     Text("Temporary lines").foregroundStyle(Desk.muted)
                     Spacer()
-                    copyFEN
+                    CopyFEN(position: tree.position)
                     Button("Flip", systemImage: "arrow.up.arrow.down") { session.flipped.toggle() }
                     Button("Set position…") { setup = .manual }
                     if chessnutEnabled && onBack == nil {
@@ -190,17 +205,14 @@ struct AnalysisBoardView: View {
                         HStack {
                             back
                             Spacer()
-                            copyFEN.buttonStyle(DeskButton())
+                            CopyFEN(position: tree.position).buttonStyle(DeskButton())
                         }
                     }
                     HStack {
-                        Text(status).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text(tree.turnStatus).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
                         if let fork = tree.gameFork {
-                            Button("Back to fork") { session.tree.goBack(to: fork) }
-                                .buttonStyle(QuietButton())
-                                .keyboardShortcut(.leftArrow, modifiers: .command)
-                                .help("Return to the position where you left the game line  ⌘←")
+                            BackToFork { session.tree.goBack(to: fork) }
                         } else if tree.canPlay {
                             Text(perspective == nil ? "Play either side" : "Temporary analysis")
                                 .font(.callout).foregroundStyle(Desk.muted)
@@ -218,7 +230,7 @@ struct AnalysisBoardView: View {
             }
             .threatReview(tree.position, previous: tree.history.boards.dropLast().last, access: threatAccess)
             .id(tree.id)
-            .onPreferenceChange(ReadingKey.self) { reading = $0 }
+            .onPreferenceChange(AnalysisReading.Key.self) { reading = $0 }
         }
         .background(Desk.base)
         .onChange(of: tree.position, initial: true) { _, board in
@@ -233,59 +245,23 @@ struct AnalysisBoardView: View {
     private var boardScore: WhiteEvaluation? {
         guard (perspective == nil || gameReview), library?.showsOpeningNames != false,
               tree.canPlay, setup == nil, !session.paused, let reading,
-              let connection = engine.interactiveSession, reading.search == searchID(connection) else { return nil }
+              reading.search == AnalysisSearch(tree, engine: engine) else { return nil }
         return reading.score
     }
 
-    private func searchID(_ connection: UUID) -> SearchID {
-        SearchID(root: tree.id, connection: connection, profile: engine.interactive, moves: tree.history.moves)
-    }
-
-    fileprivate struct Reading: Equatable {
-        let search: SearchID
-        let score: WhiteEvaluation
-    }
-
-    fileprivate struct ReadingKey: PreferenceKey {
-        static let defaultValue: Reading? = nil
-        static func reduce(value: inout Reading?, nextValue: () -> Reading?) { value = nextValue() ?? value }
-    }
-
-    fileprivate struct SearchID: Hashable {
-        let root: UUID
-        let connection: UUID
-        let profile: AnalysisProfile
-        let moves: [Move]
-    }
-
     @ViewBuilder private var analysis: some View {
-        if let connection = engine.interactiveSession {
-            if session.paused {
-                HStack {
-                    Text("Analysis paused").foregroundStyle(Desk.muted)
-                    Spacer()
-                    Button("Resume", systemImage: "play.fill") { session.paused = false }
-                        .buttonStyle(DeskButton())
-                }
-            } else {
-                @Bindable var settings = engine
-                LiveSearch(line: tree.history, search: searchID(connection), pause: { session.paused = true },
-                           settings: { showSettings = true }) { moves in
-                    do { try session.tree.openVariation(moves) }
-                    catch { notice = "This variation can’t be played here." }
-                }
-                // A new root resets the layout. Within it, the whole path matters
-                // because identical diagrams can have different repetition histories.
-                .id(searchID(connection))
-                // Keep the editor open while its changes restart the search.
-                .popover(isPresented: $showSettings, attachmentAnchor: .point(.topTrailing)) {
-                    ProfileEditor(title: "Stockfish", profile: $settings.interactive, interactive: true)
-                        .frame(width: 280).padding()
-                        .onExitCommand { showSettings = false }
-                }
+        if session.paused {
+            HStack {
+                Text("Analysis paused").foregroundStyle(Desk.muted)
+                Spacer()
+                Button("Resume", systemImage: "play.fill") { session.paused = false }
+                    .buttonStyle(DeskButton())
             }
         } else {
-            AnalysisSettingsLink { Text("Connect Stockfish in Settings") }.buttonStyle(DeskButton())
+            LiveAnalysis(tree: tree, showSettings: $showSettings, pause: { session.paused = true }) { moves in
+                do { try session.tree.openVariation(moves) }
+                catch { notice = "This variation can’t be played here." }
+            }
         }
     }
 
@@ -307,100 +283,23 @@ struct AnalysisBoardView: View {
                 }.keyboardShortcut(.rightArrow, modifiers: []).disabled(choices.isEmpty)
             }.labelStyle(.iconOnly).buttonStyle(DeskButton())
             if tree.currentID != 0 || !choices.isEmpty {
-                AnalysisMoves(session: session)
-            }
-            if tree.gameFork != nil && choices.count > 1 {
-                HStack {
-                    Text("Replies").foregroundStyle(Desk.muted)
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(choices, id: \.self) { move in
-                                let san = tree.position.san(move)
-                                Button(san) { play(move) }.buttonStyle(.plain)
-                            }
-                        }
+                let moves = tree.mainLine
+                MoveList(root: tree.root, count: moves.count, ply: tree.ply, tree: tree,
+                         select: { session.tree.select($0) }) { index in
+                    let ply = index + (tree.root.turn == .black ? 1 : 0)
+                    let side = ply.isMultiple(of: 2) ? "White" : "Black"
+                    let label = "Move \(tree.root.fullmoveNumber + ply / 2), \(side)"
+                    NotationButton(step: moves[index], label: label, selected: tree.currentID == moves[index].id) {
+                        session.tree.select(Array(moves.prefix(index + 1)))
                     }
-                    .scrollBounceBehavior(.basedOnSize)
                 }
+                .containerRelativeFrame(.vertical) { height, _ in max(140, height - 392) }
+                VariationReplies(tree: tree, play: play)
             }
         }
-    }
-
-    private var status: String {
-        if tree.history.ended != nil {
-            if tree.position.legalMoves.isEmpty { return tree.position.inCheck ? "Checkmate" : "Stalemate" }
-            return "Draw"
-        }
-        if !tree.canPlay { return "End of line" }
-        return "\(tree.position.turn.rawValue.capitalized) to move"
     }
 
     private func play(_ move: Move) {
         if !session.tree.play(move) { notice = "That move is unavailable." }
-    }
-}
-
-/// Each visible path has its own results. Removing this view on navigation
-/// or pause cancels the debounce and any in-flight Stockfish search.
-private struct LiveSearch: View {
-    let line: LabLine
-    let search: AnalysisBoardView.SearchID
-    let pause: () -> Void
-    let settings: () -> Void
-    let select: ([String]) -> Void
-    @Environment(LocalEngine.self) private var engine
-    @State private var candidates = [CandidateLine]()
-    @State private var complete = false
-    @State private var error: String?
-    @State private var attempt = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text("Stockfish").font(.headline)
-                if error != nil {
-                    Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
-                } else if let first = candidates.first {
-                    Text("Depth \(first.depth)").monospacedDigit().foregroundStyle(Desk.muted)
-                        .help("Positive scores favor White. Negative scores favor Black.")
-                } else {
-                    Text(complete ? "No lines" : "Analyzing…").foregroundStyle(Desk.muted)
-                }
-                Spacer()
-                if !complete && error == nil {
-                    ProgressView().controlSize(.small).accessibilityLabel("Analyzing position")
-                        .accessibilityHidden(candidates.isEmpty)
-                }
-                Button("Pause", systemImage: "pause.fill", action: pause)
-                    .help("Pause automatic analysis on this board")
-                Button("Analysis settings", systemImage: "slider.horizontal.3", action: settings)
-                    .help("Stockfish settings")
-            }
-            .labelStyle(.iconOnly).buttonStyle(.plain).font(.callout).frame(minHeight: 20)
-            if let error { Text(error).foregroundStyle(Desk.accent) }
-            CandidateRows(candidates: candidates, select: select)
-                .frame(minHeight: CGFloat(search.profile.lines) * CandidateRows.rowHeight, alignment: .topLeading)
-        }
-        .preference(key: AnalysisBoardView.ReadingKey.self, value: candidates.first.map {
-            AnalysisBoardView.Reading(search: search, score: $0.evaluation)
-        })
-        .task(id: attempt) {
-            error = nil
-            complete = false
-            candidates = []
-            do {
-                try await Task.sleep(for: .milliseconds(150))
-                let result = try await engine.explore(line: line) { update in
-                    if !Task.isCancelled { candidates = update }
-                }
-                try Task.checkCancellation()
-                candidates = result
-                complete = true
-            } catch {
-                guard !Task.isCancelled else { return }
-                candidates = []
-                self.error = error.localizedDescription
-            }
-        }
     }
 }

@@ -139,6 +139,20 @@ public struct AnalysisBoard: Sendable, Identifiable {
         return true
     }
 
+    /// Reuse the tree when returning to the game or joining a report preview.
+    /// Validate the whole path before changing the visible position.
+    public mutating func seekGame(to ply: Int, continuation: [String] = []) throws {
+        guard let game, (0...game.count).contains(ply) else { throw LabError.invalid }
+        var next = self
+        let common = min(gameFork ?? self.ply, ply)
+        if common < self.ply { next.goBack(to: common) }
+        for step in game[common..<ply] {
+            guard next.play(step.move) else { throw LabError.invalid }
+        }
+        if !continuation.isEmpty { try next.add(continuation) }
+        self = next
+    }
+
     /// Jump between two displayed lines via their shared prefix.
     public mutating func select(_ path: [Step]) {
         let common = zip(trail.dropFirst(), path).prefix { $0 == $1.id }.count

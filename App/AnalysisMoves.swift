@@ -1,63 +1,70 @@
 import SwiftUI
 import TrainerCore
 
-/// Keep the game in two fixed columns, including moves ahead of the board.
-/// Temporary replies sit beneath the turn they replace.
-struct AnalysisMoves: View {
-    let session: AnalysisSession
+/// Review supplies annotated cells with clocks, while free analysis supplies
+/// plain move buttons. Both keep the same turn rows, branches and scroll anchor.
+struct MoveList<Cell: View>: View {
+    let root: Position
+    let count: Int
+    let ply: Int
+    let tree: AnalysisBoard?
+    let select: ([AnalysisBoard.Step]) -> Void
+    @ViewBuilder let cell: (Int) -> Cell
 
     var body: some View {
-        let tree = session.tree
-        let moves = tree.mainLine
-        let offset = tree.root.turn == .black ? 1 : 0
-        let rows = max(1, (moves.count + offset + 1) / 2)
+        let moves = tree?.mainLine ?? []
+        let offset = root.turn == .black ? 1 : 0
+        let rows = max(1, (count + offset + 1) / 2)
+        let selected = tree?.gameFork ?? max(0, ply - 1)
+        let anchor = min(rows - 1, (selected + offset) / 2)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(0..<rows, id: \.self) { row in
                         let white = row * 2 - offset
-                        let number = tree.root.fullmoveNumber + row
+                        let number = root.fullmoveNumber + row
                         VStack(alignment: .leading, spacing: 0) {
-                            if !moves.isEmpty {
+                            if count > 0 {
                                 HStack(spacing: 4) {
                                     Text("\(number).")
                                         .font(.caption.monospacedDigit()).foregroundStyle(Desk.muted)
                                         .frame(width: 30, alignment: .trailing).accessibilityHidden(true)
                                     ForEach([white, white + 1], id: \.self) { index in
-                                        if moves.indices.contains(index) {
-                                            let side = index == white ? "White" : "Black"
-                                            move(moves[index], label: "Move \(number), \(side)", inline: false) {
-                                                session.tree.select(Array(moves.prefix(index + 1)))
-                                            }
+                                        if (0..<count).contains(index) {
+                                            cell(index)
                                         } else {
                                             Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                                         }
                                     }
                                 }
                             }
-                            // Include continuations played after the last recorded move.
-                            let end = row == rows - 1 ? moves.count : white + 1
-                            ForEach(max(0, white)...end, id: \.self) { fork in
-                                let parent = fork == 0 ? 0 : moves[fork - 1].id
-                                ForEach(tree.variations(after: parent), id: \.first?.id) { line in
-                                    variation(line, after: moves.prefix(fork), root: tree.root)
+                            if let tree {
+                                // Replies beyond the recorded game go below its last row.
+                                let end = row == rows - 1 ? count : white + 1
+                                ForEach(max(0, white)...end, id: \.self) { fork in
+                                    if fork <= moves.count {
+                                        let parent = fork == 0 ? 0 : moves[fork - 1].id
+                                        ForEach(tree.variations(after: parent), id: \.first?.id) { line in
+                                            variation(line, after: moves.prefix(fork))
+                                        }
+                                    }
                                 }
                             }
                         }.id(row)
                     }
                 }
             }
-            .onChange(of: tree.currentID, initial: true) {
-                let index = tree.gameFork ?? max(0, tree.ply - 1)
-                proxy.scrollTo(min(rows - 1, (index + offset) / 2))
-                if tree.gameFork != nil { proxy.scrollTo("reply-\(tree.currentID)") }
+            .onChange(of: tree?.currentID ?? ply, initial: true) {
+                proxy.scrollTo(anchor)
+                if let tree, tree.gameFork != nil { proxy.scrollTo("reply-\(tree.currentID)") }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { oldHeight, height in
+                if height < oldHeight { proxy.scrollTo(anchor) }
             }
         }
-        .containerRelativeFrame(.vertical) { height, _ in max(140, height - 392) }
     }
 
-    private func variation(_ line: [AnalysisBoard.Step], after prefix: ArraySlice<AnalysisBoard.Step>,
-                           root: Position) -> some View {
+    private func variation(_ line: [AnalysisBoard.Step], after prefix: ArraySlice<AnalysisBoard.Step>) -> some View {
         HStack(alignment: .top, spacing: 4) {
             Image(systemName: "arrow.turn.down.right").font(.caption)
                 .foregroundStyle(Desk.muted).frame(width: 30, height: 26, alignment: .trailing)
@@ -73,8 +80,9 @@ struct AnalysisMoves: View {
                                 .foregroundStyle(Desk.muted).accessibilityHidden(true)
                         }
                         let side = white ? "White" : "Black"
-                        move(line[index], label: "Variation, move \(number), \(side)", inline: true) {
-                            session.tree.select(Array(prefix + line.prefix(index + 1)))
+                        NotationButton(step: line[index], label: "Variation, move \(number), \(side)",
+                                       selected: tree?.currentID == line[index].id, inline: true) {
+                            select(Array(prefix + line.prefix(index + 1)))
                         }
                     }
                     .id("reply-\(line[index].id)")
@@ -82,11 +90,17 @@ struct AnalysisMoves: View {
             }
         }
     }
+}
 
-    private func move(_ step: AnalysisBoard.Step, label: String, inline: Bool,
-                      select: @escaping () -> Void) -> some View {
-        let selected = step.id == session.tree.currentID
-        return Button(action: select) {
+struct NotationButton: View {
+    let step: AnalysisBoard.Step
+    let label: String
+    let selected: Bool
+    var inline = false
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
             Text(step.san)
                 .font(.callout.weight(inline ? .regular : .semibold))
                 .foregroundStyle(selected ? Desk.accent : inline ? Desk.muted : Color.primary)
@@ -127,5 +141,37 @@ private struct VariationLayout: Layout {
             size.height = max(size.height, cursor.y + item.height)
         }
         return size
+    }
+}
+
+struct BackToFork: View {
+    let go: () -> Void
+
+    var body: some View {
+        Button("Back to fork", action: go)
+            .buttonStyle(QuietButton())
+            .keyboardShortcut(.leftArrow, modifiers: .command)
+            .help("Return to the position where you left the game line  ⌘←")
+    }
+}
+
+struct VariationReplies: View {
+    let tree: AnalysisBoard
+    let play: (Move) -> Void
+
+    var body: some View {
+        if tree.gameFork != nil && tree.continuations.count > 1 {
+            HStack {
+                Text("Replies").foregroundStyle(Desk.muted)
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(tree.continuations, id: \.self) { move in
+                            Button(tree.position.san(move)) { play(move) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
     }
 }

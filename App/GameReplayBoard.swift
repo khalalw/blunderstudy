@@ -1,8 +1,14 @@
 import SwiftUI
 import TrainerCore
 
-/// Following the displayed line stays in replay. Any other legal move opens
-/// temporary analysis without advancing the underlying game or preview.
+extension ReplayFrame {
+    init(game: Game, ply: Int) {
+        self.init(position: game.positions[ply], ply: ply, lastMove: ply > 0 ? game.moves[ply - 1] : nil)
+    }
+}
+
+/// Today and reference replays have no move list of their own. Open a
+/// linked board for variations and leave the original replay in place.
 struct GameReplayBoard: View {
     let frame: ReplayFrame
     let side: BoardPerspective
@@ -17,23 +23,17 @@ struct GameReplayBoard: View {
     @Environment(\.linkedThreatAccess) private var threatAccess
     @State private var failed = false
 
-    init(item: LibraryGame, library: Library, ply: Int, quality: MoveQuality? = nil,
-         preview: Replay? = nil, advance: @escaping () -> Void) {
+    init(item: LibraryGame, library: Library, ply: Int, quality: MoveQuality? = nil, advance: @escaping () -> Void) {
         let game = item.game
-        if let preview {
-            frame = ReplayFrame(position: preview.position, ply: preview.current, lastMove: preview.highlight)
-            next = preview.nextMove
-        } else {
-            frame = ReplayFrame(position: game.positions[ply], ply: ply, lastMove: ply > 0 ? game.moves[ply - 1] : nil)
-            next = game.moves.indices.contains(ply) ? game.moves[ply] : nil
-        }
+        frame = ReplayFrame(game: game, ply: ply)
+        next = game.moves.indices.contains(ply) ? game.moves[ply] : nil
         side = item.side
-        sound = preview == nil ? .replay : nil
+        sound = .replay
         self.quality = quality
         self.advance = advance
         self.library = library
         gameID = item.id
-        begin = { try AnalysisBoard(reviewing: game, ply: ply, continuation: preview?.visibleMoves ?? []) }
+        begin = { try AnalysisBoard(reviewing: game, ply: ply) }
     }
 
     init(reference game: ReferenceGame, side: BoardPerspective, ply: Int, sound: MoveSound.Context? = .replay,
