@@ -29,6 +29,60 @@ extension MoveExplanation {
 }
 
 extension MoveComment {
+    struct PinAttack {
+        let target: Int
+        let pinner: Int
+    }
+
+    /// Inspection includes pinned pieces that reach the attacker's square
+    /// geometrically. Subtract legal captures, including those along the pin.
+    var exploitedPins: [PinAttack] {
+        guard !Task.isCancelled, !before.inCheck, !after.inCheck,
+              move.promotion == nil, !"Kk".contains(piece) else { return [] }
+        let inspected = st_inspect(after.native.state, UInt8(move.to))
+        let blocked = inspected.pinned & ~inspected.attackers
+        guard blocked != 0, let pass = after.afterPass else { return [] }
+        let takes = pass.legalMoves
+        let pins = RustBoard.squares(in: blocked).compactMap { target -> PinAttack? in
+            guard takes.contains(where: { $0.from == move.to && $0.to == target }),
+                  !before.legalMoves.contains(where: { $0.from == move.from && $0.to == target }),
+                  let pinner = TacticalShape.pinner(of: target, in: before.pieces), pinner != move.from
+            else { return nil }
+            return PinAttack(target: target, pinner: pinner)
+        }
+        guard !pins.isEmpty else { return [] }
+        let replies = after.legalMoves
+        guard !replies.isEmpty, !replies.contains(where: { reply in
+            // An en passant capture removes the attacker off its landing square.
+            let enPassant = after.pieces[reply.to] == " " && after.captures(reply)
+            return (reply.to == move.to || enPassant) && after.exchangeResult(reply, minimum: 1) != .disproved
+        }), after.native.firstMate == nil, pass.native.firstMate == nil,
+            preventsMate == nil, !Task.isCancelled else { return [] }
+        return pins
+    }
+
+    /// The pin explains the first move. It can disappear on the reply,
+    /// so describe the capture as an event in this line, never a forced gain.
+    func pinIdea(following line: [(move: Move, san: String)], inGame: Bool = false,
+                 requireCapture: Bool = false) -> String? {
+        let pins = exploitedPins
+        let captured = pins.first { pin in
+            line.count >= 2 && line[0].move.from != pin.target &&
+                line[1].move.from == move.to && line[1].move.to == pin.target
+        }
+        guard let pin = captured ?? (requireCapture ? nil : pins.first) else { return nil }
+        let victim = TacticalOpportunity.role(after.pieces[pin.target])
+        let target = squareName(pin.target)
+        guard captured != nil else {
+            return "\(san) attacks the \(target) \(victim). It can’t take on \(destination) because \(name(pin.pinner)) pins it to the king."
+        }
+        let idea = "\(san) attacks the pinned \(victim) on \(target), which can’t take on \(destination)."
+        let take = inGame ? "In the game, \(line[1].san) took the \(victim) after \(line[0].san)."
+            : "After \(line[0].san), \(line[1].san) takes the \(victim)."
+        guard line.count > 2, line[2].move.to == pin.target else { return "\(idea) \(take)" }
+        return "\(idea) \(take) \(line[2].san) \(inGame ? "took" : "takes") back."
+    }
+
     /// A piece can take something on the way out. The reply must win
     /// more than that capture, including any further trades on the square.
     func trappedPiece(in continuation: [(position: Position, move: Move, san: String)] = []) -> String? {

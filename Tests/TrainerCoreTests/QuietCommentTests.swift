@@ -23,6 +23,33 @@ struct QuietCommentTests {
         }
     }
 
+    @Test(arguments: [
+        ("6k1/5ppp/8/8/8/8/5PPP/1N4K1", "h3 gives the king room on h2."),
+        ("6k1/5ppp/8/8/6p1/8/5PPP/1N4K1", "h3 challenges the pawn on g4."),
+        ("4r1k1/5ppp/8/8/8/8/5PPP/6K1", "h3 stops the threat of Re1#."),
+        ("6k1/5ppp/3b4/8/8/8/5PPP/1N4K1", nil as String?)
+    ])
+    func aNewKingExitIsOnlyAFallback(_ pieces: String, _ expected: String?) throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "\(pieces) w - - 0 1"]
+
+        1.h3 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        #expect(PracticeLesson.line(from: game.positions[0], moves: ["h2h3"]) == expected)
+        let review = expected ?? Game.quietMove
+        #expect(game.reviewExplanation(at: 0, analysis: nil) == review)
+        #expect(game.reviewNote(at: 0, analysis: nil, inReport: true)?.text == review)
+    }
+
+    @Test func theExitStillRequiresAnEligibleStructureNote() throws {
+        let step = try comment("6k1/5ppp/8/8/8/8/5PPP/1N4K1 w - - 0 1", "h2h3")
+        #expect(step.quietPurpose(describeStructure: false) == nil)
+        let pawns = try comment("6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 1", "h2h3")
+        #expect(pawns.quietPurpose() == nil)
+    }
+
     @Test func newDefendersMustBeAbleToRecapture() throws {
         for (fen, good, other) in [
             ("4k3/8/8/2b5/3P4/8/8/4K1N1 w - - 0 1", "g1f3", "g1h3"),

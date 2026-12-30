@@ -1,5 +1,7 @@
 extension MoveComment {
-    var kingSafety: String? {
+    /// A new exit can be useful even without a threat. Save it for when
+    /// neither king's safety nor the move's other effects explain more.
+    func kingSafety(escape: inout String?) -> String? {
         guard !Task.isCancelled, !("Kk".contains(piece) && abs(move.from - move.to) == 2) else { return nil }
         if before.native.state.rights != after.native.state.rights {
             let lost = PositionDraft(before).castling.subtracting(PositionDraft(after).castling)
@@ -40,7 +42,7 @@ extension MoveComment {
             }
             let prior = exits(old), current = exits(new)
             if prior.isEmpty, current.contains(move.from), side == before.turn {
-                return "\(san) gives the king on \(square) an escape from the back rank on \(squareName(move.from))."
+                escape = "\(san) gives the king room on \(squareName(move.from))."
             }
             if prior.count == 1, let exit = prior.first, current.isEmpty,
                before.pieces[exit] == " ", after.pieces.contains(where: { (white ? "rq" : "RQ").contains($0) }) {

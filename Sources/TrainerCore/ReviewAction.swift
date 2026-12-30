@@ -39,6 +39,11 @@ struct ReviewAction {
            let ending = note.endingIdea { return ending }
         let facts = proof
         let describeStructure = alternative == nil && (result == nil || result?.best == move.uci)
+        let allowBoardFacts = result.map {
+            $0.exactReview != true && $0.trainingGrade != .miss && $0.playedLine.first == move.uci &&
+                $0.mateOpportunity == nil && $0.reviewEvidence?.early.played.mate == nil &&
+                $0.reviewEvidence?.late.played.mate == nil
+        } ?? true
         if alternative == nil, refuted.isEmpty {
             if let facts, let reason = note.winningIdea(facts) { return reason }
             if let played = gameSequence { return played }
@@ -47,6 +52,15 @@ struct ReviewAction {
             if before.captures(move), let pin = note.pin { return pin }
             if facts == nil, let trap = note.trappedPiece() { return trap }
             if let idea = note.openingIdea { return idea }
+            // An inconclusive search can still leave a legal board observation.
+            // In that case only the recorded game can supply a continuation.
+            if facts == nil, allowBoardFacts {
+                let replies = game.moves.indices.dropFirst(index + 1).prefix(3).map { (game.moves[$0], game.san[$0]) }
+                if let idea = note.pinIdea(following: replies, inGame: true) { return idea }
+            }
+        } else if alternative != nil, refuted.isEmpty, let facts, !facts.best.mates(forMover: true),
+                  let reason = note.pinIdea(in: facts.best) {
+            return note.captureLead(reason)
         }
         let opening = alternative == nil && refuted.isEmpty && index < 20 && game.positions.first == Position()
             ? Array(game.moves.prefix(index)) : nil
@@ -55,9 +69,7 @@ struct ReviewAction {
         if alternative == nil, move.promotion == nil {
             let describeCapture = before.captures(move) && ("RrQq".contains(before.pieces[move.to]) || evenTrade)
             if !describeCapture, let attack = threat(refuted: refuted) { return attack }
-            if !describeCapture, let result, result.exactReview != true, result.trainingGrade != .miss,
-               result.playedLine.first == move.uci, result.mateOpportunity == nil,
-               result.reviewEvidence?.early.played.mate == nil, result.reviewEvidence?.late.played.mate == nil,
+            if !describeCapture, result != nil, allowBoardFacts,
                let observation = ReviewAction(game: game, index: index, result: nil).threat(refuted: refuted) {
                 return observation
             }

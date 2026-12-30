@@ -54,6 +54,15 @@ extension MoveComment {
                 return doubleAttack ?? pin ?? trap
             }
         }
+        let payoff = verifiedCapture(facts, through: visible)
+        if !line.mates(forMover: true),
+           let idea = pinIdea(in: line, through: revealed, requireCapture: payoff != nil) { return idea }
+        return payoff
+    }
+
+    /// A verified gain on another square takes priority over an incidental pin.
+    private func verifiedCapture(_ facts: MoveExplanation, through visible: Int) -> String? {
+        let line = facts.best
         guard visible >= 3, line.shared.count >= 3, let reply = line.reply else { return nil }
         let follow = line.shared[2]
         if let target = facts.reviewAttack?.target, follow.target == target {
@@ -68,6 +77,18 @@ extension MoveComment {
             return "After \(san) \(reply.san), \(follow.san) gives a net gain of \(amount) in this line."
         }
         return nil
+    }
+
+    func pinIdea(in line: VerifiedVariation, through revealed: Int? = nil, requireCapture: Bool = false) -> String? {
+        guard !line.losesToCapture, !line.mates(forMover: false) else { return nil }
+        let shown = (revealed == nil ? line.shared : line.late.steps).prefix(revealed ?? .max)
+        // Don't cut the trade short when the recapture is just beyond
+        // the puzzle or the two review lines diverge there.
+        let sources = revealed == nil ? [line.early, line.late] : [line.late]
+        if shown.count == 3, sources.contains(where: { $0.steps.dropFirst(3).first?.recapture == true }) {
+            return pinIdea(following: [], requireCapture: requireCapture)
+        }
+        return pinIdea(following: shown.dropFirst().prefix(3).map { ($0.move, $0.san) }, requireCapture: requireCapture)
     }
 
     func finish(reply: ExplanationLine.Step, last: ExplanationLine.Step, inGame: Bool) -> String {
