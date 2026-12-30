@@ -468,6 +468,7 @@ struct GameReview: View {
     @State private var tree: AnalysisBoard?
     @State private var invalidLine = false
     @State private var analyzing = false
+    @State private var autoStartEngine = true
     @State private var showSettings = false
     @State private var linesHidden = false
     @State private var reading: AnalysisReading?
@@ -812,6 +813,8 @@ struct GameReview: View {
     }
 
     private func toggle(_ enabled: Bool, preview: Replay?) {
+        // Practice and automatic draws can stop a search without changing this choice.
+        autoStartEngine = enabled
         if !enabled { analyzing = false; return }
         do {
             show(try analysisTree(preview: preview))
@@ -830,7 +833,7 @@ struct GameReview: View {
         do {
             var next = try analysisTree(preview: preview)
             guard next.position == position, next.play(move) else { throw LabError.invalid }
-            if !branching { analyzing = true }
+            if !branching && autoStartEngine { analyzing = true }
             show(next)
         } catch { invalidLine = true }
     }

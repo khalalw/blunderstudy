@@ -1292,6 +1292,12 @@ struct GameWorkspaceTests {
             #expect(whyNotControl(variation, in: host) == nil)
             #expect(whyNotControl("Engine", in: host) == nil)
             #expect(try await !key(window, "\u{f703}", code: 124))
+
+            try #require(library.edit { $0.finish() })
+            try await host.waitForUI { whyNotControl("Engine", in: host) != nil }
+            #expect(try !analysisEnabled(in: host))
+            try await host.pressSquare("b1", dragTo: "c3")
+            #expect(try analysisEnabled(in: host))
         }
     }
 
@@ -1356,6 +1362,12 @@ struct GameWorkspaceTests {
             #expect(whyNotControl(variation, in: host) != nil)
             #expect(try boardFrame(in: host) == frame)
 
+            // A new deviation from the recorded game respects the switch too.
+            try await host.pressSquare("d2", dragTo: "d4")
+            #expect(controls(window)["d4, White Pawn"] != nil)
+            #expect(try !analysisEnabled(in: host))
+            try #require(try await key(window, "\u{1b}", code: 53))
+
             // Send repeats without a layout pass between events.
             for (arrow, count, target) in [(NSLeftArrowFunctionKey, 2, "f2, White Pawn"),
                                            (NSRightArrowFunctionKey, 4, "e1, White King, checkmate")] {
@@ -1369,6 +1381,8 @@ struct GameWorkspaceTests {
             try await host.waitForUI { whyNotControl("Move 2, white, g4, Clock 0:09:47", in: host) != nil }
             #expect(whyNotControl(variation, in: host) == nil)
             #expect(try !analysisEnabled(in: host))
+            try await host.pressSquare("d2", dragTo: "d4")
+            #expect(try analysisEnabled(in: host))
             #expect(library.games.first?.game.moves == game.moves)
             #expect(library.practice.attempts.isEmpty && library.practice.studies.isEmpty)
         }

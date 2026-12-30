@@ -137,7 +137,9 @@ In **Games**, search by player, date, result, time control or [opening name or E
 
 Switch on **Engine** above the move list to see live Stockfish suggestions as you step through a game. Select a suggestion to play its first move, or play a different move on the board to start a temporary variation and switch the engine on. Playing the next recorded move advances the replay. Click **Stockfish** to hide or show suggestions. The search continues and the optional evaluation bar keeps updating. Use **Engine settings** to change search settings.
 
-Variations appear under the turn where they start. Click any move to revisit it. Use the **Back to fork** icon below the board (⌘←) or Escape to return to the position where you left the game. From there, → follows the recorded move. Turning **Engine** off stops the live search and keeps your lines until you leave the review. Your PGN, report and puzzle grades stay unchanged.
+Variations appear under the turn where they start. Click any move to revisit it. Use the **Back to fork** icon below the board (⌘←) or Escape to return to the position where you left the game. From there, → follows the recorded move.
+
+If you turn **Engine** off, you can keep trying moves and stepping through lines without restarting the search. It stays off until you turn it back on or leave the review. In a new review, trying a different move starts the engine again. Your temporary lines last until you leave the review. Your PGN, report and puzzle grades stay unchanged.
 
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
