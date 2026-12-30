@@ -154,7 +154,12 @@ struct ThinkingFeedback: View {
             Text("Considered \(moves.joined(separator: ", "))")
         }
         if !draft.note.isEmpty { Text(draft.note).textSelection(.enabled) }
-        Text(decision.source).foregroundStyle(Desk.muted)
+        if case .sample = decision.exercise {
+            Text(decision.source).foregroundStyle(Desk.muted)
+        } else {
+            PracticeGameLink(library: library, gameID: decision.exercise.gameID, ply: decision.ply,
+                             playback: $playback, backTitle: next == nil ? "Back to attempt" : "Back to practice")
+        }
         Button("Played in the game · \(root.san(decision.example))") { show([decision.example.uci], at: 1) }
         if case let .game(id, ply) = answer.exercise, let item = library.gamesByID[id],
            let comparison = MomentReport(item: item, analysis: library.analyses[id]).comparison(at: ply) {

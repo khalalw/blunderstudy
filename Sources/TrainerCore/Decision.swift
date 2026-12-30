@@ -125,6 +125,8 @@ public struct Decision: Sendable {
     public let previousMove: Move?
     private let start: Position
     private let history: ArraySlice<Move>
+    /// Recorded half-moves before the prompt, including the mistake for a punishment.
+    public var ply: Int { history.count }
     public var initialFEN: String { start.fen }
     public var prefix: [String] { history.map(\.uci) }
     public let example: Move

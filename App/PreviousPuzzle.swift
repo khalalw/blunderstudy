@@ -228,6 +228,12 @@ struct PreviousPuzzleReview: View {
                     }
                     return tree
                 }
+                // The next blind decision can come from later in this same game.
+                if puzzle.answerID != nil, !puzzle.reference, let id = puzzle.gameID,
+                   id != library.practice.active?.current?.gameID {
+                    PracticeGameLink(library: library, gameID: id, ply: puzzle.root.moves.count,
+                                     playback: $playback, backTitle: "Back to puzzle")
+                }
             }
         }
         .threatReview(replay.position, previous: replay.previous ?? puzzle.root.boards.dropLast().last, access: access)

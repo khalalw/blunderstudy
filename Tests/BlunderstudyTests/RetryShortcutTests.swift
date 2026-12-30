@@ -87,6 +87,7 @@ struct RetryShortcutTests {
                                       run: PuzzleRun(line: moves, ply: ply), next: {})
             let text = try await inspect(prompt.environment(\.blindMix, true), waitingFor: "Hint")
             #expect(!text.contains("Nxc8") && !text.contains("Nb4") && !text.contains("fork"))
+            #expect(!text.contains("Open game"))
             if ply == 0 { #expect(!text.contains("Ne7+") && !text.contains("Kh8")) }
         }
         var run = PuzzleRun(line: moves, ply: 2)
@@ -104,6 +105,7 @@ struct RetryShortcutTests {
             DecisionView(library: library, decision: decision, exercise: exercise, answer: answer),
             waitingFor: "Try again")
         #expect(!miss.contains("Nxc8") && !miss.contains(decision.note) && !miss.contains("SmallNet"))
+        #expect(miss.contains("Open game at move 26, white to move"))
         let history = try await inspect(
             DecisionView(library: library, decision: decision, exercise: exercise, answer: answer, history: true),
             waitingFor: "Your move · Stockfish 19 SmallNet estimate")

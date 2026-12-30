@@ -284,6 +284,9 @@ struct PuzzlePlayer: View {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
+                if let retrying, library.practice.answer?.id == retrying, feedback, !takingBack {
+                    PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback)
+                }
             }
             // Keep V mounted when Try again moves Show solution from the
             // feedback controls to the prompt. A miss has its own shortcuts.

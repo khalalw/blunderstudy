@@ -417,9 +417,8 @@ struct DecisionView: View {
                         if missed && !unscored {
                             Divider()
                             PracticeReflection(library: library, answer: answer)
-                            if let id = exercise.gameID, let game = library.gamesByID[id] {
-                                let due = library.practice.dueDate(exercise)?.formatted(date: .abbreviated, time: .omitted)
-                                Text("From your game · \(game.date)" + (due.map { " · Due \($0)" } ?? ""))
+                            if exercise.gameID != nil, let due = library.practice.dueDate(exercise) {
+                                Text("Due \(due.formatted(date: .abbreviated, time: .omitted))")
                                     .font(.callout).foregroundStyle(Desk.muted)
                             }
                         }
@@ -441,6 +440,10 @@ struct DecisionView: View {
                             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                         }
                         if expanded { details(answer) }
+                    }
+                    if revealed || (answer.hint == nil && (history || !checking)) {
+                        PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback,
+                                         backTitle: history ? "Back to attempt" : "Back to practice")
                     }
                 } else if opening.active && !takingBack {
                     Text("Opponent’s move").font(.headline)
@@ -872,7 +875,7 @@ struct DecisionView: View {
                 Button("Example defense") { show(example.defense) }
             }
         }
-        Text(decision.source).font(.callout).foregroundStyle(.secondary)
+        if case .sample = exercise { Text(decision.source).font(.callout).foregroundStyle(.secondary) }
         if !unscored && attempt.pair?.guided != true { ReviewMenu(library: library, exercise: exercise) }
         if history {
             if let reason = attempt.reflection { Text("Your reflection · \(reason)") }
