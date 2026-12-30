@@ -33,7 +33,7 @@ struct GameAnalysisTests {
                           material: .init(targets, targets.isEmpty ? .clear : .uncertain, "Fixture"))
     }
 
-    @Test func durableQueueOnlyRevisitsUnfinishedPlayerMoves() async throws {
+    @Test func durableQueueCanPauseAndResumeWithOnlyRepliesLeft() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let item = try game()
         let first = try await open()
@@ -58,14 +58,73 @@ struct GameAnalysisTests {
             #expect(decision.prefix == ["f2f3", "e7e5", "g2g4"])
             return assessment(decision)
         }
+        let remaining = try await open()
+        let pending = try #require(remaining.analyses[item.id])
+        #expect(pending.state == .queued && pending.pending(in: item).isEmpty)
+        #expect(pending.pendingAnalysis(in: item) == [0, 2])
+        let previous = try #require(remaining.nextAnalysis(session: session))
+        remaining.setAnalysis(.paused, for: [item])
+        let paused = try await open()
+        #expect(paused.analyses[item.id]?.state == .paused && !paused.hasQueuedAnalysis)
+        paused.setAnalysis(.queued, for: [item])
+        #expect(!paused.validScreen(previous, nil))
+        let firstReply = try #require(paused.nextAnalysis(session: session))
+        let lastReply = try #require(paused.nextAnalysis(session: session, excluding: [.game(item.id, firstReply.ply)]))
+        #expect(Set([firstReply.ply, lastReply.ply]) == [0, 2])
+        for ticket in [lastReply, firstReply] {
+            try #require(paused.validScreen(ticket, nil))
+            var job = try #require(paused.analyses[item.id])
+            let move = item.game.moves[ticket.ply].uci
+            let reply = GameReportTests().move(played: move, best: move, before: 1000, after: 1000)
+            try job.recordReply(reply, at: ticket.ply, in: item, screening: true)
+            paused.checkpoint([job])
+            #expect(!paused.validScreen(ticket, nil))
+        }
         let done = try await open()
         done.setAnalysis(.queued, for: [item])
         #expect(!done.hasQueuedAnalysis)
         let job = try #require(done.analyses[item.id])
+        #expect(job.pendingAnalysis(in: item).isEmpty && job.earlier == nil)
         #expect(Set(job.results.keys) == [1, 3])
         #expect(job.results[3]?.assessment.playedLine == ["d8h4"])
         #expect(done.practice.attempts.isEmpty)
         #expect(done.practice.queue(personal: true, library: done.games, minutes: 10) == [.game(item.id, 3)])
+    }
+
+    @Test func earlierPausedQueuesFinishBeforeAnExplicitBackfill() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let item = try game(.white)
+        var old = GameAnalysis(item)
+        old.set(.paused)
+        try LocalStore(file: file).save(adding: [item.record], practice: JSONEncoder().encode(Practice()),
+                                        revision: 0, analyses: [old])
+        let library = try await open()
+        #expect(library.analyses[item.id]?.analyzesBothSides == false)
+        library.setAnalysis(.queued, for: [item])
+        for ply in item.playerPlies {
+            let ticket = try #require(library.nextAnalysis(session: session))
+            #expect(ticket.ply == ply)
+            await library.analyze(ticket, engineName: "Fixture") { assessment($0) }
+        }
+        let restored = try await open()
+        #expect(!restored.hasQueuedAnalysis)
+        restored.setAnalysis(.queued, for: [item])
+        let pending = try #require(restored.analyses[item.id])
+        #expect(pending.state == .queued && pending.analyzesBothSides)
+        #expect(pending.pendingAnalysis(in: item) == [1, 3])
+        #expect(pending.results.count == 2 && pending.earlier == nil)
+    }
+
+    @Test func aCompletedGameWithOnlyAnOpponentMoveStillGetsAReport() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let single = try #require(PGN.parse(Data("1.e4 1-0".utf8)).games.first)
+        let item = LibraryGame(game: single, side: .black, imported: .now)
+        let library = try await open()
+        library.confirmImport([item], analyze: true)
+        let reopened = try await open()
+        let ticket = try #require(reopened.nextAnalysis(session: session))
+        #expect(ticket.ply == 0 && reopened.validScreen(ticket, nil))
+        #expect(reopened.analyses[item.id]?.pending(in: item).isEmpty == true)
     }
 
     @Test func pauseCancelAndStaleResultsAfterReimport() async throws {
@@ -170,7 +229,7 @@ struct GameAnalysisTests {
             #expect(copy.changeNumber == revision + 2)
             #expect(copy.analyses[item.id]?.results[first.ply]?.engine == "First")
             #expect(copy.analyses[item.id]?.results[second.ply]?.engine == "Second")
-            #expect(!copy.hasQueuedAnalysis)
+            #expect(copy.hasQueuedAnalysis && copy.analyses[item.id]?.pendingAnalysis(in: item) == [0, 2])
         }
     }
 
@@ -266,12 +325,18 @@ struct GameAnalysisTests {
         let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
         #expect(ticket.ply == 3)
         await library.analyze(ticket, using: engine)
+        for _ in 0..<2 {
+            let reply = try #require(library.nextAnalysis(engine: engine, hold: nil))
+            #expect(!item.playerPlies.contains(reply.ply))
+            await library.analyze(reply, using: engine)
+        }
         engine.disconnect()
         let reopened = try await open()
         let job = try #require(reopened.analyses[item.id])
         #expect(job.results.count == 2)
         #expect(job.results[3]?.assessment.verdict == "Forced mate")
         #expect(job.results[3]?.engine.hasPrefix("Stockfish") == true)
+        #expect(GameReport(item: item, analysis: job).missing.isEmpty)
         #expect(!reopened.hasQueuedAnalysis)
     }
 }
@@ -336,7 +401,7 @@ extension GameAnalysisTests {
         #expect(lib.analyses[item.id]?.results.isEmpty == true && pool.running.isEmpty)
         await pool.update(library: lib, engine: engine, hold: nil, reduced: true)
         #expect(pool.running.count == 1)
-        for _ in 0..<3 where lib.hasQueuedAnalysis {
+        for _ in 0..<10 where lib.hasQueuedAnalysis {
             await pool.update(library: lib, engine: engine, hold: nil)
             let pending = Array(pool.running.values)
             await pool.update(library: lib, engine: engine, hold: nil)

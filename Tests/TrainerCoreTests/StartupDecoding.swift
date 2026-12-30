@@ -14,7 +14,7 @@ struct StartupDecoding {
     static func run(file: URL, label: String) throws {
         let probe = Self(label: label)
         try Connection.open(path: file.path, flags: SQLITE_OPEN_READONLY) { db in
-            guard try db.number("PRAGMA user_version") == 29, let data = try db.practiceData(),
+            guard try db.number("PRAGMA user_version") == LocalStore.schemaVersion, let data = try db.practiceData(),
                   let lengths = try JSONDecoder().decode(Practice.self, from: data).historyLengths,
                   lengths.count == 4 else { throw PracticeParts.failure }
             try probe.journal(db, "attempts", lengths[0], Attempt.self)

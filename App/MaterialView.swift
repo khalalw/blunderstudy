@@ -159,7 +159,7 @@ struct MaterialView: View {
                         if count == 0 {
                             Text("No player moves")
                         } else if let job = library.analyses[item.id] {
-                            Text(job.progress(in: item))
+                            Text(job.materialProgress(in: item))
                         } else {
                             Text("0/\(count) moves screened")
                         }

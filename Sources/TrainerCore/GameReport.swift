@@ -121,7 +121,7 @@ enum DraftPass {
 
     static func order(_ moves: [Int], scores: [Int: Double]) -> [Int] {
         var weights = [Int: Double]()
-        for ply in moves {
+        for ply in scores.keys {
             guard let before = scores[ply], let after = scores[ply + 1] else { continue }
             let swing = abs(before - after)
             weights[ply] = max(weights[ply, default: 0], swing)
@@ -135,5 +135,17 @@ enum DraftPass {
             let a = weights[$0, default: 0], b = weights[$1, default: 0]
             return a == b ? $0 < $1 : a > b
         }
+    }
+}
+
+/// Short-lived estimates cannot become evidence or survive an engine change.
+struct BackgroundDraft: Sendable {
+    let generation: UUID
+    let session: UUID
+    var scores = [Int: Double]()
+    var unavailable = Set<Int>()
+
+    func attempted(_ index: Int) -> Bool {
+        scores[index] != nil || unavailable.contains(index)
     }
 }

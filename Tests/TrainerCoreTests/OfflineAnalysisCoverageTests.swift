@@ -116,17 +116,60 @@ struct OfflineAnalysisCoverageTests {
             await cancelled.task.value
             #expect(pool.running.isEmpty && pool.completions == 0)
             #expect(library.analyses[item.id]?.results.isEmpty == true)
-            for ply in [0, 2] {
+            for index in 0...3 {
+                await pool.update(library: library, engine: engine, hold: nil, reduced: true)
+                let work = try #require(pool.running[0])
+                #expect(work.ticket.isDraft && work.ticket.ply == index)
+                await work.task.value
+                #expect(library.analyses[item.id]?.results.isEmpty == true)
+            }
+            #expect(library.draftScores(for: item, using: engine) == [0: 75, 1: 25, 2: 75, 3: 25])
+            for ply in [0, 1, 2] {
                 await pool.update(library: library, engine: engine, hold: nil, reduced: true)
                 let current = try #require(pool.running[0])
                 #expect(current.ticket.ply == ply)
                 await current.task.value
                 #expect(library.analysisProblem == nil)
             }
-            #expect(pool.completions == 2 && pool.running.isEmpty)
+            #expect(pool.completions == 7 && pool.running.isEmpty)
+            #expect(library.draftScores(for: item, using: engine).isEmpty)
+            #expect(library.analyses[item.id]?.reportMove(at: 1)?.assessment.playedLine.first == "e7e5")
+            #expect(await engine.reviewCache.hits >= 3)
             let analysis = try #require(library.analyses[item.id])
             #expect(Set(analysis.results.keys) == [0, 2])
             #expect(!library.hasQueuedAnalysis)
+        }
+    }
+
+    @Test func draftsStayLocalAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
+        try await withEngine { engine, folder in
+            let item = try example(.white)
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("draft.sqlite"))
+            library.confirmImport([item], analyze: true)
+            let session = try #require(engine.backgroundSession)
+            let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
+                                 budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
+            let jobs = library.candidates(session: session, now: .now)
+            let work = await jobs.select(local: [0, 1, 2, 3], remote: [4, 5], worker: plan, allowed: [.screen],
+                                         starting: 0, reserved: [], drawing: [], preparing: [])
+            let local = work.filter { $0.0 < 4 }.map(\.2)
+            let remote = work.filter { $0.0 >= 4 }.map(\.2)
+            #expect(remote.map(\.ply) == [0, 2] && !remote.contains(where: \.isDraft))
+            #expect(local.map(\.ply) == [0, 1, 2, 3] && local.allSatisfy(\.isDraft))
+            let first = try #require(local.first)
+            await library.analyze(first, using: engine)
+            #expect(library.draftScores(for: item, using: engine) == [0: 75])
+            #expect(!library.validScreen(first, engine))
+            library.setAnalysis(.paused, for: [item])
+            library.setAnalysis(.queued, for: [item])
+            #expect(library.draftScores(for: item, using: engine).isEmpty)
+            #expect(local.allSatisfy { !library.validScreen($0, engine) })
+            let next = try #require(library.candidates(session: session, now: .now).screen(excluding: [], in: [item]))
+            await library.analyze(next, using: engine)
+            engine.disconnect()
+            #expect(library.draftScores(for: item, using: engine).isEmpty)
+            #expect(library.analyses[item.id]?.results.isEmpty == true)
         }
     }
 

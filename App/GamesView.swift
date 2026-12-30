@@ -60,9 +60,9 @@ struct ImportView: View {
                 }
                 Text("Only matching games are imported. Your color stays at the bottom. You can practice eligible positions right away.")
                     .foregroundStyle(.secondary)
-                Toggle("Queue my moves for Stockfish analysis", isOn: $analyze)
+                Toggle("Analyze imported games", isOn: $analyze)
                 if analyze {
-                    Text("Runs while the app is open, including on battery. Pause or resume analysis in Games.")
+                    Text("Stockfish checks both sides while the app is open, including on battery. Pause or resume in Games.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("These are my completed games and the side is correct.", isOn: $confirmed)
@@ -351,7 +351,7 @@ private struct GameListRow: View {
                         if moments > 0 {
                             Text(Desk.count(moments, "key moment") + job.queueStatus)
                                 .font(Desk.caption).foregroundStyle(Desk.muted)
-                        } else if !job.results.isEmpty || job.state != .idle {
+                        } else if job.state != .idle || item.game.moves.indices.contains(where: { job.reportMove(at: $0) != nil }) {
                             Text(job.progress(in: item)).font(.caption).foregroundStyle(Desk.muted)
                         }
                     }
@@ -573,8 +573,8 @@ struct GameReview: View {
                 HStack(spacing: 12) {
                     if let job, job.state != .idle {
                         Text(job.progress(in: item)).font(.callout).foregroundStyle(Desk.muted)
-                        ProgressView(value: Double(item.playerPlies.count - job.pending(in: item).count),
-                                     total: Double(max(1, item.playerPlies.count)))
+                        ProgressView(value: Double(job.analysisTotal(in: item) - job.pendingAnalysis(in: item).count),
+                                     total: Double(max(1, job.analysisTotal(in: item))))
                             .frame(maxWidth: 160).accessibilityHidden(true)
                     }
                     Spacer(minLength: 0)

@@ -106,7 +106,12 @@ public final class Library {
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
     public internal(set) var analyses: [String: GameAnalysis] = [:] {
-        didSet { analysisChangeNumber += 1 }
+        didSet {
+            analysisChangeNumber += 1
+            if !drafts.isEmpty {
+                drafts = drafts.filter { analyses[$0.key]?.generation == $0.value.generation }
+            }
+        }
     }
     /// Ending scans depend on published analyses, independent of practice saves.
     public private(set) var analysisChangeNumber = 0
@@ -129,6 +134,14 @@ public final class Library {
     public private(set) var mixedProblem: String?
     public private(set) var puzzleProblem: String?
     public private(set) var episodeProblem: String?
+    var drafts = [String: BackgroundDraft]()
+
+    public func draftScores(for item: LibraryGame, using engine: LocalEngine) -> [Int: Double] {
+        guard let draft = drafts[item.id], draft.session == engine.backgroundSession,
+              analyses[item.id]?.generation == draft.generation else { return [:] }
+        return draft.scores
+    }
+
     private var reportRequests = [String: UUID]()
     public var reportingGames: Set<String> { Set(reportRequests.keys) }
     private var waitingForTables: Set<Exercise> = []
@@ -676,7 +689,7 @@ extension Library {
             guard ids.contains(item.id) else { return nil }
             var job = analyses[item.id] ?? GameAnalysis(item)
             guard job.state != state, state != .paused || job.state == .queued else { return nil }
-            if job.pending(in: item).isEmpty {
+            if job.pendingAnalysis(in: item).isEmpty {
                 guard job.state == .paused else { return nil }
                 job.set(.idle)
             } else {
@@ -694,9 +707,9 @@ extension Library {
         job.toggleDispute(ply)
         guard job.disputed(ply) != wasDisputed else { return }
         if let item = gamesByID[gameID] {
-            if job.state == .queued && job.pending(in: item).isEmpty { job.set(.idle) }
+            if job.state == .queued && job.pendingAnalysis(in: item).isEmpty { job.set(.idle) }
             if !job.disputed(ply), job.state == .idle, job.results[ply]?.stale == true,
-               item.playerPlies.allSatisfy({ job.results[$0] != nil }) { job.set(.queued) }
+               item.playerPlies.allSatisfy({ job.results[$0] != nil }) { job.set(.queued, playerOnly: true) }
         }
         checkpoint([job])
     }
@@ -891,7 +904,7 @@ extension Library {
     }
 
     func candidates(session: UUID, now: Date) -> AnalysisCandidates {
-        AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, practice: practice,
+        AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, drafts: drafts, practice: practice,
                            waitingForTables: waitingForTables,
                            session: session, now: now)
     }
@@ -905,7 +918,12 @@ extension Library {
               reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
               let job = analyses[ticket.gameID], job.state == .queued, job.generation == ticket.generation,
               let item = gamesByID[ticket.gameID] else { return false }
-        return job.pending(in: item).contains(ticket.ply) &&
+        if ticket.isDraft {
+            guard job.analyzesBothSides, item.game.positions.indices.contains(ticket.ply) else { return false }
+            let previous = drafts[item.id]
+            return previous?.session != ticket.engineSession || previous?.attempted(ticket.ply) != true
+        }
+        return job.needsAnalysis(at: ticket.ply, in: item) &&
             (job.results[ticket.ply] == nil || !practice.needsReviewSource(item.id, ply: ticket.ply))
     }
 

@@ -92,11 +92,12 @@ public final class AnalysisPool {
         guard !local.isEmpty || !remote.isEmpty else { return }
         let jobs = library.candidates(session: epoch, now: now)
         let allowed = Set(Kind.allCases.filter(enabled))
-        let reserved = Set(running.values.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
+        let reserved = Set(running.values.filter { !$0.ticket.isDraft }.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
+        let drawing = Set(running.values.filter { $0.ticket.isDraft }.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) })
         let preparing = Set(running.values.filter { $0.kind != .screen }.map { $0.ticket.gameID })
         let plan = await jobs.select(local: local, remote: remote, worker: worker?.plan,
                                      allowed: allowed, starting: nextKind,
-                                     reserved: reserved, preparing: preparing)
+                                     reserved: reserved, drawing: drawing, preparing: preparing)
         guard request == id, !Task.isCancelled, engine.backgroundSession == epoch else { return }
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
@@ -141,14 +142,15 @@ struct AnalysisCandidates: Sendable {
     let games: [LibraryGame]
     let reporting: Set<String>
     let analyses: [String: GameAnalysis]
+    let drafts: [String: BackgroundDraft]
     let practice: Practice
     let waitingForTables: Set<Exercise>
     let session: UUID
     let now: Date
 
     func select(local: [Int], remote: [Int], worker: BatchPlan?, allowed: Set<Kind>, starting: Int,
-                reserved: Set<Exercise>, preparing: Set<String>) async -> [(Int, Kind, AnalysisTicket, Int)] {
-        var reserved = reserved, preparing = preparing, start = starting
+                reserved: Set<Exercise>, drawing: Set<Exercise>, preparing: Set<String>) async -> [(Int, Kind, AnalysisTicket, Int)] {
+        var reserved = reserved, drawing = drawing, preparing = preparing, start = starting
         var choices = [(Int, Kind, AnalysisTicket, Int)]()
         // Only eligible screens can reserve a remote slot. AnalysisJobs rechecks
         // the live plan before sending anything, including after a route change.
@@ -156,9 +158,11 @@ struct AnalysisCandidates: Sendable {
         if let worker {
             let byEligibility = Dictionary(grouping: queued, by: worker.permits)
             let eligible = byEligibility[true] ?? []
-            queued = byEligibility[false] ?? []
+            // Drafts and opponent replies always use local slots. A worker
+            // may still verify the player's decisions as the draft arrives.
+            queued = (byEligibility[false] ?? []) + eligible
             for slot in remote {
-                guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: eligible) else { break }
+                guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: eligible, remote: true) else { break }
                 choices.append((slot, .screen, ticket, start))
                 reserved.insert(.game(ticket.gameID, ticket.ply))
             }
@@ -171,7 +175,7 @@ struct AnalysisCandidates: Sendable {
             start = (start + 1) % kinds.count
             guard remaining.contains(kind) else { continue }
             let ticket = switch kind {
-            case .screen: screen(excluding: reserved, in: queued)
+            case .screen: screen(excluding: reserved, in: queued, worker: worker, drawing: drawing)
             case .episode: episode(skipping: preparing)
             case .puzzle: puzzle(skipping: preparing)
             case .mixed: mixed(skipping: preparing)
@@ -180,7 +184,8 @@ struct AnalysisCandidates: Sendable {
             guard let ticket else { remaining.remove(kind); continue }
             slots.removeFirst()
             choices.append((slot, kind, ticket, start))
-            reserved.insert(.game(ticket.gameID, ticket.ply))
+            let key = Exercise.game(ticket.gameID, ticket.ply)
+            if ticket.isDraft { drawing.insert(key) } else { reserved.insert(key) }
             if kind != .screen { preparing.insert(ticket.gameID) }
         }
         return choices
@@ -232,18 +237,45 @@ struct AnalysisCandidates: Sendable {
         }
     }
 
-    func screen(excluding: Set<Exercise>, in queued: [LibraryGame]? = nil) -> AnalysisTicket? {
-        // Finish previously unseen decisions newest first. Older saved lines
-        // remain readable while their detector upgrades wait behind new imports.
+    func screen(excluding: Set<Exercise>, in queued: [LibraryGame]? = nil,
+                remote: Bool = false, worker: BatchPlan? = nil, drawing: Set<Exercise> = []) -> AnalysisTicket? {
         var upgrade: AnalysisTicket?
+        var reply: AnalysisTicket?
         for item in queued ?? screeningQueue {
+            guard !Task.isCancelled else { return nil }
             guard let job = analyses[item.id] else { continue }
-            for ply in job.pending(in: item) where !excluding.contains(.game(item.id, ply)) {
+            let draft = drafts[item.id].flatMap { $0.session == session ? $0 : nil }
+            let localPool = queued != nil && !remote
+            var moves = job.pendingAnalysis(in: item)
+            if remote {
+                moves.removeAll { item.game.positions[$0].turn != item.side }
+            } else if localPool, job.analyzesBothSides {
+                let boards = DraftPass.boards(for: moves).filter { draft?.attempted($0) != true }
+                if !boards.isEmpty {
+                    if let index = boards.first(where: { !drawing.contains(.game(item.id, $0)) }) {
+                        return AnalysisTicket(gameID: item.id, ply: index, generation: job.generation,
+                                              engineSession: session, isDraft: true)
+                    }
+                    continue
+                }
+            }
+            if worker?.permits(item) == true {
+                moves.removeAll { item.game.positions[$0].turn == item.side }
+            }
+            if let draft {
+                moves = DraftPass.order(moves, scores: draft.scores)
+            }
+            for ply in moves where !excluding.contains(.game(item.id, ply)) {
                 let ticket = AnalysisTicket(gameID: item.id, ply: ply, generation: job.generation, engineSession: session)
-                if job.results[ply] == nil { return ticket }
+                if queued == nil && item.game.positions[ply].turn != item.side {
+                    // Direct callers finish player checks and upgrades before filling replies.
+                    if reply == nil { reply = ticket }
+                    continue
+                }
+                if job.reportMove(at: ply) == nil { return ticket }
                 if upgrade == nil, !practice.needsReviewSource(item.id, ply: ply) { upgrade = ticket }
             }
         }
-        return upgrade
+        return upgrade ?? reply
     }
 }

@@ -154,7 +154,9 @@ extension Library {
             if old == nil { added.append(merged) } else { updated[merged.id] = merged }
             if analyze {
                 var job = analyses[merged.id] ?? GameAnalysis(merged)
-                if job.state == .idle && !job.pending(in: merged).isEmpty {
+                // Attaching a second source must not backfill a completed player-only job.
+                let needsAnalysis = old == nil ? !game.moves.isEmpty : !job.pending(in: merged).isEmpty
+                if job.state == .idle && needsAnalysis {
                     job.set(.queued)
                     jobs.append(job)
                 }

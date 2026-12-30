@@ -115,7 +115,7 @@ Use finished standard games and independent study only. Never use analysis or pr
 
 1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
-3. Leave **Queue my moves for Stockfish analysis** checked for background analysis. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
+3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
 
 Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens **Set position**. Both work offline. For a Lichess link, **Fetch game** sends only the public game ID to Lichess without signing in. Confirm import separately. Chess.com links show instructions only.
 
@@ -129,7 +129,7 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 ## Review a game
 
-In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze my moves** queues a game. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
+In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
@@ -151,7 +151,7 @@ For a mistake, the app explains the tactic or trade when the saved lines agree. 
 
 Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once on this Mac, including moves first checked by a private worker. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
 
-**Build report** and **Complete report** check both sides locally. The dashed draft is provisional. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Queued games get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides locally. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 

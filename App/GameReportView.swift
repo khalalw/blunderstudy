@@ -147,7 +147,9 @@ struct GameReportView: View {
     }
 
     @ViewBuilder private func moves(_ report: GameReport) -> some View {
-        let graph = ReportPreview(report: report, boardScores: draft)
+        let queued = library.analyses[item.id]?.state == .queued
+        let estimates = request == nil ? library.draftScores(for: item, using: engine) : draft
+        let graph = ReportPreview(report: report, boardScores: estimates)
         let mistakes = report.mistakes(in: item)
         VStack(alignment: .leading, spacing: 10) {
             if request != nil {
@@ -160,6 +162,13 @@ struct GameReportView: View {
                     }
                     Spacer()
                     Button("Stop") { request = nil; draft.removeAll(); drafting = false }
+                }
+            } else if queued && engine.url != nil {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    let both = library.analyses[item.id]?.analyzesBothSides == true
+                    Text(hold?.rawValue ?? (both ? "Analyzing both sides…" : "Analyzing your moves…")).font(.callout)
+                    Spacer()
                 }
             } else if !report.missing.isEmpty {
                 if engine.url == nil {

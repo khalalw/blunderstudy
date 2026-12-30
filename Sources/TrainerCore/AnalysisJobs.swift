@@ -9,6 +9,15 @@ struct AnalysisJobs {
     func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
         guard engine.backgroundSession == ticket.engineSession, let item = library.gamesByID[ticket.gameID],
               let name = engine.name else { return }
+        guard library.validScreen(ticket, engine) else { return }
+        if ticket.isDraft {
+            await draft(ticket, item: item, engine: engine)
+            return
+        }
+        if item.game.positions[ticket.ply].turn != item.side {
+            await verifyReply(ticket, item: item, engine: engine, name: name)
+            return
+        }
         let worker = library.temporary ? nil : engine.remoteName(for: item)
         await analyze(ticket, engineName: worker ?? name, engine: engine, remote: worker != nil) { decision in
             let result = try await engine.evaluateInBackground(decision, completedGame: worker == nil ? nil : item) {
@@ -17,6 +26,44 @@ struct AnalysisJobs {
             guard engine.backgroundSession == ticket.engineSession,
                   worker == nil || engine.remoteName(for: item) == worker else { throw CancellationError() }
             return result
+        }
+    }
+
+    private func draft(_ ticket: AnalysisTicket, item: LibraryGame, engine: LocalEngine) async {
+        let score: Double?
+        do {
+            score = try await engine.draftScore(item, board: ticket.ply, priority: .routine)
+        } catch is CancellationError {
+            return
+        } catch {
+            // An unavailable estimate leaves a gap. Full verification still runs.
+            score = nil
+        }
+        guard library.validScreen(ticket, engine) else { return }
+        if library.drafts[item.id]?.session != ticket.engineSession {
+            library.drafts[item.id] = BackgroundDraft(generation: ticket.generation, session: ticket.engineSession)
+        }
+        if let score {
+            library.drafts[item.id]?.scores[ticket.ply] = score
+        } else {
+            library.drafts[item.id]?.unavailable.insert(ticket.ply)
+        }
+    }
+
+    private func verifyReply(_ ticket: AnalysisTicket, item: LibraryGame, engine: LocalEngine, name: String) async {
+        do {
+            let result = try await engine.reportMove(item, ply: ticket.ply, priority: .routine)
+            try await library.checkpoint {
+                guard library.validScreen(ticket, engine), var job = library.analyses[item.id] else { return [] }
+                let review = ReviewedMove(assessment: result, engine: name, checked: .now)
+                try job.recordReply(review, at: ticket.ply, in: item, screening: true)
+                return [job]
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard library.validScreen(ticket, engine) else { return }
+            library.analysisFailed(error, during: .screen, ticket: ticket)
         }
     }
 

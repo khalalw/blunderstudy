@@ -247,7 +247,7 @@ struct GameWorkspaceTests {
         let reply = Assessment(best: "e7e5", bestLine: ["e7e5"], playedLine: ["e7e5"], verdict: "", detail: "",
                                stable: true, scores: .init(earlyBest: 1000, earlyPlayed: 1000,
                                                            best: 1000, played: 1000, agreed: true))
-        try job.recordReply(.init(assessment: reply, engine: "Fixture", checked: .now), at: 1, in: item)
+        try job.recordReply(.init(assessment: reply, engine: "Fixture", checked: .now), at: 1, in: item, screening: true)
         library.checkpoint([job])
         let reviewed = view.request(refuted: [])
         #expect(job.generation == generation && reviewed != screened)
@@ -432,7 +432,7 @@ struct GameWorkspaceTests {
             try await enter(" bETA ", in: window)
             _ = try await key(window, "\r", code: 36)
             try #require(library.games.isEmpty && library.pending != nil)
-            try await press(window, "Queue my moves for Stockfish analysis")
+            try await press(window, "Analyze imported games")
             try await press(window, "These are my completed games and the side is correct.")
             try #require(try await key(window, "\r", code: 36))
             #expect(library.games.first?.side == .black)
@@ -570,7 +570,7 @@ struct GameWorkspaceTests {
             #expect(!match.contains("1786") && !match.contains("1817"))
             #expect(row(second) == nil)
             try await press(window, match)
-            try await press(window, "Analyze my moves")
+            try await press(window, "Analyze game")
             #expect(library.analyses[item.id]?.state == .queued)
             try await press(window, "Pause analysis")
             #expect(library.analyses[item.id]?.state == .paused)
