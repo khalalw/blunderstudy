@@ -48,6 +48,34 @@ struct DailySessionTests {
         #expect(restored.used.count == 1 && restored.used.first?.sources == nil)
     }
 
+    @Test(arguments: [false, true])
+    func olderSavedSessionOffersAnUndatedReviewOnce(ungraded: Bool) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now.addingTimeInterval(-60)
+        let card = Exercise.sample("sample-01")
+        let board = try #require(Decision(card, library: []))
+        let use = DailyUse(board: board.position.practiceKey)
+        var old = DailySession(minutes: 0, count: 2, samples: false, seed: 1)
+        old.used = [use]
+        old.results = [DailyResult(kind: .sample, due: false, reason: "", seconds: 10, completed: true)]
+        try #require(library.edit {
+            $0.scheduleReview(card, days: 1, now: now.addingTimeInterval(-86400))
+            $0.daily = old
+        })
+        let turn = try await next(library)
+        try #require(turn.isScheduledReview && library.practice.active?.current == card)
+        try #require(library.edit {
+            // Simulate resuming a current position saved before selection times were recorded.
+            $0.daily?.slot?.use.selectedAt = nil
+            if ungraded { _ = $0.submit(board.example, library: [], now: now) }
+        })
+        try #require(library.advanceToday(turn, seconds: 5, completed: ungraded, now: now))
+        let another = try await next(library)
+        #expect(!another.isScheduledReview && library.practice.active?.current != card)
+        #expect(library.practice.due(at: now) == [card])
+    }
+
     @Test func budgetAppliesOnlyAtTurnBoundariesAndResumeUsesTheSameAnswer() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = Library()
@@ -152,7 +180,7 @@ struct DailySessionTests {
     }
 
     @Test(arguments: [false, true])
-    func newlyDueReviewsFollowOlderCardsAndRespectFreshBudget(unlimited: Bool) async throws {
+    func newlyDueReviewsFollowOlderCardsBeforeFreshWork(unlimited: Bool) async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let fixture = MixedDecisionTests()
@@ -187,14 +215,11 @@ struct DailySessionTests {
 
         // Skipping the oldest and leaving the second ungraded keeps both due.
         // Neither should block the remaining queue or repeat in this session.
-        // Unlimited saves every third turn for fresh work. The timed session
-        // can fit every review first and still have room for the only new one.
-        let order = unlimited ? [0, 1, 4, 2, 3] : [0, 1, 2, 3, 4]
-        for (step, index) in order.enumerated() {
+        for index in cards.indices {
             let session = try #require(library.practice.daily)
             try #require(library.practice.active?.current == cards[index] && session.slot?.due == (index < dates.count))
-            if step == order.count - 1 { break }
-            let now = later.addingTimeInterval(Double(step) * 10)
+            if index == cards.count - 1 { break }
+            let now = later.addingTimeInterval(Double(index) * 10)
             if index == 1 {
                 let decision = try #require(Decision(cards[index], library: games))
                 try #require(library.edit { _ = $0.submit(decision.example, library: games, now: now) })
@@ -705,6 +730,45 @@ extension DailySessionTests {
             #expect(library.practice.active?.current == (due ? .game(item.id, 2) : .punish(item.id, 2)))
             #expect(library.practice.active?.puzzleSet == nil)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func personalPuzzleReturnsForItsNextGradeInTheSameSession(unlimited: Bool) async throws {
+        let (library, item, _) = try puzzleLibrary(paired: false)
+        let card = Exercise.game(item.id, 2)
+        let start = MixedDecisionTests().now
+        let store = references
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: unlimited, samples: false,
+                                                       linked: [], range: 1000...1600, store: store, now: start))
+        try #require(await library.beginMixedToday(plan, preview: #require(plan.daily), now: start))
+        let first = try #require(library.practice.daily)
+        try #require(library.practice.active?.current == card && !first.isScheduledReview)
+        func hint(at date: Date) throws {
+            try #require(library.edit {
+                $0.requestHint(for: card, expectedPly: 0, library: library.games, analyses: library.analyses, now: date)
+            })
+        }
+        try hint(at: start)
+        let due = try #require(library.practice.dueDate(card))
+        let lookahead = DailyLookahead()
+        lookahead.prepare(library, now: start)
+        // Feedback can stay open overnight. Next must draw the scheduled puzzle, not a replay.
+        func count() async -> Int {
+            await library.practice.dueReviews(games: library.games, analyses: library.analyses,
+                                              linked: [], store: store, now: due).count
+        }
+        #expect(await count() == 1 && library.practice.daily?.current == first.current)
+        try #require(library.advanceToday(first, seconds: 15, now: due, lookahead: lookahead))
+        let boundary = try #require(library.practice.daily)
+        try #require(try await library.nextToday(boundary, linked: [], range: 1000...1600,
+                                                store: store, now: due, lookahead: lookahead))
+        let review = try #require(library.practice.daily)
+        try #require(review.id == first.id && review.isScheduledReview && review.slot?.kind == .puzzle)
+        #expect(library.practice.active?.current == card && library.practice.active?.unscored == false)
+        #expect(await count() == 1)
+        try hint(at: due)
+        #expect(await count() == 0)
+        #expect(library.practice.schedule[card]?.card?.reps == 2)
     }
 
     @Test func puzzlePlyResetsOnlyDecisionClockAndAPendingMoveCannotDisappear() async throws {

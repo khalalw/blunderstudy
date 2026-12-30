@@ -93,6 +93,42 @@ struct StudyTrainingTests {
         #expect(library.practice.studyCards?.isEmpty == true)
     }
 
+    @Test func resumedUnlimitedTodayOffersTheSameStudyAtItsNextDueDate() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("practice.sqlite")
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        var library = Library()
+        await library.open(file: file)
+        let study = try chapter()
+        let drill = try StudyDrill(study: study, item: nil, side: .white, start: [], lines: [["e2e4"]])
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill, now: now))
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
+            linked: [], range: 900...1300, store: store, now: now, includeStudies: true))
+        try #require(await library.beginMixedToday(plan, preview: #require(plan.daily), now: now))
+        let first = try #require(library.practice.daily)
+        let prompt = try #require(library.studyPrompt)
+        try #require(library.answerStudy(prompt, move: nil, session: first, now: now))
+        try #require(library.advanceToday(first, seconds: 5, now: now))
+
+        library = Library()
+        await library.open(file: file)
+        let resumed = try #require(library.practice.daily)
+        let due = now.addingTimeInterval(86400)
+        #expect(resumed.id == first.id)
+        #expect(library.practice.studyDue(games: [:], at: due).map(\.id) == [prompt.id])
+        try #require(try await library.nextToday(resumed, linked: [], range: 900...1300, store: store,
+                                                now: due, includeStudies: true))
+        let review = try #require(library.practice.daily)
+        let returning = try #require(library.studyPrompt)
+        #expect(returning.id == prompt.id && review.isScheduledReview)
+        try #require(library.answerStudy(returning, move: returning.answers[0], session: review, now: due))
+        #expect(library.practice.studyDue(games: [:], at: due).isEmpty)
+        #expect(library.practice.studyCards?.first?.card?.reps == 2)
+    }
+
     @Test func hintAndDifferentMoveReturnTomorrowOnlyOnce() throws {
         for hint in [true, false] {
             let library = Library()

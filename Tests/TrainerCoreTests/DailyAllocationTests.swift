@@ -139,7 +139,7 @@ struct DailyAllocationTests {
         #expect(mix.filter { $0.slot.skill == .mate }.count == 1)
     }
 
-    @Test func reserveAThirdUnderReviewPressure() throws {
+    @Test func reviewsCanFillTheWholeTimeBudgetInPreviewAndPractice() throws {
         let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let due = DailySlot(kind: .decision, due: true, reason: "")
         let reviews = (0..<12).map { DailyChoice(slot: due, due: Date(timeIntervalSince1970: Double($0)), seconds: 60) }
@@ -158,18 +158,18 @@ struct DailyAllocationTests {
                 let mix = planner.select(choices, using: &random)
                 if i == 0 {
                     #expect(mix.count == minutes)
-                    #expect(mix.filter { !$0.slot.due }.count * 3 >= minutes)
+                    #expect(mix.map(\.due) == reviews.prefix(minutes).map(\.due))
                 }
                 let turn = try #require(mix.first)
-                if i < minutes * 2 / 3 { #expect(turn.due == reviews[i].due) }
+                #expect(turn.due == reviews[i].due)
                 session.results.append(DailyResult(kind: turn.slot.kind, due: turn.slot.due, reason: "", seconds: 60, completed: true))
                 session.elapsed += 60
             }
-            #expect(session.results.filter { !$0.due }.count * 3 >= minutes)
+            #expect(session.results.allSatisfy { $0.due })
         }
     }
 
-    @Test func aCheapPersonalTurnDoesNotDisplaceSlowerNewPuzzles() {
+    @Test func cheaperFreshChoicesWaitUntilReviewsAreClear() {
         let resources = DailyResources(linked: [], range: 1000...1600, store: store)
         let session = DailySession(minutes: 10, count: 10, samples: false, seed: 5)
         let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
@@ -183,8 +183,7 @@ struct DailyAllocationTests {
         let reviews = Array(repeating: DailyChoice(slot: due, due: .distantPast, seconds: 60), count: 15)
         let personal = Array(repeating: DailyChoice(slot: own, due: nil, seconds: 40), count: 15)
         let mix = planner.select(reviews + personal + themes, using: &random)
-        #expect(mix.first?.slot.due == true)
-        #expect(mix.filter { !$0.slot.due }.count * 3 >= mix.count)
+        #expect(mix.count == 10 && mix.allSatisfy { $0.slot.due })
     }
 
     @Test func availableThemesFillGapsAndOnlyTargetedChoicesCarryTheReason() {

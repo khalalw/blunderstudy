@@ -110,14 +110,32 @@ struct DailyPlanner: Sendable {
             row.exercise.gameID == nil ? Decision(row.exercise, library: index)?.position.practiceKey
                 : row.exercise.practiceKey(in: index)
         }) : []
-        let used = practice.labProtectedBoards.union(session.used.flatMap { [$0.board, $0.sibling].compactMap { $0 } })
-        let usedGames = Set(session.used.flatMap(\.allGames))
         func linkedGame(_ id: String?) -> String? {
             id.flatMap { index[$0] }.flatMap(ReferenceExposure.gameKey)
         }
-        // Recover the public game alias from pre-migration personal turns too.
-        let sources = Set(session.used.flatMap { $0.sources ?? [] }).union(usedGames.compactMap { linkedGame($0) })
-        let families = Set(session.used.compactMap(\.family))
+        // A scheduled return starts a new review even in a session that spans days.
+        // Fresh draws still respect every earlier use, including undated older saves.
+        func lastUses(_ keys: (DailyUse) -> [String]) -> [String: Date] {
+            var dates = [String: Date]()
+            for use in session.used {
+                let date = use.selectedAt ?? .distantPast
+                for key in keys(use) { dates[key] = max(dates[key] ?? .distantPast, date) }
+            }
+            return dates
+        }
+        let boards = lastUses { [$0.board, $0.sibling].compactMap { $0 } }
+        let families = lastUses { [$0.family].compactMap { $0 } }
+        let usedGames = lastUses { Array($0.allGames) }
+        let sources = lastUses { Array($0.sources ?? []) + $0.allGames.compactMap { linkedGame($0) } }
+        let protected = practice.labProtectedBoards
+        func blocks(_ lastUse: Date?, due: Date?) -> Bool {
+            guard let lastUse else { return false }
+            return lastUse >= (due ?? .distantPast)
+        }
+        func available(_ board: Position, due: Date?) -> Bool {
+            !protected.contains(board.practiceKey) && !blocks(boards[board.practiceKey], due: due) &&
+                !blocks(families[board.labFamily], due: due)
+        }
         let reserved = practice.reservedReviewBoards(in: index, at: now)
         let due = session.samples ? practice.due(at: now).filter { $0.gameID == nil }
             : practice.todayDecisions(in: games, analyses: analyses, now: now, prior: assessed)
@@ -138,11 +156,13 @@ struct DailyPlanner: Sendable {
         if !session.samples && (resources.includeStudies || session.studiesOnly == true) {
             for card in practice.studyDue(games: index, at: now) {
                 let board = card.position
-                guard !used.contains(board.practiceKey), !families.contains(board.labFamily) else { continue }
+                guard available(board, due: card.due) else { continue }
                 var use = DailyUse(game: card.gameID, relatedGames: card.relatedGames, board: board.practiceKey,
                                    family: board.needsTables ? board.labFamily : nil)
                 let origins = Set(use.allGames.compactMap { linkedGame($0) })
-                if session.studiesOnly != true, !use.allGames.isDisjoint(with: usedGames) || !origins.isDisjoint(with: sources) {
+                if session.studiesOnly != true,
+                   use.allGames.contains(where: { blocks(usedGames[$0], due: card.due) }) ||
+                   origins.contains(where: { blocks(sources[$0], due: card.due) }) {
                     continue
                 }
                 use.sources = origins
@@ -168,14 +188,14 @@ struct DailyPlanner: Sendable {
         guard !Task.isCancelled else { return [] }
 
         func add(_ item: Exercise, kind: DailyKind) {
-            guard let board = Decision(item, library: index)?.position, !used.contains(board.practiceKey),
-                  !families.contains(board.labFamily) else { return }
-            let alias = linkedGame(item.gameID)
-            if !session.unlimited, let id = item.gameID, usedGames.contains(id) || alias.map(sources.contains) == true { return }
             let due = schedule[item]?.due
+            guard let board = Decision(item, library: index)?.position, available(board, due: due) else { return }
+            let alias = linkedGame(item.gameID)
+            if !session.unlimited, let id = item.gameID,
+               blocks(usedGames[id], due: due) || blocks(alias.flatMap { sources[$0] }, due: due) {
+                return
+            }
             if due != nil {
-                // An ungraded submission from a previous session leaves the card due.
-                // The used-board check above still prevents another grade in this one.
                 guard eligibleReviews.contains(item) else { return }
             } else {
                 guard !reserved.contains(board.practiceKey), !attempted.contains(board.practiceKey),
@@ -253,20 +273,22 @@ struct DailyPlanner: Sendable {
             guard !Task.isCancelled else { return [] }
             if await !resources.store.hasExamples {
                 starterLinks = ReferenceLinks()
-            } else if !session.referencesUnavailable, let history = try? await referenceHistory(sources: sources),
+            } else if !session.referencesUnavailable, let history = try? await referenceHistory(sources: Set(sources.keys)),
                       let refs = try? await resources.store.dailyChoices(excluding: history, range: resources.range,
                                                                         linked: resources.linked, now: now) {
                 starterLinks = refs.starterLinks
                 examples = refs.prepared
                 let cost = pace(.reference)
-                for puzzle in refs.due where !used.contains(puzzle.board.practiceKey) && !families.contains(puzzle.board.labFamily) {
+                for puzzle in refs.due {
+                    guard let date = puzzle.due, available(puzzle.board, due: date) else { continue }
                     let origins = refs.sources[puzzle.id] ?? puzzle.gameKeys
-                    guard origins.isDisjoint(with: sources), !reserved.contains(puzzle.board.practiceKey) else { continue }
+                    guard !origins.contains(where: { blocks(sources[$0], due: date) }),
+                          !reserved.contains(puzzle.board.practiceKey) else { continue }
                     let use = DailyUse(sources: origins, board: puzzle.board.practiceKey,
                                        family: puzzle.board.needsTables ? puzzle.board.labFamily : nil)
                     let slot = DailySlot(kind: .reference, due: true, reason: "A scheduled puzzle review was due.",
                                          use: use, referenceKey: puzzle.id)
-                    candidates.append(DailyChoice(slot: slot, due: puzzle.due, seconds: cost))
+                    candidates.append(DailyChoice(slot: slot, due: date, seconds: cost))
                 }
                 if !refs.ready.isEmpty {
                     candidates += self.examples(refs.ready, focus: weaknesses, seconds: cost)
@@ -276,8 +298,8 @@ struct DailyPlanner: Sendable {
 
         func more(_ pool: ReviewPool) async {
             guard session.unlimited, candidates.isEmpty,
-                  let review = await practice.reviewBatch(pool, games: games, analyses: analyses,
-                                                           now: now, dealtBoards: used, prior: assessed) else { return }
+                  let review = await practice.reviewBatch(pool, games: games, analyses: analyses, now: now,
+                                                          dealtBoards: protected.union(boards.keys), prior: assessed) else { return }
             let kind: DailyKind = pool == .samples ? .sample : .decision
             if !review.unscored {
                 for item in review.items { add(item, kind: kind) }
@@ -357,7 +379,6 @@ extension DailyPlanner {
             let index = session.results.count + selected.count
             if index > 0 { pool.removeAll { $0.seconds / 2 > remaining } }
             let ticket = draw(fresh, block: 10, seed: session.seed)
-            let wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
             func rank(_ i: Int) -> (Int, Int, Int, Int) {
                 let choice = pool[i]
                 let slot = choice.slot
@@ -376,28 +397,20 @@ extension DailyPlanner {
                 let a = pool[$0].due ?? .distantFuture, b = pool[$1].due ?? .distantFuture
                 return a == b ? rank($0) < rank($1) : a < b
             }
-            // Compare originals only within game decisions.
-            let available = pool.indices.filter { !pool[$0].slot.due }
-            func gameRank(_ i: Int) -> (Int, Int, Int) {
-                guard let grade = pool[i].original else { return (2, 0, 0) }
-                return (grade == wanted ? 0 : 1, pool[i].mistakePriority, pool[i].weakness)
+            func freshChoice() -> Int? {
+                // Compare originals only within game decisions.
+                let wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
+                func gameRank(_ i: Int) -> (Int, Int, Int) {
+                    guard let grade = pool[i].original else { return (2, 0, 0) }
+                    return (grade == wanted ? 0 : 1, pool[i].mistakePriority, pool[i].weakness)
+                }
+                let game = pool.indices.filter { personal(pool[$0].slot.kind) }.min {
+                    let a = gameRank($0), b = gameRank($1)
+                    return a == b ? rank($0) < rank($1) : a < b
+                }
+                return pool.indices.filter { $0 == game || !personal(pool[$0].slot.kind) }.min { rank($0) < rank($1) }
             }
-            let game = available.filter { personal(pool[$0].slot.kind) }.min {
-                let a = gameRank($0), b = gameRank($1)
-                return a == b ? rank($0) < rank($1) : a < b
-            }
-            let next = available.filter { $0 == game || !personal(pool[$0].slot.kind) }.min { rank($0) < rank($1) }
-            guard var i = review ?? next else { break }
-            // Preserve the oldest-first backlog until one more review would crowd
-            // out the new third. Unlimited has no deadline, so use rolling thirds.
-            if index > 0, let review, let next {
-                let due = index - fresh
-                let needed = (due + 2) / 2 - fresh
-                // A cheap personal turn can be followed by a slower combination.
-                let cost = pool.lazy.filter { !$0.slot.due }.map(\.seconds).max() ?? pool[next].seconds
-                let enoughTime = remaining - pool[review].seconds + cost / 2 >= Double(needed) * cost
-                if session.unlimited ? due >= 2 * (fresh + 1) : needed > 0 && !enoughTime { i = next }
-            }
+            guard let i = review ?? freshChoice() else { break }
             let choice = pool.remove(at: i)
             selected.append(choice)
             if practice.daily != nil { break }

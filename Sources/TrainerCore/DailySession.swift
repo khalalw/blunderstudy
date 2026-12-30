@@ -43,6 +43,8 @@ struct DailyUse: Codable, Sendable, Equatable {
     var family: String?
     var focus: DecisionContext?
     var skill: ExampleSkill?
+    // Feedback may stay open past the next review date.
+    var selectedAt: Date?
 }
 
 struct DailySlot: Codable, Sendable, Equatable {
@@ -185,7 +187,13 @@ extension Practice {
 
     mutating func closeDailyTurn(completed: Bool, finish: Bool, now: Date) {
         guard var session = daily else { return }
-        if let slot = session.slot, let turn = session.current {
+        if var slot = session.slot, let turn = session.current {
+            // An older saved prompt may still be on screen after the upgrade.
+            // A skip or an ungraded answer must not immediately draw it again.
+            if slot.use.selectedAt == nil {
+                if !completed { slot.use.selectedAt = now }
+                else if case .personal = turn { slot.use.selectedAt = answer?.submitted ?? now }
+            }
             var review: DailyReview?
             if completed && !slot.replay {
                 switch turn {
