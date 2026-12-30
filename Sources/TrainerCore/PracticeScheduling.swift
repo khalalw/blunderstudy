@@ -186,7 +186,10 @@ extension Practice {
     public func todayReferenceReviews(in games: some GameLookup, linked: Set<String>,
                                       store: ReferencePuzzleStore, at now: Date = .now) async throws -> [ReferencePuzzle] {
         let reserved = reservedReviewBoards(in: games, at: now)
-        return try await store.dueReviews(linked: linked, now: now).filter { !reserved.contains($0.board.practiceKey) }
+        let protected = labProtectedBoards
+        return try await store.dueReviews(linked: linked, now: now).filter {
+            !reserved.contains($0.board.practiceKey) && !$0.exposes(protected)
+        }
     }
 
     /// Return independent review cards, regardless of the time budget for the next set.

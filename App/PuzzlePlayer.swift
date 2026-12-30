@@ -103,8 +103,8 @@ struct PuzzlePlayer: View {
         // A stalled retry shows feedback controls, but the unchecked move
         // still grants no access to threats or the solution until reveal.
         let feedbackControls = feedback || (retrying != nil && run.requestID != nil && checkBlocked)
-        let access: ThreatAccess = feedback && !enabled &&
-            !previous && !awaitingReply && library.lab.current == nil ? .feedback : .hidden
+        let access: ThreatAccess = feedback && !enabled && !previous && !awaitingReply
+            ? .feedback(for: decision, in: library) : .hidden
         let physical = TrainingTurn(id: "\(turnID)-\(run.ply)", position: visible,
                                     phase: enabled ? .answer : feedbackControls ? .feedback : awaitingReply ? .reply :
                                         leading || previous ? .leadIn : .checking,
@@ -385,7 +385,7 @@ struct PuzzlePlayer: View {
         do {
             try destination?.openAnalysis(tree, adding: move, from: board, side: decision.position.turn,
                                           library: library, gameID: exercise.gameID,
-                                          threatAccess: library.lab.current == nil ? .feedback : .hidden)
+                                          threatAccess: .feedback(for: decision, in: library))
         } catch { failedReply = true }
     }
 

@@ -42,6 +42,7 @@ struct LabTests {
         }
         let seed = try sample()
         #expect(first.startLab(seed))
+        first.labOnScreen = true
         let run = try #require(first.lab.current)
         let queen = try #require(run.line.board.parse("c8=Q"))
         #expect(first.playLab(queen, token: run.token, now: now))
@@ -49,6 +50,7 @@ struct LabTests {
         let resumed = Library()
         await resumed.open(file: file)
         let pending = try #require(resumed.lab.current)
+        #expect(resumed.hasPausedLab && !resumed.labOnScreen && !resumed.labBlocksOtherPractice)
         #expect(pending.id == run.id && pending.pending == queen.uci)
         let verdict = LabWork.checked(LabDecision(ply: 0, submitted: now, before: .win, after: .draw,
                                                    best: "c7c8r", reply: nil, evidence: seed.evidence))

@@ -242,17 +242,22 @@ struct LabSession: View {
     }
 
     var body: some View {
-        if let prompt = library.practice.labConfidencePrompt {
-            ConfidenceView(library: library, prompt: prompt, root: run.seed.line.board,
-                           inspectorWidth: TrainingInspector.lab, close: close)
-                .navigationTitle(dailyNext == nil ? "Endgame Lab" : "Practice")
-                .toolbar {
-                    if dailyNext == nil { Button("Pause", systemImage: "pause") { leave(false) }.keyboardShortcut("p") }
-                }
-                .onAppear { entered = nil }
-        } else {
-            session.onAppear { if entered == nil && phase == .active { entered = .now } }
+        // The confidence prompt replaces the board within the same session.
+        ZStack {
+            if let prompt = library.practice.labConfidencePrompt {
+                ConfidenceView(library: library, prompt: prompt, root: run.seed.line.board,
+                               inspectorWidth: TrainingInspector.lab, close: close)
+                    .toolbar {
+                        if dailyNext == nil { Button("Pause", systemImage: "pause") { leave(false) }.keyboardShortcut("p") }
+                    }
+                    .onAppear { entered = nil }
+            } else {
+                session.onAppear { if entered == nil && phase == .active { entered = .now } }
+            }
         }
+        .navigationTitle(dailyNext == nil ? "Endgame Lab" : "Practice")
+        .onAppear { library.labOnScreen = true }
+        .onDisappear { library.labOnScreen = false }
     }
 
     private var lesson: LabLesson? {
@@ -350,7 +355,6 @@ struct LabSession: View {
             }
             if !Task.isCancelled { library.displayLab(run) }
         }
-        .navigationTitle(dailyNext == nil ? "Endgame Lab" : "Practice")
         .confirmSessionEnd(isPresented: $ending, endgame: true, pendingCheck: library.labCheckPending) { leave(true) }
         .onChange(of: phase) { _, value in
             guard dailyNext == nil else { return }

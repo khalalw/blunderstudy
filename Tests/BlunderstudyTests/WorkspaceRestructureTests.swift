@@ -134,8 +134,11 @@ struct WorkspaceRestructureTests {
         let white = try #require(whyNotControl("b6, White King", in: host)?.accessibilityFrame?())
         #expect(black.midY < white.midY)
         try await press("Resume endgame")
+        try await host.waitForUI { library.labOnScreen }
+        #expect(library.labBlocksBackgroundWork && library.labBlocksOtherPractice && !library.hasPausedLab)
         try pressPause(in: window)
         try await host.waitForUI { whyNotControl("Resume endgame", in: host) != nil }
+        #expect(!library.labOnScreen && library.hasPausedLab && !library.labBlocksBackgroundWork)
         #expect(library.practice.daily == daily)
         #expect(library.standaloneLab?.id == saved.id)
         #expect(library.standaloneLab?.token != saved.token)

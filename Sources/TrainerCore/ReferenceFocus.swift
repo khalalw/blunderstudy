@@ -40,17 +40,38 @@ struct ReferenceLinks: Equatable, Sendable {
         }
     }
 
-    func fresh(_ puzzle: ReferencePuzzle, excluding history: ReferenceExposure?) -> Bool {
+    func fresh(_ puzzle: ReferencePuzzle, excluding history: ReferenceExposure?, solution: [String]? = nil) -> Bool {
         let board = puzzle.board
         let games = sources[puzzle.id] ?? puzzle.gameKeys
         return !seen.contains(puzzle.id) && history?.contains(board) != true
             && (!board.needsTables || !related.contains(board.labFamily))
             && related.isDisjoint(with: games) && history?.linkedGames.isDisjoint(with: games) != false
+            && !puzzle.exposes(history?.labProtectedBoards ?? [], solution: solution)
+    }
+}
+
+extension ReferencePuzzle {
+    // The lead-in and later turns of a combination can reveal a held board
+    // even when the first decision is new.
+    func exposes(_ protected: Set<String>, solution: [String]? = nil) -> Bool {
+        guard !protected.isEmpty else { return false }
+        if line.boards.suffix(2).contains(where: { protected.contains($0.practiceKey) }) { return true }
+        guard let moves = solution ?? proof?.choices.first?.bestLine else { return false }
+        return board.replay(moves)?.contains { protected.contains($0.position.practiceKey) } == true
+    }
+}
+
+extension Library {
+    package func availableReferencePuzzles(_ puzzles: [ReferencePuzzle]) -> [ReferencePuzzle] {
+        let protected = practice.labProtectedBoards
+        guard !protected.isEmpty else { return puzzles }
+        return puzzles.filter { !$0.exposes(protected) }
     }
 }
 
 /// Membership only. Never copy personal boards or player identities to the reference database.
 public struct ReferenceExposure: Equatable, Sendable {
+    let labProtectedBoards: Set<String>
     private var boards = Set<Data>()
     var linkedGames = Set<String>()
     private var displayed = Set<String>()
@@ -62,6 +83,7 @@ public struct ReferenceExposure: Equatable, Sendable {
     }
 
     init(games: [LibraryGame], practice: Practice) throws {
+        labProtectedBoards = practice.labProtectedBoards
         for item in games {
             try Task.checkCancellation()
             if let key = Self.gameKey(item) { linkedGames.insert(key) }

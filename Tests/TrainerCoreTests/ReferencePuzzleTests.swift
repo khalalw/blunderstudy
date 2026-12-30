@@ -166,7 +166,7 @@ struct ReferencePuzzleTests {
         #expect(stale.isEmpty)
     }
 
-    @Test func futurePersonalReminderProtectsTheSameBoardInReferenceBadgeAndToday() async throws {
+    @Test func personalRemindersAndPausedEndingsProtectReferenceReviewsInTheBadgeAndToday() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles.sqlite"))
@@ -202,6 +202,16 @@ struct ReferencePuzzleTests {
         let (released, ready) = await today(practice)
         #expect(released.count == 1 && released.puzzles.first?.id == scheduled.id)
         #expect(ready.first?.slot.referenceKey == scheduled.id && ready.first?.due == now)
+
+        // The reference prompt is different, but its opponent lead-in would
+        // reveal the exact position reserved by the paused ending.
+        let seed = LabExercise(source: .study("Fixture"), line: scheduled.line.prefix(2), goal: .draw, evidence: "Fixture")
+        practice.editLab { $0.start(seed, selection: .chosen, relatedTo: nil, settings: .init(), now: now) }
+        let (paused, protected) = await today(practice)
+        #expect(paused.puzzles.isEmpty && !protected.contains { $0.slot.referenceKey == scheduled.id })
+        practice.editLab { $0.leave(end: true, now: now) }
+        let (resumed, offered) = await today(practice)
+        #expect(resumed.puzzles.first?.revision == scheduled.revision && offered.first?.due == now)
     }
 
     @Test func dueCountIncludesOnlyLinkedCardsOnceWithoutDrawingOrCreatingStorage() async throws {

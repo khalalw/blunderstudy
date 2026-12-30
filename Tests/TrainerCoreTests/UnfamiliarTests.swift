@@ -75,6 +75,26 @@ struct UnfamiliarTests {
         return try #require(turn)
     }
 
+    @Test func aPausedEndingBlocksALaterSolverTurnWithoutSpendingThePuzzle() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("proofs"))
+        let (_, puzzle) = try await prepareQueenSacrifice(store)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let range = 1000...1600
+        let prepared = try await store.prepareExamples(excluding: history, range: range)
+        var line = puzzle.line
+        for move in ["e6g8", "f8g8"] { line.append(try #require(line.board.parse(move))) }
+        let seed = LabExercise(source: .study("Fixture"), line: line, goal: .win, evidence: "Fixture")
+        var practice = Practice()
+        practice.editLab { $0.start(seed, selection: .chosen, relatedTo: nil, settings: .init(), now: .now) }
+        let paused = try ReferenceExposure(games: [], practice: practice)
+        #expect(!paused.contains(puzzle.board))
+        #expect(try await store.exampleSummary(excluding: paused).available.isEmpty)
+        #expect(try await store.invite(.mate, focus: nil, excluding: paused, source: .lichess,
+                                       range: range, prepared: prepared) == nil)
+        #expect(try await store.exampleSummary(excluding: history).available == [.mate: 1])
+    }
+
     @Test func previewLeavesNoveltyAndSkillSelectionForTheLiveDraw() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("proofs")

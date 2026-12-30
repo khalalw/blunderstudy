@@ -270,7 +270,7 @@ public struct DecisionPattern: Sendable, Identifiable {
         let schedule = practice.schedule
         let holds = practice.familyHolds(at: now)
         let pending = schedule.filter { $0.value.due > now }.keys
-        let reserved = Set((Array(pending) + Array(holds)).compactMap { $0.practiceKey(in: index) })
+        let reserved = practice.labProtectedBoards.union((Array(pending) + Array(holds)).compactMap { $0.practiceKey(in: index) })
         let used = Set(practice.attempts.map(\.exercise))
         let pool = examples.filter { row in
             guard row.grade != nil, !row.disputed, !practice.contested(id, at: row.id),

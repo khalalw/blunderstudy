@@ -220,7 +220,7 @@ struct BackgroundAnalysis: ViewModifier {
                                        engine: engine.name, session: engine.interactiveSession)
         let policy = Policy(epoch: engine.backgroundSession, queueRevision: library.queueRevision,
             practice: library.practiceChangeNumber, reporting: library.reportingGames, hold: hold, reduced: reduced,
-            paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
+            paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis, library.labBlocksBackgroundWork],
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
         let schedule = Schedule(revision: library.changeNumber, completions: pool.completions, policy: policy)

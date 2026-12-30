@@ -16,18 +16,7 @@ extension Library {
         }
     }
 
-    var labCheckPending: Bool {
-        lab.current?.waiting != nil || lab.current?.pending != nil
-    }
-
-    // Older saved daily sessions can own an ending until that turn closes.
-    var standaloneLab: LabRun? { practice.dailyOwnsLab ? nil : lab.current }
     var dailyLabCheckPending: Bool { practice.dailyOwnsLab && labCheckPending }
-
-    var hasPausedLab: Bool {
-        guard let run = standaloneLab else { return false }
-        return run.finished == nil || labCheckPending
-    }
 
     func dailyTurnComplete(_ session: DailySession, referenceAnswered: Bool) -> Bool {
         switch session.current {

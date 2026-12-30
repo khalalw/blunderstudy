@@ -237,7 +237,7 @@ struct ExampleHub: View {
     private var range: ClosedRange<Int> { min(low, high)...max(low, high) }
     private var blocked: Bool {
         hold != nil || (source == .collection && engine.url == nil) || library.gameAnalysisActive ||
-            library.practice.daily != nil || library.practice.active != nil || library.lab.current != nil
+            library.practice.daily != nil || library.practice.active != nil || library.labBlocksOtherPractice
     }
     private var canPrepare: Bool {
         guard let source else { return false }

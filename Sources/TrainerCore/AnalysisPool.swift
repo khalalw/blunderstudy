@@ -86,7 +86,7 @@ public final class AnalysisPool {
         guard hold == nil, let epoch = engine.backgroundSession, library.ready,
               library.busy == nil, library.analysisProblem == nil else { stop(); return }
         func enabled(_ kind: Kind) -> Bool {
-            if kind != .screen && (library.temporary || library.practice.active != nil || library.lab.current != nil) { return false }
+            if kind != .screen && (library.temporary || library.practice.active != nil || library.labBlocksBackgroundWork) { return false }
             return switch kind {
             case .screen: true
             case .episode: episodes && library.episodeProblem == nil

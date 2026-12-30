@@ -68,7 +68,7 @@ Opening names and opening search stay hidden during practice to avoid giving hin
 
 Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
-The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. A review may wait if you’re clearly losing even with best play or another review uses the same board.
+The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.
 
 Verified personal misses normally return the next day. If you solve a game mistake within 48 hours of playing, importing or reviewing it, a new review can follow three days later. FSRS-6 adjusts subsequent intervals. Early practice and inconclusive checks leave dates alone. Use the bookmark menu to save, reschedule or remove a review.
 
@@ -102,6 +102,8 @@ Press **⌘8** or choose **Practice something else…** on Today between session
 Choose **Play → Endgame Lab** to convert a win or hold a draw. Play opens on Sparring the first time and remembers your last tab. [Syzygy](#syzygy-endgames) gives exact results in supported endings with up to five pieces, counting both kings. Larger supported endings use local Stockfish estimates.
 
 When the board says **White to move** or **Black to move**, Start opens the displayed position. **Example position** marks a sample diagram while your next ending is hidden or unavailable. Previewing an ending leaves your attempt and review date untouched.
+
+Pause an ending to let puzzle preparation resume or to practice something else. The starting position and the position you paused stay reserved. You can still use **Show threats** after answering unrelated puzzles. Opening names and game review analysis stay hidden until you finish the ending.
 
 1. Choose an opponent strength. This controls the defense. Use **Positions…** to pick a particular starting position. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
 2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses the game. Choose **Play → Endgame Lab → Resume endgame** to continue.

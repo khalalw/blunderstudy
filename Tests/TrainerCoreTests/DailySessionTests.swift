@@ -410,6 +410,9 @@ struct DailySessionTests {
         session.current = .ending(run.id)
         try #require(library.edit { $0.daily = session })
         #expect(library.practice.dailyOwnsLab && library.practice.active == nil)
+        #expect(library.labBlocksOtherPractice && !library.labBlocksBackgroundWork)
+        #expect(library.standaloneLab == nil && !library.hasPausedLab)
+        library.labOnScreen = true
         #expect(!library.startLab(seed))
         #expect(!library.leaveLab(run.token, end: true))
         try #require(library.checkpointToday(session, seconds: 30))
@@ -418,6 +421,7 @@ struct DailySessionTests {
         #expect(!library.advanceToday(session, seconds: 5, completed: false, finish: true))
         #expect(library.advanceToday(session, seconds: 5, completed: false, finish: true, abandonPendingLab: true))
         #expect(library.lab.current == nil && library.lab.history.last?.seconds == 35)
+        #expect(!library.labOnScreen && !library.labBlocksOtherPractice)
         #expect(library.lab.history.last?.incomplete == true && library.lab.cards.isEmpty)
         #expect(library.practice.daily?.completed == 0 && library.practice.daily?.finished == true)
     }

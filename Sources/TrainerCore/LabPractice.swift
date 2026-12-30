@@ -251,6 +251,22 @@ extension Practice {
 public extension Library {
     var lab: LabBook { practice.lab }
 
+    // Older daily sessions own their ending until that turn closes.
+    var standaloneLab: LabRun? { practice.dailyOwnsLab ? nil : lab.current }
+    var labCheckPending: Bool { lab.current?.waiting != nil || lab.current?.pending != nil }
+    var hasPausedLab: Bool {
+        guard !labOnScreen, let run = standaloneLab else { return false }
+        return run.finished == nil || labCheckPending
+    }
+
+    var labBlocksBackgroundWork: Bool { labOnScreen }
+    var labBlocksOtherPractice: Bool { labOnScreen || practice.dailyOwnsLab }
+
+    func labHidesFeedback(on board: Position) -> Bool {
+        let protected = practice.labProtectedBoards
+        return !protected.isEmpty && protected.contains(board.practiceKey)
+    }
+
     func validForLab(_ exercise: LabExercise) -> Bool {
         // A paused puzzle can block a new launch. Once playing, the Lab
         // protects its own board too, so don't apply the preview gate again.
@@ -351,7 +367,9 @@ public extension Library {
     @discardableResult
     func leaveLab(_ token: UUID, end: Bool, seconds: Double = 0, now: Date = .now) -> Bool {
         guard lab.current?.token == token, !end || !practice.dailyOwnsLab else { return false }
-        return edit { $0.labRecord?.leave(end: end, seconds: seconds, now: now) }
+        guard edit({ $0.labRecord?.leave(end: end, seconds: seconds, now: now) }) else { return false }
+        labOnScreen = false
+        return true
     }
 }
 
