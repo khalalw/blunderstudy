@@ -501,7 +501,9 @@ struct GameWorkspaceTests {
         library.displayExercise(exercise, rate: 0)
         try await mounted(TodayPractice(library: library, session: daily, close: {}), library: library, storage: defaults) { window in
             let host = try #require(window.contentView)
-            window.setContentSize(NSSize(width: 1380, height: 1060))
+            // On macOS 15 a covered practice scroll area can intercept accessibility
+            // hit tests. Keep the daily and linked inspectors fully visible.
+            window.setContentSize(NSSize(width: 1380, height: 960))
             @MainActor func has(_ label: String) -> Bool { whyNotControl(label, in: host) != nil }
             try await host.waitForUI { has("h2, White Pawn") }
             #expect(!has("Show threats") && !has("Inspect a piece"))
@@ -653,9 +655,9 @@ struct GameWorkspaceTests {
             let view = SessionView(library: library, session: session, close: {})
             try await mounted(view, library: library, storage: defaults) { window in
                 let host = try #require(window.contentView)
-                // Keep the full inspector in view. On macOS 15, hit testing a
-                // clipped inspector can return the scroll area instead of its controls.
-                window.setContentSize(NSSize(width: 1380, height: 1060))
+                // Exercise both feedback layouts (first miss and retry) at a height
+                // where macOS 15 hit-tests the linked inspector over either one.
+                window.setContentSize(NSSize(width: 1380, height: 980))
                 await refresh(window)
                 let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
                 try #require(whyNotControl(piece, in: host) != nil)
@@ -1566,6 +1568,7 @@ struct GameWorkspaceTests {
             let save = "Save line to Studies"
             let first = "Variation, move 2, White, Nc3"
             let reply = "Variation, move 2, Black, Nc6"
+            let second = "Variation, move 2, White, d4"
             #expect(whyNotControl(save, in: host) == nil)
             let board = try boardFrame(in: host)
             try await host.pressSquare("b1", dragTo: "c3")
@@ -1573,7 +1576,9 @@ struct GameWorkspaceTests {
             try #require(try await key(window, "\u{f702}", code: 123))
             #expect(try boardFrame(in: host) == board)
             #expect(!host.visibleControls(named: save).isEmpty)
-            try await press(window, save)
+            // Click the rendered button. On macOS 15 an accessibility press right
+            // after a drag can start a save that SwiftUI then cancels.
+            try await host.clickControl(save)
             try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
             var saved = try #require(library.practice.studies.first)
             #expect(saved.source == decision)
@@ -1583,13 +1588,23 @@ struct GameWorkspaceTests {
             #expect(whyNotControl("b8, Black Knight", in: host) != nil)
             saved.note = "Keep this knight here."
             try #require(library.saveStudy(saved))
+            // Flush the study update before dispatching Escape to the new workspace.
+            await refresh(window)
             try #require(try await key(window, "\u{1b}", code: 53))
             try await host.waitForUI { whyNotControl(first, in: host)?.isAccessibilitySelected?() == true }
             #expect(whyNotControl(reply, in: host) != nil)
             try await press(window, "Back to fork")
+            // Wait for the old study link to leave the hierarchy before creating the next one.
+            try await host.waitForUI { whyNotControl(save, in: host) == nil }
             try await host.pressSquare("d2", dragTo: "d4")
-            try await press(window, save)
-            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            try await host.waitForUI {
+                whyNotControl(second, in: host)?.isAccessibilitySelected?() == true &&
+                    whyNotControl(save, in: host)?.isAccessibilityEnabled?() == true
+            }
+            try await host.clickControl(save)
+            try await host.waitForUI {
+                library.practice.studies.first?.path == ["d2d4"] && whyNotControl("Back to game", in: host) != nil
+            }
             #expect(library.practice.studies.count == 1)
             var merged = try #require(library.practice.studies.first)
             #expect(merged.id == saved.id)
@@ -1598,7 +1613,7 @@ struct GameWorkspaceTests {
             merged.go(["b1c3"])
             #expect(merged.note == saved.note)
             try await press(window, "Back to game")
-            try await host.waitForUI { whyNotControl("Variation, move 2, White, d4", in: host)?.isAccessibilitySelected?() == true }
+            try await host.waitForUI { whyNotControl(second, in: host)?.isAccessibilitySelected?() == true }
             #expect(whyNotControl(reply, in: host) != nil)
             #expect(library.games.first?.game.raw == item.game.raw)
             #expect(library.analysisVersion(for: item.id) == version)
@@ -1758,6 +1773,9 @@ struct GameWorkspaceTests {
             .environment(OnlinePlay(defaults: defaults))
         try await mounted(practice, library: library, storage: defaults) { window in
             let host = try #require(window.contentView)
+            // Keep the linked inspector accessible on macOS 15 and vary only
+            // width so the board changes from height-limited to width-limited.
+            window.setContentSize(NSSize(width: 1200, height: 800))
             try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
             let frame = try boardFrame(in: host)
             let link = try #require(whyNotControl("Analyze from here", in: host))
@@ -1770,7 +1788,7 @@ struct GameWorkspaceTests {
             #expect(try boardFrame(in: host) == frame)
 
             // Enter by playing a reply on a width-limited board as well.
-            window.setContentSize(NSSize(width: 860, height: 760))
+            window.setContentSize(NSSize(width: 860, height: 800))
             await refresh(window)
             let narrow = try boardFrame(in: host)
             try await play("b1", to: "c3", in: window)

@@ -139,9 +139,14 @@ struct PieceMovementTests {
 extension NSView {
     func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0,
                      onRelease: (() -> Void)? = nil) async throws {
+        try await clickControl(square, dragTo: destination, drift: drift, onRelease: onRelease)
+    }
+
+    func clickControl(_ label: String, dragTo destination: String? = nil, drift: CGFloat = 0,
+                      onRelease: (() -> Void)? = nil) async throws {
         let window = try #require(window)
-        func send(_ type: NSEvent.EventType, _ square: String) async throws {
-            let frame = try #require(whyNotControl(square, in: self)?.accessibilityFrame?())
+        func send(_ type: NSEvent.EventType, _ target: String) async throws {
+            let frame = try #require(whyNotControl(target, in: self)?.accessibilityFrame?())
             let x = frame.midX + (type == .leftMouseDown ? 0 : drift)
             let point = window.convertPoint(fromScreen: CGPoint(x: x, y: frame.midY))
             let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
@@ -155,8 +160,8 @@ extension NSView {
             try await Task.sleep(for: .milliseconds(20))
             refreshHost()
         }
-        try await send(.leftMouseDown, square)
-        let end = destination ?? square
+        try await send(.leftMouseDown, label)
+        let end = destination ?? label
         if destination != nil || drift != 0 { try await send(.leftMouseDragged, end) }
         try await send(.leftMouseUp, end)
     }
