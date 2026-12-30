@@ -1,4 +1,35 @@
 extension MoveComment {
+    /// Compare the same pawn pushes in both orders. Each line establishes
+    /// which side gets a passed pawn. The game result can still vary.
+    var pawnBreakTiming: String? {
+        guard !Task.isCancelled, "Pp".contains(piece), !after.inCheck,
+              after.pieces.allSatisfy({ " KkPp".contains($0) }), let prior = before.afterPass else { return nil }
+        let replies = after.legalMoves
+        guard !after.canTakeAttacker(move.to, replies: replies) else { return nil }
+        let side = before.turn == .white ? "White" : "Black"
+        let other = before.turn == .white ? "Black" : "White"
+        for push in replies where "Pp".contains(after.pieces[push.from]) && !after.captures(push) {
+            guard !Task.isCancelled else { return nil }
+            guard abs(push.to % 8 - move.to % 8) == 1, push.promotion == nil else { continue }
+            let take = Move(move.to, push.to)
+            let advanced = after.playing(push)
+            guard advanced.legalMoves.contains(take), advanced.winsExchange(take, minimum: 1),
+                  advanced.playing(take).passedPawn(at: push.to) else { continue }
+            let past = push.to + (after.turn == .white ? 8 : -8)
+            guard after.pieces.indices.contains(past),
+                  let late = prior.replay([push.uci, move.uci, Move(push.to, past).uci]),
+                  late[2].position.passedPawn(at: past),
+                  !late[2].position.attacked(past, by: before.turn) else { continue }
+            let only = before.legalMoves.allSatisfy { otherMove in
+                otherMove == move || !before.playing(otherMove).attacked(push.to, by: before.turn)
+            }
+            let start = only ? "Only \(san)" : san
+            return "\(start) covers \(squareName(push.to)). After \(after.san(push)), \(advanced.san(take)) gives \(side) a passed pawn. " +
+                "If \(other) plays \(late[0].san) first, \(late[1].san) allows \(late[2].san), giving \(other) a passed pawn instead."
+        }
+        return nil
+    }
+
     /// The defender can still catch the new piece on the promotion move.
     /// Count only a clear, uninterrupted advance, never a game result.
     var pawnRace: String? {

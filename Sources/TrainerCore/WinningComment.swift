@@ -6,6 +6,9 @@ extension MoveComment {
         let visible = revealed ?? .max
         guard visible > 0, line.first.move == move, facts.root == before else { return nil }
         if let mate = checkmate { return mate }
+        let finishLine = line.mates(forMover: true) && line.late.steps.count <= visible
+            ? line.late.steps.dropFirst().map(\.move) : nil
+        if let idea = matingClearance(matching: finishLine) { return idea }
         if line.mates(forMover: true), line.late.steps.count <= visible, after.inCheck || line.shared.count > 3 {
             if line.shared.count == 3, line.shared[2].san.hasSuffix("#") {
                 return finish(reply: line.shared[1], last: line.shared[2], inGame: false)
@@ -107,8 +110,43 @@ extension MoveComment {
         return "After \(san), \(reply.san) allows \(last.san)."
     }
 
-    /// The reply must vacate a square on the mating piece's actual path.
-    private func clearance(from: Int, to: Int, gap: Int) -> String? {
+    /// The attacked piece can legally take the attacker, but doing so
+    /// opens a line for a check with one legal answer and then mate.
+    /// A different piece might win the attacker without clearing that line.
+    func matingClearance(matching finish: [Move]? = nil) -> String? {
+        guard !Task.isCancelled, !after.inCheck, move.promotion == nil, !before.captures(move) else { return nil }
+        let replies = after.legalMoves
+        for take in replies where take.to == move.to && "BbNnRrQq".contains(after.pieces[take.from]) {
+            guard after.afterPass?.legalMoves.contains(Move(move.to, take.from)) == true,
+                  !before.legalMoves.contains(Move(move.from, take.from)),
+                  !after.canTakeAttacker(move.to, replies: replies.filter { $0.from != take.from }) else { continue }
+            let next = after.playing(take)
+            for check in next.legalMoves where "BbRrQq".contains(next.pieces[check.from]) {
+                guard let line = clearance(from: check.from, to: check.to, gap: take.from) else { continue }
+                let checked = next.playing(check)
+                guard checked.inCheck else { continue }
+                let defenses = checked.legalMoves
+                guard defenses.count == 1, let defense = defenses.first,
+                      let mate = checked.playing(defense).native.firstMate, !Task.isCancelled else { continue }
+                if let finish, finish != [take, check, defense, Move(mate.move)] { continue }
+                let checkingMove = next.san(check)
+                let side = after.turn == .white ? "White" : "Black"
+                var text = "\(san) attacks \(name(take.from)). Taking with \(after.san(take)) opens the \(line) for \(checkingMove). " +
+                    "\(side) must play \(checked.san(defense)), allowing \(mate.notation)."
+                let others = replies.filter { $0.from == take.from && $0 != take }
+                if others.count == 1, let other = others.first,
+                   after.playing(other).native.playing(check)?.notation == checkingMove {
+                    let target = TacticalOpportunity.role(after.pieces[take.from])
+                    text += " The \(target)’s only other move, \(after.san(other)), also allows \(checkingMove)."
+                }
+                return text
+            }
+        }
+        return nil
+    }
+
+    /// The square must lie strictly inside the sliding piece's path.
+    func clearance(from: Int, to: Int, gap: Int) -> String? {
         let dx = to % 8 - from % 8, dy = to / 8 - from / 8
         guard min(from, to) < gap, gap < max(from, to),
               dx * (gap / 8 - from / 8) == dy * (gap % 8 - from % 8) else { return nil }

@@ -83,6 +83,39 @@ extension MoveComment {
 
     /// A piece can take something on the way out. The reply must win
     /// more than that capture, including any further trades on the square.
+    private func escapeSquares(_ exits: [Move], limit: Int) -> [Int]? {
+        let balance = after.balance(for: before.turn)
+        var squares = [Int]()
+        for exit in exits {
+            guard !Task.isCancelled else { return nil }
+            let next = after.playing(exit)
+            let cost = balance - next.balance(for: before.turn)
+            let trades = next.legalMoves.filter { $0.to == exit.to }.map {
+                next.exchangeResult($0, minimum: UInt8(cost + 1))
+            }
+            if trades.contains(.proved) { continue }
+            guard !trades.contains(.incomplete), squares.count < limit else { return nil }
+            squares.append(exit.to)
+        }
+        return squares
+    }
+
+    /// A pawn can make a knight vulnerable even when another piece
+    /// already attacks it. Only describe trades on the knight's destination.
+    func knightPressure(on target: Int, replies: [Move]) -> String? {
+        guard "Pp".contains(piece), !before.captures(move), "Nn".contains(after.pieces[target]),
+              after.pinner(of: target) == nil, !after.hasMateInOne, after.afterPass?.hasMateInOne == false
+        else { return nil }
+        let exits = replies.filter { $0.from == target }
+        guard let squares = escapeSquares(exits, limit: 2) else { return nil }
+        let attack = "\(san) attacks \(name(target))"
+        if squares.isEmpty { return "\(attack), which has no safe square." }
+        guard exits.count - squares.count >= 2 else { return nil }
+        let exceptions = squares.map(squareName).sorted().joined(separator: " or ")
+        let side = before.turn == .white ? "White" : "Black"
+        return "\(attack). If it moves anywhere except \(exceptions), \(side) can win material by taking it."
+    }
+
     func trappedPiece(in continuation: [(position: Position, move: Move, san: String)] = []) -> String? {
         guard !Task.isCancelled else { return nil }
         let targets = after.newTargets(after: before)
@@ -90,20 +123,13 @@ extension MoveComment {
         let moves = pass.legalMoves
         let replies = after.legalMoves
         guard !replies.isEmpty else { return nil }
-        let balance = after.balance(for: before.turn)
         for target in targets {
             // A pinned slider can still move along the pin. Check the target
             // itself, independently of the legality of those moves.
             guard after.pinner(of: target) == nil,
                   moves.contains(where: { $0.to == target && pass.winsExchange($0, minimum: 1) }) else { continue }
             let exits = replies.filter { $0.from == target }
-            guard exits.allSatisfy({ exit in
-                let next = after.playing(exit)
-                let cost = balance - next.balance(for: before.turn)
-                return next.legalMoves.contains { take in
-                    take.to == exit.to && next.winsExchange(take, minimum: UInt8(cost + 1))
-                }
-            }), !Task.isCancelled else { continue }
+            guard escapeSquares(exits, limit: 0) != nil, !Task.isCancelled else { continue }
 
             // Keep immediate mating threats ahead of a material observation.
             guard pass.native.firstMate == nil else { return nil }

@@ -53,6 +53,7 @@ public struct Position: Equatable, Sendable {
     public var fullmoveNumber: Int { Int(native.state.fullmove) }
     var reversibleCount: Int { Int(native.state.halfmove) }
     public var inCheck: Bool { native.state.check != 0 }
+    package var hasMateInOne: Bool { native.firstMate != nil }
     public var legalMoves: [Move] { native.moves }
     public var fen: String { native.fen }
     var referenceKey: Data { st_key(native.state).positionKey }

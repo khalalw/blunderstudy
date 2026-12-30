@@ -460,6 +460,10 @@ public enum PracticeLesson {
         guard let last = frames.last else { return nil }
         let first = frames[ply]
         let before = note.before
+        if proof == nil {
+            let finish = last.san.hasSuffix("#") ? frames.dropFirst(ply + 1).map(\.move) : nil
+            if let idea = note.matingClearance(matching: finish) { return idea }
+        }
         if last.san.hasSuffix("#"), frames.count % 2 == 1 {
             if let mate = note.checkmate { return mate }
             if frames.count == ply + 3, let line = ExplanationLine(root: before, moves: Array(moves[ply...])) {

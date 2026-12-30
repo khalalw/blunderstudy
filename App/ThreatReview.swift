@@ -364,6 +364,22 @@ struct ThreatInspectionOverlay: View {
     }
 }
 
+/// In analysis opened from practice, describe just the selected move.
+/// A missing toggle binding means feedback on this frame is blocked.
+struct AnalysisMoveIdea: View {
+    let before: Position
+    let move: Move
+    @Environment(\.showThreats) private var permission
+
+    var body: some View {
+        if permission != nil, !before.playing(move).hasMateInOne,
+           let text = PracticeLesson.line(from: before, moves: [move.uci]) {
+            ExplanationText(text, at: before, lines: [[move.uci]])
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// Use only the visible frame's verdicts, including while inspecting a piece.
 struct ExplanationText: View {
     private let text: String

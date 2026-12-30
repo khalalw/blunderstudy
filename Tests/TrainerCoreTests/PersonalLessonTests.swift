@@ -3,6 +3,30 @@ import Testing
 @testable import TrainerCore
 
 struct PersonalLessonTests {
+    @Test func aShortPersonalSolutionExplainsTheTimingBeforeNamingTheGameMove() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "8/8/1p6/6k1/1P6/P7/8/4K3 b - - 0 1"]
+
+        1...Kf4 2.a4 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let decision = try #require(Decision(.game(item.id, 0), library: [item]))
+        let best = ["b6b5"], played = game.moves.map(\.uci)
+        let saved = Assessment(best: best[0], bestLine: best, playedLine: played, verdict: "", detail: "",
+                               stable: true, grade: .miss,
+                               witness: SearchWitness(discovery: best[0], best: best, played: played))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: saved, engine: "Fixture", checked: .distantPast), at: 0, in: item)
+        let move = try #require(decision.position.parse(best[0]))
+        let answer = Attempt(id: UUID(), exercise: decision.exercise, submitted: .distantPast,
+                             uci: best[0], san: "b5", assessment: saved.matchingSolution(move))
+        let idea = try #require(PracticeLesson.line(from: decision.position, moves: best))
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [item.id: job]) ==
+                "\(idea) In your game, you played Kf4.")
+    }
+
     @Test func originalMistakeStaysWithItsGameAndSolution() throws {
         for (pgn, ply, best, alternative) in [
             ("1.f3 e5 2.g4 Qh4# 0-1", 2, "e2e4", "g2g3"),

@@ -52,6 +52,10 @@ Choose **Show reply** to revisit your miss without revealing the solution. An ar
 
 After solving or choosing **Show solution**, step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
 
+A note can explain how a pawn blocks an attack, why taking an attacker allows mate, or which side gets a passed pawn by pushing first. When a pawn attacks a knight, the note can point out where the knight avoids a losing exchange. This checks captures on the landing square. Other threats may still matter.
+
+When you choose **Analyze from here** in practice feedback, select one of your moves to see what the app can explain from the board alone. These notes work offline with **Show threats** turned off. If your move allows immediate checkmate, the app leaves the note out.
+
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 
 After you finish a puzzle from your games or choose **Show solution**, **From your game** shows the players, date, source and time control when available. A hint alone keeps the game hidden. Click the link to replay the recorded game from the puzzle’s starting position without analysis. Use ← and → to step through the moves, **Puzzle position** to jump back to the decision and **Escape** to return to feedback.

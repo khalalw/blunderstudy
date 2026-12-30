@@ -38,12 +38,13 @@ extension MoveComment {
             let target = threat.target
             // A pawn challenge already names this attack in pawnPurpose.
             if "Pp".contains(piece), "Pp".contains(after.pieces[target]) { continue }
+            let replies = after.legalMoves
             guard pass.legalMoves.contains(threat.move), createsAttack(threat),
-                  after.legalMoves.contains(where: { reply in
+                  replies.contains(where: { reply in
                       reply.from != target && reply.to != move.to &&
                           after.playing(reply).winsExchange(threat.move, minimum: 1)
                   }) else { continue }
-            return "\(san) attacks \(name(target))."
+            return knightPressure(on: target, replies: replies) ?? "\(san) attacks \(name(target))."
         }
         return nil
     }
@@ -57,7 +58,7 @@ extension MoveComment {
         if !positiveOnly, reviewingGame, let mate = after.native.firstMate {
             return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(mate.notation)."
         }
-        if let response = matingReplyToCapture { return response }
+        if let response = matingReplyToCapture ?? (reviewingGame ? matingClearance() : nil) { return response }
         if !positiveOnly, let take = playedReply, after.captures(take), let fact = after.captureFact(take),
            fact.target == move.to, (fact.gain ?? 0) > 0 {
             let suffix = take.to == fact.target ? "" : " en passant"
