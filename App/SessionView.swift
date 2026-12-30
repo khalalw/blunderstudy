@@ -969,6 +969,9 @@ struct Replay {
     let position: Position
     let previous: Position?
     let highlight: Move?
+    let nextMove: Move?
+    private let line: [String]
+    var visibleMoves: [String] { Array(line.prefix(current)) }
     let current: Int
     let count: Int
     let label: String
@@ -995,6 +998,8 @@ struct Replay {
         } else { previewEnd = steps.count }
         let index = min(max(step, 0), steps.count)
         let frame = index == 0 ? nil : steps[index - 1]
+        self.line = line
+        nextMove = index < steps.count ? steps[index].move : nil
         self.position = frame?.position ?? position
         previous = index > 1 ? steps[index - 2].position : (index == 1 ? position : nil)
         highlight = frame?.move

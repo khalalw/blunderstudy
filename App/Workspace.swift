@@ -482,10 +482,11 @@ struct RecentBoard: View {
                     Text(item.result).monospacedDigit()
                 }.padding(.horizontal, 20)
             }
-            ChessBoard(position: item?.game.positions[index] ?? Position(), side: item?.side ?? .white,
-                       highlight: index > 0 ? item?.game.moves[index - 1] : nil, replayPly: index, sound: .replay,
-                       quality: item.flatMap { $0.game.quality(at: index - 1, analysis: library.analyses[$0.id]) }, inspectPieces: item != nil)
             if let item {
+                GameReplayBoard(item: item, library: library, ply: index,
+                                quality: item.game.quality(at: index - 1, analysis: library.analyses[item.id])) {
+                    go(to: index + 1)
+                }
                 HStack(spacing: 3) {
                     replayButton("Start", "backward.end.fill") { go(to: 0) }.disabled(index == 0)
                     // SwiftUI can keep the shortcut action across renders. Read the live ply in each action.
@@ -497,6 +498,8 @@ struct RecentBoard: View {
                         .disabled(index == count).keyboardShortcut(.rightArrow, modifiers: [])
                     replayButton("End", "forward.end.fill") { go(to: count) }.disabled(index == count)
                 }.buttonStyle(.plain).labelStyle(.iconOnly).frame(height: 34).padding(.horizontal, 20)
+            } else {
+                ChessBoard(position: Position(), side: .white)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

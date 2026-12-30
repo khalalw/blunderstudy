@@ -400,12 +400,12 @@ struct ReferenceTurn: View {
         let retryPrompt = retry && !review && !checkingMove && !replying && blind != nil
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
             if let original {
-                ChessBoard(position: original.positions[originalPly], side: board.turn,
-                           highlight: originalPly > 0 ? original.moves[originalPly - 1] : nil,
-                           replayPly: originalPly, inspectPieces: true)
-                    .onChange(of: originalPly, initial: true) { _, index in
-                        Task { _ = try? await store.expose(original.positions[index]) }
-                    }
+                GameReplayBoard(reference: original, side: board.turn, ply: originalPly, sound: nil) {
+                    originalPly = min(original.moves.count, originalPly + 1)
+                }
+                .onChange(of: originalPly, initial: true) { _, index in
+                    Task { _ = try? await store.expose(original.positions[index]) }
+                }
             } else if blind != nil {
                 playingBoard(frame: frame, before: before, answerMove: action)
                     .disabled(cancelWait != nil)
@@ -949,7 +949,7 @@ struct ReferenceTurn: View {
                 .disabled(originalPly == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
         }
         AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
-            try AnalysisBoard(line: LabLine.reference(game, at: originalPly))
+            try AnalysisBoard(reviewing: game, ply: originalPly)
         }
     }
 }

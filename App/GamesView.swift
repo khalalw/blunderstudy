@@ -461,9 +461,21 @@ struct GameReview: View {
     // The inspector follows the selected move. At the initial position keep
     // the player's first decision available if they are on move.
     private var selectedIndex: Int? { ply > 0 ? ply - 1 : decisionIndex }
-    private var decisionIndex: Int? { item.reviewedDecision(at: ply) }
+    private var decisionIndex: Int? { branching ? nil : item.reviewedDecision(at: ply) }
 
-    @State private var exploring = false
+    // Keep the ordinary replay cheap until the first search or deviation.
+    // On a variation, ply remains the last position in the recorded game.
+    @State private var tree: AnalysisBoard?
+    @State private var invalidLine = false
+    @State private var analyzing = false
+    @State private var showSettings = false
+    @State private var reading: AnalysisReading?
+    private var branching: Bool { tree?.gameFork != nil }
+    private var nextMove: Move? {
+        if !branching && game.moves.indices.contains(ply) { return game.moves[ply] }
+        guard library.showsOpeningNames, let tree, branching || tree.ply == ply else { return nil }
+        return tree.continuations.first
+    }
     @State private var reportMode = false
     @State private var blind = [Int]()
     @State private var whyNot: WhyNotQuestion?
@@ -482,35 +494,45 @@ struct GameReview: View {
             reviewWorkspace
                 .whyNot($whyNot)
                 .preference(key: ReportPracticeKey.self, value: whyNot != nil)
-                .onChange(of: line) { _, value in
-                    if value != nil, exploring, let index = decisionIndex, index == ply {
-                        library.revealedSolution(.game(item.id, index))
-                    }
-                }
                 .onChange(of: decisionIndex, initial: true) { _, index in
                     if let index { library.sawDecision(.game(item.id, index)) }
                 }
         }
     }
 
-    private var boardScore: WhiteEvaluation? {
-        guard ply > 0, library.showsOpeningNames, let job, !job.disputed(ply - 1) else { return nil }
+    private func boardScore(focused: Bool) -> WhiteEvaluation? {
+        guard library.showsOpeningNames, line == nil else { return nil }
+        if analyzing, !reportMode, !focused, let tree {
+            guard let reading, reading.search == AnalysisSearch(tree, engine: engine) else { return nil }
+            return reading.score
+        }
+        guard !branching, ply > 0, let job, !job.disputed(ply - 1) else { return nil }
         return job.reportMove(at: ply - 1)?.assessment.replayScore(mover: game.positions[ply - 1].turn)
     }
 
     private var reviewWorkspace: some View {
-        FocusBoard(available: line == nil, clock: AnyView(ReplayClocks(game: game, ply: ply))) { focused in
+        FocusBoard(available: line == nil, clock: branching ? nil : AnyView(ReplayClocks(game: game, ply: ply))) { focused in
             review(focused: focused)
         }
     }
 
     private func review(focused: Bool) -> some View {
-        let start = exploring ? ply : selectedIndex
-        let variation = start.flatMap { index in
+        let preview = selectedIndex.flatMap { index in
             line.map { Replay(position: game.positions[index], line: $0, step: step, limit: $0.count) }
         }
-        let index = variation == nil ? ply : start ?? ply
-        let previous = variation?.previous ?? (index > 0 ? game.positions[index - 1] : nil)
+        let frame: ReplayFrame
+        let previous: Position?
+        if let preview, let index = selectedIndex {
+            frame = ReplayFrame(position: preview.position, ply: index + preview.current, lastMove: preview.highlight)
+            previous = preview.previous ?? (index > 0 ? game.positions[index - 1] : nil)
+        } else if branching, let tree {
+            frame = ReplayFrame(position: tree.position, ply: tree.ply, lastMove: tree.lastMove)
+            previous = tree.history.boards.dropLast().last
+        } else {
+            frame = ReplayFrame(game: game, ply: ply)
+            previous = ply > 0 ? game.positions[ply - 1] : nil
+        }
+        let graded = preview == nil && !branching && library.showsOpeningNames
         return VStack(alignment: .leading, spacing: 10) {
             reviewHeader
                 .frame(height: focused ? 0 : nil)
@@ -518,51 +540,77 @@ struct GameReview: View {
                 .allowsHitTesting(!focused)
                 .accessibilityHidden(focused)
             HStack(spacing: focused ? 0 : 18) {
-                if let variation {
-                    LineBoard(replay: variation, side: item.side, step: $step)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    VStack {
-                        ChessBoard(position: game.positions[ply], side: item.side,
-                                   highlight: ply > 0 ? game.moves[ply - 1] : nil, replayPly: ply, sound: .replay,
-                                   quality: library.showsOpeningNames ? game.quality(at: ply - 1, analysis: job) : nil,
-                                   inspectPieces: true)
-                            .evaluationBar(boardScore, side: item.side)
-                        HStack(spacing: 18) {
-                            Button("Start", systemImage: "backward.end.fill") { go(0) }.disabled(ply == 0)
-                            Button("Back", systemImage: "chevron.left") { go(ply - 1) }
-                                .keyboardShortcut(.leftArrow, modifiers: []).disabled(ply == 0)
-                            Text("\(ply) / \(game.moves.count)").monospacedDigit().frame(minWidth: 74, minHeight: 30)
-                            Button("Forward", systemImage: "chevron.right") { go(ply + 1) }
-                                .keyboardShortcut(.rightArrow, modifiers: []).disabled(ply == game.moves.count)
-                            Button("End", systemImage: "forward.end.fill") { go(game.moves.count) }
-                                .disabled(ply == game.moves.count)
-                            if !focused { SparringLink(item: item, ply: ply) }
-                        }.labelStyle(.iconOnly).buttonStyle(.plain)
-                    }.frame(maxWidth: .infinity)
-                }
-                inspector.collapseInspector(focused)
+                VStack {
+                    ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove, replayPly: frame.ply,
+                               sound: preview == nil ? .replay : nil,
+                               quality: graded ? game.quality(at: ply - 1, analysis: job) : nil, inspectPieces: true,
+                               play: { play($0, from: frame.position, preview: preview) })
+                        .evaluationBar(boardScore(focused: focused), side: item.side)
+                    Group {
+                        if let preview { preview.controls($step) }
+                        else { controls(focused: focused) }
+                    }.frame(height: 32)
+                }.frame(maxWidth: .infinity)
+                inspector(preview: preview, focused: focused).collapseInspector(focused)
             }
-            .threatReview(variation?.position ?? game.positions[ply], previous: previous,
-                          access: focused ? .hidden : .review)
+            .threatReview(frame.position, previous: previous, access: focused ? .hidden : .review)
         }
         .padding(14).background(Desk.base)
-        .analysisHost("Back to game", gameReview: true)
         .workspaceDestination(isPresented: $inspecting) {
             if let index = decisionIndex { AnyView(MaterialDetail(library: library, item: item, ply: index)) }
         }
+        .alert("Couldn’t replay this position", isPresented: $invalidLine) {
+            Button("OK", role: .cancel) {}
+        }
+        .onPreferenceChange(AnalysisReading.Key.self) { reading = $0 }
+        .onChange(of: branching || (analyzing && !reportMode && !focused) ? frame.position : nil) { _, position in
+            if let position { library.sawAnalysisBoard(position, gameID: item.id) }
+        }
         .onDisappear { cancel() }
-        .onChange(of: engine.url) { _, _ in go(ply) }
-        .onChange(of: library.showsOpeningNames) { _, visible in if !visible { go(ply) } }
+        .onChange(of: engine.url) { cancel() }
+        .onChange(of: library.showsOpeningNames) { _, visible in
+            if !visible {
+                analyzing = false
+                showSettings = false
+                go(ply)
+            }
+        }
+    }
+
+    private func controls(focused: Bool) -> some View {
+        HStack(spacing: 18) {
+            Button("Start", systemImage: "backward.end.fill") { go(0) }.disabled(!branching && ply == 0)
+            Button("Back", systemImage: "chevron.left") { stepBack() }
+                .keyboardShortcut(.leftArrow, modifiers: []).disabled(!branching && ply == 0)
+            Group {
+                if branching, let tree { Text("Variation · \(tree.position.fullmoveNumber)") }
+                else { Text("\(ply) / \(game.moves.count)") }
+            }.font(.callout.monospacedDigit()).frame(minWidth: 74, minHeight: 30)
+            Button("Forward", systemImage: "chevron.right") { stepForward() }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .disabled(nextMove == nil)
+            Button("End", systemImage: "forward.end.fill") { go(game.moves.count) }
+                .disabled(!branching && ply == game.moves.count)
+            if branching {
+                BackToFork { go(ply) }
+            } else if !focused {
+                SparringLink(item: item, ply: ply)
+            }
+        }
+        .labelStyle(.iconOnly).buttonStyle(.plain)
+        .background {
+            if branching && !showSettings {
+                Button("Return to game") { go(ply) }.keyboardShortcut(.cancelAction).hidden()
+            }
+        }
     }
 
     private var reviewHeader: some View {
         let report = GameReport(item: item, analysis: job)
         let ready = report.hasReview
-        let reviewing = reportMode || exploring
         return VStack(spacing: 10) {
             HStack {
-                WorkspaceBackButton(backTitle) { back() }
+                WorkspaceBackButton(backTitle, escape: !showSettings && !branching) { back() }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.system(size: 15, weight: .semibold)).help(item.title)
                     let side = item.side.rawValue.capitalized
@@ -574,7 +622,7 @@ struct GameReview: View {
                     .help(item.timeControl)
                 }
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if line == nil {
+                if line == nil && !branching {
                     Divider().frame(height: 18)
                     StudyLink(library: library, item: item, ply: ply).labelStyle(.iconOnly)
                         .help("Open this position in Studies")
@@ -583,18 +631,12 @@ struct GameReview: View {
                     }.labelStyle(.iconOnly).help("Find this position in reference games")
                 }
                 Divider().frame(height: 18)
-                GameAnalysisActions(primary: !ready && !reviewing, item: item, library: library)
-                Button(exploring ? "Moves" : "Explore", systemImage: exploring ? "list.bullet" : "cpu") {
-                    go(ply)
-                    reportMode = false
-                    exploring.toggle()
-                }.buttonStyle(DeskButton())
+                GameAnalysisActions(primary: !ready && !reportMode, item: item, library: library)
                 let title = report.turningPoints.isEmpty ? "Game report" : "Key moments"
                 Button(reportMode ? "Move list" : title, systemImage: reportMode ? "list.bullet" : "chart.xyaxis.line") {
                     go(ply)
-                    exploring = false
                     reportMode.toggle()
-                }.buttonStyle(DeskButton(primary: ready && !reviewing))
+                }.buttonStyle(DeskButton(primary: ready && !reportMode))
                 .help("Open the game report to review turning points, time use and decisions")
                 .accessibilityLabel(reportMode ? "Move list" : "Game report")
             }
@@ -622,30 +664,46 @@ struct GameReview: View {
         }
     }
 
-    @ViewBuilder private var inspector: some View {
-        if exploring {
-            ExplorationPanel(item: item, library: library, ply: ply, line: $line, step: $step)
-                .id(ply).deskPanel(16).frame(width: 312)
-        } else if reportMode {
+    @ViewBuilder private func inspector(preview: Replay?, focused: Bool) -> some View {
+        if reportMode {
             GameReportView(library: library, item: item, ply: ply, go: go, line: $line, step: $step,
                            blind: $blind, whyNot: $whyNot)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !library.showsOpeningNames {
                     HiddenOpening(library: library)
-                } else if let name = game.openingName {
-                    Text(name).font(.headline).lineLimit(3)
+                } else {
+                    if !focused {
+                        LiveAnalysis(tree: tree, showSettings: $showSettings,
+                                     toggle: Binding(get: { analyzing }, set: { toggle($0, preview: preview) }),
+                                     select: chooseCandidate)
+                        Divider()
+                    }
+                    if branching, let tree {
+                        HStack {
+                            Text(tree.turnStatus).font(.headline)
+                            Spacer()
+                            CopyFEN(position: tree.position).labelStyle(.iconOnly).buttonStyle(.plain)
+                        }
+                    } else if let name = game.openingName {
+                        Text(name).font(.headline).lineLimit(3)
+                    }
                 }
-                if let finish = item.sparringFinish { Text(finish) }
-                Text(item.date).foregroundStyle(.secondary)
-                if library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
+                if !branching && !analyzing {
+                    if let finish = item.sparringFinish { Text(finish) }
+                    Text(item.date).foregroundStyle(.secondary)
+                }
+                if !branching, library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }
                 Divider()
                 moveList.frame(minHeight: 84)
                 if line != nil { Button("Back to game") { line = nil } }
+                if branching, let tree {
+                    VariationReplies(tree: tree) { move in self.tree?.play(move) }
+                }
                 if library.showsOpeningNames {
-                    if let index = selectedIndex {
+                    if !branching && !analyzing, let index = selectedIndex {
                         moveDetails(at: index)
                     } else {
                         ThreatControls()
@@ -726,42 +784,87 @@ struct GameReview: View {
         let showAnalysis = library.showsOpeningNames
         let version = showAnalysis ? library.analysisVersion(for: item.id) : nil
         let analysis = showAnalysis ? job : nil
-        let offset = game.positions[0].turn == .black ? 1 : 0
-        let rows = game.moves.isEmpty ? 0 : (game.moves.count + offset + 1) / 2
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if game.moves.isEmpty && item.isSparring {
-                        Text("Time ran out before the first move.")
-                            .foregroundStyle(Desk.muted).padding(.vertical, 12)
-                    }
-                    ForEach(0..<rows, id: \.self) { row in
-                        let white = row * 2 - offset
-                        HStack(spacing: 4) {
-                            Text(String(game.positions[max(0, white)].fullmoveNumber) + ".")
-                                .font(.caption.monospacedDigit()).foregroundStyle(Desk.muted)
-                                .lineLimit(1).minimumScaleFactor(0.75).frame(width: 30, alignment: .trailing)
-                                .accessibilityHidden(true)
-                            ForEach([white, white + 1], id: \.self) { index in
-                                if game.moves.indices.contains(index) {
-                                    GameMoveCell(item: item, index: index, clock: clocks[index], selected: ply == index + 1,
-                                                 showAnalysis: showAnalysis, version: version, job: analysis, go: go)
-                                        .equatable()
-                                } else {
-                                    Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
-                                }
-                            }
-                        }.id(row)
-                    }
-                }
-            }
-            .onChange(of: ply, initial: true) { _, value in
-                proxy.scrollTo((max(0, value - 1) + offset) / 2)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { oldHeight, height in
-                if height < oldHeight { proxy.scrollTo((max(0, ply - 1) + offset) / 2) }
+        return MoveList(root: game.positions[0], count: game.moves.count, ply: ply, tree: showAnalysis ? tree : nil,
+                        select: selectVariation) { index in
+            GameMoveCell(item: item, index: index, clock: clocks[index], selected: !branching && ply == index + 1,
+                         showAnalysis: showAnalysis, version: version, job: analysis, go: go)
+                .equatable()
+        }
+        .overlay {
+            if game.moves.isEmpty && item.isSparring && tree == nil {
+                Text("Time ran out before the first move.").foregroundStyle(Desk.muted)
             }
         }
+    }
+
+    private func stepBack() {
+        if branching, let tree { self.tree?.goBack(to: tree.ply - 1) }
+        else { go(ply - 1) }
+    }
+
+    private func stepForward() {
+        guard let move = nextMove else { return }
+        if !branching && ply < game.moves.count { go(ply + 1) }
+        else { tree?.play(move) }
+    }
+
+    private func selectVariation(_ path: [AnalysisBoard.Step]) {
+        guard var next = tree else { return }
+        next.select(path)
+        show(next)
+    }
+
+    private func chooseCandidate(_ moves: [String]) {
+        guard var next = tree else { return }
+        do {
+            try next.openVariation(moves)
+            if let index = decisionIndex, index == ply { library.revealedSolution(.game(item.id, index)) }
+            show(next)
+        } catch { invalidLine = true }
+    }
+
+    private func toggle(_ enabled: Bool, preview: Replay?) {
+        if !enabled { analyzing = false; return }
+        do {
+            show(try analysisTree(preview: preview))
+            analyzing = true
+        } catch { invalidLine = true }
+    }
+
+    private func play(_ move: Move, from position: Position, preview: Replay?) {
+        if let preview {
+            if move == preview.nextMove { step = preview.current + 1; return }
+        } else if move == nextMove {
+            stepForward()
+            return
+        }
+        guard library.showsOpeningNames else { return }
+        do {
+            var next = try analysisTree(preview: preview)
+            guard next.position == position, next.play(move) else { throw LabError.invalid }
+            if !branching { analyzing = true }
+            show(next)
+        } catch { invalidLine = true }
+    }
+
+    private func analysisTree(preview: Replay?) throws -> AnalysisBoard {
+        var next = try tree ?? AnalysisBoard(reviewing: game, ply: ply)
+        if let preview, let index = selectedIndex {
+            try next.seekGame(to: index, continuation: preview.visibleMoves)
+            guard next.position == preview.position else { throw LabError.invalid }
+        } else if !branching && next.ply != ply {
+            throw LabError.invalid
+        }
+        return next
+    }
+
+    private func show(_ next: AnalysisBoard) {
+        cancel()
+        error = nil
+        line = nil
+        reportMode = false
+        tree = next
+        ply = next.gameFork ?? next.ply
     }
 
     private func cancel() {
@@ -775,6 +878,12 @@ struct GameReview: View {
         line = nil
         error = nil
         ply = min(max(0, target), game.moves.count)
+        // Imported scores can contain moves after an automatic draw. Keep
+        // those available in replay without searching past the legal ending.
+        if let last = tree?.mainLine.count {
+            if ply > last { analyzing = false }
+            try? tree?.seekGame(to: min(ply, last))
+        }
     }
 
     private func evaluate() {

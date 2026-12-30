@@ -379,7 +379,7 @@ struct ReferenceBrowser: View {
             Spacer()
             if let game = playback, selection != nil {
                 AnalysisLink(title: "Analyze from here", side: side, reference: true) {
-                    try AnalysisBoard(line: LabLine.reference(game, at: ply))
+                    try AnalysisBoard(reviewing: game, ply: ply)
                 }
             } else if mode == 1 {
                 let fromReference = gameID == nil && personal == nil
@@ -636,18 +636,19 @@ struct ReferenceBrowser: View {
     private func replay(_ game: ReferenceGame, summary: ReferenceSummary) -> some View {
         HStack(spacing: 18) {
             VStack {
-                ChessBoard(position: game.positions[ply], side: side, highlight: ply > 0 ? game.moves[ply - 1] : nil,
-                           replayPly: ply, sound: .replay, inspectPieces: true)
-                    .onChange(of: ply, initial: true) { _, index in
-                        if let source = shelf.source {
-                            Task {
-                                try? await ReferencePuzzleStore.shared.expose(game.positions[index],
-                                    digest: source.id, row: summary.id, lichessID: game.lichessID)
-                            }
-                            library.sawLabBoard(game.positions[index], source: .reference(source.id, summary.id, index),
-                                                screen: .reference, ply: index)
+                GameReplayBoard(reference: game, side: side, ply: ply) {
+                    ply = min(game.moves.count, ply + 1)
+                }
+                .onChange(of: ply, initial: true) { _, index in
+                    if let source = shelf.source {
+                        Task {
+                            try? await ReferencePuzzleStore.shared.expose(game.positions[index],
+                                digest: source.id, row: summary.id, lichessID: game.lichessID)
                         }
+                        library.sawLabBoard(game.positions[index], source: .reference(source.id, summary.id, index),
+                                            screen: .reference, ply: index)
                     }
+                }
                 HStack(spacing: 16) {
                     Button("Previous", systemImage: "chevron.left") { ply = max(0, ply - 1) }
                         .disabled(ply == 0).keyboardShortcut(.leftArrow, modifiers: [])

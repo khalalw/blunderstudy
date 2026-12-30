@@ -84,6 +84,7 @@ struct StartView: View {
                 .background(manual ? Desk.base : Desk.surface)
             }
         }
+        .analysisHost("Back to Today", enabled: !manual, gameReview: true)
         .workspaceDestination(item: $review) { item in
             GameReview(item: item, library: library, startPly: min(latestPly, item.game.moves.count),
                        backTitle: "Today") { review = nil }
