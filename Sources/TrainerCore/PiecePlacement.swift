@@ -44,11 +44,38 @@ extension MoveComment {
                 break pairs
             }
         }
-        if piece == rook, ideas.isEmpty, move.from % 8 != move.to % 8, let file = rookFile(move.to) {
-            let location = seventh ? "keeps the rook on the \(rank) rank and shifts it to" : "puts the rook on"
-            ideas.append("\(location) the \(file)")
+        if piece == rook, ideas.isEmpty, let file = rookFile(move.to) {
+            if move.from % 8 != move.to % 8 {
+                let location = seventh ? "keeps the rook on the \(rank) rank and shifts it to" : "puts the rook on"
+                ideas.append("\(location) the \(file)")
+            } else if let partner = doublingRook(replies: replies) {
+                ideas.append("clears \(squareName(move.from)) for \(name(partner)), preparing to double on the \(file)")
+            }
         }
         return ideas.isEmpty ? nil : "\(san) \(ideas.joined(separator: " and "))."
+    }
+
+    /// The route must work on the current board and survive at least one
+    /// legal reply without either rook losing material on its square.
+    private func doublingRook(replies: [Move]) -> Int? {
+        let advances = before.turn == .white ? move.to > move.from : move.to < move.from
+        guard advances, let next = after.afterPass, after.native.firstMate == nil else { return nil }
+        let path = stride(from: move.from, through: move.to, by: before.turn == .white ? 8 : -8)
+        func safe(_ doubled: Position) -> Bool {
+            let captures = doubled.legalMoves
+            return !doubled.canTakeAttacker(move.from, replies: captures) &&
+                !doubled.canTakeAttacker(move.to, replies: captures) && doubled.native.firstMate == nil
+        }
+        for follow in next.legalMoves where follow.to == move.from && follow.from / 8 == move.from / 8 &&
+            after.pieces[follow.from] == piece && !after.canTakeAttacker(follow.from, replies: replies) {
+            guard safe(next.playing(follow)) else { continue }
+            for reply in replies where !path.contains(reply.to) {
+                guard !Task.isCancelled else { return nil }
+                let board = after.playing(reply)
+                if board.legalMoves.contains(follow), safe(board.playing(follow)) { return follow.from }
+            }
+        }
+        return nil
     }
 
     private func rookFile(_ square: Int) -> String? {

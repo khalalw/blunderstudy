@@ -26,6 +26,25 @@ struct PiecePlacementTests {
     }
 
     @Test(arguments: [
+        ("6k1/5ppp/3p4/8/8/8/5PPP/3RR1K1 w - - 0 1", "d1d2",
+         "Rd2 clears d1 for the rook on e1, preparing to double on the half-open d-file."),
+        ("r3r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1", "e8e6",
+         "Re6 clears e8 for the rook on a8, preparing to double on the open e-file.")
+    ])
+    func preparingToDouble(_ fen: String, _ move: String, _ expected: String) throws {
+        let board = try Position(fen: fen)
+        #expect(PracticeLesson.line(from: board, moves: [move]) == expected)
+    }
+
+    @Test(arguments: [
+        ("6k1/8/8/8/8/8/8/R1BR2K1 w - - 0 1", "d1d2"), // Blocked partner
+        ("4r1k1/8/8/8/8/8/3RR3/4K3 w - - 0 1", "d2d3"), // Pinned partner
+        ("4r1k1/8/8/8/8/8/8/3RR1K1 w - - 0 1", "d1d2"), // Hanging partner
+        ("6k1/8/8/8/8/4n3/8/3RR1K1 w - - 0 1", "d1d2"), // ...Nxd1 would win the exchange
+        ("k7/8/2N5/8/8/6p1/8/1Q1RRK2 w - - 0 1", "d1d2"), // Only ...g2+ is legal
+        ("k7/8/2N5/8/8/4p3/8/1Q1RR1K1 w - - 0 1", "d1d3"), // Forced ...e2 makes Red1 lose to ...exd1=Q+
+        ("6k1/8/8/8/3P4/8/8/3RR1K1 w - - 0 1", "d1d2"), // Own pawn on file
+        ("6k1/8/8/8/8/8/3RR3/6K1 w - - 0 1", "d2d1"), // Retreat
         ("7k/8/8/8/8/8/4P3/R5K1 w - - 0 1", "a1e1"),
         ("r5k1/3p4/8/8/8/8/8/7K b - - 0 1", "a8d8"),
         ("6k1/8/8/8/8/8/6K1/R1BB3R w - - 0 1", "d1e2"),
