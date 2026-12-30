@@ -39,6 +39,15 @@ https://creativecommons.org/licenses/by-sa/4.0/
 https://github.com/maxqua72/mtc-pieces/tree/0e94ea48db99012a4055a7c34b268e82d9df47aa/svg/mindthecheck
 https://github.com/maxqua72/mtc-pieces/tree/0e94ea48db99012a4055a7c34b268e82d9df47aa/svg/mindthecheck-staunton
 
+Caliente and Caliente Wood
+Chess pieces by Leonid Gordenin (avi), https://github.com/avi-0
+The originals and these adaptations are licensed under CC BY-SA 4.0.
+Blunderstudy renamed the SVGs and removed hidden elements that AppKit displayed.
+https://creativecommons.org/licenses/by-sa/4.0/
+https://github.com/avi-0/caliente/blob/1ef6f49a5106124160e32ac2da301b1c1e434dcf/LICENSE.txt
+https://github.com/avi-0/caliente/tree/1ef6f49a5106124160e32ac2da301b1c1e434dcf/caliente
+https://github.com/avi-0/caliente/tree/1ef6f49a5106124160e32ac2da301b1c1e434dcf/caliente_wood
+
 Mellow and the eight board textures
 Copyright (c) 2026 Théophile Wallez. MIT. See LichessNeo-LICENSE.txt.
 Original WebP files from LichessNeo v0.2.537.

@@ -32,6 +32,7 @@ Keep `Pieces/Artwork-Credits.txt` and the companion notices with the artwork. Th
 | Modern Staunton | Slate Chess adaptation of Colin M. L. Burnett’s pieces, BSD-3-Clause. Wrapped as standalone SVGs. | `modern-staunton/LICENSE.txt` |
 | Meridian Shaded | Martin Sedlák, public domain dedication. Filename capitalization changed. | `meridian-shaded/LICENSE.txt` |
 | MindTheCheck and MTC Staunton | Massimo Quagliani ([MindTheCheck](https://www.mindthecheck.com)), [CC BY-SA 4.0](Licenses/CC-BY-SA-4.0.txt). Unchanged SVGs. The name and logo are excluded except for credit. | `MindTheCheck-LICENSE.md` |
+| Caliente and Caliente Wood | [Leonid Gordenin (avi)](https://github.com/avi-0/caliente/tree/1ef6f49a5106124160e32ac2da301b1c1e434dcf), [CC BY-SA 4.0](Licenses/CC-BY-SA-4.0.txt). Renamed SVGs and removed hidden elements that AppKit displayed. The adaptations retain the same license. | `Artwork-Credits.txt` |
 
 The [chessmen piece notices](https://github.com/slate-chess/chessmen/blob/28d6d16755411319abce1387ec4fd1cfddc9e66b/THIRD-PARTY-NOTICES.md) specify the two Staunton sets’ terms. See also [Linu Alex’s upstream notice](Licenses/chessmen-NOTICE.txt) and [Apache 2.0](Licenses/Apache-2.0.txt) for the surrounding project. Only the artwork is used here. The chessmen JavaScript bundle and chess.js are absent.
 
