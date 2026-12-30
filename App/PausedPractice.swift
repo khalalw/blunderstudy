@@ -173,7 +173,8 @@ struct PausedPractice: View {
         VStack(spacing: 8) {
             Button(resumeTitle) {
                 showing = false
-                if ending != nil && openingLabel == nil { openLab() } else { training = true }
+                if ending != nil && openingLabel == nil { openLab() }
+                else if library.resumePractice() { training = true }
             }
             .buttonStyle(DeskButton(primary: true, wide: true))
             .keyboardShortcut(openingLabel == nil ? .defaultAction : nil)

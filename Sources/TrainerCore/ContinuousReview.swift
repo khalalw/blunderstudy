@@ -94,14 +94,14 @@ extension Practice {
                 // decision from the same game, even in a one-game library.
                 for item in games.shuffled() where item.automaticPractice && !gamesUsed.contains(item.id) {
                     if Task.isCancelled { return [] }
-                    let analysis = analyses[item.id]
+                    guard let analysis = analyses[item.id] else { continue }
                     for ply in item.playerPlies.shuffled() where ply >= 2 {
                         let exercise = Exercise.game(item.id, ply)
-                        let result = analysis?.results[ply]?.assessment
-                        guard analysis?.disputed(ply) != true, result == nil || result?.trainingGrade != nil,
+                        guard let result = analysis.results[ply]?.assessment, result.trainingGrade != nil, !analysis.disputed(ply),
                               exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed?[exercise]),
-                              result?.material?.current != false, result?.material?.outcome != .uncertain, available(exercise),
-                              item.game.positions[ply].legalMoves.count > 1 else { continue }
+                              result.material?.current != false, result.material?.outcome != .uncertain, available(exercise),
+                              item.game.positions[ply].legalMoves.count > 1,
+                              hasDecisionAnswer(exercise, in: byID, analyses: analyses) else { continue }
                         blocked.insert(item.game.positions[ply].practiceKey)
                         items.append(exercise)
                         break

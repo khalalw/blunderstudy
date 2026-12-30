@@ -149,8 +149,7 @@ struct PatternBrowser: View {
                 Spacer()
                 if !queue.isEmpty && !library.practice.hasSavedSession && !library.labBlocksOtherPractice {
                     Button("Practice \(queue.count)", systemImage: "play.fill") {
-                        if library.edit({ $0.start(items: queue.shuffled(), minutes: 0, games: library.games) }),
-                           library.practice.active != nil {
+                        if library.beginDecisions(queue.shuffled(), minutes: 0) {
                             dismiss()
                             openPractice()
                         }

@@ -229,8 +229,7 @@ struct ConfidentReview: View {
                 Button("Review \(items.count) positions") {
                     let games = library.games, jobs = library.analyses
                     let current = library.practice.confidentMisses(games: games, analyses: jobs)
-                    if !current.isEmpty, library.edit({ $0.start(items: current.shuffled(), minutes: 0, games: games, analyses: jobs) }),
-                       library.practice.active?.current != nil { training = true }
+                    if library.beginDecisions(current.shuffled(), minutes: 0) { training = true }
                 }.buttonStyle(DeskButton(wide: true))
             }
         }

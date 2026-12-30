@@ -17,6 +17,7 @@ struct StartView: View {
     private var minutes: Int { preset == 0 ? customMinutes : preset }
     @SceneStorage("practice.samples") private var samples = false
     @State private var showingOptions = false
+    @State private var showingWaitingReviews = false
     @State private var available: Bool?
     @State private var now = Date.now
 
@@ -38,14 +39,14 @@ struct StartView: View {
         guard !library.practice.hasSavedSession, let latest = library.games.max(by: {
             ($0.game.playedAt ?? $0.imported) < ($1.game.playedAt ?? $1.imported)
         }) else { return nil }
-        // Never replay a solution or show the result of the paused position's source.
-        if let run = library.standaloneLab {
-            if run.seed.source.gameID == latest.id ||
-                latest.game.positions.contains(where: { $0.labEnding && !library.canPreviewLab($0) }) {
-                return nil
-            }
-        }
-        return latest
+        return canReview(latest) ? latest : nil
+    }
+
+    // A game replay can reveal a paused ending even when it opens at another move.
+    private func canReview(_ item: LibraryGame) -> Bool {
+        guard let run = library.standaloneLab else { return true }
+        return run.seed.source.gameID != item.id &&
+            !item.game.positions.contains { $0.labEnding && !library.canPreviewLab($0) }
     }
 
     var body: some View {
@@ -222,10 +223,7 @@ struct StartView: View {
             }
             .task(id: "\(library.changeNumber)-\(now.timeIntervalSince1970)") {
                 let found = await library.hasPersonalPractice()
-                if !Task.isCancelled {
-                    available = found || library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
-                        .contains { $0.gameID != nil }
-                }
+                if !Task.isCancelled { available = found }
             }
             Divider()
             choice("Punish my mistakes", "arrow.left.arrow.right", "Find the reply or prevent the mistake.") { focus = .punish }
@@ -367,15 +365,15 @@ struct StartView: View {
     }
 
     private var savedPanel: some View {
-        let reviews = library.practice.availableReviews(in: library.games, analyses: library.analyses)
-        let due = library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
+        let saved = library.practice.savedReviews(in: library.games, analyses: library.analyses, now: now)
+        let reviews = saved.available
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Saved reviews", systemImage: "bookmark").font(.trainingTitle)
-                if reviews.isEmpty {
-                    Text("Bookmark a decision to review it later. Verified misses return on their schedule.").foregroundStyle(.secondary)
+                if reviews.isEmpty && saved.waiting.isEmpty {
+                    Text("Bookmark a decision to review it later.").foregroundStyle(.secondary)
                 } else {
-                    Text("\(due.count) due now  ·  \(reviews.count) saved").foregroundStyle(.secondary)
+                    Text("\(saved.dueCount) due now  ·  \(reviews.count + saved.waiting.count) saved").foregroundStyle(.secondary)
                 }
             }
             if !reviews.isEmpty {
@@ -386,14 +384,59 @@ struct StartView: View {
                         Task { if await library.beginUnlimited(.saved) { training = true } }
                     } else {
                         let count = library.practice.capacity(minutes: minutes, personal: true)
-                        if library.edit({ $0.start(items: Array(reviews.prefix(count)), minutes: minutes,
-                                                   games: library.games, analyses: library.analyses) }) {
+                        if library.beginDecisions(Array(reviews.prefix(count)), minutes: minutes) {
                             training = true
                         }
                     }
                 }.buttonStyle(DeskButton(primary: true, wide: true)).disabled(library.practice.active != nil)
             }
+            if !saved.waiting.isEmpty {
+                DisclosureGroup("\(saved.waiting.count) waiting for a confirmed answer", isExpanded: $showingWaitingReviews) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(saved.waiting, id: \.self) { exercise in
+                            if let id = exercise.gameID, let item = library.gamesByID[id],
+                               let decision = Decision(exercise, library: library.gamesByID) {
+                                waitingReview(decision, in: item)
+                            }
+                        }
+                    }.padding(.top, 6)
+                }
+            }
         }
     }
 
+    private func waitingReview(_ decision: Decision, in item: LibraryGame) -> some View {
+        let move = decision.position.fullmoveNumber
+        let canOpen = canReview(item)
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("vs. \(item.opponent) · Move \(move)").font(.headline).lineLimit(2)
+            Text(item.date).font(.caption).foregroundStyle(.secondary)
+            Text(waitingReason(for: decision, in: item)).font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Open in game") { review = Review(item: item, ply: decision.ply) }
+                    .disabled(!canOpen)
+                Spacer()
+                ReviewMenu(library: library, exercise: decision.exercise)
+                    .fixedSize().help("Change the date or remove this review")
+            }
+            if !canOpen {
+                Text("Finish the paused endgame to open this game.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func waitingReason(for decision: Decision, in item: LibraryGame) -> String {
+        let job = library.analyses[item.id]
+        if let assessment = job?.results[decision.ply]?.assessment {
+            return assessment.stable && assessment.witness != nil
+                ? "No confirmed answer is saved for this position."
+                : "Stockfish didn’t settle on one best move."
+        }
+        switch job?.state {
+        case .queued: return "Not analyzed yet · Queued"
+        case .paused: return "Not analyzed yet · Analysis paused"
+        default: return "Not analyzed yet"
+        }
+    }
 }

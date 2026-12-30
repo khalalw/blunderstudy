@@ -585,10 +585,16 @@ struct PuzzleScore: View {
 
 struct HintButton: View {
     let scored: Bool
-    let action: () -> Void
+    let action: (() -> Void)?
 
     var body: some View {
-        Button(scored ? "Hint · counts as a miss" : "Hint", systemImage: "lightbulb", action: action)
-            .practiceKey("h", action: action).help("Highlight only the piece to move (H)")
+        let title = scored ? "Hint · counts as a miss" : "Hint"
+        if let action {
+            Button(title, systemImage: "lightbulb", action: action)
+                .practiceKey("h", action: action).help("Highlight only the piece to move (H)")
+        } else {
+            // Keep Skip and draw claims stationary while the Lab verifies a move.
+            Button(title, systemImage: "lightbulb") {}.hidden().accessibilityHidden(true)
+        }
     }
 }

@@ -2,6 +2,18 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
+func confirmedPracticeAnalysis(_ item: LibraryGame, at ply: Int = 2) throws -> GameAnalysis {
+    let move = item.game.moves[ply].uci
+    let review = GameReportTests().move(played: move, best: move, before: 1100, after: 1100)
+    var job = GameAnalysis(item)
+    try job.record(review, at: ply, in: item)
+    return job
+}
+
+func confirmedPracticeAnalyses(_ games: [LibraryGame]) throws -> [String: GameAnalysis] {
+    try Dictionary(uniqueKeysWithValues: games.map { ($0.id, try confirmedPracticeAnalysis($0)) })
+}
+
 @MainActor
 struct DailySessionTests {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -117,7 +129,8 @@ struct DailySessionTests {
             LibraryGame(game: try fixture.fixture($0).game, side: .white, imported: .distantPast)
         }
         library.games = games
-        library.analyses = [games[0].id: try fixture.prepared(games[0])]
+        library.analyses = try confirmedPracticeAnalyses(Array(games.dropFirst()))
+        library.analyses[games[0].id] = try fixture.prepared(games[0])
         let due = Exercise.game(games[0].id, 4)
         try #require(library.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
         let preview = try await plan(library)
@@ -156,6 +169,7 @@ struct DailySessionTests {
         library.games = try ["1.e4 e5 2.Nf3 1-0", "1.d4 d5 2.c4 1-0", "1.c4 e5 2.Nc3 1-0"].map {
             LibraryGame(game: try fixture.fixture($0).game, side: .white, imported: .distantPast)
         }
+        library.analyses = try confirmedPracticeAnalyses(library.games)
         let preview = try await plan(library)
         try #require(await library.beginToday(preview))
         let first = try #require(library.practice.daily)
@@ -189,6 +203,7 @@ struct DailySessionTests {
             LibraryGame(game: try fixture.fixture($0).game, side: .white, imported: .distantPast)
         }
         library.games = games
+        library.analyses = try confirmedPracticeAnalyses(games)
         let cards = games.map { Exercise.game($0.id, 2) }
         let start = fixture.now
         let dates = [-120.0, -60, 10, 25].map { start.addingTimeInterval($0) }
@@ -242,6 +257,7 @@ struct DailySessionTests {
         let game = try fixture.fixture("1.e4 e5 2.Nf3 1-0").game
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         library.games = [item]
+        library.analyses = try confirmedPracticeAnalyses([item])
         let card = Exercise.game(item.id, 2)
         let due = fixture.now.addingTimeInterval(30)
         try #require(library.edit { $0.scheduleReview(card, days: 1, now: due.addingTimeInterval(-86400)) })
@@ -273,10 +289,11 @@ struct DailySessionTests {
         let game = try fixture.fixture("1.d4 d5 2.c4 1-0").game
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         library.games = [item]
+        library.analyses = try confirmedPracticeAnalyses([item])
         let sample = Exercise.sample(Sample.all[0].id)
         try #require(library.edit { $0.scheduleReview(sample, days: 1, now: fixture.now.addingTimeInterval(-86400)) })
         let store = references
-        let badge = await library.practice.dueReviews(games: library.games, analyses: [:], linked: [],
+        let badge = await library.practice.dueReviews(games: library.games, analyses: library.analyses, linked: [],
                                                       store: store, now: fixture.now)
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false,
                                                        linked: [], range: 1000...1600,
@@ -339,6 +356,7 @@ struct DailySessionTests {
         let library = Library()
         library.useTemporaryLibrary()
         library.confirmImport([item], analyze: false)
+        library.checkpoint([try confirmedPracticeAnalysis(item)])
         try #require(library.edit { $0.scheduleReview(exercise, days: 1, now: .distantPast) })
         let preview = try await plan(library)
         #expect(preview.daily?.first.exercise == exercise && preview.daily?.first.slot.due == true)
@@ -494,6 +512,7 @@ extension DailySessionTests {
         })
         let attempts = library.practice.attempts
         try #require(attempts.count == 1 && attempts[0].assessment == nil)
+        library.analyses = try confirmedPracticeAnalyses(games)
         let store = references
         let plan = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
                                                        linked: [], range: 1000...1600,
@@ -508,6 +527,32 @@ extension DailySessionTests {
                                                 store: store, now: now))
         #expect(library.practice.active?.current == .game(games[1].id, 2))
         #expect(library.practice.attempts == attempts && library.practice.due(at: now) == [card])
+    }
+
+    @Test func unlimitedRequiresAnAnswerEvenWhenRepeatingAnEarlierAttempt() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 1-0")
+        library.confirmImport([item])
+        let card = Exercise.game(item.id, 2)
+        try #require(library.edit {
+            $0.start(items: [card], minutes: 0)
+            _ = $0.submit(item.game.moves[2], library: [item])
+            $0.finish()
+        })
+        let attempts = library.practice.attempts
+        let waiting = try await plan(library, unlimited: true)
+        #expect(waiting.daily?.first.slot.kind == .sample)
+
+        library.checkpoint([try confirmedPracticeAnalysis(item)])
+        let replay = try await plan(library, unlimited: true)
+        #expect(replay.daily?.first.exercise == card && replay.daily?.first.slot.replay == true)
+        try #require(await library.beginToday(replay))
+        try #require(library.edit {
+            $0.requestHint(for: card, expectedPly: 0, library: [item], analyses: library.analyses)
+        })
+        #expect(library.practice.answer?.hint == item.game.moves[2].uci)
+        #expect(library.practice.attempts == attempts && library.practice.dueDate(card) == nil)
     }
 
     @Test func unlimitedRotatesUnscoredRepeatsAndNeverOpensFutureReviews() async throws {
@@ -547,6 +592,7 @@ extension DailySessionTests {
         let fixture = MixedDecisionTests()
         let item = LibraryGame(game: try fixture.fixture(fixture.spanish).game, side: .white, imported: .distantPast)
         library.confirmImport([item])
+        library.checkpoint([try confirmedPracticeAnalysis(item)])
         let preview = try await plan(library)
         try #require(await library.beginToday(preview))
         let current = try #require(library.practice.daily)
@@ -647,6 +693,7 @@ extension DailySessionTests {
         let game = try #require(PGN.parse(PracticeTests().bytes).games.first)
         let personal = LibraryGame(game: game, side: .white, imported: .distantPast)
         first.confirmImport([personal])
+        first.checkpoint([try confirmedPracticeAnalysis(personal)])
         let due = Exercise.game(personal.id, 2)
         try #require(first.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
         let preview = try await plan(first)
@@ -829,21 +876,78 @@ extension DailySessionTests {
         #expect(library.practice.active?.current != first && library.practice.attempts.count == samples.count)
     }
 
-    @Test func automaticUsesFreshImportInOnePressWithoutAnEngine() async throws {
+    @Test(arguments: [false, true])
+    func reopeningAnUncheckedTodayDecisionProtectsSubmittedMoves(submitted: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: file)
+        let item = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 1-0")
+        let card = Exercise.game(item.id, 2)
+        library.confirmImport([item], analyze: false)
+        // Simulate a turn issued before Today required a verified answer.
+        try #require(library.edit { practice in
+            practice.scheduleReview(card, days: 1, now: .distantPast)
+            practice.start(items: [card], minutes: 0)
+            guard let id = practice.active?.observationID else { return }
+            practice.daily = DailySession(minutes: 5, count: 1, samples: false, seed: 1)
+            practice.daily?.slot = DailySlot(kind: .decision, due: true, reason: "", use: DailyUse(game: item.id))
+            practice.daily?.current = .personal(id)
+            if submitted { _ = practice.submit(item.game.moves[2], library: [item]) }
+        })
+        let restored = Library()
+        await restored.open(file: file)
+        #expect(restored.practice.active?.current == card)
+        try #require(restored.resumePractice())
+        let session = try #require(restored.practice.daily)
+        #expect(restored.practice.attempts == library.practice.attempts)
+        #expect(restored.practice.dueDate(card) == library.practice.dueDate(card))
+        #expect(session.results.isEmpty && session.used.isEmpty)
+        if submitted {
+            #expect(restored.practice.active?.current == card && restored.practice.answer?.uci == "g1f3")
+        } else {
+            #expect(restored.practice.active == nil && session.current == nil && session.slot == nil)
+            #expect(restored.practice.measurements?.records.last?.has(.closed) == true)
+            let replacement = try await next(restored)
+            #expect(replacement.slot?.kind == .sample && restored.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func automaticWaitsForAConfirmedAnswerBeforeUsingAFreshImport(unlimited: Bool) async throws {
         let library = Library()
         library.useTemporaryLibrary()
         let fixture = MixedDecisionTests()
         let now = Date.now
         let game = try fixture.fixture(fixture.spanish).game
         let item = LibraryGame(game: game, side: .white, imported: now)
-        library.games = [item]
-        let preview = try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
-                                                          range: 1000...1600, store: references,
-                                                          now: now))
+        library.confirmImport([item], analyze: true)
+        var job = try #require(library.analyses[item.id])
+        #expect(job.state == .queued && job.results.isEmpty)
+        let store = references
+        let fallback = try #require(await library.todayPlan(minutes: 10, unlimited: unlimited, samples: false,
+                                                           linked: [], range: 1000...1600, store: store, now: now))
+        #expect(!fallback.personal && fallback.daily?.first.slot.kind == .sample)
+
+        let best = "b1c3"
+        let review = GameReportTests().move(played: game.moves[2].uci, best: best, before: 1100, after: 1050)
+        try job.record(review, at: 2, in: item)
+        library.checkpoint([job])
+        #expect(library.analyses[item.id]?.state == .queued)
+        let preview = try #require(await library.todayPlan(minutes: 10, unlimited: unlimited, samples: false,
+                                                          linked: [], range: 1000...1600, store: store,
+                                                          now: now, previous: fallback))
         #expect(preview.personal && preview.expires == now.addingTimeInterval(60))
         try #require(await library.beginToday(preview))
-        #expect(library.practice.active?.current?.gameID == item.id)
+        let exercise = Exercise.game(item.id, 2)
+        #expect(library.practice.active?.current == exercise)
         #expect(library.practice.daily?.slot?.reason == "")
+        try #require(library.edit {
+            $0.requestHint(for: exercise, expectedPly: 0, library: library.games, analyses: library.analyses)
+        })
+        let solution = try #require(game.positions[2].parse(best))
+        #expect(library.practice.active?.retry?.hintSquare(from: game.positions[2]) == solution.from)
+        #expect(library.practice.answer?.hint == best)
+        #expect(library.practice.attempts.count == 1 && library.practice.answer?.score == .miss)
     }
 }
 
@@ -864,6 +968,7 @@ extension DailySessionTests {
         let ordinary = LibraryGame(game: try practical.fixture("1.d4 d5 2.c4 1-0").game, side: .white, imported: .distantPast)
         library.games += [spanish, ordinary]
         library.analyses[spanish.id] = try practical.prepared(spanish)
+        library.analyses[ordinary.id] = try confirmedPracticeAnalysis(ordinary)
         let board = try Position(fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1")
         let seed = LabExercise(source: .study("Synthetic"), line: try LabLine(start: board), goal: .win,
                                evidence: "Simulation", savedByPlayer: true)

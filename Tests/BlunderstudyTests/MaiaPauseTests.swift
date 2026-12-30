@@ -125,16 +125,23 @@ struct MaiaPauseTests {
         #expect(passes == 1)
     }
 
-    @Test func debouncesCheckpointsAndCancelsAPendingPass() async throws {
+    @Test func debouncesCheckpointsAndCancelsAPendingPass() async {
         let queue = IdleAnalysisQueue()
         var passes = 0
         queue.update(1, debounce: .seconds(5)) { Issue.record("Started during debounce") }
         await Task.yield()
         queue.stop()
         await queue.task?.value
-        queue.update(1, debounce: .milliseconds(60)) { passes += 1 }
-        try await Task.sleep(for: .milliseconds(10))
-        queue.update(2, debounce: .milliseconds(60)) { passes += 1 }
+        // Submit both checkpoints in one actor turn. Even a short sleep can
+        // resume after the entire debounce window on a busy runner.
+        let delay = Duration.milliseconds(60)
+        let earliest = ContinuousClock.now + delay
+        let run: @MainActor () async -> Void = {
+            #expect(ContinuousClock.now >= earliest)
+            passes += 1
+        }
+        queue.update(1, run: run)
+        queue.update(2, debounce: delay, run: run)
         await queue.task?.value
         #expect(passes == 1)
         queue.update(2) { Issue.record("Did not consume latest revision") }

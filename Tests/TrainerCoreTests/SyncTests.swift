@@ -137,10 +137,12 @@ struct SyncTests {
         #expect(entry.game.raw == raw)
         let date = now.addingTimeInterval(86400)
         let exercise = Exercise.game(entry.id, 2)
-        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10, now: date).isEmpty)
+        let analyses = try confirmedPracticeAnalyses([entry])
+        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10, now: date, analyses: analyses).isEmpty)
         restored.edit { $0.scheduleReview(exercise, days: 1, now: now) }
-        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10, now: date.addingTimeInterval(-1)).isEmpty)
-        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10, now: date) == [exercise])
+        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10,
+                                        now: date.addingTimeInterval(-1), analyses: analyses).isEmpty)
+        #expect(restored.practice.queue(personal: true, library: [entry], minutes: 10, now: date, analyses: analyses) == [exercise])
         restored.removeSyncedData()
         let final = Library()
         await final.open(file: file)

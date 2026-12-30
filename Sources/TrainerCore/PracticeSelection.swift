@@ -1,6 +1,14 @@
 import Foundation
 
 extension Practice {
+    /// Paired turns carry a checked line. Other decisions must supply the
+    /// same answer that Hint will read on the board.
+    package func hasDecisionAnswer(_ exercise: Exercise, in games: [String: LibraryGame],
+                                   analyses: [String: GameAnalysis]) -> Bool {
+        if eligiblePair(exercise, fromDaily: true, games: games, analyses: analyses) != nil { return true }
+        return Decision(exercise, library: games)?.practiceAnswer(in: analyses) != nil
+    }
+
     /// The detector never sees the original answer. Selection may use frozen outcomes
     /// to balance protected and exposed pieces in completed games.
     public func queue(personal: Bool, library: [LibraryGame], minutes: Int, now: Date = .now,
@@ -72,6 +80,12 @@ private struct PracticeSelection {
 
     func eligible(_ exercise: Exercise) -> Bool {
         exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed[exercise])
+    }
+
+    // Check the candidate before it consumes a game or a slot, without
+    // replaying the analysis of every move in the library.
+    func hasAnswer(_ exercise: Exercise) -> Bool {
+        practice.hasDecisionAnswer(exercise, in: byID, analyses: analyses)
     }
 
     mutating func append(_ exercise: Exercise, key: String, automaticAttack: Bool = false) {
@@ -154,7 +168,7 @@ private struct PracticeSelection {
             guard threats < emphasis, chosen.count < limit else { break }
             let outcome: MaterialReview.Outcome = i.isMultiple(of: 2) ? .exposed : .protected
             guard let row = ranked.first(where: {
-                $0.review.outcome == outcome && !usedGames.contains($0.item.id) && !keys.contains($0.key)
+                $0.review.outcome == outcome && !usedGames.contains($0.item.id) && !keys.contains($0.key) && hasAnswer($0.id)
             }) else { continue }
             append(row.id, key: row.key, automaticAttack: true)
         }
@@ -197,7 +211,7 @@ private struct PracticeSelection {
         for (_, row) in recommendations.sorted(by: { $0.rank < $1.rank }) {
             guard added < limit / 3, chosen.count < limit - 1 else { break }
             let key = row.position.practiceKey
-            guard !pastKeys.contains(key), !usedGames.contains(row.item.id), !keys.contains(key) else { continue }
+            guard !pastKeys.contains(key), !usedGames.contains(row.item.id), !keys.contains(key), hasAnswer(row.id) else { continue }
             append(row.id, key: key)
             added += 1
         }
@@ -211,29 +225,29 @@ private struct PracticeSelection {
             for item in shuffled where !usedGames.contains(item.id) {
                 if Task.isCancelled || chosen.count == limit { break }
                 let positions = item.game.positions
-                let job = analyses[item.id]
-                var quiet: [Int] = [], unchecked: [Int] = [], attacks: [Int] = []
+                guard let job = analyses[item.id] else { continue }
+                var quiet: [Int] = [], unclassified: [Int] = [], attacks: [Int] = []
                 for ply in item.playerPlies.shuffled(using: &rng) where ply >= 2 && !pending.contains(.game(item.id, ply)) {
-                    guard job?.disputed(ply) != true, eligible(.game(item.id, ply)) else { continue }
-                    let assessment = job?.results[ply]?.assessment
-                    if let assessment, assessment.trainingGrade == nil { continue }
-                    if let review = assessment?.material {
+                    guard let assessment = job.results[ply]?.assessment, assessment.trainingGrade != nil,
+                          !job.disputed(ply), eligible(.game(item.id, ply)) else { continue }
+                    if let review = assessment.material {
                         guard review.current else { continue }
                         if review.outcome == .clear || review.outcome == .neutral { quiet.append(ply) }
                         // Reviewed threats enter only through the targeted group.
                     } else if positions[ply].newlyAttacked(after: positions[ply - 1]) {
                         attacks.append(ply)
                     } else {
-                        unchecked.append(ply)
+                        unclassified.append(ply)
                     }
                 }
                 let fallback = threats < max(1, limit / 3) ? attacks : []
                 let preferAttack = threats * 3 <= chosen.count && quiet.isEmpty
-                let pool = quiet + (preferAttack ? fallback + unchecked : unchecked + fallback)
+                let pool = quiet + (preferAttack ? fallback + unclassified : unclassified + fallback)
                 for ply in pool {
                     let position = positions[ply]
                     let key = position.practiceKey
-                    guard !keys.contains(key), pastKeys.contains(key) == repeatPass, position.legalMoves.count > 1 else { continue }
+                    guard !keys.contains(key), pastKeys.contains(key) == repeatPass, position.legalMoves.count > 1,
+                          hasAnswer(.game(item.id, ply)) else { continue }
                     append(.game(item.id, ply), key: key, automaticAttack: attacks.contains(ply))
                     break
                 }

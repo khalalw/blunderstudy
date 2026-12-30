@@ -149,11 +149,11 @@ public extension Practice {
     internal func eligiblePair(_ exercise: Exercise, fromDaily: Bool, games: [String: LibraryGame],
                                analyses: [String: GameAnalysis]) -> MistakeEpisode? {
         guard let id = exercise.gameID, let ply = exercise.sourcePly, let item = games[id],
-              let episode = analyses[id]?.episode(at: ply), !pairDisputed(exercise),
+              let job = analyses[id], job.gameID == id, let episode = job.episode(at: ply), !pairDisputed(exercise),
               item.automaticPractice || schedule[episode.prevent]?.manual == true || schedule[exercise]?.manual == true,
               !ambiguousPuzzles.contains(exercise),
               (exercise.isPunishment ? episode.punishment : episode.prevention).trainable else { return nil }
-        if fromDaily, schedule[exercise] == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true,
+        if fromDaily, schedule[exercise] == nil, job.results[ply]?.assessment.hasTrainingScores == true,
            GameMoment(item: item, ply: ply).grade(in: analyses) != .miss { return nil }
         return episode
     }

@@ -36,7 +36,7 @@ private struct PracticeKey: View {
 
 struct MixPrompt: View {
     let turn: BoardPerspective
-    let hint: () -> Void
+    let hint: (() -> Void)?
     let skip: () -> Void
     var scored = true
 
@@ -71,7 +71,7 @@ struct DecisionPrompt: View {
     let library: Library
     let decision: Decision
     let unscored: Bool
-    let hint: () -> Void
+    let hint: (() -> Void)?
     @State private var noReplacement = false
     @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
 

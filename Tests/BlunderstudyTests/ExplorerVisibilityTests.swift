@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-import TrainerCore
+@testable import TrainerCore
 @testable import Blunderstudy
 
 // Position search records exposure in the shared reference store. Use the

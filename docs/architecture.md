@@ -78,11 +78,12 @@ Revision 15 identified the agreed target in 183 of 224 opportunities over 30 con
 
 ### Exercise boundaries
 
+- Offer Hint only when the current position has a verified answer. For ordinary decisions from completed games, selection, saved reviews, and Hint share the same saved best move and checked lines used for instant grading. A score for the played move alone is insufficient. Paired turns, practical positions and personal puzzles use their own verified lines. Preserve the review date while waiting for confirmation. Recheck unanswered decisions on resume and keep committed answers and retries.
 - Personal exercises accept verified alternatives and can finish a line early for a sound alternative. Separate the first decision from completion of a combination. Keep a submitted move when the engine is unavailable. A later check must still belong to that answer.
 - Lichess puzzles use the published continuation or an immediate legal mate. A different move misses that solution. This alone says nothing about its objective strength. Offer Show reply only when saved evidence for that turn or a local board proof identifies a reply. Otherwise mark the miss and return to the same turn. Preparing and playing a Lichess puzzle never starts Stockfish. Compare and Analyze remain available on request. Scanned reference games use their own verified decisions.
 - In Calculation, check each submitted move against its position. Omit ungraded moves from soundness counts. Keep display, line length and recorded peeks separate. Missing historical peek data means unknown.
 - A notebook’s authored line supports playback or recall. Require independent verification for a scored objective. Preserve the original tree, comments, source and UUID through metadata edits. Repertoire recall measures a remembered line. Coordinates measure square identification. Neither establishes move quality.
-- In Endgame Lab distinguish exact table objectives from engine estimates. Stop a scored run at a verified loss of its objective. Preserve earlier decisions and retries. A free exploration or an unsupported position supplies no exact result.
+- In Endgame Lab distinguish exact table objectives from engine estimates. Prepare the hint for the current turn before exposing the control. Only an explicit request reveals the piece or records assistance. Stop a scored run at a verified loss of its objective. Preserve earlier decisions and retries. A free exploration or an unsupported position supplies no exact result.
 
 ### Preparing the next puzzle
 

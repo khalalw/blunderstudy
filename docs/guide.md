@@ -74,7 +74,7 @@ A pause mark beside **Today** means you can **Resume practice**. A pause mark be
 
 Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
-In automatic practice, Today checks for due reviews at the start and every time you choose **Next**. Eligible reviews come first, oldest due first. If you resume tomorrow, you keep your current position. A position you answered earlier in the same session can return when its next review is due. A graded review leaves the due count even if you miss it.
+In automatic practice, Today checks for due reviews at the start and every time you choose **Next**. Eligible reviews come first, oldest due first. If you resume tomorrow, you keep your current position as long as its answer is still available. A position you answered earlier in the same session can return when its next review is due. A graded review leaves the due count even if you miss it.
 
 Once reviews are clear, roughly seven of ten new positions come from your games and any study lines you’ve included, when available. A large repertoire gets the same chance as a small one when a study position and a game position are equally suitable. Most game positions revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
@@ -105,6 +105,7 @@ In **Puzzles → By skill → Match options → Lichess → Import or resume**, 
 
 Press **⌘8** or choose **Practice something else…** on Today between sessions. **My mistakes** offers personal decisions and **Punish my mistakes**. **Train a skill** opens Puzzles, Calculation or Coordinates. **Saved reviews** lets you practice bookmarks early. The **Endgame Lab** shortcut opens Play.
 
+- In **Saved reviews**, expand **waiting for a confirmed answer** to see which positions still need analysis or had an inconclusive result. **Open in game** takes you to the saved position. To remove it, open its due date menu and choose **Remove from reviews**. Waiting positions keep their dates and stay out of practice and the due count until an answer is confirmed.
 - **Punish my mistakes** asks you to find your opponent’s reply or prevent your mistake a turn earlier. If you play both sides together, the second board is guided and unscored. Choose **Compare both sides** afterward.
 - **Calculation** lets you keep up to three candidates. Enter your move and the reply, then continue up to three or five half-moves. Play both sides on **Board** or type notation in **Visualize** with the board fixed or hidden. Press **⌘Return** to commit. Finish checks in **Progress → Practice history → Thinking history**.
 - **Coordinates** offers 12 prompts or unlimited practice. **Mixed** combines three square finds with nine moves. Try **Squares**, **Moves** or **Trace** separately. In Trace, moving two squares right and one up from c3 reaches e4 with White below or a2 with Black below. The speaker repeats a prompt. Hold Option to peek at labels. Correct misses to advance. Quitting discards the round.
@@ -119,7 +120,7 @@ Pause an ending to let puzzle preparation resume or to practice something else. 
 
 1. Choose an opponent strength. This controls the defense. Use **Positions…** to pick a particular starting position. **Play** continues automatically. **Coach** pauses after checked moves. **Compare** shows an alternative and Return continues from your move.
 2. A verified loss of the objective stops play. Press ← to see the position before the slip. **Retry decision** is unscored. **⌘P** pauses the game. Choose **Play → Endgame Lab → Resume endgame** to continue.
-3. A first verified miss or hint schedules a review in 24 hours. Choose **Review due ending** to update it. Later exercises can vary the defense. Check conversions, holds and assisted attempts in **Progress → Practice history → Endgames**.
+3. You can play while the app checks the position. **Hint** appears when a move is verified. A first verified miss or hint schedules a review in 24 hours. Choose **Review due ending** to update it. Later exercises can vary the defense. Check conversions, holds and assisted attempts in **Progress → Practice history → Endgames**.
 
 Under **Positions… → Add study**, paste a six-field FEN diagram or open one completed PGN game. Set **Start after** to zero for FEN or the number of half-moves to replay for PGN. Add a title, then **Verify and save**. If draw history is missing, use a PGN starting earlier. You can also **Save to Endgame Lab** on your turn in Games.
 
@@ -131,7 +132,7 @@ Use finished standard games and independent study only. Never use analysis or pr
 
 1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
-3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. Replay and ordinary practice can start immediately. Verified puzzles need completed checks.
+3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. You can replay a game immediately. Today and other practice modes with hints can offer a decision as soon as Stockfish confirms a best move for that position, even while it checks the rest of the game. Reviews waiting for confirmation keep their original dates.
 
 Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens **Set position**. Both work offline. For a Lichess link, **Fetch game** sends only the public game ID to Lichess without signing in. Confirm import separately. Chess.com links show instructions only.
 

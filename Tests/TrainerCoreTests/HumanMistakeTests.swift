@@ -22,7 +22,7 @@ struct HumanMistakeTests {
         return result
     }
 
-    @Test func todayReplaysTheGameMoveFromItsSavedSearches() async throws {
+    @Test func savedScoresCanGradeTheGameMoveWithoutConfirmingAnAnswerForToday() async throws {
         let game = try #require(PGN.parse(Data("1.Nf3 Nf6 2.d4 d5 1/2-1/2".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let comparison = try pair("cp 0", "cp -180")
@@ -38,9 +38,10 @@ struct HumanMistakeTests {
                                    now: .now, session: DailySession(minutes: 5, count: 1, samples: false, seed: 1))
         let options = await planner.choices()
         let choice = try #require(options.first)
-        #expect(choice.original == .miss)
-        let exercise = try #require(choice.exercise)
-        #expect(exercise == .game(item.id, 2))
+        #expect(choice.slot.kind == .sample)
+        #expect(!options.contains { $0.exercise == .game(item.id, 2) })
+        #expect(job.grade(at: 2) == .miss)
+        let exercise = Exercise.game(item.id, 2)
         practice.start(items: [exercise], minutes: 5)
         #expect(practice.answer == nil)
         practice.submit(game.moves[2], library: [item], analyses: jobs)

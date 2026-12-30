@@ -58,15 +58,20 @@ struct DailyDecks: Sendable {
         var focus = [Exercise: DecisionContext]()
         self.endings = endings
         weaknesses = ExampleFocus(games: games, analyses: analyses, practice: practice)
-        decisions = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
-                                   confirmedEndings: endings, prior: prior, dueReviews: due, reports: reports,
-                                   using: &random) { patterns in
+        let index = games.indexed
+        let reviews = due.filter { $0.gameID != nil && practice.hasDecisionAnswer($0, in: index, analyses: analyses) }
+        let queued = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
+                                    confirmedEndings: endings, prior: prior, dueReviews: reviews, reports: reports,
+                                    using: &random) { patterns in
             for pattern in patterns where pattern.eligibleForFocus {
                 for row in pattern.examples where !row.disputed && row.grade == .miss && focus[row.id] == nil {
                     focus[row.id] = pattern.id
                 }
             }
         }
+        // Today can use confirmed reviews beyond the fixed set's cap.
+        let selected = Set(queued)
+        decisions = queued + reviews.filter { !selected.contains($0) }
         self.focus = focus
         self.random = random
         puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
@@ -138,7 +143,7 @@ struct DailyPlanner: Sendable {
         }
         let reserved = practice.reservedReviewBoards(in: index, at: now)
         let due = session.samples ? practice.due(at: now).filter { $0.gameID == nil }
-            : practice.todayDecisions(in: games, analyses: analyses, now: now, prior: assessed)
+            : practice.studyReviews(in: games, analyses: analyses, now: now, prior: assessed)
         let eligibleReviews = Set(due)
         var focus = [Exercise: DecisionContext]()
         var candidates = [DailyChoice]()
@@ -234,12 +239,8 @@ struct DailyPlanner: Sendable {
         if let decks {
             random = decks.random
             focus = decks.focus
-            var pool = decks.decisions
-            // The fixed-set selector caps reviews before Today can exclude
-            // already-seen boards. Consider the remaining cards here too.
+            let pool = decks.decisions
             guard !Task.isCancelled else { return [] }
-            let queued = Set(pool)
-            pool += due.filter { $0.gameID != nil && !queued.contains($0) }
             let puzzles = decks.puzzles, practical = decks.practical
             // A daily prevention or punishment keeps its paired proof even
             // when its root also qualified as a standalone puzzle.

@@ -668,14 +668,14 @@ private struct StudyEditor: View {
                 } else {
                     Button("Save source for review") { library.edit { $0.scheduleReview(source, days: 1) } }
                 }
-                Button("Practice source decision") {
-                    let games = library.games, jobs = library.analyses
-                    if library.edit({ $0.start(items: [source], minutes: 0, games: games, analyses: jobs) }),
-                       library.practice.active?.current == source {
-                        dismiss()
-                        openPractice()
-                    } else { problem = "This decision is still spaced from a related review." }
-                }.disabled(library.practice.hasSavedSession)
+                if library.practice.hasDecisionAnswer(source, in: library.gamesByID, analyses: library.analyses) {
+                    Button("Practice source decision") {
+                        if library.beginDecisions([source], minutes: 0) {
+                            dismiss()
+                            openPractice()
+                        } else { problem = "This decision is still spaced from a related review." }
+                    }.disabled(library.practice.hasSavedSession)
+                }
             }
         }
         let runs = library.lab.studyRuns(study.id)

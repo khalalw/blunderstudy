@@ -38,7 +38,9 @@ struct SparringRecordTests {
         #expect(item.game.tags["WhiteElo"] == nil && item.game.tags["BlackElo"] == nil)
         #expect(item.game.tags["FEN"] == nil && item.game.tags["SetUp"] == nil)
         #expect(item.game.startedAt == started && item.game.finishedAt == finished)
-        #expect(Practice().queue(personal: true, library: [item], minutes: 10, now: finished) == [.game(item.id, 3)])
+        let analyses = [item.id: try confirmedPracticeAnalysis(item, at: 3)]
+        #expect(Practice().queue(personal: true, library: [item], minutes: 10, now: finished,
+                                 analyses: analyses) == [.game(item.id, 3)])
         #expect(item.automaticPractice && !item.transferEligible)
         #expect(item.game.positions == history.boards)
         #expect(item.playerPlies == [1, 3])

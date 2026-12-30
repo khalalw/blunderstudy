@@ -33,7 +33,7 @@ import Foundation
             let exact = await EndgameTables.shared.confirmedChoices(items: games.filter(\.automaticPractice), analyses: analyses)
             guard !Task.isCancelled else { return nil }
             let prior = StudyAttempts(draft.attempts)
-            let due = draft.todayDecisions(in: games, analyses: analyses, now: now, prior: prior)
+            let due = draft.studyReviews(in: games, analyses: analyses, now: now, prior: prior)
             var decks = DailyDecks(practice: draft, games: games, analyses: analyses, session: next, now: now,
                                    prior: prior, due: due, endings: exact, reports: reports)
             guard !Task.isCancelled else { return nil }
@@ -109,7 +109,11 @@ extension Library {
             daily.current = .personal(id)
         }
         draft.daily = daily
-        return edit { $0 = draft }
+        // A pending analysis write can finish between planning and this save.
+        return edit {
+            $0 = draft
+            $0.recheckDecisionAnswers(in: gamesByID, analyses: analyses)
+        }
     }
 
     public func beginStudyReviews(minutes: Int, group: StudyReviewGroup? = nil, now: Date = .now) -> Bool {

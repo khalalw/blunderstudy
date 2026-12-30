@@ -169,7 +169,8 @@ struct InsightsTests {
                 let best = "b1c3"
                 let grade: Assessment.Grade = items.count < 3 ? .miss : .sound
                 let result = Assessment(best: best, bestLine: [best], playedLine: ["g1f3"], verdict: "Fixture",
-                    detail: "", stable: true, grade: grade, material: .init([], .clear, "Fixture"))
+                    detail: "", stable: true, grade: grade, material: .init([], .clear, "Fixture"),
+                    witness: .init(discovery: best, best: [best], played: ["g1f3"]))
                 var job = GameAnalysis(item)
                 try job.record(ReviewedMove(assessment: result, engine: "Fixture", checked: time), at: 2, in: item)
                 jobs[item.id] = job
