@@ -130,7 +130,8 @@ extension LibraryGame {
         guard let day = Self.pgnDate.date(from: raw), Self.pgnDate.string(from: day) == raw else { return raw }
         return day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt))
     }
-    // The player's move shows its result. An opponent move shows the player's next decision.
+    // The position after an opponent move still counts as seeing the next decision,
+    // independently of whose engine lines are being reviewed.
     func reviewedDecision(at ply: Int) -> Int? {
         guard (0...game.moves.count).contains(ply) else { return nil }
         if ply > 0 && game.positions[ply - 1].turn == side { return ply - 1 }
@@ -426,11 +427,16 @@ struct GameReview: View {
     private var game: Game { item.game }
     private var job: GameAnalysis? { library.analyses[item.id] }
     private var alternatives: [Int] {
-        (job?.results ?? [:]).compactMap { index, review in
-            review.assessment.best != game.moves[index].uci ? index : nil
-        }.sorted()
+        guard library.showsOpeningNames, let job else { return [] }
+        return game.moves.indices.filter { index in
+            guard !job.disputed(index), let result = job.reportMove(at: index)?.assessment else { return false }
+            return result.hasReviewLines && result.best != game.moves[index].uci
+        }
     }
 
+    // The inspector follows the selected move. At the initial position keep
+    // the player's first decision available if they are on move.
+    private var selectedIndex: Int? { ply > 0 ? ply - 1 : decisionIndex }
     private var decisionIndex: Int? { item.reviewedDecision(at: ply) }
 
     @State private var exploring = false
@@ -454,7 +460,7 @@ struct GameReview: View {
                 .whyNot($whyNot)
                 .preference(key: ReportPracticeKey.self, value: whyNot != nil)
                 .onChange(of: line) { _, value in
-                    if value != nil, !reportMode, let index = decisionIndex {
+                    if value != nil, exploring, let index = decisionIndex, index == ply {
                         library.revealedSolution(.game(item.id, index))
                     }
                 }
@@ -476,9 +482,9 @@ struct GameReview: View {
     }
 
     private func review(focused: Bool) -> some View {
-        let start = exploring ? ply : (reportMode ? (ply > 0 ? ply - 1 : nil) : decisionIndex)
+        let start = exploring ? ply : selectedIndex
         let variation = start.flatMap { index in
-            line.map { Replay(position: game.positions[index], line: $0, step: step) }
+            line.map { Replay(position: game.positions[index], line: $0, step: step, limit: $0.count) }
         }
         let index = variation == nil ? ply : start ?? ply
         let previous = variation?.previous ?? (index > 0 ? game.positions[index - 1] : nil)
@@ -496,7 +502,8 @@ struct GameReview: View {
                     VStack {
                         ChessBoard(position: game.positions[ply], side: item.side,
                                    highlight: ply > 0 ? game.moves[ply - 1] : nil, replayPly: ply, sound: .replay,
-                                   quality: game.quality(at: ply - 1, analysis: job), inspectPieces: true)
+                                   quality: library.showsOpeningNames ? game.quality(at: ply - 1, analysis: job) : nil,
+                                   inspectPieces: true)
                             .evaluationBar(boardScore, side: item.side)
                         HStack(spacing: 18) {
                             Button("Start", systemImage: "backward.end.fill") { go(0) }.disabled(ply == 0)
@@ -523,6 +530,7 @@ struct GameReview: View {
         }
         .onDisappear { cancel() }
         .onChange(of: engine.url) { _, _ in go(ply) }
+        .onChange(of: library.showsOpeningNames) { _, visible in if !visible { go(ply) } }
     }
 
     private var reviewHeader: some View {
@@ -607,27 +615,22 @@ struct GameReview: View {
                 }
                 if let finish = item.sparringFinish { Text(finish) }
                 Text(item.date).foregroundStyle(.secondary)
-                if line == nil, game.positions[ply].smallEnding {
+                if library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }
                 Divider()
                 moveList.frame(minHeight: 84)
                 if line != nil { Button("Back to game") { line = nil } }
-                if let index = decisionIndex {
-                    moveDetails(at: index)
-                } else {
-                    commentary
-                    ThreatControls()
+                if library.showsOpeningNames {
+                    if let index = selectedIndex {
+                        moveDetails(at: index)
+                    } else {
+                        ThreatControls()
+                    }
                 }
             }
             .deskPanel(14).frame(width: 312)
         }
-    }
-
-    // Review controls still belong to the player's decision. Commentary
-    // follows the selected move, even at the opponent's last turn.
-    private var commentary: some View {
-        GameCommentary(item: item, library: library, index: line == nil ? ply - 1 : decisionIndex ?? -1)
     }
 
     // Keep at least two clocked moves visible. Short reviews give their unused space
@@ -635,15 +638,16 @@ struct GameReview: View {
     private func moveDetails(at index: Int) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if ply == index, line == nil { commentary }
-                ReviewMenu(library: library, exercise: .game(item.id, index))
-                if line == nil, ply == index, game.positions[ply].labEnding {
+                if game.positions[index].turn == item.side {
+                    ReviewMenu(library: library, exercise: .game(item.id, index))
+                }
+                if line == nil, decisionIndex == ply, game.positions[ply].labEnding {
                     LabSaveButton(library: library, item: item, ply: ply).id(ply)
                 }
-                if !checking, let review = job?.results[index] {
+                if !checking, let review = job?.reportMove(at: index) {
                     savedReview(review, at: index)
                 } else {
-                    if ply != index { commentary }
+                    GameCommentary(item: item, library: library, index: ply - 1)
                     if checking {
                         Button("Cancel analysis") { cancel() }
                     } else if engine.url != nil {
@@ -666,42 +670,38 @@ struct GameReview: View {
 
     private func savedReview(_ review: ReviewedMove, at index: Int) -> some View {
         let result = review.assessment
+        let mover = game.positions[index].turn
+        let label = index == ply ? "Next" : (mover == item.side ? "You" : "Opponent")
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                if let quality = game.quality(at: index, analysis: job) {
-                    QualityMark(quality: quality).accessibilityHidden(true)
-                    Text(quality.rawValue).font(.headline)
-                } else if job?.disputed(index) != true {
-                    Text(result.verdict).font(.headline)
-                }
+                Text("\(label) · \(game.san[index])").font(.headline)
                 Spacer()
                 if engine.url != nil {
                     Button("Recheck", systemImage: "arrow.clockwise", action: evaluate)
                         .labelStyle(.iconOnly).help("Recheck with the current engine")
                 }
             }
-            Text("\(index == ply ? "Next · " : "")\(game.san[index])")
-                .font(.caption).foregroundStyle(.secondary)
-            if ply != index || line != nil { commentary }
+            if let quality = game.quality(at: index, analysis: job) {
+                HStack {
+                    QualityMark(quality: quality).accessibilityHidden(true)
+                    Text(quality.rawValue).font(.callout.weight(.medium))
+                }
+            } else if job?.disputed(index) != true {
+                Text(result.verdict).font(.callout.weight(.medium))
+            }
+            if ply != index || line != nil {
+                GameCommentary(item: item, library: library, index: index)
+            }
             ThreatControls()
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
                 Button("Review attacked piece") { inspecting = true }
             }
-            HStack {
-                Button("Played line") { line = result.playedLine; step = 1 }
-                if result.best != game.moves[index].uci {
-                    Button("Alternative") { line = result.mateOpportunity ?? result.bestLine; step = 1 }
-                } else if let other = result.comparison?.otherLine, !other.isEmpty {
-                    Button("Next best") { line = other; step = 1 }
+            if job?.disputed(index) == false, result.hasReviewLines {
+                ReviewLines(library: library, item: item, index: index, review: review, line: $line, step: $step)
+                if line?.first == result.best, let decision = Decision(.game(item.id, index), library: [item]) {
+                    ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
                 }
-            }.buttonStyle(DeskButton(wide: true, inset: 6))
-            if line?.first == result.best, job?.disputed(index) == false,
-               let decision = Decision(.game(item.id, index), library: [item]) {
-                ReportWhyNotButton(decision: decision, solution: result) { whyNot = $0 }
             }
-        }
-        .onChange(of: "\(item.id)-\(index)-\(review.checked.timeIntervalSinceReferenceDate)", initial: true) {
-            library.revealedSolution(.game(item.id, index))
         }
     }
 
@@ -744,8 +744,8 @@ struct GameReview: View {
     }
 
     private func moveCell(_ index: Int, clock: String?) -> some View {
-        let quality = game.quality(at: index, analysis: job)
-        let review = job?.disputed(index) == false ? job?.reportMove(at: index) : nil
+        let quality = library.showsOpeningNames ? game.quality(at: index, analysis: job) : nil
+        let review = library.showsOpeningNames && job?.disputed(index) == false ? job?.reportMove(at: index) : nil
         let mover = game.positions[index].turn
         let score = review?.assessment.replayEvaluation(mover: mover)
         let selected = ply == index + 1
@@ -794,7 +794,7 @@ struct GameReview: View {
     }
 
     private func evaluate() {
-        guard let index = decisionIndex else { return }
+        guard let index = selectedIndex else { return }
         checking = true
         line = nil
         error = nil

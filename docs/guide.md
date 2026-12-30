@@ -133,7 +133,11 @@ In **Games**, search by player, date, result, time control or [opening name or E
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
-Select a move by either side to read what it did. A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Even without a complete search, comments can point out a mate threat, a pin, a change in the center or a rook taking an open file. A pin alone doesn’t mean a piece is lost. Reading the commentary never starts a search.
+Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** to return. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
+
+Choose **Check** or **Recheck** in the move list for a fresh local comparison of that move. Only your own moves count toward personal practice and statistics.
+
+A comment can name a better move even when the move you played stays out of **Key moments**. For example, “Qe2+ was better, but you’re still winning.” For an inaccuracy, the comment can name a slightly better move. Hover over the text for numbers and engine details. Even without a complete search, comments can point out a mate threat, a pin, a change in the center or a rook taking an open file. A pin alone doesn’t mean a piece is lost. Reading the commentary never starts a search.
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn.” [See the position](images/review-bb6-after.png).
 

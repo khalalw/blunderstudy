@@ -321,25 +321,34 @@ struct AnalysisJobs {
     }
 
     func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
-        guard let name = engine.name,
+        guard let name = engine.name, let session = engine.interactiveSession,
               let current = library.gamesByID[item.id], current.imported == item.imported,
-              let decision = Decision(.game(item.id, ply), library: [current]) else {
-            throw EngineProbe.Failure.invalidRequest
-        }
-        // Report completion requests missing scores only. Reserve the extra
-        // matched pair for an explicit recheck of an already scored move.
+              current.game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
         let generation = library.analyses[item.id]?.generation
-        let recheck = library.analyses[item.id]?.results[ply]?.assessment.scores != nil
-        let result = try await engine.review(decision, recheck: recheck)
+        let previous = library.analyses[item.id]?.reportMove(at: ply)
+        let result: Assessment
+        if let decision = Decision(.game(item.id, ply), library: [current]) {
+            // Only explicit rechecks of player moves get the extra material defense comparison.
+            result = try await engine.review(decision, recheck: previous?.assessment.scores != nil)
+        } else {
+            result = try await engine.checkReply(current.game, ply: ply)
+        }
         try Task.checkCancellation()
         let committed = try await library.checkpoint {
-            guard library.gamesByID[item.id]?.imported == item.imported,
-                  library.analyses[item.id]?.generation == generation else { throw CancellationError() }
+            guard engine.interactiveSession == session, library.gamesByID[item.id]?.imported == item.imported,
+                  library.analyses[item.id]?.generation == generation,
+                  library.analyses[item.id]?.reportMove(at: ply)?.checked == previous?.checked
+            else { throw CancellationError() }
             var job = library.analyses[item.id] ?? GameAnalysis(item)
-            guard job.results[ply] == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
-                throw CancellationError()
+            let review = ReviewedMove(assessment: result, engine: name, checked: .now)
+            if current.game.positions[ply].turn == current.side {
+                guard previous == nil || !library.practice.needsReviewSource(item.id, ply: ply) else {
+                    throw CancellationError()
+                }
+                try job.record(review, at: ply, in: current)
+            } else {
+                try job.recordReply(review, at: ply, in: current)
             }
-            try job.record(ReviewedMove(assessment: result, engine: name, checked: .now), at: ply, in: current)
             return [job]
         }
         try Task.checkCancellation()

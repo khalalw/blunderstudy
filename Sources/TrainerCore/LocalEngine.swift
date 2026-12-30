@@ -755,6 +755,17 @@ public final class LocalEngine {
         return try await operation()
     }
 
+    /// Explicit opponent checks use the same foreground worker as the player's
+    /// checks. Rerun both searches even if a report already has this position.
+    func checkReply(_ game: Game, ply: Int) async throws -> Assessment {
+        guard game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
+        return try await foreground {
+            try await run(position: game.positions[ply], move: game.moves[ply]) { executable in
+                try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply, worker: worker)
+            }
+        }
+    }
+
     func review(_ decision: Decision, recheck: Bool = false) async throws -> Assessment {
         try await foreground {
             try await reviewGame(decision, worker: worker, attackCheck: recheck ? .recheck : .automatic)

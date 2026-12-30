@@ -154,6 +154,72 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [BoardPerspective.white, .black])
+    func opponentReplayFollowsTheSelectedMoveThroughTheFinalTurn(side: BoardPerspective) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let white = side == .white
+        let raw = white ? "1.f3 e5 2.g4 Qh4# 0-1" : "1.f3 e5 2.g4 0-1"
+        let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+        let item = LibraryGame(game: game, side: side, imported: .distantPast)
+        library.confirmImport([item])
+        let index = white ? 1 : 0
+        let best = white ? ["d7d5", "d2d4"] : ["e2e4", "c7c5"]
+        let played = white ? ["e7e5", "g2g4"] : ["f2f3", "e7e5"]
+        var job = GameAnalysis(item)
+        func saved(_ moves: [String], better: [String]? = nil) -> ReviewedMove {
+            let top = better ?? moves
+            let result = Assessment(best: top[0], bestLine: top, playedLine: moves, verdict: "", detail: "",
+                                    stable: true, scores: .init(earlyBest: 1100, earlyPlayed: 1000,
+                                                                 best: 1100, played: 1000, agreed: true))
+            return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+        }
+        try job.recordReply(saved(played, better: best), at: index, in: item)
+        try job.record(saved([played[1]]), at: index + 1, in: item)
+        try job.recordReply(saved([game.moves[index + 2].uci]), at: index + 2, in: item)
+        library.checkpoint([job])
+
+        try await mounted(GameReview(item: item, library: library, startPly: index + 1, back: {}), library: library) { window in
+            window.setContentSize(NSSize(width: 1300, height: 1000))
+            let host = try #require(window.contentView)
+            @MainActor func choose(_ label: String) async throws {
+                let control = try #require(whyNotControl(label, in: host), "Missing \(label)")
+                try #require(control.accessibilityPerformPress?() == true)
+                await refresh(window)
+            }
+            for mode in ["Game report", "Move list"] {
+                try await choose(white ? "Best, d5 d4" : "Best, e4 c5")
+                try expectBottom(side, in: controls(window))
+                #expect(controls(window)[white ? "d5, Black Pawn" : "e4, White Pawn"] != nil)
+                try #require(try await key(window, "\u{f703}", code: 124))
+                #expect(controls(window)[white ? "d4, White Pawn" : "c5, Black Pawn"] != nil)
+                try await choose(white ? "Played, e5 g4" : "Played, f3 e5")
+                try #require(try await key(window, "\u{f702}", code: 123))
+                #expect(controls(window)[white ? "e7, Black Pawn" : "f2, White Pawn"] != nil)
+                try await choose("Back to game")
+                #expect(controls(window)[white ? "e5, Black Pawn" : "f3, White Pawn"] != nil)
+                #expect(whyNotControl("Compare a move", in: host) == nil)
+                #expect(!labels(host).contains("Save for review"))
+                try await press(window, mode)
+            }
+            try await press(window, "End")
+            try await choose("Played · best, \(game.san[index + 2])")
+            try await choose("Back to game")
+            try await press(window, "Next alternative (1)")
+            #expect(whyNotControl(white ? "Best, d5 d4" : "Best, e4 c5", in: host) != nil)
+            #expect(library.practice.measurements?.reveals.isEmpty != false)
+            #expect(library.practice.attempts.isEmpty)
+            try #require(library.edit { $0.start(items: [.game(item.id, index + 1)], minutes: 0) })
+            await refresh(window)
+            for mode in ["Game report", "Move list"] {
+                #expect(whyNotControl("Played", in: host) == nil)
+                #expect(whyNotControl("Best", in: host) == nil)
+                #expect(controls(window)["Next alternative (1)"] == nil)
+                try await press(window, mode)
+            }
+        }
+    }
+
     @Test func currentMissAndOpponentCommentFollowReplayButStayOutOfPractice() async throws {
         let library = Library()
         library.useTemporaryLibrary()

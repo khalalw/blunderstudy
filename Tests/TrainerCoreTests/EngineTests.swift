@@ -166,6 +166,35 @@ struct EngineTests {
         """).resolvingSymlinksInPath()
     }
 
+    @MainActor @Test func checkingAnOpponentMoveSavesFreshLinesWithoutCreatingPlayerResults() async throws {
+        let file = try reviewFixture()
+        let log = file.appendingPathExtension("log")
+        let engine = LocalEngine()
+        defer {
+            engine.disconnect()
+            for url in [file, log] { try? FileManager.default.removeItem(at: url) }
+        }
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.d4 e5 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        library.confirmImport([item])
+        try await engine.connect(file)
+        try await library.checkMove(0, in: item, using: engine)
+        let requests = try String(contentsOf: log, encoding: .utf8)
+        try #require(!requests.isEmpty)
+        try await library.checkMove(0, in: item, using: engine)
+        #expect(try String(contentsOf: log, encoding: .utf8) == requests + requests)
+        let job = try #require(library.analyses[item.id])
+        let result = try #require(job.reportMove(at: 0)?.assessment)
+        #expect(result.bestLine == ["e2e4", "e7e5"] && result.playedLine == ["d2d4", "e7e5"])
+        #expect(result.replayComparison(mover: .white) == "+1.0 → -3.0")
+        #expect(result.replayComparison(mover: .black) == "-1.0 → +3.0")
+        #expect(job.earlier?[0]?.count == 1 && job.results.isEmpty)
+        #expect(job.validate(in: item))
+        #expect(!GameReport(item: item, analysis: job).canPractice(0, item: item))
+    }
+
     private func reviewDecision(_ history: String) throws -> Decision {
         let pgn = Data("\(history) 3.e4 e5 1-0".utf8)
         let game = try #require(PGN.parse(pgn).games.first)
