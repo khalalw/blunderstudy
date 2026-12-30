@@ -167,13 +167,15 @@ struct OfflineAnalysisCoverageTests {
                 let unit = try #require(pool.running[0])
                 let ticket = unit.ticket
                 let item = try #require(library.gamesByID[ticket.gameID])
+                let phase = AnalysisPhase.current(games: games, analyses: library.analyses, reporting: [])
                 if verified < 30 {
+                    #expect(phase == .recent)
                     #expect(recent.contains(item.id))
                 } else {
                     #expect(!recent.contains(item.id))
-                    if !ticket.isDraft, older.contains(where: { library.analyses[$0.id]?.pending(in: $0).isEmpty == false }) {
-                        #expect(item.playerPlies.contains(ticket.ply))
-                    }
+                    let playerPending = older.contains { library.analyses[$0.id]?.pending(in: $0).isEmpty == false }
+                    #expect(phase == (playerPending ? .players : .replies))
+                    if !ticket.isDraft { #expect(item.playerPlies.contains(ticket.ply) == playerPending) }
                 }
                 if ticket.isDraft { drafted.insert(item.id) } else { verified += 1 }
                 await unit.task.value
