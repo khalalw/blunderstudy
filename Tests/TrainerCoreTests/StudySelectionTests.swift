@@ -102,7 +102,9 @@ struct StudySelectionTests {
         let exercise = Exercise.game(game.id, 2)
         var practice = Practice()
         practice.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-86_400))
+        let original = practice
         await checkToday(practice, game: game, analyses: [:], due: [], excluded: exercise)
+        #expect(practice.savedReviews(in: [game], analyses: [:], now: now).waiting == [exercise])
 
         let confirmed = try confirmedPracticeAnalyses([game])
         var result = try #require(confirmed[game.id]?.results[2]?.assessment)
@@ -111,6 +113,8 @@ struct StudySelectionTests {
         try unconfirmed.record(.init(assessment: result, engine: "Fixture", checked: now), at: 2, in: game)
         let jobs = [game.id: unconfirmed]
         await checkToday(practice, game: game, analyses: jobs, due: [], excluded: exercise)
+        let pending = practice.savedReviews(in: [game], analyses: jobs, now: now)
+        #expect(pending.waiting == [exercise] && pending.available.isEmpty && pending.dueCount == 0)
         #expect(practice.availableReviews(in: [game], analyses: jobs, now: now).isEmpty)
         #expect(await practice.reviewBatch(.saved, games: [game], analyses: jobs, now: now) == nil)
         #expect(await practice.reviewBatch(.personal, games: [game], analyses: jobs, now: now) == nil)
@@ -118,7 +122,39 @@ struct StudySelectionTests {
         #expect(practice.dueDate(exercise) == now && practice.reviewList == [exercise])
 
         await checkToday(practice, game: game, analyses: confirmed, due: [exercise])
+        let ready = practice.savedReviews(in: [game], analyses: confirmed, now: now)
+        #expect(ready.waiting.isEmpty && ready.available == [exercise] && ready.dueCount == 1)
         #expect(practice.availableReviews(in: [game], analyses: confirmed, now: now, dueOnly: true) == [exercise])
+        #expect(practice == original)
+    }
+
+    @Test func savedReviewsExcludeHeldAndBlockedDecisionsAndCountOnlyPlayableDueCards() throws {
+        let game = try item(.white, moves: "1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.d3 d6 1-0")
+        let jobs = try confirmedPracticeAnalyses([game])
+        let ready = Exercise.game(game.id, 2), held = Exercise.game(game.id, 4)
+        let waiting = Exercise.game(game.id, 6), blocked = Exercise.punish(game.id, 2)
+        let later = Exercise.sample(Sample.all[0].id)
+        var practice = Practice()
+        for exercise in [ready, held, blocked] {
+            practice.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-86_400))
+        }
+        practice.scheduleReview(waiting, days: 1, now: now)
+        practice.scheduleReview(later, days: 2, now: now)
+        let until = now.addingTimeInterval(10)
+        practice.reservations = [held: until]
+        let original = practice
+
+        let saved = practice.savedReviews(in: [game], analyses: jobs, now: now)
+        #expect(saved.available == [ready, later] && saved.waiting == [waiting] && saved.dueCount == 1)
+        #expect(saved.available == practice.availableReviews(in: [game], analyses: jobs, now: now))
+        let released = practice.savedReviews(in: [game], analyses: jobs, now: until)
+        #expect(released.waiting == [held, waiting] && released.dueCount == 1)
+        #expect(practice == original)
+
+        practice.scheduleReview(waiting, days: nil)
+        let removed = practice.savedReviews(in: [game], analyses: jobs, now: until)
+        #expect(removed.waiting == [held] && removed.available == saved.available)
+        #expect(practice.dueDate(waiting) == nil && practice.dueDate(held) == original.dueDate(held))
     }
 
     @Test func todayStartsThePlayableReviewWhileTrainKeepsTheOlderLoss() async throws {

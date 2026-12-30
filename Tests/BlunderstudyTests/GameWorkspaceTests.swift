@@ -1143,6 +1143,51 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func waitingReviewOpensTheSavedPositionAndBecomesPlayableAfterConfirmation() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let card = Exercise.game(item.id, 2)
+        library.confirmImport([item], analyze: false)
+        try #require(library.edit { $0.scheduleReview(card, days: 1, now: .distantPast) })
+        let due = try #require(library.practice.dueDate(card))
+        let saved = StartView(library: library, sync: .constant(SyncRequests()), manual: true, training: .constant(false),
+                              page: .constant(.train), focus: .constant(.saved), startCoordinates: { _ in })
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(saved, library: library) { window in
+            let host = try #require(window.contentView)
+            let waiting = "1 waiting for a confirmed answer"
+            try await host.waitForUI { whyNotControl(waiting, in: host) != nil }
+            try await press(window, waiting)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Not analyzed yet") }
+            #expect(whyNotControl("Review saved decisions", in: host) == nil)
+            try await press(window, "Open in game")
+            try await host.waitForUI { whyNotControl("Back to Practice", in: host) != nil }
+            #expect(whyNotControl("e5, Black Pawn", in: host) != nil)
+            #expect(whyNotControl("g2, White Pawn", in: host) != nil)
+            try await press(window, "Back to Practice")
+            try await host.waitForUI { whyNotControl(waiting, in: host) != nil }
+            if whyNotControl("Open in game", in: host) == nil { try await press(window, waiting) }
+
+            var job = GameAnalysis(item)
+            let unclear = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4"],
+                                     verdict: "Inconclusive", detail: "", stable: false)
+            try job.record(.init(assessment: unclear, engine: "Fixture", checked: .now), at: 2, in: item)
+            library.checkpoint([job])
+            try await host.waitForUI { accessiblePracticeText(host).contains("Stockfish didn’t settle on one best move") }
+            #expect(whyNotControl("Review saved decisions", in: host) == nil)
+            let confirmed = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                                       verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                       witness: .init(discovery: "e2e4", best: ["e2e4"], played: ["g2g4"]))
+            try job.record(.init(assessment: confirmed, engine: "Fixture", checked: .now), at: 2, in: item)
+            library.checkpoint([job])
+            try await host.waitForUI { whyNotControl("Review saved decisions", in: host) != nil }
+            #expect(whyNotControl(waiting, in: host) == nil)
+            #expect(library.practice.dueDate(card) == due && library.practice.attempts.isEmpty)
+        }
+    }
+
     @Test func latestGameTriesMovesInReviewAndReturnsToTheFork() async throws {
         let (library, _) = try gameWithSavedMiss()
         let today = StartView(library: library, sync: .constant(SyncRequests()), manual: false, training: .constant(false),

@@ -154,6 +154,11 @@ extension MaterialTests {
         jobs[protected.id]?.toggleDispute(4)
         let adjusted = practice.queue(personal: true, library: entries, minutes: 10, now: time, analyses: jobs)
         #expect(!adjusted.contains(.game(protected.id, 4)))
+
+        var bookmarked = practice
+        bookmarked.scheduleReview(.game(protected.id, 4), days: 1, now: time)
+        let saved = bookmarked.savedReviews(in: entries, analyses: jobs, now: time)
+        #expect(saved.available.isEmpty && saved.waiting.isEmpty)
     }
 
     @Test func priorityRequiresTenDifferentPositionsAndThreeGames() throws {

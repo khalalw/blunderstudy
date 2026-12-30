@@ -14,6 +14,13 @@ public struct DueReviews: Sendable {
     public init() {}
 }
 
+/// Saved decisions keep their schedule while waiting for a verified answer.
+package struct SavedReviews: Sendable {
+    package let available: [Exercise]
+    package let waiting: [Exercise]
+    package let dueCount: Int
+}
+
 extension Practice {
     struct Reminder: Codable, Sendable, Equatable {
         var due: Date
@@ -99,10 +106,24 @@ extension Practice {
 
     public func availableReviews(in games: [LibraryGame], analyses: [String: GameAnalysis],
                                  now: Date = .now, dueOnly: Bool = false) -> [Exercise] {
+        savedReviews(in: games, analyses: analyses, now: now, dueOnly: dueOnly).available
+    }
+
+    package func savedReviews(in games: [LibraryGame], analyses: [String: GameAnalysis],
+                              now: Date = .now, dueOnly: Bool = false) -> SavedReviews {
         let index = games.indexed
-        return scheduledReviews(in: index, analyses: analyses, now: now, dueOnly: dueOnly).filter {
-            hasDecisionAnswer($0, in: index, analyses: analyses)
+        let scheduled = schedule
+        var available = [Exercise](), waiting = [Exercise]()
+        var dueCount = 0
+        for exercise in scheduledReviews(in: index, analyses: analyses, now: now, dueOnly: dueOnly) {
+            if hasDecisionAnswer(exercise, in: index, analyses: analyses) {
+                available.append(exercise)
+                if let due = scheduled[exercise]?.due, due <= now { dueCount += 1 }
+            } else {
+                waiting.append(exercise)
+            }
         }
+        return SavedReviews(available: available, waiting: waiting, dueCount: dueCount)
     }
 
     private func scheduledReviews(in index: [String: LibraryGame], analyses: [String: GameAnalysis],
