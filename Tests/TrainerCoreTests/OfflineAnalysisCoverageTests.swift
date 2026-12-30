@@ -41,6 +41,7 @@ struct OfflineAnalysisCoverageTests {
                 position*" moves e2e4") best=e7e5 ;;
                 position*) best=e2e4 ;;
                 go*)
+                    if [ -f "$0.hold" ]; then continue; fi
                     root=$best
                     case "$line" in
                         *searchmoves*" a1a4"*) root=a1a4 ;;
@@ -62,6 +63,49 @@ struct OfflineAnalysisCoverageTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         try await engine.connect(file)
         try await test(engine, folder)
+    }
+
+    @Test(arguments: [false, true])
+    func immediateRecheckWaitsForCancelledMoveOrReport(report: Bool) async throws {
+        try await withEngine { engine, folder in
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("test.sqlite"))
+            let item = try example(.white)
+            library.confirmImport([item])
+            try await library.checkMove(0, in: item, using: engine)
+            let original = try #require(library.analyses[item.id]?.results[0])
+            let hold = folder.appendingPathComponent("simulator.hold")
+            try Data().write(to: hold)
+            let first = Task {
+                if report {
+                    try await library.buildReport(for: item, using: engine)
+                } else {
+                    try await library.checkMove(0, in: item, using: engine)
+                }
+            }
+            defer { first.cancel() }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while engine.localRunning == 0 && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(engine.localRunning > 0 && library.reportingGames.contains(item.id))
+            if report {
+                do {
+                    try await library.checkMove(0, in: item, using: engine)
+                    Issue.record("A running report lost its reservation")
+                } catch Library.ReviewInProgress.report {
+                    #expect(Library.ReviewInProgress.report.localizedDescription.contains("report is running"))
+                }
+            }
+            first.cancel()
+            try FileManager.default.removeItem(at: hold)
+            // Intentionally start the next check before awaiting the old task.
+            try #require(library.reportingGames.contains(item.id))
+            try await library.checkMove(0, in: item, using: engine)
+            await #expect(throws: CancellationError.self) { try await first.value }
+            let saved = try #require(library.analyses[item.id])
+            #expect(saved.earlier?[0]?.count == 1 && saved.earlier?[0]?.first?.checked == original.checked)
+            #expect(saved.results[0]?.checked != original.checked && library.reportingGames.isEmpty)
+            #expect(saved.reportMove(at: 1) == nil && saved.reportMove(at: 2) == nil)
+        }
     }
 
     @Test func cancelledDraftReleasesItsReservationAndReopenedReportNeedsNoSearch() async throws {

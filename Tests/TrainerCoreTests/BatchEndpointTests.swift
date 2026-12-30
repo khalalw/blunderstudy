@@ -554,9 +554,11 @@ struct BatchEndpointTests {
         let reopened = EngineConnection(preferences: defaults)
         await reopened.restore()
         #expect(reopened.availableWorker != nil && reopened.workerConfigurationError != nil)
+        #expect(reopened.workerNeedsPermission)
         #expect(!reopened.workerRemembered && !reopened.engine.remoteScreening)
         await reopened.usePersistentWorker()
         #expect(reopened.engine.remoteScreening && reopened.workerConfigurationError == nil)
+        #expect(!reopened.workerNeedsPermission)
         #expect(EngineConnection(preferences: defaults).workerRemembered)
     }
 

@@ -80,18 +80,17 @@ struct BatchWorkerTests {
         #expect(engine.localRunning == 0 && engine.workerRunning == 0)
     }
 
-    @Test func privateGamesAndInterruptedRequestsKeepLocalEvidence() async throws {
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let library = try await open()
+    private func simulatedWorker(waitForQuit: Bool = false) async throws -> (LocalEngine, BatchWorker, URL) {
         let file = dir.appendingPathComponent("simulator")
-        // Simulate a disconnect after the first search request. Only record
-        // that a request arrived, never its contents.
+        // On the first search, either disconnect or wait for cancellation.
+        // Only record that a request arrived, never its contents.
         let script = """
         #!/bin/sh
         if [ "$1" = remote ]; then
             echo 'blunderstudy-worker-v1 \(stub.digest) \(BatchWorker.network) \(stub.name)'
             IFS= read -r line || exit 1
             case "$line" in *'"search"'*) echo x >> "$0.received" ;; esac
+            if [ "$2" = wait ]; then IFS= read -r line; fi
             exit 1
         fi
         while IFS= read -r line; do
@@ -114,10 +113,17 @@ struct BatchWorkerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         let engine = LocalEngine(preferences: try #require(UserDefaults(suiteName: UUID().uuidString)))
         try await engine.connect(file)
-        defer { engine.disconnect() }
-        let batch = BatchWorker(testExecutable: file, arguments: ["remote"], name: stub.name, digest: stub.digest)
-        let marker = file.appendingPathExtension("received")
+        let batch = BatchWorker(testExecutable: file, arguments: waitForQuit ? ["remote", "wait"] : ["remote"],
+                                name: stub.name, digest: stub.digest)
         engine.workerCount = 1
+        return (engine, batch, file.appendingPathExtension("received"))
+    }
+
+    @Test func privateGamesAndInterruptedRequestsKeepLocalEvidence() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let (engine, batch, marker) = try await simulatedWorker()
+        defer { engine.disconnect() }
         engine.useBatchWorker(batch, plan: plan())
 
         func example(localOnly: Bool) throws -> LibraryGame {
@@ -151,6 +157,71 @@ struct BatchWorkerTests {
         #expect(!engine.remoteScreening && engine.workerVerified == 0)
         #expect(library.analyses[item.id]?.earlier?[1]?.count == 1)
         #expect(try String(contentsOf: marker, encoding: .utf8) == "x\nx\nx\n")
+    }
+
+    private func wait(until ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(ready())
+    }
+
+    @Test(arguments: [false, true])
+    func lowPowerRechecksOnTheMacUnlessCancelled(cancel: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let (engine, batch, marker) = try await simulatedWorker(waitForQuit: true)
+        defer { engine.disconnect() }
+        let game = try #require(PGN.parse(Data("1.e4 e5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        library.confirmImport([item])
+        try await library.checkMove(1, in: item, using: engine)
+        let original = try #require(library.analyses[item.id]?.reportMove(at: 1))
+        engine.useBatchWorker(batch, plan: plan())
+
+        let check = Task { try await library.checkMove(1, in: item, using: engine) }
+        defer { check.cancel() }
+        try await wait { FileManager.default.fileExists(atPath: marker.path) }
+        try #require(engine.workerRunning == 1)
+        engine.updatePool(hold: .lowPower, reduced: false)
+        if cancel { check.cancel() }
+        try await wait { library.reportingGames.isEmpty }
+        if cancel {
+            await #expect(throws: CancellationError.self) { try await check.value }
+            #expect(library.analyses[item.id]?.reportMove(at: 1)?.checked == original.checked)
+            #expect(library.analyses[item.id]?.earlier == nil)
+        } else {
+            try await check.value
+            #expect(library.analyses[item.id]?.reportMove(at: 1)?.engine == engine.name)
+            #expect(library.analyses[item.id]?.earlier?[1]?.map(\.checked) == [original.checked])
+        }
+        #expect(engine.workerHold == .lowPower && engine.remoteScreening && engine.workerNotice == nil)
+        #expect(engine.workerRunning == 0 && engine.workerReturned == 0 && engine.workerVerified == 0)
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "x\n")
+    }
+
+    @Test func lowPowerReleasesQueuedMoveButResumesReport() async throws {
+        let pool = AnalysisWorkers(limit: 1, batch: stub)
+        var starts = 0
+        let report = Task {
+            try await pool.run(.requested) { _ in
+                starts += 1
+                if starts == 1 { try await Task.sleep(for: .seconds(10)) }
+            }
+        }
+        defer { report.cancel() }
+        try await wait { starts == 1 }
+        let move = Task {
+            try await pool.run(.manual) { _ in Issue.record("Admitted a paused move") }
+        }
+        defer { move.cancel() }
+        try await wait { pool.waitingCount == 1 }
+        pool.update(hold: .lowPower, reduced: false)
+        try #require(pool.waitingCount == 0)
+        await #expect(throws: CancellationError.self) { try await move.value }
+        try await wait { pool.waitingCount == 1 }
+        pool.update(hold: nil, reduced: false)
+        try await report.value
+        #expect(starts == 2 && pool.waitingCount == 0)
     }
 
     @Test func coldPoolBoundsSSHHandshakesAndCancelsWaiters() async throws {
