@@ -198,7 +198,8 @@ extension Practice {
     private func highlight(_ turn: StudyReturn, number: Int, games: [String: LibraryGame]) -> DailyHighlight? {
         guard turn.finished, let card = studyCards?.first(where: { $0.id == turn.cardID }),
               let source = studies.first(where: { $0.id == card.studyID }),
-              let line = try? source.legalLine(in: source.gameID.flatMap { games[$0] }, at: card.decision.prefix),
+              let line = try? source.legalLine(in: source.gameID.flatMap { games[$0] },
+                                              at: turn.continuation?.path ?? card.decision.prefix),
               line.board.practiceKey == card.decision.key else { return nil }
         let saved = turn.responses ?? card.decision.answers
         let replies = saved.compactMap { line.board.parse($0) }

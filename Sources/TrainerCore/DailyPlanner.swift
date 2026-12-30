@@ -157,15 +157,13 @@ struct DailyPlanner: Sendable {
             for card in practice.studyDue(games: index, at: now) {
                 let board = card.position
                 guard available(board, due: card.due) else { continue }
-                var use = DailyUse(game: card.gameID, relatedGames: card.relatedGames, board: board.practiceKey,
-                                   family: board.needsTables ? board.labFamily : nil)
-                let origins = Set(use.allGames.compactMap { linkedGame($0) })
+                let use = card.use(in: index)
+                let origins = use.sources ?? []
                 if session.studiesOnly != true,
                    use.allGames.contains(where: { blocks(usedGames[$0], due: card.due) }) ||
                    origins.contains(where: { blocks(sources[$0], due: card.due) }) {
                     continue
                 }
-                use.sources = origins
                 let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
                                      use: use, study: StudyReturn(cardID: card.id))
                 candidates.append(DailyChoice(slot: slot, due: card.due, seconds: pace(.study)))

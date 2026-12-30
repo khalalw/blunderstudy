@@ -12,6 +12,8 @@ A game, an exercise and a position answer different questions. A game records wh
 
 Synced games qualify for automatic practice in rated rapid or blitz. File-only games have broader eligibility. Keep manual reviews. [Automatic selection](../Sources/TrainerCore/StudySelection.swift) screens out positions already lost with best play for the solver. With a material deficit of three points or more, require evidence of a credible save or a verified task. Exclusion preserves the source and review date. Local Sparring can supply practice, but stays separate from human results and opponent timing data. Reference games, notebook studies and repertoire lines have their own histories.
 
+[Study recall](../Sources/TrainerCore/StudyContinuation.swift) can link up to five due decisions in one line. A shared position accepts replies from compatible chapters. Continue only along an enrolled move order, choosing a due opponent branch that favors missed or less practiced decisions. Save each grade, elapsed time and the next prompt together. A paused line resumes from its saved path. Earlier decisions retain their own grades if the player misses or skips the next one.
+
 ## Grading
 
 ### Search and comparison

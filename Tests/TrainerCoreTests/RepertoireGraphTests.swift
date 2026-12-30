@@ -96,6 +96,41 @@ struct RepertoireGraphTests {
         #expect(try matches([entry.position.playing(proposed).practiceKey]).map(\.studyID) == [book.id])
     }
 
+    @Test func shortBranchesCountTheSelectedSideFromTheLastSplit() throws {
+        var study = try chapter("1.d4 d5 2.c4 e6 3.Nc3 Nf6 (3...c5 4.cxd5 exd5) (3...Be7) 4.Bg5 Be7 5.e3 O-O 6.Nf3 *")
+        let white = try StudyLineGraph(study: study, item: nil)
+        #expect(white.shortBranches.map(\.moves) == [0, 1])
+        #expect(white.shortBranches.first?.id.last == "f8e7")
+        #expect(white.shortBranches.last?.id.last == "e6d5")
+        study.repertoireSide = .black
+        let black = try StudyLineGraph(study: study, item: nil)
+        #expect(black.shortBranches.map(\.moves) == [1, 2])
+        study.repertoireSide = nil
+        #expect(try StudyLineGraph(study: study, item: nil).shortBranches.isEmpty)
+
+        let mate = try chapter("1.f3 e5 2.g4 Qh4# *")
+        #expect(try StudyLineGraph(study: mate, item: nil).shortBranches.isEmpty)
+    }
+
+    @Test(arguments: BoardPerspective.allCases)
+    func shortBranchesSkipAnEndingWhenAnotherMoveOrderContinues(_ side: BoardPerspective) throws {
+        // The traversal visits the unfinished main line before the continuation.
+        let study = try chapter("1.d4 (1.c4 Nf6 2.d4 e6) Nf6 2.c4 *", side: side)
+        let graph = try StudyLineGraph(study: study, item: nil)
+        let other = ["c2c4", "g8f6", "d2d4"]
+        #expect(graph.otherPaths(to: study.mainLine) == [other])
+        #expect(graph.shortBranches.map(\.id) == [other + ["e7e6"]])
+    }
+
+    @Test(arguments: BoardPerspective.allCases)
+    func shortBranchesKeepBothMoveOrdersWhenNeitherContinues(_ side: BoardPerspective) throws {
+        let study = try chapter("1.d4 (1.c4 Nf6 2.d4) Nf6 2.c4 *", side: side)
+        let graph = try StudyLineGraph(study: study, item: nil)
+        let other = ["c2c4", "g8f6", "d2d4"]
+        #expect(graph.otherPaths(to: study.mainLine) == [other])
+        #expect(graph.shortBranches.map(\.id) == [study.mainLine, other])
+    }
+
     @Test func cancellationStopsGraphTraversal() async throws {
         let study = try chapter("1.e4 e5 *")
         let task = Task {

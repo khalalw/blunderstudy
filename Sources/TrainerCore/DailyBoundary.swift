@@ -88,15 +88,8 @@ extension Library {
         case .study:
             guard let id = choice.slot.study?.cardID,
                   let prompt = practice.studyDue(games: gamesByID, at: now).first(where: { $0.id == id }),
-                  let source = practice.studies.first(where: { $0.id == prompt.studyID }) else { return false }
-            draft.exposeStudy(source, board: prompt.position, ply: prompt.path.count, at: now)
-            daily.slot?.use.relatedGames = prompt.relatedGames
-            let responses = prompt.answers.map(\.uci)
-            if !prompt.linkedIDs.isEmpty || responses != practice.studyCards?.first(where: { $0.id == id })?.decision.answers {
-                daily.slot?.study?.linkedIDs = prompt.linkedIDs
-                daily.slot?.study?.responses = responses
-            }
-            daily.current = .study(id)
+                  draft.installStudy(prompt, in: session, games: gamesByID, now: now) else { return false }
+            return edit { $0 = draft }
         case .reference: break
         case .ending: return false // Legacy turns can resume, but never start here.
         default:
@@ -124,11 +117,9 @@ extension Library {
         guard let first = due.first else { return false }
         let session = DailySession(minutes: minutes, count: due.count, studiesOnly: true, samples: false,
                                    seed: .random(in: .min ... .max))
-        let use = DailyUse(game: first.gameID, board: first.position.practiceKey)
-        let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
-                             use: use, study: StudyReturn(cardID: first.id))
-        return install(DailyChoice(slot: slot, due: first.due, seconds: practice.dailyPace(.study)),
-                       session: session, now: now)
+        var draft = practice
+        guard draft.installStudy(first, in: session, games: gamesByID, now: now) else { return false }
+        return edit { $0 = draft }
     }
 
     @discardableResult

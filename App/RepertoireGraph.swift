@@ -11,6 +11,7 @@ struct RepertoireGraph: View {
 
     private struct Request: Equatable {
         let id: UUID
+        let side: BoardPerspective?
         let paths: [[String]]
         let hidden: Set<String>
     }
@@ -18,7 +19,8 @@ struct RepertoireGraph: View {
     @State private var snapshot: (Request, StudyLineGraph?)?
 
     var body: some View {
-        let request = Request(id: study.id, paths: study.nodes.map(\.id), hidden: library.hiddenLabBoards)
+        let request = Request(id: study.id, side: study.repertoireSide, paths: study.nodes.map(\.id),
+                              hidden: library.hiddenLabBoards)
         Group {
             if let snapshot, snapshot.0 == request {
                 if let graph = snapshot.1 {
@@ -125,6 +127,17 @@ private struct LineMap: View {
             }
             .onChange(of: folded) { center(current, height: height) }
             links
+            if !graph.shortBranches.isEmpty {
+                Menu {
+                    ForEach(graph.shortBranches) { branch in
+                        let count = Desk.count(branch.moves, "move")
+                        Button("\(count) · \(graph.notation(branch.id))") { go(branch.id) }
+                    }
+                } label: {
+                    Label("Short branches (\(graph.shortBranches.count))", systemImage: "arrow.triangle.branch")
+                }
+                .help("Jump to a line with fewer than three of your moves since the last split.")
+            }
         }
     }
 

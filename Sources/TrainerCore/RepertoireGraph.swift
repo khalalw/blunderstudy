@@ -18,6 +18,15 @@ public struct StudyLineGraph: Sendable {
         public let parentRow: Int
     }
 
+    public struct ShortBranch: Identifiable, Sendable {
+        public let id: [String]
+        public let moves: Int
+    }
+
+    // Count only the player's moves since the last split. The common
+    // opening can otherwise hide a sideline that has no reply at all.
+    public private(set) var shortBranches = [ShortBranch]()
+
     private var nodes = [[String]: Node]()
     private var occurrences = [String: [[String]]]()
     public var positionCount: Int { occurrences.count }
@@ -35,7 +44,7 @@ public struct StudyLineGraph: Sendable {
         for node in study.nodes where !node.id.isEmpty {
             branches[Array(node.id.dropLast()), default: []].append(node.id)
         }
-        func visit(_ path: [String], _ line: LabLine, label: String, main: Bool) throws {
+        func visit(_ path: [String], _ line: LabLine, label: String, main: Bool, moves: Int) throws {
             try Task.checkCancellation()
             let key = line.board.practiceKey
             guard nodes[path] == nil, !hidden.contains(key) else { throw LabError.invalid }
@@ -43,17 +52,26 @@ public struct StudyLineGraph: Sendable {
             inspect(line, key, children.isEmpty)
             nodes[path] = Node(id: path, label: label, main: main, children: children, key: key)
             occurrences[key, default: []].append(path)
+            if children.isEmpty, study.repertoireSide != nil, !path.isEmpty, moves < 3, line.ended == nil {
+                shortBranches.append(ShortBranch(id: path, moves: moves))
+            }
+            let nextCount = (children.count > 1 ? 0 : moves) + (line.board.turn == study.repertoireSide ? 1 : 0)
             for (i, child) in children.enumerated() {
                 guard line.ended == nil, let token = child.last,
                       let move = line.board.parse(token), move.uci == token else { throw LabError.invalid }
                 let number = String(line.board.fullmoveNumber) + (line.board.turn == .white ? "." : "…")
                 var next = line
                 next.append(move)
-                try visit(child, next, label: number + line.board.san(move), main: main && i == 0)
+                try visit(child, next, label: number + line.board.san(move), main: main && i == 0, moves: nextCount)
             }
         }
-        try visit([], root, label: "Start", main: true)
+        try visit([], root, label: "Start", main: true, moves: 0)
         guard nodes.count == study.nodes.count else { throw LabError.invalid }
+        // A later move order may already cover an earlier leaf.
+        shortBranches = shortBranches.filter { branch in
+            otherPaths(to: branch.id).allSatisfy { branches[$0] == nil }
+        }
+        shortBranches.sort { $0.moves < $1.moves }
     }
 
     public func otherPaths(to path: [String]) -> [[String]] {

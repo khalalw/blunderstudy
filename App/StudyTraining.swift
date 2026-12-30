@@ -1,16 +1,19 @@
 import SwiftUI
 import TrainerCore
 
-/// The daily session owns pause/resume, timing, next and finish. This view
-/// only submits one recall response and never invokes a chess-quality grader.
+/// Each saved reply starts a fresh daily turn. Only the last turn shows
+/// feedback for the line, so earlier notes can't give away the next move.
 struct StudyReviewBoard: View {
     let library: Library
     let session: DailySession
     let prompt: StudyPrompt
+    let answer: (Move?) -> Bool
     let next: () -> Void
-    @Environment(\.trainingBoard) private var physical
     @Environment(\.decisionClock) private var clock
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("replaySpeed") private var speed = ReplaySpeed.normal
+    @State private var intro = PuzzleLeadIn()
     @State private var failed = false
     @State private var retrying = false
     @State private var retry: Move?
@@ -20,53 +23,46 @@ struct StudyReviewBoard: View {
     private var hinted: Bool { !session.focusedStudy && session.studyAnswered && session.studyAnswer == nil }
     private var showingHint: Bool { hinted && !showingSolution && retry == nil && !retrying }
     private var done: Bool { session.studyAnswered && !retrying && !showingHint }
-    private var played: Move? { retry ?? session.studyAnswer.flatMap { prompt.position.parse($0) } }
-    private var visible: Position {
+    private var first: Move? { session.studyAnswer.flatMap { prompt.position.parse($0) } }
+    private var played: Move? { retry ?? first }
+    private var leading: Bool {
+        !session.studyAnswered && prompt.lastMove != nil && intro.active && !reduceMotion && speed != .off
+    }
+    private var position: Position {
         guard done, let played else { return prompt.position }
         return prompt.position.playing(played)
     }
 
     var body: some View {
-        let action: ((Move) -> Void)? = !done && enabled ? { submit($0) } : nil
-        let turn = TrainingTurn(id: serial.uuidString, position: visible, phase: done ? .feedback : .answer,
+        let before = leading && intro.before
+        let visible = before ? prompt.previous ?? position : position
+        let action: ((Move) -> Void)? = !leading && !done && enabled ? { submit($0) } : nil
+        let turn = TrainingTurn(id: serial.uuidString, position: visible,
+                                phase: leading ? .reply : done ? .feedback : .answer,
+                                previous: action == nil ? nil : prompt.previous,
+                                lastMove: action == nil ? nil : prompt.lastMove,
                                 showingHint: showingHint, play: action)
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: turn) {
-            ChessBoard(position: visible, side: prompt.position.turn, highlight: done ? played : nil,
-                       replayPly: done && played != nil ? 1 : 0,
+            ChessBoard(position: visible, side: prompt.position.turn, highlight: before ? nil : done ? played : prompt.lastMove,
+                       replayPly: before ? -1 : done && played != nil ? 1 : 0,
                        hintSquare: showingHint ? prompt.answers.first?.from : nil, play: action)
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
-                if done {
-                    let correct = played.map { prompt.answers.contains($0) } ?? false
-                    Text(correct ? "Line recalled" : played == nil ? "Line revealed" : "Different move")
-                        .font(.trainingTitle)
-                    if let played { Text("You played \(prompt.position.san(played))") }
-                    Text("Saved · " + prompt.answers.map { prompt.position.san($0) }.joined(separator: " or "))
-                        .foregroundStyle(Desk.accent)
-                    Text(hinted ? "Hint used · Your review is due tomorrow." :
-                            retry != nil ? "Retry · Your first answer stands." :
-                            "This checks recall of your line. Move quality is separate.")
-                        .font(.callout).foregroundStyle(Desk.muted)
-                    ThreatControls()
-                    if let study = library.practice.studies.first(where: { $0.id == prompt.studyID }) {
-                        let note = study.nodes.first { $0.id == prompt.path }?.note ?? ""
-                        if !note.isEmpty { Text(note) }
-                        StudyLink(library: library, seed: study, side: prompt.position.turn,
-                                  resumePath: prompt.path, label: "Open study")
-                    }
-                    Divider()
-                    HStack {
-                        Button("Retry") { showingSolution = true; retrying = true; retry = nil; serial = UUID() }
-                            .buttonStyle(DeskButton(wide: true))
-                        Button("Next", action: next).buttonStyle(DeskButton(primary: true, wide: true))
-                            .keyboardShortcut(.defaultAction)
-                            .practiceKey("n", action: next).help("Next (N)")
-                    }
+                if leading {
+                    Text("Opponent’s move").font(.headline)
+                } else if done {
+                    feedback
                 } else {
+                    if let last = prompt.history.last {
+                        Text("Opponent played \(last.replySAN)").font(.headline)
+                    }
                     if retrying {
                         TurnHeading(turn: prompt.position.turn)
                         Text("Try the saved line again.").foregroundStyle(Desk.muted)
-                        Button("Show first answer") { retrying = false; serial = UUID() }
+                        Button(first == nil ? "Show saved answer" : "Show first answer") {
+                            retrying = false
+                            serial = UUID()
+                        }
                     } else if showingHint {
                         TurnHeading(turn: prompt.position.turn)
                         Text("Try moving the highlighted piece. The hint counts as a miss.").foregroundStyle(Desk.muted)
@@ -74,12 +70,13 @@ struct StudyReviewBoard: View {
                     } else if session.focusedStudy {
                         TurnHeading(turn: prompt.position.turn)
                         Text("Play a move you saved for this position.").foregroundStyle(Desk.muted)
-                        Button("Reveal · counts as a miss") { save(nil) }
+                        Button("Reveal · counts as a miss", action: reveal)
                             .buttonStyle(DeskButton(wide: true))
+                            .practiceKey("v", action: reveal).help("Reveal (V)")
                         Button("Skip position", action: next).buttonStyle(.plain).foregroundStyle(Desk.muted)
                             .practiceKey("s", action: next).help("Skip position (S)")
                     } else {
-                        MixPrompt(turn: prompt.position.turn, hint: { save(nil) }, skip: next)
+                        MixPrompt(turn: prompt.position.turn, hint: reveal, skip: next)
                     }
                     if !retrying { PreviousPuzzleButton(position: prompt.position) }
                     if failed { Text("Couldn’t save. Pause and reopen this position.").foregroundStyle(Desk.rose) }
@@ -87,23 +84,80 @@ struct StudyReviewBoard: View {
             }
         }
         .threatReview(visible, previous: prompt.position, access: done && played != nil ? .feedback : .hidden)
-        .onChange(of: session.studyAnswered, initial: true) { clock?.setReady(!session.studyAnswered) }
+        .onChange(of: !leading && !session.studyAnswered, initial: true) { _, ready in clock?.setReady(ready) }
+        .task(id: enabled ? session.nextID : nil) {
+            guard enabled, !session.studyAnswered, prompt.lastMove != nil, intro.active else { return }
+            await intro.start(from: prompt.previous, move: prompt.lastMove, to: prompt.position, enabled: true,
+                              speed: speed, reduceMotion: reduceMotion)
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        let recalled = first.map { prompt.answers.contains($0) } ?? false
+        Text(recalled ? "Line recalled" : hinted ? "Hint used" : first == nil ? "Line revealed" : "Different move")
+            .font(.trainingTitle).accessibilityAddTraits(.isHeader)
+        if !prompt.history.isEmpty {
+            let count = prompt.history.count
+            Text("\(count + (recalled ? 1 : 0)) of \(count + 1) moves recalled").font(.headline)
+        }
+        if let first { Text("You played \(prompt.position.san(first))") }
+        if let retry {
+            let result = prompt.answers.contains(retry) ? "Retry matched" : "Retry missed"
+            Text("\(result) · \(prompt.position.san(retry))")
+        }
+        Text("Saved · " + prompt.answers.map { prompt.position.san($0) }.joined(separator: " or "))
+            .foregroundStyle(Desk.accent)
+        Text(retry != nil ? "Your first result and review date stand." :
+                recalled ? "Each move has its own review date." :
+                "This position is due tomorrow. A different move can still be good chess.")
+            .font(.callout).foregroundStyle(Desk.muted)
+        HStack {
+            Button("Retry", action: startRetry)
+                .buttonStyle(DeskButton(wide: true))
+                .practiceKey("r", action: startRetry).help("Retry this position (R)")
+            Button("Next", action: next).buttonStyle(DeskButton(primary: true, wide: true))
+                .keyboardShortcut(.defaultAction)
+                .practiceKey("n", action: next).help("Next (N)")
+        }
+        ThreatControls()
+        if let study = library.practice.studies.first(where: { $0.id == prompt.studyID }) {
+            let saved = played.flatMap { prompt.answers.contains($0) ? $0 : nil } ?? prompt.answers.first
+            let note = study.recallNote(at: prompt.path, answer: saved)
+            if !note.isEmpty { Text(note) }
+            if !prompt.history.isEmpty {
+                Divider()
+                Text("Earlier moves").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(prompt.history.indices, id: \.self) { i in
+                    let step = prompt.history[i]
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("You played \(step.san) · Opponent played \(step.replySAN)").font(.callout.bold())
+                        if !step.note.isEmpty { Text(step.note) }
+                    }
+                }
+            }
+            StudyLink(library: library, seed: study, side: prompt.position.turn,
+                      resumePath: prompt.path, label: "Open study")
+        }
+    }
+
+    private func startRetry() {
+        showingSolution = true
+        retrying = true
+        retry = nil
+        serial = UUID()
     }
 
     private func submit(_ move: Move) {
-        guard enabled, !done, prompt.position.legalMoves.contains(move) else { return }
+        guard enabled, !leading, !done, prompt.position.legalMoves.contains(move) else { return }
         if retrying || showingHint {
             guard library.sawStudyPath(prompt.studyID, path: prompt.path, moves: [move]) else { failed = true; return }
             retry = move
             retrying = false
             serial = UUID()
-        }
-        else { save(move) }
+        } else { failed = !answer(move) }
     }
 
-    private func save(_ move: Move?) {
-        failed = !library.answerStudy(prompt, move: move, session: session, context: physical?.interaction)
-    }
+    private func reveal() { failed = !answer(nil) }
 }
 
 struct StudyLineOptions: View {
