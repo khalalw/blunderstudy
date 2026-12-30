@@ -147,7 +147,7 @@ struct PatternBrowser: View {
             HStack {
                 Text(group.id.title).font(.title3.bold())
                 Spacer()
-                if !queue.isEmpty && library.practice.active == nil && library.practice.daily == nil && !library.labBlocksOtherPractice {
+                if !queue.isEmpty && !library.practice.hasSavedSession && !library.labBlocksOtherPractice {
                     Button("Practice \(queue.count)", systemImage: "play.fill") {
                         if library.edit({ $0.start(items: queue.shuffled(), minutes: 0, games: library.games) }),
                            library.practice.active != nil {

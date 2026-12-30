@@ -212,7 +212,7 @@ extension Practice {
     @discardableResult
     public mutating func startDueReviews(minutes: Int, games: [LibraryGame], analyses: [String: GameAnalysis],
                                          now: Date = .now) -> Bool {
-        guard active == nil, daily == nil, (0...180).contains(minutes) else { return false }
+        guard !hasSavedSession, (0...180).contains(minutes) else { return false }
         let due = todayDecisions(in: games, analyses: analyses, now: now)
         let limit = min(DueReviews.decisionLimit, minutes == 0 ? due.count : capacity(minutes: minutes, personal: true))
         let index = games.indexed

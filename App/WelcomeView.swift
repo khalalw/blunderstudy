@@ -9,7 +9,7 @@ struct WelcomeView: View {
 
     static func shouldShow(library: Library, updates: AppUpdates, locked: Bool) -> Bool {
         updates.isPublic && updates.choice == nil && !locked && library.ready && !library.temporary &&
-            library.games.isEmpty && library.practice.daily == nil && library.practice.active == nil && library.lab.current == nil
+            library.games.isEmpty && !library.practice.hasSavedSession && library.lab.current == nil
     }
 
     var body: some View {

@@ -32,7 +32,7 @@ public struct TodayPlan: Sendable {
 
 extension Library {
     public func todayPlan(minutes: Int, unlimited: Bool, samples: Bool, now: Date = .now) async -> TodayPlan? {
-        guard ready, practice.active == nil, practice.daily == nil, !Task.isCancelled, (1...180).contains(minutes) else { return nil }
+        guard ready, !practice.hasSavedSession, !Task.isCancelled, (1...180).contains(minutes) else { return nil }
         let plan = await Self.preview(practice, games: games, analyses: analyses, library: ObjectIdentifier(self),
                                       revision: changeNumber, minutes: minutes, unlimited: unlimited,
                                       samples: samples, now: now)
@@ -86,7 +86,7 @@ public extension Library {
         if !samples, let prior = previous?.starterLinks {
             referencesMatch = await store.matchesStarterLinks(prior)
         }
-        guard ready, practice.active == nil, practice.daily == nil, !Task.isCancelled else { return nil }
+        guard ready, !practice.hasSavedSession, !Task.isCancelled else { return nil }
         let revision = changeNumber
         let evidence = TodayPlan.Evidence(practice: practiceChangeNumber, analyses: analysisChangeNumber,
                                           scores: availableMaiaScores)
@@ -108,7 +108,7 @@ public extension Library {
         let choices = await planner.choices(starterLinks: &starterLinks)
         guard !Task.isCancelled else { return nil }
         let validity = await planner.previewValidity()
-        guard !Task.isCancelled, practice.active == nil, practice.daily == nil else { return nil }
+        guard !Task.isCancelled, !practice.hasSavedSession else { return nil }
         let daily = choices.first.map { DailyPreview(resources: resources, seed: session.seed, first: $0) }
         let measured = choices.allSatisfy { (planner.practice.dailyCosts?[$0.slot.kind]?.count ?? 0) >= 3 }
         let estimate = !choices.isEmpty && !unlimited && measured

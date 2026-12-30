@@ -429,7 +429,7 @@ struct RootView: View {
             // Ending from a paused report should leave the player in that report.
             guard showing || training else { return }
             workspace.returnToRoot()
-            showingLab = showing && library.practice.daily == nil && library.practice.active == nil && library.lab.current != nil
+            showingLab = showing && !library.practice.hasSavedSession && library.lab.current != nil
             training = showing
         }))
         .environment(\.openPractice, { training = true })

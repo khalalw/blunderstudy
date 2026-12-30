@@ -72,7 +72,7 @@ extension Library {
             current = refresh
         }
         guard let first = current.daily, !Task.isCancelled, current.revision == changeNumber,
-              practice.daily == nil, practice.active == nil else { return false }
+              !practice.hasSavedSession else { return false }
         let session = DailySession(minutes: current.unlimited ? 0 : current.minutes, count: current.count,
                                    samples: current.samples, seed: first.seed)
         return install(first.first, session: session, now: now)
@@ -118,7 +118,7 @@ extension Library {
     }
 
     public func beginStudyReviews(minutes: Int, now: Date = .now) -> Bool {
-        guard ready, practice.daily == nil, practice.active == nil else { return false }
+        guard ready, !practice.hasSavedSession else { return false }
         let due = practice.studyDue(games: gamesByID, at: now)
         guard let first = due.first else { return false }
         let session = DailySession(minutes: minutes, count: due.count, studiesOnly: true, samples: false,

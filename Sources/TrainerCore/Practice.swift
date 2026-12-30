@@ -192,6 +192,11 @@ public struct Practice: Codable, Sendable, Equatable {
     public internal(set) var active: PracticeSet?
     public internal(set) var attempts: [Attempt] = []
     var historyLengths: [Int]?
+
+    /// A daily recap or a set between positions still occupies the session.
+    /// A standalone Lab run has its own launch and exposure rules.
+    package var hasSavedSession: Bool { daily != nil || active != nil }
+
     public var answer: Attempt? {
         if let replay = active?.continuous?.answer { return replay }
         guard let id = active?.submitted, let last = attempts.last, last.id == id else { return nil }

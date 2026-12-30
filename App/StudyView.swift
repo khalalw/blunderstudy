@@ -656,7 +656,7 @@ private struct StudyEditor: View {
                         dismiss()
                         openPractice()
                     } else { problem = "This decision is still spaced from a related review." }
-                }.disabled(library.practice.active != nil || library.practice.daily != nil)
+                }.disabled(library.practice.hasSavedSession)
             }
         }
         let runs = library.lab.studyRuns(study.id)

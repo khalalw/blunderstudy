@@ -34,10 +34,8 @@ struct StartView: View {
         var id: String { item.id }
     }
 
-    private var savedSession: Bool { library.practice.daily != nil || library.practice.active != nil }
-
     private var recent: LibraryGame? {
-        guard !savedSession, let latest = library.games.max(by: {
+        guard !library.practice.hasSavedSession, let latest = library.games.max(by: {
             ($0.game.playedAt ?? $0.imported) < ($1.game.playedAt ?? $1.imported)
         }) else { return nil }
         // Never replay a solution or show the result of the paused position's source.
@@ -64,11 +62,11 @@ struct StartView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: manual ? 16 : 22) {
                         heading
-                        if manual && savedSession {
+                        if manual && library.practice.hasSavedSession {
                             Text("Open Today to return to your saved session.").foregroundStyle(Desk.muted)
                             Button("Go to Today") { page = .today }
                                 .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
-                        } else if savedSession {
+                        } else if library.practice.hasSavedSession {
                             PausedPractice(library: library, training: $training)
                         } else if manual {
                             chooser
@@ -113,7 +111,7 @@ struct StartView: View {
     private var heading: some View {
         HStack {
             if manual {
-                switch savedSession ? .chooser : focus {
+                switch library.practice.hasSavedSession ? .chooser : focus {
                 case .chooser: WorkspaceBackButton("Today") { page = .today }
                 case .calculation, .coordinates: WorkspaceBackButton("Train a skill") { focus = .skills }
                 case .punish: WorkspaceBackButton("My mistakes") { focus = .games }
