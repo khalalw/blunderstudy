@@ -127,22 +127,43 @@ VERIFY_LICHESS_KEYCHAIN=1 swift test --filter LichessKeychainTests
 
 ### Compare two-sided game analysis
 
-Use the same [benchmark](../Scripts/validation/AnalysisBenchmark.swift), Stockfish executable and idle Apple silicon Mac for both revisions. Build ChessCore first. With Xcode 27 and the Swift Build backend, link the release objects directly so the probe can also run against a revision that predates it.
+Use the same [benchmark](../Scripts/validation/AnalysisBenchmark.swift), Stockfish executable and idle Apple silicon Mac for both revisions. Copy this revision’s probe into a fresh scratch directory and keep that directory for both builds. With Xcode 27 and Swift Build, link the release objects directly. Testing access lets the probe inspect saved moves and search counters without adding a production API.
 
 ```sh
 qa="$(mktemp -d)"
-swift build -c release --target TrainerCore --disable-automatic-resolution
+cp Scripts/validation/AnalysisBenchmark.swift "$qa/"
+export STOCKFISH_PATH="$(command -v stockfish)"
+export ANALYSIS_SEED="$qa/seed.json"
+```
+
+Run this block from the root of each revision, first main at PR #70 with `name=main`, then the new build with `name=candidate`. Use the same shell.
+
+```sh
+bash Scripts/build-core.sh
+swift build -c release --target TrainerCore --disable-automatic-resolution -Xswiftc -enable-testing
 p="$(swift build -c release --show-bin-path)"
 cp -R "$p/Blunderstudy_TrainerCore.bundle" "$qa/"
-swiftc -parse-as-library -swift-version 6 -O -I "$p" -I Sources/CSQLite -I Sources/CBlunderstudy \
+flags=()
+if [ "$name" = candidate ]; then flags=(-D BULK_ANALYSIS); fi
+swiftc -parse-as-library -swift-version 6 -O -package-name blunderstudy \
+    -I "$p" -I Sources/CSQLite -I Sources/CBlunderstudy \
     -L ChessCore/target/release "$p/FSRS.o" "$p/TrainerCore.o" \
-    Scripts/validation/AnalysisBenchmark.swift -o "$qa/bench"
-for mode in report queue import50; do
-    MEASURE_ANALYSIS="$mode" STOCKFISH_PATH="$(command -v stockfish)" CFFIXED_USER_HOME="$(mktemp -d)" "$qa/bench"
+    "$qa/AnalysisBenchmark.swift" -o "$qa/$name-bench" "${flags[@]}"
+for mode in B A C D; do
+    if [ "$name" = main ] && [ "$mode" = B ]; then export SAVE_ANALYSIS_SEED="$ANALYSIS_SEED"; fi
+    MEASURE_ANALYSIS="$mode" CFFIXED_USER_HOME="$(mktemp -d)" "$qa/$name-bench" > "$qa/$name-$mode.log" || break
+    unset SAVE_ANALYSIS_SEED
+    grep '^BENCH ' "$qa/$name-$mode.log"
 done
 ```
 
-Each process uses a fresh library, up to four local workers and the Standard preset. Timing starts after import and connection. Report mode builds each game in turn. Queue mode runs background analysis without puzzle or lesson preparation. Compare the 34 report decisions and the 16 shared player decisions by game, ply, grade and recommended move. The old queue omits the 18 opponent moves. A severity label can change when the preceding reply becomes available.
+Each process opens a disposable library with up to seven local workers and the Standard preset. B imports 50 completed synthetic games, alternating sides. A restores only the player checks from main’s B run. C restores the first two moves for 13 games, leaves 13 untouched, restores 12 player-only and 12 complete games. A and C use the new bulk action or main’s existing two-sided queue API. D imports three longer games from different openings. Use a fresh seed path for each repeat.
+
+Time starts at import or enqueue after engine connection and seeding. The probe enables personal puzzle preparation and disables unrelated preparation and historical checks. It polls every 5 ms until the queue and puzzle work drain. Zero means already satisfied and `-1` means unobserved. Throughput counts newly checked moves per elapsed second. Compare sorted `PLY` records for early and final scores, agreement, grades, best moves and classifications. The probe also verifies that reused assessments, sources and timestamps survive. Search counters cover the game caches. Slot occupancy includes waits and saves. CPU time and peak combined RSS sample the Mac process and direct children about every 100 ms, so brief peaks can be missed and shared pages counted twice.
+
+Only for an authorized [private worker](worker-setup.md), repeat the candidate loop with a distinct log prefix, `BLUNDERSTUDY_SYNTHETIC_WORKER=1` and `BLUNDERSTUDY_WORKER_CONFIG` set to its approved configuration path. Keep the same seed. Check for `PRIVATE` output and a completed `BENCH` line. Missing configuration prints `SKIP`. The host’s CPU and memory require separate measurement. Never report simulations as remote timings.
+
+For the smaller probes, run the same binary with `MEASURE_ANALYSIS=report`, `queue` or `import50` and a fresh `CFFIXED_USER_HOME`, without worker flags. They use up to four local workers and start timing after import and connection. Report mode builds each game in turn. Queue mode runs background analysis without puzzle or lesson preparation. Compare the 34 report decisions and the 16 player decisions by game, ply, grade and recommended move. A severity label can change when the preceding reply becomes available.
 
 The `import50` mode measures time from a confirmed import to the last saved player comparison. The batch has 50 distinct six-ply games, five continuations for each of ten opening pairs, alternating White and Black. It stops as soon as all 150 player decisions are checked. Compare the `PLAYER` lines for agreement and the `BENCH` line for elapsed seconds and the number of opponent moves saved by then. As in queue mode, puzzle preparation and other background work are off. This measures when the source moves are available for puzzle verification. It excludes the remaining opponent checks and the time to verify puzzles.
 
