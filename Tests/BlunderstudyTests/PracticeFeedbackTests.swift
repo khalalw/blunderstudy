@@ -84,11 +84,17 @@ struct PracticeFeedbackTests {
         let miss = try #require(PracticeMiss(root: line, prefix: [], move: "b2b1n", expected: "b2b1q", assessment: nil))
         #expect(miss.line.board.turn == .black && miss.after.turn == .white)
         #expect(miss.after.pieces[1] == "n")
-        for side in BoardPerspective.allCases {
-            for square in [0, 7, 56, 63] {
-                let center = badgeCenter(square: square, side: side, size: 40, diameter: 16)
-                #expect((8...312).contains(center.x) && (8...312).contains(center.y))
-            }
+    }
+
+    @Test(arguments: BoardPerspective.allCases)
+    func onlyTheTopRightBadgeShrinks(side: BoardPerspective) {
+        let topRight = side == .white ? 63 : 0 // h8 or a1
+        for square in 0..<64 {
+            let diameter = ResultBadge.boardDiameter(square: square, side: side, size: 100)
+            #expect(diameter == (square == topRight ? 39 : 49))
+            let center = badgeCenter(square: square, side: side, size: 100, diameter: diameter)
+            let bounds = (diameter / 2)...(800 - diameter / 2)
+            #expect(bounds.contains(center.x) && bounds.contains(center.y))
         }
     }
 
@@ -140,12 +146,16 @@ struct PracticeFeedbackTests {
             try await host.waitForUI { whyNotControl(square, in: host) != nil }
         }
         #expect(whyNotControl("f3, White Pawn, Correct move", in: host) == nil)
+        // Resuming practice creates a fresh session view with the same saved answer.
+        let resumed = NSHostingView(rootView: host.rootView)
+        window.contentView = resumed
+        try await resumed.waitForUI { whyNotControl(label, in: resumed) != nil }
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: "n", charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45))
         try #require(window.performKeyEquivalent(with: key))
-        try await host.waitForUI { library.practice.active?.current == next }
-        #expect(!accessiblePracticeText(host).contains("Correct move"))
+        try await resumed.waitForUI { library.practice.active?.current == next }
+        #expect(!accessiblePracticeText(resumed).contains("Correct move"))
     }
 
     @Test func quickRetryKeepsTheScoreAndRevealsOnlyTheReplyOnRequest() async throws {

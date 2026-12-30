@@ -148,6 +148,7 @@ struct WhyNotReferenceTests {
     }
 
     @Test func lichessCombinationUsesRevealedSolverStepAndPreservesTheFirstMiss() async throws {
+        _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         // Re-import a published combination with a decision at the second solver move.
@@ -186,6 +187,25 @@ struct WhyNotReferenceTests {
         #expect(proof.best == first && proof.line.board == row.puzzle.board)
         let restored = try #require(try await store.dailyReference(id))
         #expect(restored.cursor.ply == 2 && restored.cursor.retry && !restored.cursor.solved)
+        #expect(try await store.difficulty().graded == 1)
+
+        // Finish the retry and reopen the daily turn at the accepted move.
+        for index in stride(from: ply, to: frames.count, by: 2) {
+            _ = try await store.playExample(invitation, at: index, move: frames[index].move)
+        }
+        let saved = try #require(try await store.dailyReference(id))
+        try #require(saved.cursor.solved)
+        let library = Library()
+        library.useTemporaryLibrary()
+        let view = ReferenceTurn(seed: saved.puzzle, sources: [], remaining: 1, directed: false, reason: nil,
+                                 leave: {}, next: { _ in }, invitation: saved.invitation, daily: saved, turnID: id, store: store)
+        let host = NSHostingView(rootView: view.environment(library).environment(LocalEngine())
+            .environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { accessiblePracticeText(host).contains("Correct move") }
         #expect(try await store.difficulty().graded == 1)
     }
 }

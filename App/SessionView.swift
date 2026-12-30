@@ -242,6 +242,12 @@ struct SessionView: View {
         }
         .confirmSessionEnd(isPresented: $confirming, finish: finish)
         .analysisHost("Back to practice", enabled: library.practice.daily == nil)
+        .onAppear {
+            // Restore the accepted move silently. A saved miss must never start another takeback.
+            if flash == nil, PersonalVerdict(library.practice)?.mark == .correct {
+                flash = .restoredCheck
+            }
+        }
         .onChange(of: PersonalVerdict(library.practice)) { old, new in
             flash = new?.newMark(after: old).map { PracticeFlash(mark: $0) }
         }

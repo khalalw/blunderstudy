@@ -209,7 +209,8 @@ struct CoordinateView: View {
         VStack(alignment: .leading, spacing: 9) {
             if let result = round.feedback {
                 if result.correct {
-                    Label("Correct", systemImage: "checkmark.circle.fill").foregroundStyle(Desk.mint).font(.headline)
+                    Label { Text("Correct") } icon: { ResultBadge.correct.icon(diameter: 14) }
+                        .foregroundStyle(Desk.mint).font(.headline)
                 } else {
                     Text(result.message).fixedSize(horizontal: false, vertical: true)
                     if result.target != nil {

@@ -24,10 +24,12 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. By default, click the piece and destination or drag between them. You can [choose one method](#customize-the-board). For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
-4. Watch the piece you moved. A green ✓ stays for 300 milliseconds before the opponent replies. On the final correct move it stays until you advance. A red × marks a miss for 300 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
+4. Watch the piece you moved. A white ✓ in a green circle stays for 300 milliseconds before the opponent replies. On the final correct move it stays until you advance, even if you pause and resume. A white × in a red circle marks a miss for 300 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
 5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
 
 ### Read the feedback
+
+At checkmate, a white `#` in a red circle marks the checkmated king. A crown in a green circle marks the winning king.
 
 - **Good alternative** earns credit. In personal exercises, saved checks work offline. [Stockfish](#stockfish) can verify a new move. A sound alternative can end a combination early.
 - **Miss** can mean you missed a win while keeping an advantage. **Lichess puzzles** require the published line or immediate checkmate. Explore alternatives in **Analyze from here**.
@@ -40,10 +42,10 @@ Choose **Show reply** to revisit your miss without revealing the solution. An ar
 <details>
 <summary>See an example where two pawns can take the same knight</summary>
 
-| 1. A red × marks cxd5 | 2. The pawn and knight return |
+| 1. The × marks cxd5 as a miss | 2. The pawn and knight return |
 | --- | --- |
-| ![The white pawn from c4 has a red × on d5.](images/practice-miss.png) | ![The pawn is back on c4, the knight is on d5 and Show reply is available.](images/practice-retry.png) |
-| **3. Show reply explains the danger** | **4. A green ✓ marks exd5** |
+| ![The white pawn from c4 has a red badge with a white × on d5.](images/practice-miss.png) | ![The pawn is back on c4, the knight is on d5 and Show reply is available.](images/practice-retry.png) |
+| **3. Show reply explains the danger** | **4. The ✓ marks exd5 as correct** |
 | ![Moving the c-pawn lets the rook take the knight on c1 with checkmate.](images/practice-reply.png) | ![Taking with the e-pawn instead keeps the c-file blocked.](images/practice-correct.png) |
 
 </details>

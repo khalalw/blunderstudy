@@ -23,18 +23,18 @@ struct KingWarning {
 
     @ViewBuilder func background(size: CGFloat) -> some View {
         if mate {
-            Color(red: 0.78, green: 0.08, blue: 0.16).opacity(0.64)
+            Color(red: 0.78, green: 0.08, blue: 0.16).opacity(0.26)
         } else {
             RadialGradient(colors: [.red, .red.opacity(0.85), .red.opacity(0.12)],
                            center: .center, startRadius: 0, endRadius: size * 0.7)
+            Rectangle().strokeBorder(Color(red: 0.98, green: 0.24, blue: 0.22), lineWidth: 2)
         }
-        Rectangle().strokeBorder(Color(red: 0.98, green: 0.24, blue: 0.22), lineWidth: 2)
     }
 
     @ViewBuilder func badges(side: BoardPerspective, size: CGFloat) -> some View {
         if let winner {
             ZStack {
-                ResultBadge.fallenKing.mark(square, side: side, size: size)
+                ResultBadge.checkmate.mark(square, side: side, size: size)
                 ResultBadge.crown.mark(winner, side: side, size: size)
             }
             .allowsHitTesting(false)
@@ -43,64 +43,76 @@ struct KingWarning {
     }
 }
 
-/// Draw both silhouettes on the same 24-point grid so they stay legible on small boards.
-private enum ResultBadge: Shape {
-    case crown, fallenKing
+/// Fixed colors keep the same result legible over the board in either window appearance.
+enum ResultBadge: Shape {
+    case correct, miss, crown, checkmate
+
+    static func boardDiameter(square: Int, side: BoardPerspective, size: CGFloat) -> CGFloat {
+        // Only the top-right display cell pushes the badge fully onto the piece.
+        size * (side.cell(for: square) == 7 ? 0.39 : 0.49)
+    }
 
     func mark(_ square: Int, side: BoardPerspective, size: CGFloat) -> some View {
-        let diameter = size * 0.49
+        let diameter = Self.boardDiameter(square: square, side: side, size: size)
+        return icon(diameter: diameter)
+            .shadow(color: .black.opacity(0.33), radius: diameter * 0.06, y: diameter * 0.04)
+            .position(badgeCenter(square: square, side: side, size: size, diameter: diameter))
+    }
+
+    func icon(diameter: CGFloat) -> some View {
         let colors: [Color] = switch self {
-        case .crown: [Color(red: 0.48, green: 0.79, blue: 0.28), Color(red: 0.20, green: 0.59, blue: 0.24)]
-        case .fallenKing: [Color(red: 1, green: 0.34, blue: 0.24), Color(red: 0.86, green: 0.09, blue: 0.15)]
+        case .correct, .crown: [Color(red: 0.37, green: 0.69, blue: 0.20), Color(red: 0.14, green: 0.52, blue: 0.20)]
+        case .miss, .checkmate: [Color(red: 1, green: 0.34, blue: 0.24), Color(red: 0.86, green: 0.09, blue: 0.15)]
         }
         return Circle()
             .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: diameter * 0.035))
+            .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: diameter * 0.028))
             .overlay {
-                self.fill(.white, style: FillStyle(eoFill: true))
-                    .padding(diameter * 0.16)
+                self.fill(.white).padding(diameter * 0.16)
             }
             .frame(width: diameter, height: diameter)
-            .shadow(color: .black.opacity(0.33), radius: diameter * 0.06, y: diameter * 0.04)
-            .position(badgeCenter(square: square, side: side, size: size, diameter: diameter))
     }
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
         switch self {
+        case .correct:
+            p.move(to: CGPoint(x: 3, y: 12.4))
+            p.addLine(to: CGPoint(x: 9.5, y: 18.7))
+            p.addLine(to: CGPoint(x: 21, y: 5.6))
+        case .miss:
+            p.move(to: CGPoint(x: 5, y: 5))
+            p.addLine(to: CGPoint(x: 19, y: 19))
+            p.move(to: CGPoint(x: 5, y: 19))
+            p.addLine(to: CGPoint(x: 19, y: 5))
         case .crown:
-            p.move(to: CGPoint(x: 1.5, y: 19))
-            p.addLine(to: CGPoint(x: 0, y: 7))
-            p.addQuadCurve(to: CGPoint(x: 1.6, y: 6.2), control: CGPoint(x: 0, y: 5))
-            p.addLine(to: CGPoint(x: 6.8, y: 10.5))
-            p.addLine(to: CGPoint(x: 11, y: 3))
-            p.addQuadCurve(to: CGPoint(x: 13, y: 3), control: CGPoint(x: 12, y: 1.4))
-            p.addLine(to: CGPoint(x: 17.2, y: 10.5))
-            p.addLine(to: CGPoint(x: 22.4, y: 6.2))
-            p.addQuadCurve(to: CGPoint(x: 24, y: 7), control: CGPoint(x: 24, y: 5))
-            p.addLine(to: CGPoint(x: 22.5, y: 19))
-            p.addQuadCurve(to: CGPoint(x: 1.5, y: 19), control: CGPoint(x: 12, y: 22))
+            p.move(to: CGPoint(x: 2.2, y: 18.2))
+            p.addLine(to: CGPoint(x: 0.15, y: 7.2))
+            p.addQuadCurve(to: CGPoint(x: 1.7, y: 6.4), control: CGPoint(x: -0.15, y: 5.15))
+            p.addLine(to: CGPoint(x: 6.8, y: 11.9))
+            p.addLine(to: CGPoint(x: 11.05, y: 3.55))
+            p.addQuadCurve(to: CGPoint(x: 12.95, y: 3.55), control: CGPoint(x: 12, y: 1.75))
+            p.addLine(to: CGPoint(x: 17.2, y: 11.9))
+            p.addLine(to: CGPoint(x: 22.3, y: 6.4))
+            p.addQuadCurve(to: CGPoint(x: 23.85, y: 7.2), control: CGPoint(x: 24.15, y: 5.15))
+            p.addLine(to: CGPoint(x: 21.8, y: 18.2))
+            p.addQuadCurve(to: CGPoint(x: 20.5, y: 19.45), control: CGPoint(x: 21.65, y: 19.25))
+            p.addQuadCurve(to: CGPoint(x: 3.5, y: 19.45), control: CGPoint(x: 12, y: 20.8))
+            p.addQuadCurve(to: CGPoint(x: 2.2, y: 18.2), control: CGPoint(x: 2.35, y: 19.25))
             p.closeSubpath()
-        case .fallenKing:
-            p.move(to: CGPoint(x: 0, y: 10.5))
-            for (x, y): (CGFloat, CGFloat) in [(2, 10.5), (2, 7.5), (5, 7.5), (5, 10.5), (8, 10.5)] {
-                p.addLine(to: CGPoint(x: x, y: y))
+        case .checkmate:
+            for x: CGFloat in [9.1, 17.3] {
+                p.move(to: CGPoint(x: x, y: 2.5))
+                p.addLine(to: CGPoint(x: x - 2.4, y: 21.5))
             }
-            p.addCurve(to: CGPoint(x: 20, y: 5), control1: CGPoint(x: 4, y: 0), control2: CGPoint(x: 14, y: -2))
-            p.addLine(to: CGPoint(x: 24, y: 4))
-            p.addLine(to: CGPoint(x: 24, y: 20))
-            p.addLine(to: CGPoint(x: 20, y: 19))
-            p.addCurve(to: CGPoint(x: 8, y: 13.5), control1: CGPoint(x: 14, y: 26), control2: CGPoint(x: 4, y: 24))
-            for (x, y): (CGFloat, CGFloat) in [(5, 13.5), (5, 16.5), (2, 16.5), (2, 13.5), (0, 13.5)] {
-                p.addLine(to: CGPoint(x: x, y: y))
+            for (x, y): (CGFloat, CGFloat) in [(3.7, 8), (2.7, 16)] {
+                p.move(to: CGPoint(x: x, y: y))
+                p.addLine(to: CGPoint(x: x + 17.6, y: y))
             }
-            p.closeSubpath()
-            for y in [10, 14] {
-                p.move(to: CGPoint(x: 12, y: y))
-                p.addLine(to: CGPoint(x: 18, y: y))
-                p.addQuadCurve(to: CGPoint(x: 12, y: y), control: CGPoint(x: 9, y: y == 10 ? 1 : 23))
-                p.closeSubpath()
-            }
+            p = p.strokedPath(StrokeStyle(lineWidth: 3.3, lineCap: .round))
+        }
+        if self == .correct || self == .miss {
+            p = p.strokedPath(StrokeStyle(lineWidth: 4.75, lineCap: .round, lineJoin: .round))
         }
         return p.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24))
     }
