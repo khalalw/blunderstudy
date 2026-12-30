@@ -136,6 +136,21 @@ struct ReviewChangeTests {
         #expect(entry.game.missedChance(at: 7, analysis: job) == nil)
     }
 
+    @Test func aStalemateCanMissAnImmediateMate() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "k7/2Q5/2K5/8/8/8/5PPP/8 w - - 0 1"]
+
+        1.Qb6 1/2-1/2
+        """, side: .black)
+        var job = GameAnalysis(entry)
+        try record(assessment("c7b6", "c7b7", before: "mate 1"), at: 0, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 0, analysis: job) == .mate)
+        #expect(entry.game.reviewExplanation(at: 0, analysis: job) == "Qb6 stalemates. Qb7# was checkmate.")
+        try record(assessment("c7b6", "c7b7", before: "mate 1", early: "cp 0"), at: 0, in: entry, job: &job)
+        #expect(entry.game.missedChance(at: 0, analysis: job) != .mate)
+    }
+
     @Test func aCaptureCanSecureAnImmediateDraw() throws {
         let entry = try item("""
         [SetUp "1"]

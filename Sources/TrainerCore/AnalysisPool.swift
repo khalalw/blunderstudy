@@ -154,13 +154,10 @@ struct AnalysisCandidates: Sendable {
         var choices = [(Int, Kind, AnalysisTicket, Int)]()
         // Only eligible screens can reserve a remote slot. AnalysisJobs rechecks
         // the live plan before sending anything, including after a route change.
-        var queued = allowed.contains(.screen) ? screeningQueue : []
+        let queued = allowed.contains(.screen) ? screeningQueue : []
         if let worker {
-            let byEligibility = Dictionary(grouping: queued, by: worker.permits)
-            let eligible = byEligibility[true] ?? []
-            // Drafts and opponent replies always use local slots. A worker
-            // may still verify the player's decisions as the draft arrives.
-            queued = (byEligibility[false] ?? []) + eligible
+            // Both queues remain newest first. Drafts and replies always run locally.
+            let eligible = queued.filter(worker.permits)
             for slot in remote {
                 guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: eligible, remote: true) else { break }
                 choices.append((slot, .screen, ticket, start))
@@ -250,14 +247,20 @@ struct AnalysisCandidates: Sendable {
             if remote {
                 moves.removeAll { item.game.positions[$0].turn != item.side }
             } else if localPool, job.analyzesBothSides {
-                let boards = DraftPass.boards(for: moves).filter { draft?.attempted($0) != true }
-                if !boards.isEmpty {
-                    if let index = boards.first(where: { !drawing.contains(.game(item.id, $0)) }) {
+                // Find only the next unreserved board. Never sort the full game
+                // for each free worker as the draft fills.
+                var waiting = false
+                for ply in moves {
+                    for index in ply...(ply + 1) where draft?.attempted(index) != true {
+                        if drawing.contains(.game(item.id, index)) {
+                            waiting = true
+                            continue
+                        }
                         return AnalysisTicket(gameID: item.id, ply: index, generation: job.generation,
                                               engineSession: session, isDraft: true)
                     }
-                    continue
                 }
+                if waiting { continue }
             }
             if worker?.permits(item) == true {
                 moves.removeAll { item.game.positions[$0].turn == item.side }

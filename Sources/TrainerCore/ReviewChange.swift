@@ -146,9 +146,13 @@ extension Game {
               line.ended == nil else { return nil }
         let claim = line.claimable || !line.intendedClaims.isEmpty
         let checks = [pair.early, pair.late]
-        if !claim, checks.allSatisfy({ ($0.best.mate ?? 0) > 0 && $0.played.mate == nil }),
-           MoveExplanation(history: line, assessment: result, reviewingMistake: true)?.missesMate == true {
-            return .mate
+        if !claim, checks.allSatisfy({ ($0.best.mate ?? 0) > 0 && $0.played.mate == nil }) {
+            // A stalemate ends the played line, so a normal variation cannot
+            // verify it. Mate in one can be checked on the board itself.
+            if positions[index].san(better).hasSuffix("#") ||
+                MoveExplanation(history: line, assessment: result, reviewingMistake: true)?.missesMate == true {
+                return .mate
+            }
         }
         line.append(better)
         if !claim, !line.claimable, line.ended != .draw,
@@ -186,6 +190,11 @@ extension Game {
         let history = try? LabLine(start: positions[0], moves: Array(moves.prefix(index)))
         if let history, history.claimable || !history.intendedClaims.isEmpty {
             return ReviewNote("A draw claim was available here.")
+        }
+        let after = positions[index + 1]
+        if !after.inCheck, after.legalMoves.isEmpty, positions[index].san(better).hasSuffix("#"),
+           missedChance(at: index, analysis: analysis) == .mate {
+            return ReviewNote("\(san[index]) stalemates. \(positions[index].san(better)) was checkmate.")
         }
         if let history, history.board.labEnding, missedChance(at: index, analysis: analysis) == .draw {
             return ReviewNote("\(positions[index].san(better)) would have drawn immediately.")

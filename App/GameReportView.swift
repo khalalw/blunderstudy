@@ -136,7 +136,8 @@ struct ReviewLines: View {
     }
 
     @ViewBuilder private func row(_ title: String, moves: [String]) -> some View {
-        if let steps = item.game.positions[index].replay(Array(moves.prefix(5))), !steps.isEmpty {
+        let steps = item.game.positions[index].replayForDisplay(Array(moves.prefix(5)))
+        if !steps.isEmpty {
             let san = steps.map(\.san).joined(separator: " ")
             Button {
                 line = moves
@@ -276,8 +277,8 @@ struct GameReportView: View {
                                 Text(label).font(.callout).foregroundStyle(.secondary)
                             }
                         }
-                        let row = report.moves[index]
-                        let decision = row == nil ? nil : Decision(.game(item.id, index), library: [item])
+                        let analysis = library.analyses[item.id]
+                        let row = analysis?.disputed(index) == false ? analysis?.reportMove(at: index) : nil
                         GameCommentary(item: item, library: library, index: index) { moves in
                             line = moves
                             step = 2
@@ -294,8 +295,8 @@ struct GameReportView: View {
                         if let episode = library.analyses[item.id]?.episode(at: index) {
                             EpisodeButton(library: library, episode: episode)
                         }
-                        if let row {
-                            comparison(row, index: index, decision: decision)
+                        if let row, row.assessment.hasReviewLines {
+                            comparison(row, index: index, decision: Decision(.game(item.id, index), library: [item]))
                         } else if graph.provisional.contains(ply) {
                             Text("Draft estimate · waiting for the full comparison.").foregroundStyle(.secondary)
                         } else {

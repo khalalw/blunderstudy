@@ -287,7 +287,7 @@ struct AnalysisBar: View {
             HStack(spacing: 12) {
                 Image(systemName: "cpu").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 3) {
-                    let route = engine.remoteScreening && !library.temporary ? "Remote game analysis" : "Local analysis"
+                    let route = engine.remoteScreening && !library.temporary ? "Local analysis + private worker" : "Local analysis"
                     Text("\(route)  ·  \(queued.count) queued  ·  \(paused.count) paused")
                         .font(.headline)
                     if let issue = library.analysisProblem {

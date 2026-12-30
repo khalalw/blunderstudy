@@ -187,7 +187,7 @@ struct OfflineAnalysisCoverageTests {
                 1.e4 e5 2.Nf3 1-0
                 """
                 let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
-                return LibraryGame(game: game, side: .white, imported: .now)
+                return LibraryGame(game: game, side: .white, imported: Date(timeIntervalSince1970: Double(index)))
             }
             library.confirmImport(games, analyze: true)
             engine.workerCount = 1
@@ -203,10 +203,12 @@ struct OfflineAnalysisCoverageTests {
                 await pool.update(library: library, engine: engine, hold: nil, reduced: reduced)
                 let reservations = pool.running
                 pool.stop()
-                #expect(reservations[0]?.ticket.gameID == games[0].id)
+                #expect(reservations[0]?.ticket.gameID == games.last?.id && reservations[0]?.ticket.isDraft == true)
                 #expect(reservations.count == (reduced ? 13 : 25))
                 #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[0].id })
-                let positions = reservations.values.map { Exercise.game($0.ticket.gameID, $0.ticket.ply) }
+                let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
+                #expect(remote.allSatisfy { !$0.isDraft && $0.ply.isMultiple(of: 2) })
+                let positions = remote.map { Exercise.game($0.gameID, $0.ply) }
                 #expect(Set(positions).count == positions.count)
             }
             engine.useLocalAnalysis()

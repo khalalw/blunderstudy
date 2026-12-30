@@ -15,7 +15,9 @@ struct AnalysisJobs {
             return
         }
         if item.game.positions[ticket.ply].turn != item.side {
-            await verifyReply(ticket, item: item, engine: engine, name: name)
+            await verify(ticket, in: item, engineName: name, engine: engine, remote: false) {
+                try await engine.reportMove(item, ply: ticket.ply, priority: .routine)
+            }
             return
         }
         let worker = library.temporary ? nil : engine.remoteName(for: item)
@@ -50,44 +52,38 @@ struct AnalysisJobs {
         }
     }
 
-    private func verifyReply(_ ticket: AnalysisTicket, item: LibraryGame, engine: LocalEngine, name: String) async {
-        do {
-            let result = try await engine.reportMove(item, ply: ticket.ply, priority: .routine)
-            try await library.checkpoint {
-                guard library.validScreen(ticket, engine), var job = library.analyses[item.id] else { return [] }
-                let review = ReviewedMove(assessment: result, engine: name, checked: .now)
-                try job.recordReply(review, at: ticket.ply, in: item, screening: true)
-                return [job]
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            guard library.validScreen(ticket, engine) else { return }
-            library.analysisFailed(error, during: .screen, ticket: ticket)
-        }
-    }
-
     func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine?,
                  remote: Bool, evaluate: (Decision) async throws -> Assessment) async {
         guard library.validScreen(ticket, engine),
               let item = library.gamesByID[ticket.gameID],
               let decision = Decision(.game(item.id, ticket.ply), library: [item]) else { return }
+        await verify(ticket, in: item, engineName: engineName, engine: engine, remote: remote) {
+            try await evaluate(decision)
+        }
+    }
+
+    private func verify(_ ticket: AnalysisTicket, in item: LibraryGame, engineName: String, engine: LocalEngine?,
+                        remote: Bool, evaluate: () async throws -> Assessment) async {
         do {
             let result: Assessment
             do {
-                result = try await evaluate(decision)
+                result = try await evaluate()
             } catch EngineProbe.Failure.timedOut where !remote {
                 // Retry one interrupted unit, never a superseded job.
                 try await Task.sleep(for: .seconds(1))
                 guard library.validScreen(ticket, engine) else { return }
-                result = try await evaluate(decision)
+                result = try await evaluate()
             }
             try Task.checkCancellation()
             let committed = try await library.checkpoint {
                 guard library.validScreen(ticket, engine), var job = library.analyses[item.id] else { return [] }
                 let source = remote && result.requiresMissConfirmation ? engineName + " · verified locally" : engineName
                 let review = ReviewedMove(assessment: result, engine: source, checked: .now)
-                try job.record(review, at: ticket.ply, in: item, screening: true)
+                if item.game.positions[ticket.ply].turn == item.side {
+                    try job.record(review, at: ticket.ply, in: item, screening: true)
+                } else {
+                    try job.recordReply(review, at: ticket.ply, in: item, screening: true)
+                }
                 return [job]
             }
             if remote, committed { engine?.acceptedRemoteMove() }

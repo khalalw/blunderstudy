@@ -401,16 +401,22 @@ extension GameAnalysisTests {
         #expect(lib.analyses[item.id]?.results.isEmpty == true && pool.running.isEmpty)
         await pool.update(library: lib, engine: engine, hold: nil, reduced: true)
         #expect(pool.running.count == 1)
-        for _ in 0..<10 where lib.hasQueuedAnalysis {
+        for _ in 0..<(item.game.positions.count + item.game.moves.count) where lib.hasQueuedAnalysis {
             await pool.update(library: lib, engine: engine, hold: nil)
-            let pending = Array(pool.running.values)
+            let pending = pool.running
+            let completed = pool.completions
             await pool.update(library: lib, engine: engine, hold: nil)
-            #expect(pending.count == pool.running.count)
-            for job in pending { await job.task.value }
+            // Terminal boards and cache hits can finish while the scheduler
+            // selects other work. Keep every unfinished reservation intact.
+            let retained = pending.count { slot, work in pool.running[slot]?.task == work.task }
+            #expect(retained + pool.completions - completed == pending.count)
+            #expect(pending.values.allSatisfy { !$0.task.isCancelled })
+            for job in pending.values { await job.task.value }
         }
         let saved = try #require(lib.analyses[item.id])
         #expect(!lib.hasQueuedAnalysis && saved.earlier == nil)
         #expect(saved.results.mapValues(\.assessment) == baseline)
+        #expect(GameReport(item: item, analysis: saved).missing.isEmpty)
     }
 }
 

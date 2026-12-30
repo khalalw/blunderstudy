@@ -125,6 +125,27 @@ VERIFY_REFERENCE_PACKS=1 swift test --filter ReferencePackTests
 VERIFY_LICHESS_KEYCHAIN=1 swift test --filter LichessKeychainTests
 ```
 
+### Compare two-sided game analysis
+
+Use the same [benchmark](../Scripts/validation/AnalysisBenchmark.swift), Stockfish executable and idle Apple silicon Mac for both revisions. Build ChessCore first. With Xcode 27 and the Swift Build backend, link the release objects directly so the probe can also run against a revision that predates it.
+
+```sh
+qa="$(mktemp -d)"
+swift build -c release --target TrainerCore --disable-automatic-resolution
+p="$(swift build -c release --show-bin-path)"
+cp -R "$p/Blunderstudy_TrainerCore.bundle" "$qa/"
+swiftc -parse-as-library -swift-version 6 -O -I "$p" -I Sources/CSQLite -I Sources/CBlunderstudy \
+    -L ChessCore/target/release "$p/FSRS.o" "$p/TrainerCore.o" \
+    Scripts/validation/AnalysisBenchmark.swift -o "$qa/bench"
+for mode in report queue; do
+    MEASURE_ANALYSIS="$mode" STOCKFISH_PATH="$(command -v stockfish)" CFFIXED_USER_HOME="$(mktemp -d)" "$qa/bench"
+done
+```
+
+Each process uses a fresh library, up to four local workers and the Standard preset. Timing starts after import and connection. Report mode builds each game in turn. Queue mode runs background analysis without puzzle or lesson preparation. Compare the 34 report decisions and the 16 shared player decisions by game, ply, grade and recommended move. The old queue omits the 18 opponent moves. A severity label can change when the preceding reply becomes available.
+
+The probe prints seconds to the first game's verification phase in report mode, the first saved miss for either side, the first personal miss and completion. A value of `-1` means no observation. Compare like workloads and repeat before drawing conclusions. These four short synthetic games share openings and cannot establish accuracy or predict the timing of a full library.
+
 ## Prepare a source snapshot
 
 Keep development history private. Review the intended commit, workflows, fixtures, image and PDF metadata, attribution, [license](../LICENSE), [notices](../THIRD_PARTY_NOTICES.md) and [artwork credits](../App/Pieces/Artwork-Credits.txt). Keep downloads and private files outside the checkout.
