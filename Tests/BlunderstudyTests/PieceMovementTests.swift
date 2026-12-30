@@ -35,6 +35,22 @@ struct PieceMovementTests {
         }
     }
 
+    // Exercise both sides of the four-point drag threshold without leaving either square.
+    @Test(arguments: [CGFloat(2), 8], [false, true])
+    func clickOnlyAcceptsDriftWithinEachSquare(drift: CGFloat, showThreats: Bool) async throws {
+        let position = Position()
+        let threats = showThreats ? ThreatDisplay(position: position, map: ThreatMap(position), selected: nil) { _ in } : nil
+        var played = [String]()
+        let board = ChessBoard(position: position, side: .white) { played.append($0.uci) }
+        try await withBoard(board, mode: .clickOnly, threats: threats) { host in
+            try await host.pressSquare("e2", drift: drift)
+            #expect(whyNotControl("e2, White Pawn, selected", in: host) != nil)
+            #expect(played.isEmpty)
+            try await host.pressSquare("e4", drift: -drift)
+            #expect(played == ["e2e4"])
+        }
+    }
+
     @Test(arguments: [
         (PieceMovement.clickOnly, true, true), (.clickOnly, false, true),
         (.both, true, false), (.both, false, true),
@@ -88,11 +104,12 @@ struct PieceMovementTests {
 }
 
 private extension NSView {
-    func pressSquare(_ square: String, dragTo destination: String? = nil) async throws {
+    func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0) async throws {
         let window = try #require(window)
         func send(_ type: NSEvent.EventType, _ square: String) async throws {
             let frame = try #require(whyNotControl(square, in: self)?.accessibilityFrame?())
-            let point = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
+            let x = frame.midX + (type == .leftMouseDown ? 0 : drift)
+            let point = window.convertPoint(fromScreen: CGPoint(x: x, y: frame.midY))
             let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
@@ -101,7 +118,8 @@ private extension NSView {
             refreshHost()
         }
         try await send(.leftMouseDown, square)
-        if let destination { try await send(.leftMouseDragged, destination) }
-        try await send(.leftMouseUp, destination ?? square)
+        let end = destination ?? square
+        if destination != nil || drift != 0 { try await send(.leftMouseDragged, end) }
+        try await send(.leftMouseUp, end)
     }
 }
