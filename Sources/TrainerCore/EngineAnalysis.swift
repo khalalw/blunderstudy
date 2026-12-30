@@ -127,7 +127,7 @@ public enum EngineAnalysis {
     static func detectMaterial(executable: URL, initialFEN: String, prefix: [String], probe: MaterialProbe,
                                tactics: TacticalLine, profile: AnalysisProfile, worker: EngineWorker,
                                attackCheck: AttackCheck = .automatic, diagnoseDefense: Bool = false,
-                               revision: Int = MaterialReview.version,
+                               revision: Int = MaterialReview.version, cache: ReviewSearchCache? = nil,
                                verify: @Sendable () async throws -> Void) async throws ->
         (baseline: MaterialReview, trials: [String: MaterialSearch], preview: MaterialReview?, extraTrials: Int, defenseChecks: Int) {
         var trials = [String: MaterialSearch]()
@@ -137,7 +137,8 @@ public enum EngineAnalysis {
         for move in [probe.neglect, probe.alternate].compactMap({ $0 }) {
             try Task.checkCancellation()
             if !trials.isEmpty { try await verify() }
-            let trial = try await search(request(executable, initialFEN, prefix, move.uci), worker: worker, tactics: tactics, profile: profile, materialDefenses: attackCheck != .baseline)
+            let trial = try await search(request(executable, initialFEN, prefix, move.uci), worker: worker,
+                                         tactics: tactics, profile: profile, materialDefenses: attackCheck != .baseline, cache: cache)
             trials[move.uci] = trial
             frozen = probe.confirm(trial, alternateTrial: move == probe.alternate)
             if frozen.example != nil { break }
@@ -189,7 +190,7 @@ public enum EngineAnalysis {
             try await verify()
             extraTrials += 1
             return try await search(request(executable, initialFEN, prefix, move.uci),
-                                    worker: worker, deeper: deeper, tactics: tactics, profile: profile, materialDefenses: true)
+                                    worker: worker, deeper: deeper, tactics: tactics, profile: profile, materialDefenses: true, cache: cache)
         }
         try Task.checkCancellation()
         return (frozen, trials, preview, extraTrials, defenseChecks)
@@ -198,20 +199,21 @@ public enum EngineAnalysis {
     /// Only completed game review requests a material screen. It never shares a cached
     /// assessment with a practice move, which might disclose the game's answer.
     static func review(executable: URL, decision: Decision, profile: AnalysisProfile = .init(.standard),
-                       attackCheck: AttackCheck = .automatic,
+                       attackCheck: AttackCheck = .automatic, cache: ReviewSearchCache? = nil,
                        worker: EngineWorker = EngineWorker(), verify: @Sendable () async throws -> Void) async throws -> Assessment {
         let probe = MaterialProbe(position: decision.position, previous: decision.previous)
         let tactics = TacticalLine(root: decision.position, previous: decision.previous, previousMove: decision.previousMove)
         let (frozen, trials, preview, extraTrials, _) = try await detectMaterial(executable: executable, initialFEN: decision.initialFEN,
             prefix: decision.prefix, probe: probe, tactics: tactics, profile: profile, worker: worker,
-            attackCheck: attackCheck, verify: verify)
+            attackCheck: attackCheck, cache: cache, verify: verify)
         let actual = decision.example.uci
         var played: MaterialSearch
         if let trial = trials[actual], trial.assessment.grade == .miss {
             played = trial
         } else {
             if !trials.isEmpty || extraTrials > 0 { try await verify() }
-            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker, review: decision.position, tactics: tactics, profile: profile)
+            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker,
+                                      review: decision.position, tactics: tactics, profile: profile, cache: cache)
         }
         // Only spend the extra search on a confirmed defense or an unstable
         // solution to a consequential miss. Never promote an unclear grade.
@@ -219,7 +221,8 @@ public enum EngineAnalysis {
             (played.assessment.grade == .miss && !played.agreesOnChoice) {
             try Task.checkCancellation()
             try await verify()
-            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker, deeper: true, review: decision.position, tactics: tactics, profile: profile)
+            played = try await search(request(executable, decision.initialFEN, decision.prefix, actual), worker: worker,
+                                      deeper: true, review: decision.position, tactics: tactics, profile: profile, cache: cache)
         }
         var result = played.assessment
         result.tacticalTrace = played.tacticalTrace.isEmpty ? nil : played.tacticalTrace
@@ -245,11 +248,12 @@ public enum EngineAnalysis {
         return result
     }
 
-    static func reviewReply(executable: URL, game: Game, at ply: Int, worker: EngineWorker) async throws -> Assessment {
+    static func reviewReply(executable: URL, game: Game, at ply: Int, worker: EngineWorker,
+                            cache: ReviewSearchCache? = nil) async throws -> Assessment {
         let board = game.positions[ply]
         let move = game.moves[ply]
         let key = try request(executable, game.positions[0].fen, game.moves.prefix(ply).map(\.uci), move.uci)
-        let checked = try await search(key, worker: worker, review: board)
+        let checked = try await search(key, worker: worker, review: board, cache: cache)
         var result = checked.assessment
         result.witness = reviewWitness(checked)
         guard Decision.validate(result, on: board, for: move) else { throw Failure.invalidResponse }
@@ -466,17 +470,19 @@ public enum EngineAnalysis {
 
     private static func search(_ key: CacheKey, worker: EngineWorker, deeper: Bool = false, training: Bool = false,
                                review board: Position? = nil, tactics: TacticalLine? = nil,
-                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false) async throws -> MaterialSearch {
+                               profile: AnalysisProfile = .init(.standard), materialDefenses: Bool = false,
+                               cache: ReviewSearchCache? = nil) async throws -> MaterialSearch {
         let nodes = profile.preset.nodes
         return try await worker.run(key, timeout: .seconds(nodes > 200_000 ? 180 : 30), profile: profile) { session in
-            try await compare(session, key: key, profile: profile, deeper: deeper, training: training,
-                              board: board, tactics: tactics, materialDefenses: materialDefenses)
+            let query = ReviewSearch(session: session, position: key.position, board: board ?? tactics?.root,
+                                      profile: profile, cache: cache)
+            return try await compare(query, key: key, profile: profile, deeper: deeper, training: training,
+                                     board: board, tactics: tactics, materialDefenses: materialDefenses)
         }
     }
 
-    private static func compare(_ session: UCISession, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
+    private static func compare(_ query: ReviewSearch, key: CacheKey, profile: AnalysisProfile, deeper: Bool,
                                 training: Bool, board: Position?, tactics: TacticalLine?, materialDefenses: Bool) async throws -> MaterialSearch {
-        let position = key.position
         let move = key.move
         let nodes = profile.preset.nodes
 
@@ -484,7 +490,7 @@ public enum EngineAnalysis {
         var discoveries = [SearchLine]()
         var candidates = [move]
         for budget in (deeper ? [nodes, 3 * nodes] : [nodes / 10, nodes]) {
-            let candidate = try await session.search(position, nodes: budget)
+            let candidate = try await query.search(nodes: budget)
             discoveries.append(candidate)
             if !candidates.contains(candidate.root) { candidates.append(candidate.root) }
         }
@@ -500,10 +506,10 @@ public enum EngineAnalysis {
         var defenseLines = [String: [SearchLine]]()
         let budgets = deeper ? [3 * nodes, 6 * nodes] : [nodes, 3 * nodes]
         for budget in budgets {
-            let played = try await session.search(position, nodes: budget, only: move)
+            let played = try await query.search(nodes: budget, only: move)
             var best = played
             for candidate in candidates.dropFirst() {
-                let alternative = try await session.search(position, nodes: budget, only: candidate)
+                let alternative = try await query.search(nodes: budget, only: candidate)
                 if materialDefenses { defenseLines[candidate, default: []].append(alternative) }
                 if alternative.preferred(to: best) { best = alternative }
             }
@@ -527,7 +533,7 @@ public enum EngineAnalysis {
                                                    otherLine: [], sacrifice: false)
         } else if let board, assessment.grade == .sound, discoveries.count == 2,
                   discoveries.allSatisfy({ $0.root == move }), comparisons.allSatisfy({ $0.best.root == move }) {
-            assessment.comparison = try await compareNext(session, position: position, board: board,
+            assessment.comparison = try await compareNext(query, board: board,
                                                          played: comparisons.map(\.played), budgets: budgets)
         }
         try Task.checkCancellation()
@@ -550,7 +556,7 @@ public enum EngineAnalysis {
 
     /// Search the entire remaining legal set. If the two searches select
     /// different alternatives, the played move has to beat both at both budgets.
-    static func compareNext(_ session: UCISession, position: String, board: Position,
+    static func compareNext(_ query: ReviewSearch, board: Position,
                                     played: [SearchLine], budgets: [Int], puzzle: Bool = false) async throws -> MoveComparison? {
         let others = board.legalMoves.map(\.uci).filter { $0 != played[0].root }
         let eligible = played.allSatisfy { $0.expected >= 900 }
@@ -558,8 +564,8 @@ public enum EngineAnalysis {
         guard !others.isEmpty, eligible || mayBeGreat else { return nil }
         var runners = [others[0]]
         if others.count > 1 {
-            let short = try await session.search(position, nodes: 50_000, among: others)
-            let long = try await session.search(position, nodes: 200_000, among: others)
+            let short = try await query.search(nodes: 50_000, among: others)
+            let long = try await query.search(nodes: 200_000, among: others)
             guard others.contains(short.root), others.contains(long.root),
                   board.replay(short.moves) != nil, board.replay(long.moves) != nil else { return nil }
             runners = short.root == long.root ? [long.root] : [long.root, short.root]
@@ -569,8 +575,8 @@ public enum EngineAnalysis {
         var line = [String]()
         for runner in runners {
             try Task.checkCancellation()
-            let first = try await session.search(position, nodes: budgets[0], only: runner)
-            let last = try await session.search(position, nodes: budgets[1], only: runner)
+            let first = try await query.search(nodes: budgets[0], only: runner)
+            let last = try await query.search(nodes: budgets[1], only: runner)
             guard first.agrees(with: last), !puzzle || ((first.mate ?? 0) <= 0 && (last.mate ?? 0) <= 0),
                   board.replay(first.moves) != nil, board.replay(last.moves) != nil
             else { return nil }

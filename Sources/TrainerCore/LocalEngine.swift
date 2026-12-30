@@ -113,7 +113,10 @@ public final class LocalEngine {
 
     func acceptedRemoteMove() { workerVerified += 1 }
 
+    @ObservationIgnored private(set) var reviewCache = ReviewSearchCache()
+
     private func resetPools() {
+        reviewCache = ReviewSearchCache()
         workers.reset(limit: limit)
         if let batch = batchPool?.batch { batchPool?.reset(limit: batch.limit) }
         queueEpoch = UUID()
@@ -695,11 +698,11 @@ public final class LocalEngine {
                 guard let decision = Decision(.game(item.id, ply), library: [item]) else {
                     throw EngineProbe.Failure.invalidRequest
                 }
-                return try await reviewGame(decision, worker: worker)
+                return try await reviewGame(decision, worker: worker, cache: reviewCache)
             }
             let move = game.moves[ply]
             return try await run(position: game.positions[ply], move: move) { executable in
-                try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply, worker: worker)
+                try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply, worker: worker, cache: reviewCache)
             }
         }
     }
@@ -745,11 +748,11 @@ public final class LocalEngine {
     }
 
     private func reviewGame(_ decision: Decision, worker: EngineWorker, profile: AnalysisProfile = .init(.standard),
-                            attackCheck: AttackCheck = .automatic) async throws -> Assessment {
+                            attackCheck: AttackCheck = .automatic, cache: ReviewSearchCache? = nil) async throws -> Assessment {
         let started = session
         return try await run(position: decision.position, move: decision.example) { executable in
             try await EngineAnalysis.review(executable: executable, decision: decision, profile: profile,
-                                            attackCheck: attackCheck, worker: worker) { [self] in
+                                            attackCheck: attackCheck, cache: cache, worker: worker) { [self] in
                 try await self.verify(started)
             }
         }
@@ -779,9 +782,9 @@ public final class LocalEngine {
         let profile = automatic
         guard let item, let remote = batchPool else {
             return try await pooled(.routine) { [self] _, worker in
-                let result = try await reviewGame(decision, worker: worker, profile: profile)
+                let result = try await reviewGame(decision, worker: worker, profile: profile, cache: reviewCache)
                 if result.requiresMissConfirmation, profile != AnalysisProfile(.standard) {
-                    return try await reviewGame(decision, worker: worker)
+                    return try await reviewGame(decision, worker: worker, cache: reviewCache)
                 }
                 return result
             }

@@ -124,8 +124,9 @@ enum PuzzleCheck: Codable, Sendable, Equatable {
             // Search *all* other legal roots twice. If the best challenger
             // changes, compare both independently against the saved solution.
             guard early.agrees(with: late),
-                  let contrast = try await EngineAnalysis.compareNext(session, position: key.position, board: board,
-                                                                    played: [early, late], budgets: budgets, puzzle: true),
+                  let contrast = try await EngineAnalysis.compareNext(
+                      ReviewSearch(session: session, position: key.position, board: board, profile: .init(.standard), cache: nil),
+                      board: board, played: [early, late], budgets: budgets, puzzle: true),
                   contrast.gap > 200 else { return nil }
             // An exact alternative preserving the outcome vetoes the puzzle,
             // even when it never appeared in the engine's top lines.
