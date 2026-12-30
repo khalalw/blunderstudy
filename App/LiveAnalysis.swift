@@ -32,6 +32,7 @@ struct AnalysisReading: Equatable {
 struct LiveAnalysis: View {
     let tree: AnalysisBoard?
     @Binding var showSettings: Bool
+    @Binding var linesHidden: Bool
     var toggle: Binding<Bool>?
     var pause: (() -> Void)?
     let select: ([String]) -> Void
@@ -55,7 +56,7 @@ struct LiveAnalysis: View {
         let current = result?.search == search ? result : nil
         let first = current?.lines.first
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if let toggle {
                     Toggle("Analysis", isOn: toggle).toggleStyle(.switch).controlSize(.small)
                         .font(.headline).fixedSize()
@@ -67,8 +68,23 @@ struct LiveAnalysis: View {
                         .help("Analyze the current position as you step through the game")
                     Spacer(minLength: 0)
                 }
-                Text("Stockfish").font(toggle == nil ? .headline : .callout)
+                let title = Text("Stockfish").font(toggle == nil ? .headline : .callout)
                     .foregroundStyle(toggle == nil ? Color.primary : Desk.muted)
+                if search != nil && current?.error == nil {
+                    let action = linesHidden ? "Show engine lines" : "Hide engine lines"
+                    Button { linesHidden.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: linesHidden ? "chevron.right" : "chevron.down")
+                                .font(.caption.weight(.semibold)).foregroundStyle(Desk.muted)
+                                .frame(width: 10)
+                            title
+                        }
+                        .frame(minHeight: 20).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(action).help(action)
+                } else {
+                    title
+                }
                 if let first {
                     Text("Depth \(first.depth)").monospacedDigit().foregroundStyle(Desk.muted)
                         .help("Positive scores favor White. Negative scores favor Black.")
@@ -94,7 +110,7 @@ struct LiveAnalysis: View {
                         Text(error).foregroundStyle(Desk.accent).lineLimit(3).help(error)
                         Button("Retry") { attempt += 1 }
                     }
-                } else if let search {
+                } else if let search, !linesHidden {
                     CandidateRows(candidates: current?.lines ?? [], select: select)
                         .frame(minHeight: CGFloat(search.profile.lines) * CandidateRows.rowHeight, alignment: .topLeading)
                         .overlay(alignment: .leading) {

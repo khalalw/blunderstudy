@@ -131,9 +131,9 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-Switch on **Analysis** above the move list to see live Stockfish suggestions as you step through a game. Select a suggestion to play its first move, or play a different move on the board to start a temporary variation and switch analysis on. Playing the next recorded move advances the replay. The sliders beside Stockfish change search settings.
+Switch on **Analysis** above the move list to see live Stockfish suggestions as you step through a game. Select a suggestion to play its first move, or play a different move on the board to start a temporary variation and switch analysis on. Playing the next recorded move advances the replay. Click **Stockfish** to hide or show suggestions. The search continues and the optional evaluation bar keeps updating. Use the sliders to change search settings.
 
-Variations appear under the turn where they start. Click any move to revisit it. Use **Back to fork** (⌘←) or Escape to return to the position where you left the game. From there, → follows the recorded move. Turning **Analysis** off stops the live search and keeps your lines until you leave the review. Your PGN, report and puzzle grades stay unchanged.
+Variations appear under the turn where they start. Click any move to revisit it. Use the **Back to fork** icon below the board (⌘←) or Escape to return to the position where you left the game. From there, → follows the recorded move. Turning **Analysis** off stops the live search and keeps your lines until you leave the review. Your PGN, report and puzzle grades stay unchanged.
 
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
@@ -197,7 +197,7 @@ Click a piece to inspect attackers, defenders and pins. On a board where you can
 
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 
-Step back with ← and try another reply. The list pairs White and Black moves by turn. Alternate lines appear below the turn where they start. Click any move to jump to it, or select a Stockfish line above the list to try its first move. Use the sliders beside Stockfish to change the search settings.
+Use the controls below the board or press ← and → to step through moves. Step back and try another reply. **End** takes you to the last move of the recorded game or, in free analysis, your latest line. The list pairs White and Black moves by turn. Alternate lines appear below the turn where they start. Click any move to jump to it, or select a Stockfish line above the list to try its first move. Click **Stockfish** to hide suggestions while the evaluation keeps updating. Use the sliders to change the search settings.
 
 [Game review](#review-a-game) keeps analysis on the same board. From Today’s latest game or a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
 

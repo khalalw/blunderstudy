@@ -26,7 +26,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
     let physical: TrainingTurn?
     let allowsFocus: Bool
     let focusClock: AnyView?
-    let fillsInspector: Bool
+    let fillsHeight: Bool
     @Environment(\.trainingBoard) private var trainingBoard
     @Environment(\.chessnutEnabled) private var chessnutEnabled
     @State private var owner = UUID()
@@ -36,7 +36,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
     let header: () -> Header
 
     init(inspectorWidth: CGFloat, practice: Bool = false, physical: TrainingTurn? = nil,
-         allowsFocus: Bool? = nil, focusClock: AnyView? = nil, fillsInspector: Bool = false,
+         allowsFocus: Bool? = nil, focusClock: AnyView? = nil, fillsHeight: Bool = false,
          @ViewBuilder board: @escaping () -> Board,
          @ViewBuilder inspector: @escaping () -> Inspector,
          @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
@@ -45,7 +45,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
         self.physical = physical
         self.allowsFocus = allowsFocus ?? (physical?.phase == .answer && physical?.play != nil)
         self.focusClock = focusClock
-        self.fillsInspector = fillsInspector
+        self.fillsHeight = fillsHeight
         self.board = board
         self.inspector = inspector
         self.header = header
@@ -68,7 +68,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
                 let syncing = mounted && trainingBoard?.awaitingSync == true
                 let locked = focused || syncing
                 let acceptsKeys = physical?.phase == .answer || physical?.phase == .feedback
-                board().frame(width: edge, height: edge)
+                board().frame(width: edge, height: fillsHeight ? bounds.size.height : edge)
                     .transformEnvironment(\.threatDisplay) { if hideInspector { $0 = nil } }
                     .onPreferenceChange(BoardInputBusy.self) { boardBusy = $0 }
                     .disabled(locked)
@@ -114,10 +114,10 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
                 inspector()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, fillsInspector ? 14 : 26)
+            .padding(.vertical, fillsHeight ? 14 : 26)
             // Give a nested move list a finite proposal. Taller content can still scroll.
             .frame(minHeight: practice ? min(height, 360) : height,
-                   idealHeight: fillsInspector ? height : nil, alignment: .topLeading)
+                   idealHeight: fillsHeight ? height : nil, alignment: .topLeading)
         }
         .defaultScrollAnchor(practice ? UnitPoint(x: 0, y: 1 / 3) : .topLeading, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
