@@ -3,6 +3,91 @@ import Testing
 @testable import TrainerCore
 
 struct AnalysisBoardTests {
+    @Test func gameReviewKeepsTheRecordedReplyFirstAndTheSearchOnTheSelectedPath() throws {
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 1-0".utf8)).games.first)
+        var tree = try AnalysisBoard(reviewing: game, ply: 2, continuation: ["g1f3", "g8f6"])
+        #expect(tree.notation == ["1.e4", "e5", "2.Nf3", "Nf6"])
+        #expect(tree.gameFork == 3)
+        #expect(tree.history.moves.map(\.uci) == ["e2e4", "e7e5", "g1f3", "g8f6"])
+        #expect(tree.continuations.isEmpty)
+        tree.goBack(to: 3)
+        #expect(tree.gameFork == nil && tree.continuations.first == game.moves[3])
+        #expect(tree.continuations.map(\.uci) == ["b8c6", "g8f6"])
+        try tree.openVariation(["g8f6", "f3e5"])
+        #expect(tree.continuations.map(\.uci) == ["f3e5"])
+        tree.goBack(to: 0)
+        #expect(tree.position == game.positions[0] && tree.lastMove == nil)
+        for (ply, move) in game.moves.enumerated() {
+            let next = try #require(tree.continuations.first)
+            #expect(next == move)
+            #expect(tree.continuations.filter { $0 == move }.count == 1)
+            let advanced = tree.play(next)
+            try #require(advanced)
+            #expect(tree.position == game.positions[ply + 1])
+        }
+        #expect(tree.continuations.isEmpty)
+        tree.goBack(to: 3)
+        let alternative = try #require(tree.continuations.last)
+        let revisited = tree.play(alternative)
+        #expect(revisited && tree.continuations.map(\.uci) == ["f3e5"])
+        #expect(throws: LabError.invalid) { try AnalysisBoard(reviewing: game, ply: game.moves.count + 1) }
+        #expect(throws: LabError.invalid) { try AnalysisBoard(reviewing: game, ply: 1, continuation: ["e2e4"]) }
+    }
+
+    @Test func selectingSubLinesRestoresTheWholePathAndKeepsTheGameIntact() throws {
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        var tree = try AnalysisBoard(reviewing: game, ply: 1)
+        let main = tree.mainLine
+        #expect(main.map(\.san) == game.san)
+        try tree.openVariation(["c7c5", "g1f3", "d7d6"])
+        try tree.openVariation(["b1c3", "b8c6"])
+        tree.goBack(to: 1)
+        try tree.openVariation(["e7e6", "d2d4"])
+        #expect(tree.variations(after: main[0].id).map { $0.map(\.san) } == [["e6", "d4"], ["c5", "Nc3", "Nc6"]])
+        let sicilian = try #require(tree.variations(after: main[0].id).last)
+        tree.select([main[0]] + sicilian)
+        #expect(tree.notation == ["1.e4", "c5", "2.Nc3", "Nc6"])
+        tree.goBack(to: 2)
+        #expect(tree.continuations.map(\.uci) == ["b1c3", "g1f3"])
+        tree.select(main)
+        #expect(tree.gameFork == nil && tree.position == game.positions.last)
+        try tree.openVariation(["f1b5"])
+        #expect(tree.gameFork == main.count)
+        #expect(tree.variations(after: main[3].id).first?.first?.san == "Bb5")
+        #expect(tree.mainLine.map(\.san) == game.san)
+        tree.select([main[0], main[3]])
+        #expect(tree.notation.last == "3.Bb5")
+    }
+
+    @Test func reviewStopsAtAutomaticDrawWithoutLosingEarlierMoves() throws {
+        let pgn = "1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 Ng8 5.Nf3 Nf6 6.Ng1 Ng8 7.Nf3 Nf6 8.Ng1 Ng8 9.e4 1/2-1/2"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        var tree = try AnalysisBoard(reviewing: game, ply: 2)
+        #expect(tree.mainLine.count == 16)
+        tree.select(tree.mainLine)
+        #expect(!tree.canPlay && tree.continuations.isEmpty)
+        #expect(throws: LabError.invalid) { try AnalysisBoard(reviewing: game, ply: 17) }
+    }
+
+    @Test func transposingDoesNotSpliceTheGameIntoAnotherBranch() throws {
+        let game = try #require(PGN.parse(Data("1.Nf3 Nf6 2.Nc3 Nc6 3.e4 e5 1-0".utf8)).games.first)
+        var tree = try AnalysisBoard(reviewing: game, ply: 0, continuation: ["b1c3", "b8c6", "g1f3", "g8f6"])
+        #expect(tree.position == game.positions[4])
+        #expect(tree.gameFork == 0 && tree.continuations.isEmpty)
+        tree.goBack(to: 0)
+        #expect(tree.continuations.map(\.uci) == ["g1f3", "b1c3"])
+    }
+
+    @Test func referenceReviewKeepsTheStartAndTheUnplayedReply() throws {
+        let game = try ReferenceGame(.init(id: 1, fen: nil, result: "1-0", plies: 2, data: Data([12,28,52,36]),
+                                           white: nil, black: nil, event: nil, year: nil))
+        var tree = try AnalysisBoard(reviewing: game, ply: 1)
+        #expect(tree.history.moves == [game.moves[0]])
+        #expect(tree.continuations == [game.moves[1]])
+        tree.goBack(to: 0)
+        #expect(tree.position == game.positions[0] && tree.continuations == [game.moves[0]])
+    }
+
     @Test func labReviewBranchesOnlyFromTheVisibleCompletedLine() throws {
         let board = Position()
         let root = try LabLine(start: board, moves: [#require(board.parse("e4"))])

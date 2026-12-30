@@ -26,7 +26,7 @@ struct GameWorkspaceTests {
         defer { if storage == nil { defaults.removePersistentDomain(forName: suite) } }
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 760),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: view.defaultAppStorage(defaults)
+        window.contentView = BoardEventHost(rootView: view.defaultAppStorage(defaults)
             .environment(\.accessibilityEnabled, true)
             .environment(LocalEngine(preferences: defaults)).environment(library))
         defer { window.contentView = nil }
@@ -1017,6 +1017,65 @@ struct GameWorkspaceTests {
             #expect(controls(window)["e1, White King, checkmate"] != nil)
             #expect(library.analyses[item.id]?.generation == job.generation)
             #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test func reviewDragBranchesTemporarilyAndForwardFollowsTheGame() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        library.confirmImport([item])
+        let review = GameReview(item: item, library: library, startPly: 1, back: {})
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await host.pressSquare("e7", dragTo: "e5")
+            #expect(controls(window)["e5, Black Pawn"] != nil)
+            #expect(controls(window)["Explore"] != nil)
+
+            // Try 2.Nc3 instead of 2.g4, then return to the fork.
+            try await host.pressSquare("b1", dragTo: "c3")
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            #expect(controls(window)["c3, White Knight"] != nil)
+            try expectBottom(.black, in: controls(window))
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(controls(window)["b1, White Knight"] != nil)
+            #expect(whyNotControl("Move 2, White, g4", in: host) != nil)
+            let branch = try #require(whyNotControl("Variation, move 2, White, Nc3", in: host))
+            try #require(branch.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("c3, White Knight", in: host) != nil }
+            try await host.pressSquare("b8", dragTo: "c6")
+            #expect(controls(window)["c6, Black Knight"] != nil)
+            try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window, modifiers: .command))
+            await refresh(window)
+            #expect(controls(window)["b1, White Knight"] != nil)
+            #expect(controls(window)["b8, Black Knight"] != nil)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["g4, White Pawn"] != nil)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["e1, White King, checkmate"] != nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(controls(window)["g2, White Pawn"] != nil)
+            #expect(controls(window)["e5, Black Pawn"] != nil)
+
+            // Reopen the position without the temporary branch and step across it.
+            try await press(window, "Explore")
+            let link = try #require(whyNotControl("Analyze from here", in: host))
+            try #require(link.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("Back to game", in: host) != nil }
+            #expect(whyNotControl("Variation, move 2, White, Nc3", in: host) == nil)
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(controls(window)["e7, Black Pawn"] != nil)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["e5, Black Pawn"] != nil)
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["g4, White Pawn"] != nil)
+            try expectBottom(.black, in: controls(window))
+            #expect(library.games.first?.game.moves == game.moves)
+            #expect(library.practice.attempts.isEmpty && library.practice.studies.isEmpty)
         }
     }
 

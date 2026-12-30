@@ -131,6 +131,8 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
+Play a move on the board to try it. The next move in the replay advances the game. A different move opens [temporary analysis](#free-analysis) with your move already played. This also works on Today’s latest game, in reference games and while stepping through a suggested line.
+
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
 The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. Pausing and resuming keeps the same order.
@@ -193,7 +195,11 @@ Click a piece to inspect attackers, defenders and pins. On a board where you can
 
 Click the **Analyze** icon at the top right or press **⌘6** to play either side. Use **Set position…** to place pieces, right-click to erase and check the turn, castling rights, en passant and counters. **Analyze** replaces temporary lines. **Cancel** preserves them.
 
-Step back with ← and try another reply. Both lines stay under **Branches**. Select a Stockfish line to follow it. **Analyze from here** in review or feedback opens a separate board. Escape returns to the same move and discards that exploration.
+Step back with ← and try another reply. The list pairs White and Black moves by turn. Alternate lines appear below the turn where they start. Click any move to jump to it, or select a Stockfish line above the list to try its first move. Use the sliders beside Stockfish to change the search settings.
+
+In game review, **Explore → Analyze from here** opens at the position on the board. You can step all the way back to the start and forward through the recorded game. After trying a variation, use **Back to fork** (⌘←) to jump to the position where you left the game. At that fork, → follows the recorded game. Click a move on an indented line to revisit your variation.
+
+Escape returns to the same move in review or feedback and discards the temporary lines. Your game, report and puzzle grades stay unchanged.
 
 ## Study notebook
 

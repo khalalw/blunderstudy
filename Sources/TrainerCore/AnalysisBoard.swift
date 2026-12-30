@@ -1,28 +1,89 @@
 import Foundation
 
-/// A temporary variation tree. Only moves played here or explicitly opened
-/// by the player enter the tree. Earlier game moves stay in Stockfish's history.
+/// A temporary variation tree. Stockfish gets only the path to the current position.
 public struct AnalysisBoard: Sendable, Identifiable {
     public let id = UUID()
     public private(set) var history: LabLine
     private let start: Int
-    // Each branch stores one edge per move, including transpositions reached by different paths.
-    private var branches: [[(move: Move, child: Int)]] = [[]]
+
+    /// An edge belongs to a path, even when two paths reach the same position.
+    public struct Step: Identifiable, Sendable {
+        public let id: Int
+        public let move: Move
+        public let san: String
+    }
+
+    private var branches: [[Step]] = [[]]
     private var trail = [0]
+    // Allocate the recorded path first. Its node IDs equal their plies.
+    private var game: [Step]?
+    public var currentID: Int { trail[ply] }
+    public var root: Position { history.boards[start] }
+    /// First deviation from the recorded moves, even if the boards later transpose.
+    public private(set) var gameFork: Int?
     public var position: Position { history.board }
     public var ply: Int { history.moves.count - start }
-    public var continuations: [Move] { branches[trail[ply]].map(\.move) }
     public var lastMove: Move? { ply > 0 ? history.moves.last : nil }
     public var canPlay: Bool { history.ended == nil && history.moves.count < 8192 }
+
+    public var continuations: [Move] { branches[currentID].map(\.move) }
+
+    /// Outside game review the most recently played line takes the first slot.
+    public var mainLine: [Step] {
+        if let game { return game }
+        return branches[0].first.map(line) ?? []
+    }
+
+    public func variations(after id: Int) -> [[Step]] {
+        guard branches.indices.contains(id) else { return [] }
+        // After the recorded game's last move every reply is a variation.
+        let skip = id == game?.count ? 0 : 1
+        return branches[id].dropFirst(skip).map(line)
+    }
+
+    private func line(from first: Step) -> [Step] {
+        var result = [first]
+        var node = first.id
+        while let next = branches[node].first {
+            result.append(next)
+            node = next.id
+        }
+        return result
+    }
 
     public init(start position: Position = Position()) throws {
         try self.init(line: LabLine(start: position))
     }
 
+    /// Start sparring or a position search with the prefix alone.
     public init(game: Game, ply: Int, continuation: [String] = []) throws {
         guard game.positions.indices.contains(ply) else { throw LabError.invalid }
         try self.init(line: LabLine(start: game.positions[0], moves: Array(game.moves.prefix(ply))),
                       continuation: continuation)
+    }
+
+    /// Only completed game replays offer the recorded continuation. Practice
+    /// and puzzle feedback must never supply the unseen moves of a game.
+    public init(reviewing game: Game, ply: Int, continuation: [String] = []) throws {
+        try self.init(start: game.positions[0], moves: game.moves, san: game.san, ply: ply)
+        try add(continuation)
+    }
+
+    public init(reviewing game: ReferenceGame, ply: Int) throws {
+        try self.init(start: game.positions[0], moves: game.moves, san: game.san, ply: ply)
+    }
+
+    private init(start: Position, moves: [Move], san: [String], ply: Int) throws {
+        try self.init(start: start)
+        // Stop at an automatic draw even if the imported score continues.
+        var replay = history
+        _ = replay.advance(to: moves.count, in: moves)
+        guard replay.boards.indices.contains(ply), san.count == moves.count else { throw LabError.invalid }
+        let recorded = replay.moves.enumerated().map { Step(id: $0 + 1, move: $1, san: san[$0]) }
+        game = recorded
+        branches = recorded.map { [$0] } + [[]]
+        trail = Array(0...ply)
+        history = replay.prefix(ply)
     }
 
     public init(decision: Decision, continuation: [String]) throws {
@@ -58,28 +119,46 @@ public struct AnalysisBoard: Sendable, Identifiable {
 
     @discardableResult public mutating func play(_ move: Move) -> Bool {
         guard canPlay, position.legalMoves.contains(move) else { return false }
-        let node = trail[ply]
-        let child: Int
+        let node = currentID
+        let recorded = gameFork == nil && ply < (game?.count ?? 0)
+        let step: Step
         if let index = branches[node].firstIndex(where: { $0.move == move }) {
-            child = branches[node].remove(at: index).child
+            step = branches[node][index]
+            if !recorded && index > 0 {
+                branches[node].remove(at: index)
+                branches[node].insert(step, at: 0)
+            }
         } else {
-            child = branches.count
+            step = Step(id: branches.count, move: move, san: position.san(move))
+            branches[node].insert(step, at: recorded ? 1 : 0)
             branches.append([])
         }
-        branches[node].insert((move, child), at: 0)
-        trail.append(child)
+        if let game, gameFork == nil, step.id > game.count { gameFork = ply }
+        trail.append(step.id)
         history.append(move)
         return true
     }
 
+    /// Jump between two displayed lines via their shared prefix.
+    public mutating func select(_ path: [Step]) {
+        let common = zip(trail.dropFirst(), path).prefix { $0 == $1.id }.count
+        var next = self
+        next.goBack(to: common)
+        for step in path.dropFirst(common) {
+            guard next.branches[next.currentID].contains(where: { $0.id == step.id && $0.move == step.move }),
+                  next.play(step.move) else { return }
+        }
+        self = next
+    }
+
     public mutating func goBack(to ply: Int) {
         guard (0...self.ply).contains(ply) else { return }
+        if let gameFork, ply <= gameFork { self.gameFork = nil }
         trail.removeLast(self.ply - ply)
         history = history.prefix(start + ply)
     }
 
-    /// Install a selected engine line atomically. Show only its first move
-    /// until the user steps forward or chooses another reply.
+    /// Install the full line atomically, advancing the board by one move.
     public mutating func openVariation(_ moves: [String]) throws {
         guard !moves.isEmpty else { throw LabError.invalid }
         var next = self

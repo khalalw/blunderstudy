@@ -136,7 +136,7 @@ struct PieceMovementTests {
     }
 }
 
-private extension NSView {
+extension NSView {
     func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0,
                      onRelease: (() -> Void)? = nil) async throws {
         let window = try #require(window)

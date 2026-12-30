@@ -6,6 +6,7 @@ struct ExplorationPanel: View {
     let item: LibraryGame
     let library: Library
     let ply: Int
+    let preview: Replay?
     @Binding var line: [String]?
     @Binding var step: Int
     private var game: Game { item.game }
@@ -14,8 +15,7 @@ struct ExplorationPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 AnalysisLink(title: "Analyze from here", side: item.side, library: library, gameID: item.id) {
-                    let replay = Replay(position: game.positions[ply], line: line ?? [], step: step)
-                    return try AnalysisBoard(game: game, ply: ply, continuation: Array((line ?? []).prefix(replay.current)))
+                    try AnalysisBoard(reviewing: game, ply: ply, continuation: preview?.visibleMoves ?? [])
                 }
                 ThreatControls()
                 Divider()
@@ -105,24 +105,44 @@ struct CandidateDepth: View {
 }
 
 struct CandidateRows: View {
+    static let rowHeight: CGFloat = 24
     let candidates: [CandidateLine]
     var selected: [String]?
     let select: ([String]) -> Void
+    @State private var hovered: String?
 
     var body: some View {
-        // Keep each button attached to its root move as deeper replies arrive.
-        ForEach(candidates, id: \.moves.first) { candidate in
-            Button {
-                select(candidate.moves)
-            } label: {
-                HStack(alignment: .top) {
-                    Text(candidate.score).monospacedDigit().bold().foregroundStyle(Desk.accent)
-                    Text(candidate.san.prefix(10).joined(separator: "  "))
-                        .multilineTextAlignment(.leading)
-                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(selected == candidate.moves ? Desk.accent.opacity(0.14) : Desk.inset,
-                                in: RoundedRectangle(cornerRadius: 5))
-            }.buttonStyle(.plain)
+        VStack(spacing: 0) {
+            // Keep each button attached to its root move as deeper replies arrive.
+            ForEach(candidates, id: \.moves.first) { candidate in
+                let root = candidate.moves.first
+                let chosen = selected == candidate.moves
+                let hoverFill = hovered == root ? Desk.accent.opacity(0.09) : .clear
+                let line = candidate.san.joined(separator: " ")
+                Button { select(candidate.moves) } label: {
+                    HStack(spacing: 8) {
+                        Text(candidate.score).font(.callout.monospaced().weight(.semibold))
+                            .foregroundStyle(Desk.accent).minimumScaleFactor(0.8)
+                            .frame(width: 50, alignment: .trailing)
+                        Text(candidate.san.first ?? "").fontWeight(.semibold).fixedSize()
+                        Text(candidate.san.dropFirst().joined(separator: "  ")).foregroundStyle(Desk.muted)
+                    }
+                    .lineLimit(1)
+                    .padding(.trailing, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Self.rowHeight)
+                    .background(chosen ? Desk.segmentActive : hoverFill, in: RoundedRectangle(cornerRadius: 4))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = root }
+                    else if hovered == root { hovered = nil }
+                }
+                .help("\(candidate.score)  \(line)")
+                .accessibilityLabel("White evaluation \(candidate.score), \(line)")
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
         }
     }
 }

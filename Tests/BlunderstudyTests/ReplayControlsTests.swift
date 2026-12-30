@@ -47,6 +47,9 @@ struct ReplayControlsTests {
         let replay = Replay(position: Position(), line: moves, step: 0, limit: 255, comparisonFrom: 0)
         #expect(replay.pause == nil && replay.playbackEnd(from: 0) == 12)
         #expect(replay.count == 14 && replay.playbackEnd(from: 12) == 14)
+        let preview = Replay(position: Position(), line: moves, step: 13, limit: moves.count)
+        #expect(preview.visibleMoves == Array(moves.prefix(13)))
+        #expect(preview.nextMove?.uci == moves.last)
     }
 
     @MainActor private func window(_ view: some View) -> NSWindow {
@@ -76,6 +79,27 @@ struct ReplayControlsTests {
             }
             _ = try pressReplayArrow(arrow, in: window, isRepeat: true)
             #expect(ply == end)
+        }
+    }
+
+    @MainActor @Test func heldArrowsInAnalysisFollowTheGameAcrossAFork() throws {
+        let pgn = "1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.c3 Nf6 5.d3 d6 6.O-O O-O 7.Re1 a6 1-0"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let session = AnalysisSession(try AnalysisBoard(reviewing: game, ply: 7, continuation: ["d7d6"]))
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let view = AnalysisBoardView(session: session, perspective: .white, library: nil)
+            .environment(LocalEngine(preferences: defaults))
+        let window = window(view)
+        defer { window.contentView = nil }
+        window.contentView?.refreshHost()
+        for ply in (1...8).reversed() {
+            try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window, isRepeat: true))
+            #expect(session.tree.position == game.positions[ply - 1])
+        }
+        window.contentView?.refreshHost()
+        for ply in game.moves.indices {
+            try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window, isRepeat: true))
+            #expect(session.tree.position == game.positions[ply + 1])
         }
     }
 

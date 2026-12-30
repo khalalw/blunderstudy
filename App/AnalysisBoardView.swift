@@ -130,6 +130,7 @@ struct AnalysisBoardView: View {
     @Environment(LocalEngine.self) private var engine
     @Environment(\.chessnutEnabled) private var chessnutEnabled
 
+    @State private var showSettings = false
     @State private var notice: String?
     @State private var setup: PositionEditor.Source?
 
@@ -142,7 +143,7 @@ struct AnalysisBoardView: View {
 
     @ViewBuilder private var back: some View {
         if let onBack {
-            WorkspaceBackButton(backTitle, wide: perspective != nil) { onBack() }
+            WorkspaceBackButton(backTitle, escape: !showSettings) { onBack() }
         }
     }
 
@@ -186,30 +187,33 @@ struct AnalysisBoardView: View {
             } inspector: {
                 VStack(alignment: .leading, spacing: 12) {
                     if perspective != nil {
-                        back
                         HStack {
-                            Text("Analysis · Temporary lines").font(.callout).foregroundStyle(Desk.muted)
+                            back
                             Spacer()
-                            copyFEN
-                        }.buttonStyle(DeskButton())
-                    }
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(status).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        if tree.canPlay {
-                            Text("Play either side.").font(.callout).foregroundStyle(Desk.muted)
+                            copyFEN.buttonStyle(DeskButton())
                         }
                     }
+                    HStack {
+                        Text(status).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if let fork = tree.gameFork {
+                            Button("Back to fork") { session.tree.goBack(to: fork) }
+                                .buttonStyle(QuietButton())
+                                .keyboardShortcut(.leftArrow, modifiers: .command)
+                                .help("Return to the position where you left the game line  ⌘←")
+                        } else if tree.canPlay {
+                            Text(perspective == nil ? "Play either side" : "Temporary analysis")
+                                .font(.callout).foregroundStyle(Desk.muted)
+                        }
+                    }.frame(minHeight: 26)
                     if (perspective == nil || gameReview), let library, !library.showsOpeningNames {
                         HiddenOpening(library: library)
                     }
+                    if tree.canPlay && setup == nil { analysis }
+                    if let notice { Text(notice).foregroundStyle(Desk.accent) }
+                    Divider()
                     navigation
                     ThreatControls()
-                    if let notice { Text(notice).foregroundStyle(Desk.accent) }
-                    if tree.canPlay && setup == nil {
-                        Divider()
-                        analysis
-                    }
                 }
             }
             .threatReview(tree.position, previous: tree.history.boards.dropLast().last, access: threatAccess)
@@ -255,8 +259,6 @@ struct AnalysisBoardView: View {
     }
 
     @ViewBuilder private var analysis: some View {
-        @Bindable var settings = engine
-        ProfileEditor(title: "Stockfish", profile: $settings.interactive, interactive: true)
         if let connection = engine.interactiveSession {
             if session.paused {
                 HStack {
@@ -266,13 +268,21 @@ struct AnalysisBoardView: View {
                         .buttonStyle(DeskButton())
                 }
             } else {
-                LiveSearch(line: tree.history, search: searchID(connection), pause: { session.paused = true }) { moves in
+                @Bindable var settings = engine
+                LiveSearch(line: tree.history, search: searchID(connection), pause: { session.paused = true },
+                           settings: { showSettings = true }) { moves in
                     do { try session.tree.openVariation(moves) }
                     catch { notice = "This variation can’t be played here." }
                 }
                 // A new root resets the layout. Within it, the whole path matters
                 // because identical diagrams can have different repetition histories.
                 .id(searchID(connection))
+                // Keep the editor open while its changes restart the search.
+                .popover(isPresented: $showSettings, attachmentAnchor: .point(.topTrailing)) {
+                    ProfileEditor(title: "Stockfish", profile: $settings.interactive, interactive: true)
+                        .frame(width: 280).padding()
+                        .onExitCommand { showSettings = false }
+                }
             }
         } else {
             AnalysisSettingsLink { Text("Connect Stockfish in Settings") }.buttonStyle(DeskButton())
@@ -280,31 +290,37 @@ struct AnalysisBoardView: View {
     }
 
     private var navigation: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let choices = tree.continuations
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Button("Start", systemImage: "backward.end.fill") { session.tree.goBack(to: 0) }
                     .disabled(tree.ply == 0)
                 Button("Back", systemImage: "chevron.left") { session.tree.goBack(to: tree.ply - 1) }
                     .keyboardShortcut(.leftArrow, modifiers: []).disabled(tree.ply == 0)
                 Spacer()
-                Text("Move \(tree.position.fullmoveNumber)").monospacedDigit().foregroundStyle(Desk.muted)
+                let number = tree.position.fullmoveNumber
+                Text(tree.gameFork == nil ? "Move \(number)" : "Variation · Move \(number)")
+                    .font(.callout.monospacedDigit()).foregroundStyle(Desk.muted)
                 Spacer()
                 Button("Forward", systemImage: "chevron.right") {
                     if let next = tree.continuations.first { play(next) }
-                }.keyboardShortcut(.rightArrow, modifiers: []).disabled(tree.continuations.isEmpty)
+                }.keyboardShortcut(.rightArrow, modifiers: []).disabled(choices.isEmpty)
             }.labelStyle(.iconOnly).buttonStyle(DeskButton())
-            if tree.ply > 0 { AnalysisTrail(session: session) }
-            let choices = tree.continuations
-            if !choices.isEmpty {
+            if tree.currentID != 0 || !choices.isEmpty {
+                AnalysisMoves(session: session)
+            }
+            if tree.gameFork != nil && choices.count > 1 {
                 HStack {
-                    Text("Branches").foregroundStyle(Desk.muted)
+                    Text("Replies").foregroundStyle(Desk.muted)
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(choices, id: \.self) { move in
-                                Button(tree.position.san(move)) { play(move) }.buttonStyle(DeskButton())
+                                let san = tree.position.san(move)
+                                Button(san) { play(move) }.buttonStyle(.plain)
                             }
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
             }
         }
@@ -324,34 +340,13 @@ struct AnalysisBoardView: View {
     }
 }
 
-/// Observe the path here so incoming evaluations don't rebuild its notation.
-private struct AnalysisTrail: View {
-    let session: AnalysisSession
-
-    var body: some View {
-        let moves = session.tree.notation
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(moves.indices, id: \.self) { i in
-                        Button(moves[i]) { session.tree.goBack(to: i + 1) }
-                            .buttonStyle(.plain).padding(.horizontal, 6).padding(.vertical, 5)
-                            .background(i + 1 == moves.count ? Desk.accent.opacity(0.17) : Desk.inset,
-                                        in: RoundedRectangle(cornerRadius: 4)).id(i)
-                    }
-                }
-            }
-            .onChange(of: moves.count, initial: true) { _, ply in proxy.scrollTo(ply - 1, anchor: .trailing) }
-        }
-    }
-}
-
 /// Each visible path has its own results. Removing this view on navigation
 /// or pause cancels the debounce and any in-flight Stockfish search.
 private struct LiveSearch: View {
     let line: LabLine
     let search: AnalysisBoardView.SearchID
     let pause: () -> Void
+    let settings: () -> Void
     let select: ([String]) -> Void
     @Environment(LocalEngine.self) private var engine
     @State private var candidates = [CandidateLine]()
@@ -360,14 +355,16 @@ private struct LiveSearch: View {
     @State private var attempt = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("Stockfish").font(.headline)
                 if error != nil {
                     Button("Retry", systemImage: "arrow.clockwise") { attempt += 1 }
                 } else if let first = candidates.first {
-                    CandidateDepth(depth: first.depth)
+                    Text("Depth \(first.depth)").monospacedDigit().foregroundStyle(Desk.muted)
+                        .help("Positive scores favor White. Negative scores favor Black.")
                 } else {
-                    Text(complete ? "No lines available." : "Analyzing position…").foregroundStyle(Desk.muted)
+                    Text(complete ? "No lines" : "Analyzing…").foregroundStyle(Desk.muted)
                 }
                 Spacer()
                 if !complete && error == nil {
@@ -376,11 +373,13 @@ private struct LiveSearch: View {
                 }
                 Button("Pause", systemImage: "pause.fill", action: pause)
                     .help("Pause automatic analysis on this board")
+                Button("Analysis settings", systemImage: "slider.horizontal.3", action: settings)
+                    .help("Stockfish settings")
             }
-            .buttonStyle(DeskButton())
+            .labelStyle(.iconOnly).buttonStyle(.plain).font(.callout).frame(minHeight: 20)
             if let error { Text(error).foregroundStyle(Desk.accent) }
             CandidateRows(candidates: candidates, select: select)
-                .lineLimit(2...)
+                .frame(minHeight: CGFloat(search.profile.lines) * CandidateRows.rowHeight, alignment: .topLeading)
         }
         .preference(key: AnalysisBoardView.ReadingKey.self, value: candidates.first.map {
             AnalysisBoardView.Reading(search: search, score: $0.evaluation)

@@ -502,6 +502,7 @@ struct GameReview: View {
         FocusBoard(available: line == nil, clock: AnyView(ReplayClocks(game: game, ply: ply))) { focused in
             review(focused: focused)
         }
+        .analysisHost("Back to game", gameReview: true)
     }
 
     private func review(focused: Bool) -> some View {
@@ -519,15 +520,18 @@ struct GameReview: View {
                 .accessibilityHidden(focused)
             HStack(spacing: focused ? 0 : 18) {
                 if let variation {
-                    LineBoard(replay: variation, side: item.side, step: $step)
-                        .frame(maxWidth: .infinity)
+                    VStack {
+                        GameReplayBoard(item: item, library: library, ply: index, preview: variation) {
+                            step = variation.current + 1
+                        }
+                        variation.controls($step)
+                    }.frame(maxWidth: .infinity)
                 } else {
                     VStack {
-                        ChessBoard(position: game.positions[ply], side: item.side,
-                                   highlight: ply > 0 ? game.moves[ply - 1] : nil, replayPly: ply, sound: .replay,
-                                   quality: library.showsOpeningNames ? game.quality(at: ply - 1, analysis: job) : nil,
-                                   inspectPieces: true)
-                            .evaluationBar(boardScore, side: item.side)
+                        GameReplayBoard(item: item, library: library, ply: ply,
+                                        quality: library.showsOpeningNames ? game.quality(at: ply - 1, analysis: job) : nil) {
+                            go(ply + 1)
+                        }.evaluationBar(boardScore, side: item.side)
                         HStack(spacing: 18) {
                             Button("Start", systemImage: "backward.end.fill") { go(0) }.disabled(ply == 0)
                             Button("Back", systemImage: "chevron.left") { go(ply - 1) }
@@ -541,13 +545,12 @@ struct GameReview: View {
                         }.labelStyle(.iconOnly).buttonStyle(.plain)
                     }.frame(maxWidth: .infinity)
                 }
-                inspector.collapseInspector(focused)
+                inspector(preview: variation).collapseInspector(focused)
             }
             .threatReview(variation?.position ?? game.positions[ply], previous: previous,
                           access: focused ? .hidden : .review)
         }
         .padding(14).background(Desk.base)
-        .analysisHost("Back to game", gameReview: true)
         .workspaceDestination(isPresented: $inspecting) {
             if let index = decisionIndex { AnyView(MaterialDetail(library: library, item: item, ply: index)) }
         }
@@ -622,9 +625,9 @@ struct GameReview: View {
         }
     }
 
-    @ViewBuilder private var inspector: some View {
+    @ViewBuilder private func inspector(preview: Replay?) -> some View {
         if exploring {
-            ExplorationPanel(item: item, library: library, ply: ply, line: $line, step: $step)
+            ExplorationPanel(item: item, library: library, ply: ply, preview: preview, line: $line, step: $step)
                 .id(ply).deskPanel(16).frame(width: 312)
         } else if reportMode {
             GameReportView(library: library, item: item, ply: ply, go: go, line: $line, step: $step,
