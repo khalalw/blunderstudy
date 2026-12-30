@@ -9,6 +9,12 @@ private extension LibraryGame {
 }
 
 extension Library {
+    func removeFromRepertoire(_ chapter: Study) -> Bool {
+        var study = chapter
+        study.repertoireSide = nil
+        return saveStudy(study, replacing: chapter.updated)
+    }
+
     fileprivate func gameStudy(_ item: LibraryGame, at ply: Int) -> Study? {
         practice.studies.first { $0.gameID == item.id && $0.ply == ply }
             ?? Study(item: item, ply: ply, title: "\(item.opening) · \(item.date) · ply \(ply)")
@@ -186,7 +192,7 @@ private struct Notebook: View {
                 browserHeader
                 Divider()
                 RepertoireChapters(library: library, collection: query.collection, side: $chapterSide, open: open,
-                                   add: { addingChapter = true })
+                                   remove: { remove = $0 }, add: { addingChapter = true })
             } else if initialized {
                 // Opening a specific study should not start a catalog search
                 // while onAppear is resolving its saved position.
@@ -246,12 +252,25 @@ private struct Notebook: View {
         .alert("Study unavailable", isPresented: $error) { Button("OK") {} } message: {
             Text("Check that the source is available and finish any overlapping practice first.")
         }
-        .alert("Delete this study and its notes?", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } })) {
+        .alert(lines ? "Remove this chapter?" : "Delete this study?", isPresented: Binding(
+            get: { remove != nil }, set: { if !$0 { remove = nil } }
+        ), presenting: remove) { study in
             Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                if let remove, !library.edit({ $0.removeStudy(remove.id) }) { error = true }
+            if lines {
+                Button("Remove from Repertoire") {
+                    if !library.removeFromRepertoire(study) { error = true }
+                }
             }
-        } message: { Text("This also removes its scheduled line recalls. Game and endgame reviews stay in your library.") }
+            Button(lines ? "Delete Study" : "Delete", role: .destructive) {
+                if !library.edit({ $0.removeStudy(study.id) }) { error = true }
+            }
+        } message: { study in
+            if lines {
+                Text("Removing “\(study.title)” from Repertoire keeps it in Studies with its notes and scheduled line reviews. Deleting the study removes all of them.")
+            } else {
+                Text("This deletes “\(study.title)”, its notes and its scheduled line reviews. Game and endgame reviews stay in your library.")
+            }
+        }
     }
 
     private var newDetails: LabMetadata {

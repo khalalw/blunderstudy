@@ -54,6 +54,56 @@ struct StudyCoverageTests {
         #expect(result.document?.original == nil)
     }
 
+    @Test func repertoireTrashAsksAboutTheNamedChapterWithoutOpeningIt() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        for title in ["King pawn", "Queen pawn"] {
+            var study = try Study(position: Position(), metadata: LabMetadata(title: title))
+            study.repertoireSide = .white
+            try #require(library.saveStudy(study))
+        }
+        let target = try #require(library.practice.studies.first { $0.title == "Queen pawn" })
+        var requested: UUID?
+        let chapters = RepertoireChapters(library: library, collection: "", side: .constant(.white),
+            open: { _ in Issue.record("The trash button opened the chapter") },
+            remove: { requested = $0.id }, add: {})
+            .environment(\.accessibilityEnabled, true)
+        try await mounted(chapters) { window in
+            let host = try #require(window.contentView)
+            let button = try #require(whyNotControl("Remove chapter Queen pawn", in: host))
+            try #require(button.accessibilityPerformPress?() == true)
+            #expect(requested == target.id)
+            #expect(library.practice.studies.count == 2)
+        }
+    }
+
+    @Test func removingFromRepertoireKeepsTheStudyAndScheduledReviews() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        var chapter = try Study.importing("1.e4 e6 *", metadata: LabMetadata(title: "French Defense"))
+        chapter.repertoireSide = .black
+        try #require(library.saveStudy(chapter))
+        let original = try #require(library.practice.studies.first)
+        let drill = try StudyDrill(study: original, item: nil, side: .black, start: [], lines: [original.mainLine])
+        try #require(library.enrollStudy(drill))
+        let cards = try #require(library.practice.studyCards)
+        #expect(cards.count == 1)
+
+        chapter.note = "Watch the center."
+        try #require(library.saveStudy(chapter, now: original.updated.addingTimeInterval(1)))
+        #expect(!library.removeFromRepertoire(original))
+        let current = try #require(library.practice.studies.first)
+        #expect(current.note == chapter.note)
+        #expect(current.repertoireSide == .black)
+
+        try #require(library.removeFromRepertoire(current))
+        var expected = current
+        expected.repertoireSide = nil
+        expected.updated = try #require(library.practice.studies.first?.updated)
+        #expect(library.practice.studies == [expected])
+        #expect(library.practice.studyCards == cards)
+    }
+
     @Test func studySearchStaysVisibleAcrossGameCheckpoints() throws {
         let library = Library()
         library.useTemporaryLibrary()
