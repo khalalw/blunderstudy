@@ -256,7 +256,7 @@ struct AnalysisBoardView: View {
     @ViewBuilder private var analysis: some View {
         if session.paused {
             HStack {
-                Text("Analysis paused").foregroundStyle(Desk.muted)
+                Text("Engine paused").foregroundStyle(Desk.muted)
                 Spacer()
                 Button("Resume", systemImage: "play.fill") { session.paused = false }
                     .buttonStyle(DeskButton())

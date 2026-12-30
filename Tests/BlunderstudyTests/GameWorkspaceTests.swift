@@ -267,7 +267,7 @@ struct GameWorkspaceTests {
         let host = controller.view
         let score = "White evaluation -1.5"
         try await host.waitForUI { labels(host).contains(score) }
-        try await press(window, "Analysis")
+        try await press(window, "Engine")
         #expect(try analysisEnabled(in: host))
         if engine.url != nil {
             try await host.waitForUI { engine.interactiveAnalysisActive }
@@ -1105,7 +1105,7 @@ struct GameWorkspaceTests {
     }
 
     private func analysisEnabled(in host: NSView) throws -> Bool {
-        let toggle = try #require(whyNotControl("Analysis", in: host))
+        let toggle = try #require(whyNotControl("Engine", in: host))
         let value: String? = toggle.accessibilityValue?()
         try #require(value == "On" || value == "Off")
         return value == "On"
@@ -1152,14 +1152,14 @@ struct GameWorkspaceTests {
             @MainActor func candidates() -> [String] {
                 labels(host).filter { $0.hasPrefix("White evaluation ") && $0.contains(", ") }
             }
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI { engine.interactiveAnalysisActive && !candidates().isEmpty }
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI { !engine.interactiveAnalysisActive && candidates().isEmpty }
 
             try #require(try await key(window, "\u{f703}", code: 124))
             engine.interactive = AnalysisProfile(.quick, interactive: true)
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             try await host.waitForUI {
                 !engine.interactiveAnalysisActive && candidates().contains("White evaluation −M1, Qh4#")
             }
@@ -1181,7 +1181,7 @@ struct GameWorkspaceTests {
             @MainActor func hasLines() -> Bool {
                 !host.visibleControls { $0.hasPrefix("White evaluation ") && $0.contains(", ") }.isEmpty
             }
-            if review { try await press(window, "Analysis") }
+            if review { try await press(window, "Engine") }
             try await host.waitForUI { !engine.interactiveAnalysisActive && hasLines() }
             let board = try boardFrame(in: host)
             let buttons = try replayFrames(in: host)
@@ -1227,13 +1227,13 @@ struct GameWorkspaceTests {
             #expect(whyNotControl("g4, White Pawn", in: host) != nil)
             let frame = try boardFrame(in: host)
             #expect(try !analysisEnabled(in: host))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             try #require(try await key(window, "\u{f702}", code: 123))
             #expect(whyNotControl("g2, White Pawn", in: host) != nil)
             try #require(try await key(window, "\u{f703}", code: 124))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try !analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             #expect(whyNotControl("g4, White Pawn", in: host) != nil)
@@ -1253,7 +1253,7 @@ struct GameWorkspaceTests {
             try #require(best.accessibilityPerformPress?() == true)
             try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
             try #require(try await key(window, "\u{f703}", code: 124))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try boardFrame(in: host) == frame)
             #expect(whyNotControl("f6, Black Knight", in: host) != nil)
             #expect(whyNotControl("Variation, move 2, Black, Nf6", in: host) != nil)
@@ -1290,7 +1290,7 @@ struct GameWorkspaceTests {
             try #require(library.edit { $0.start(items: [.game(item.id, 0)], minutes: 0) })
             try await host.waitForUI { whyNotControl("g1, White Knight", in: host) != nil }
             #expect(whyNotControl(variation, in: host) == nil)
-            #expect(whyNotControl("Analysis", in: host) == nil)
+            #expect(whyNotControl("Engine", in: host) == nil)
             #expect(try await !key(window, "\u{f703}", code: 124))
         }
     }
@@ -1324,7 +1324,7 @@ struct GameWorkspaceTests {
             #expect(try replayFrames(in: host) == buttons)
             #expect(controls(window)["c3, White Knight"] != nil)
             try expectBottom(.black, in: controls(window))
-            try await press(window, "Analysis")
+            try await press(window, "Engine")
             #expect(try !analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
             #expect(controls(window)["c3, White Knight"] != nil)
