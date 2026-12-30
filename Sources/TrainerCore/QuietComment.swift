@@ -57,7 +57,7 @@ extension MoveComment {
         if !positiveOnly, reviewingGame, let mate = after.native.firstMate {
             return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(mate.notation)."
         }
-        if let response = matingReplyToCapture { return response }
+        if let response = matingReplyToCapture ?? (reviewingGame ? matingClearance() : nil) { return response }
         if !positiveOnly, let take = playedReply, after.captures(take), let fact = after.captureFact(take),
            fact.target == move.to, (fact.gain ?? 0) > 0 {
             let suffix = take.to == fact.target ? "" : " en passant"

@@ -232,6 +232,10 @@ struct AnalysisBoardView: View {
                     if tree.canPlay && setup == nil { analysis }
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     Divider()
+                    if threatAccess == .feedback, let move = tree.lastMove,
+                       let before = tree.history.boards.dropLast().last, before.turn == perspective {
+                        AnalysisMoveIdea(before: before, move: move)
+                    }
                     moveList(moves)
                     ThreatControls()
                 }

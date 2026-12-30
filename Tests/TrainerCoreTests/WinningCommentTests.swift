@@ -7,6 +7,49 @@ struct WinningCommentTests {
     private let pin = "f4 attacks the e5 pawn. That pawn can’t take on f4 because the rook on e1 pins it to the king."
     private let attack = "f4 attacks the pinned pawn on e5, which can’t take on f4."
 
+    @Test func takingTheAttackerCanOpenALineToMate() throws {
+        let board = try Position(fen: "5rk1/6p1/8/4P3/5B2/6Pq/3Q3P/R4R1K b - - 0 1")
+        let idea = "g5 attacks the bishop on f4. Taking with Bxg5 opens the f-file for Rxf1+. " +
+            "White must play Rxf1, allowing Qxf1#. The bishop’s only other move, Be3, also allows Rxf1+."
+        let trade = ["g7g5", "e5e6", "g5f4", "g3f4"]
+        let mate = ["g7g5", "f4g5", "f8f1", "a1f1", "h3f1"]
+        for line in [["g7g5"], trade, mate] {
+            #expect(PracticeLesson.line(from: board, moves: line) == idea)
+        }
+        let result = Assessment(best: "g7g5", bestLine: trade, playedLine: trade, verdict: "", detail: "",
+                                stable: true, grade: .sound,
+                                witness: SearchWitness(discovery: "g7g5", best: trade, played: trade))
+        let facts = try #require(MoveExplanation(history: LabLine(start: board), assessment: result))
+        #expect(PracticeLesson.reason(facts, through: trade.count) == idea)
+        // Interposing with the bishop is a legal defense on the other branch.
+        let other = try #require(board.replay(["g7g5", "f4e3", "f8f1"])?.last?.position)
+        #expect(other.parse("Bg1") != nil)
+    }
+
+    @Test func theMateNeedsAForcedReplyAndAnActualFinish() throws {
+        for fen in [
+            "5rk1/6p1/8/4P3/5B2/6Pq/3QN2P/R4R1K b - - 0 1", // Ng1 can also block.
+            "5rk1/6p1/8/4P3/5B2/6P1/3Q3P/R4R1K b - - 0 1"
+        ] {
+            let board = try Position(fen: fen)
+            let move = try #require(board.parse("g5"))
+            let note = MoveComment(before: board, move: move, after: board.playing(move))
+            #expect(note.matingClearance() == nil)
+        }
+    }
+
+    @Test func anotherBishopMoveNeedsItsOwnCheckAndFinish() throws {
+        // Here Be3 gives check, so Black can't reply with Rxf1+.
+        let escape = try Position(fen: "5r2/6p1/8/2k1P3/5B2/6Pq/3Q3P/R4R1K b - - 0 1")
+        let short = try #require(PracticeLesson.line(from: escape, moves: ["g7g5"]))
+        #expect(short.contains("Qxf1#") && !short.contains("Be3"))
+
+        // This line ends in a different mate, with the d4 bishop guarding g1.
+        let board = try Position(fen: "5rk1/6p1/8/4P3/3b1B2/6Pq/3Q3P/R4R1K b - - 0 1")
+        let moves = ["g7g5", "f4e3", "f8f1", "a1f1", "h3f1", "e3g1", "f1g1"]
+        #expect(PracticeLesson.line(from: board, moves: moves) == "In this line, g5 sets up mate with Qxg1#.")
+    }
+
     @Test func theCaptureMustMatchBothTheAttackerAndThePinnedPiece() throws {
         let board = try Position(fen: pinSetup)
         for (moves, expected) in [

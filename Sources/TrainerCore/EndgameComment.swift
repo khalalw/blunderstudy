@@ -24,7 +24,7 @@ extension MoveComment {
             }
             return nil
         }
-        if !before.captures(move), let race = pawnRace { return race }
+        if !before.captures(move), let race = pawnRace ?? pawnBreakTiming { return race }
         if let activity = endgameActivity { return activity }
         if !before.captures(move), "Pp".contains(piece), before.passedPawn(at: move.from) {
             return pawnStructure ?? pawnPurpose

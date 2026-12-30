@@ -6,6 +6,43 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct ThreatReviewTests {
+    @Test(arguments: [ColorScheme.light, .dark])
+    func practiceAnalysisExplainsOnlyTheSelectedPlayerMove(_ scheme: ColorScheme) async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let board = try Position(fen: "5rk1/6p1/8/4P3/5B2/6Pq/3Q3P/R4R1K b - - 0 1")
+        let session = try AnalysisSession(AnalysisBoard(line: LabLine(start: board),
+                                                       continuation: ["g7g5", "f4g5"]))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1080, height: 740),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let engine = LocalEngine(preferences: defaults)
+        func view(_ access: ThreatAccess) -> some View {
+            AnalysisBoardView(session: session, perspective: .black, library: nil,
+                              threatAccess: access, backTitle: "Back to practice", onBack: {})
+                .environment(engine).defaultAppStorage(defaults)
+                .environment(\.accessibilityEnabled, true).environment(\.colorScheme, scheme)
+        }
+        let host = NSHostingView(rootView: view(.feedback))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func hasIdea() -> Bool { accessiblePracticeText(host).contains("opens the f-file") }
+        try await host.waitForUI { whyNotControl("Show threats", in: host) != nil }
+        #expect(!hasIdea())
+        try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window))
+        try await host.waitForUI { hasIdea() }
+        #expect(accessiblePracticeText(host).contains("Qxf1#"))
+        try await snapshot("practice-analysis", of: host, scheme: scheme)
+        try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window))
+        try await host.waitForUI { !hasIdea() }
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        try await host.waitForUI { hasIdea() }
+        host.rootView = view(.hidden)
+        try await host.waitForUI { !hasIdea() }
+    }
+
     @Test func onlyTheThreeLargestGainsGetArrows() throws {
         let board = try Position(fen: "4k3/7q/1p1p1p2/8/1R1R1R1R/8/8/K7 w - - 0 1")
         let display = ThreatDisplay(position: board, map: ThreatMap(board), selected: nil) { _ in }

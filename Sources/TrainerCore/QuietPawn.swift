@@ -13,6 +13,7 @@ extension MoveComment {
         let followUps = piece == own ? next.legalMoves : []
         var facts = [String]()
         if piece == own {
+            if let block = pawnBlock(followUps: followUps) { return block }
             // Require a passer before the push, including a two-square push
             // past a pawn that could take en passant.
             if before.passedPawn(at: move.from) {
@@ -49,5 +50,35 @@ extension MoveComment {
         }
         guard !facts.isEmpty else { return nil }
         return "\(san) \(facts.prefix(2).joined(separator: " and "))."
+    }
+
+    /// Check the opponent's options before the push. A legal attack on a
+    /// rook or queen doesn't establish that the piece would have been lost.
+    private func pawnBlock(followUps: [Move]) -> String? {
+        guard let prior = before.afterPass else { return nil }
+        let moves = prior.legalMoves
+        var facts = [String]()
+        var target: Int?
+        if let push = moves.first(where: { $0.to == move.to && "Pp".contains(before.pieces[$0.from]) }),
+           let attack = prior.playing(push).afterPass?.legalMoves.first(where: {
+               $0.from == move.to && "RrQq".contains(before.pieces[$0.to])
+           }) {
+            target = attack.to
+            facts.append("stops \(name(push.from)) from advancing to attack \(name(attack.to))")
+        }
+        for take in moves where "RrQq".contains(before.pieces[take.to]) && "BbRrQq".contains(before.pieces[take.from]) {
+            guard let line = clearance(from: take.from, to: take.to, gap: move.to) else { continue }
+            let attacker = TacticalOpportunity.role(before.pieces[take.from])
+            let end = target == take.to ? squareName(take.to) : name(take.to)
+            facts.append("blocks the \(attacker)’s \(line) from \(squareName(take.from)) to \(end)")
+            break
+        }
+        guard let first = facts.first else { return nil }
+        if !after.attacked(move.from, by: after.turn),
+           let knight = followUps.first(where: { $0.to == move.from && "Nn".contains(after.pieces[$0.from]) }) {
+            facts.append("clears \(squareName(move.from)) for \(name(knight.from))")
+        }
+        let extra = facts.dropFirst().joined(separator: " and ")
+        return "\(san) \(first)." + (extra.isEmpty ? "" : " It also \(extra).")
     }
 }
