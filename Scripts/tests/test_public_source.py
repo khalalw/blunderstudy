@@ -163,6 +163,17 @@ class SourceCheckTests(unittest.TestCase):
         self.write("Sources/TrainerCore/other.json", b"{}")
         self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
 
+    def test_only_the_pinned_backup_fixture_is_allowed(self):
+        path = "Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy"
+        content = (SCRIPT.parents[1] / path).read_bytes()
+        self.write(path, content)
+        self.assertIn(b"Review changes to media", self.scan("--staged").stderr)
+        self.write("Scripts/public-assets.sha256", f"{hashlib.sha256(content).hexdigest()}  {path}\n".encode())
+        result = self.scan("--staged")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write("Tests/TrainerCoreTests/Fixtures/private.blunderstudy", b"private")
+        self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
+
     def test_changed_assets_and_pgn_require_review(self):
         path = "Tests/TrainerCoreTests/Fixtures/reference.pgn"
         content = b"1.f3 e5 2.g4 Qh4# 0-1"

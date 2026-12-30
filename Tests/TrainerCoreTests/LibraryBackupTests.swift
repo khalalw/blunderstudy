@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import Foundation
 import Testing
 @testable import TrainerCore
@@ -19,6 +20,51 @@ struct LibraryBackupTests {
         await library.open(file: file)
         try #require(library.ready && !library.temporary)
         return library
+    }
+
+    // Permanent export from 233a1f1. Never regenerate it or update the digest.
+    @Test func restoresVersion1Schema30Fixture() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixture = try #require(Bundle.module.url(forResource: "backup-v1-schema-30",
+                                                     withExtension: "blunderstudy", subdirectory: "Fixtures"))
+        let bytes = try Data(contentsOf: fixture)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        try #require(digest == "f4258750c8fb8e9e544990c094d9c786b8d71cfb40be6e303dadf2514580c541")
+
+        let target = try await open(destination)
+        let preview = try await target.previewBackup(from: fixture, password: "Blunderstudy v1 test fixture")
+        #expect(preview.games == 2 && preview.studies == 2 && preview.attempts == 2 && preview.reviews == 2)
+        #expect(target.games.isEmpty && target.practice == Practice())
+        try await target.restoreBackup(preview)
+
+        let white = StoredGame(id: "pgn-ca890e467a64020d",
+                               raw: Data("[Event \"Synthetic A\"]\r\n\r\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\r\n".utf8),
+                               imported: Date(timeIntervalSince1970: 1_700_000_000), side: .white)
+        let black = StoredGame(id: "pgn-d0e3d1000384f9ab",
+                               raw: Data("[Event \"Synthetic B\"]\n\n1. f3 e5 2. g4 Qh4# 0-1\n".utf8),
+                               imported: Date(timeIntervalSince1970: 1_700_003_600), side: .black)
+        let reopened = try await open(destination)
+        for library in [target, reopened] {
+            #expect(library.games.map(\.record) == [black, white])
+            #expect(library.analyses.count == 2)
+            #expect(library.analyses[white.id]?.results[6]?.assessment.bestLine == ["h5f7"])
+            #expect(library.analyses[black.id]?.results[3]?.assessment.bestLine == ["d8h4"])
+
+            let practice = library.practice
+            let first = Exercise.game(white.id, 6)
+            let second = Exercise.game(black.id, 3)
+            try #require(practice.studies.map(\.title) == ["Attack on f7", "Queen on h4"])
+            #expect(practice.studies[0].source == first)
+            #expect(practice.studies[0].note == "The bishop guards f7.")
+            let diagonal = practice.studies[1].nodes.first { $0.id == ["f2f3", "e7e5", "g2g4"] }
+            #expect(diagonal?.note == "Weakens the diagonal.")
+            #expect(practice.attempts.map(\.exercise) == [first, second])
+            #expect(practice.attempts.map(\.uci) == ["h5f7", "d8h4"])
+            #expect(practice.attempts.map(\.submitted.timeIntervalSince1970) == [1_700_000_600, 1_700_004_200])
+            #expect(practice.reviewList == [second, first])
+            #expect(practice.dueDate(first) == Date(timeIntervalSince1970: 1_701_210_200))
+            #expect(practice.dueDate(second) == Date(timeIntervalSince1970: 1_700_263_400))
+        }
     }
 
     @Test func freshMacKeepsOriginalBytesAnalysisReviewDatesAndDisconnectsProviders() async throws {
@@ -187,7 +233,8 @@ struct LibraryBackupTests {
         let json = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
         #expect(json["schemaVersion"] as? Int == current)
         let revision = source.changeNumber
-        for version in [current + 1, current - 1, 0] {
+        // Schema 29 predates portable backups. Schema 30 must always restore.
+        for version in [current + 1, 29, 0] {
             var modified = json
             modified["schemaVersion"] = version
             // A future build can change the game type. The user must still

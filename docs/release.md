@@ -14,6 +14,18 @@ git diff --cached
 python3 Scripts/check-public-source.py --staged
 ```
 
+### Backup compatibility
+
+Every PR that raises `LocalStore.schemaVersion` must add an explicit upgrade path for previously supported backups, starting with schema 30. Keep `restoresVersion1Schema30Fixture` enabled and passing in the full macOS suite. If it fails after a schema change, fix the upgrade in that PR.
+
+The [permanent synthetic backup](../Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy) came from the version 1 exporter at schema 30 (commit `233a1f1`). Its public test password is `Blunderstudy v1 test fixture`. Never regenerate or replace this file or change its pinned SHA-256. The test previews it, restores it to an empty library and checks games, analysis, studies, attempts and review dates both immediately and after reopening the library.
+
+After building the core, use this command to run the compatibility test on its own.
+
+```sh
+CFFIXED_USER_HOME="$(mktemp -d)" swift test --disable-automatic-resolution --no-parallel --filter restoresVersion1Schema30Fixture
+```
+
 ## Reproduce CI
 
 [CI](../.github/workflows/ci.yml) and [Conventional Commits](../.github/workflows/commits.yml) run when a PR opens, reopens or receives new commits. A new push cancels older runs for that PR. Only Conventional Commits reruns on PR edits, including title changes. [Merging a PR](../.github/workflows/cancel-merged-pr.yml) cancels its remaining checks. Merge groups and pushes to main have independent runs.
@@ -182,10 +194,12 @@ For the four-game batch the probe prints seconds to the first game's verificatio
 
 Keep development history private. Review the intended commit, workflows, fixtures, image and PDF metadata, attribution, [license](../LICENSE), [notices](../THIRD_PARTY_NOTICES.md) and [artwork credits](../App/Pieces/Artwork-Credits.txt). Keep downloads and private files outside the checkout.
 
-For intentional media or fixture changes, confirm redistribution rights and stage the reviewed files. With those files matching the working tree, regenerate and inspect the manifest. Stage it and repeat the source check.
+For intentional media, model or fixture changes, confirm redistribution rights and stage the reviewed files. With those files matching the working tree, regenerate and inspect the manifest. The [permanent backup checksum](#backup-compatibility) must stay unchanged. Stage the manifest and repeat the source check.
 
 ```sh
-git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' '*.wav' | xargs -0 shasum -a 256 > Scripts/public-assets.sha256
+git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' '*.wav' \
+  Sources/TrainerCore/murphy-1.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
+  xargs -0 shasum -a 256 > Scripts/public-assets.sha256
 git diff -- Scripts/public-assets.sha256
 ```
 
