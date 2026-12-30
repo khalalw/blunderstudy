@@ -95,7 +95,7 @@ struct AnalysisJobs {
         } catch {
             guard library.validScreen(ticket, engine), !remote || sameSource(item) else { return }
             if remote, engine?.workerFailed(error) == true { return }
-            library.analysisFailed(error, during: .screen, ticket: ticket)
+            library.analysisSchedule.failed(error, during: .screen, ticket: ticket)
         }
     }
 
@@ -149,7 +149,7 @@ struct AnalysisJobs {
             // Uncommitted work remains pending.
         } catch {
             guard library.validPreparation(ticket, engine) else { return }
-            library.analysisFailed(error, during: .episode, ticket: ticket)
+            library.analysisSchedule.failed(error, during: .episode, ticket: ticket)
         }
     }
 
@@ -178,7 +178,7 @@ struct AnalysisJobs {
             // Uncommitted work remains pending.
         } catch {
             guard library.validPreparation(ticket, engine, puzzle: true) else { return }
-            library.analysisFailed(error, during: .puzzle, ticket: ticket)
+            library.analysisSchedule.failed(error, during: .puzzle, ticket: ticket)
         }
     }
 
@@ -223,7 +223,7 @@ struct AnalysisJobs {
             // Uncommitted work remains pending.
         } catch {
             guard library.validPreparation(ticket, engine) else { return }
-            library.analysisFailed(error, during: .mixed, ticket: ticket)
+            library.analysisSchedule.failed(error, during: .mixed, ticket: ticket)
         }
     }
 
