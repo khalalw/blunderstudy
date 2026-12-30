@@ -187,16 +187,15 @@ struct ChessBoard: View {
                     }
                 }
                 if let motion {
+                    // Removing an interrupted animation also fires its completion.
+                    let finish: @MainActor () -> Void = { [id = motion.id, current = $motion] in
+                        if current.wrappedValue?.id == id { current.wrappedValue = nil }
+                    }
                     ReplayLayer(transition: motion.transition, side: side, pieces: pieces, theme: theme,
-                                size: size, duration: motion.duration)
+                                size: size, duration: motion.duration, finish: finish)
                         .frame(width: size * 8, height: size * 8)
                         .id(motion.id)
-                        .onChange(of: size) { self.motion = nil }
-                        .task(id: motion.id) {
-                            do { try await Task.sleep(for: .seconds(motion.duration)) }
-                            catch { return }
-                            if self.motion?.id == motion.id { self.motion = nil }
-                        }
+                        .onChange(of: size) { finish() }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -563,6 +562,7 @@ struct ReplayLayer: NSViewRepresentable {
     let theme: BoardTheme
     let size: CGFloat
     let duration: Double
+    let finish: @MainActor () -> Void
 
     final class Surface: NSView {
         override var isFlipped: Bool { true }
@@ -594,6 +594,12 @@ struct ReplayLayer: NSViewRepresentable {
             animation.timingFunction = CAMediaTimingFunction(controlPoints: 1 / 3, 0, 2 / 3, 1)
             layer.add(animation, forKey: key)
         }
+        // Wait for every sprite, including the rook when castling and any capture fade.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [finish] in
+            Task { @MainActor in finish() }
+        }
         if let capture = transition.captured {
             let layer = sprite(capture.piece, at: capture.square)
             layer.opacity = transition.backwards ? 1 : 0
@@ -602,6 +608,7 @@ struct ReplayLayer: NSViewRepresentable {
         for slide in transition.slides {
             animate(sprite(slide.piece, at: slide.to), "position", from: center(slide.from))
         }
+        CATransaction.commit()
         return view
     }
 

@@ -88,8 +88,7 @@ struct OpeningsView: View {
 
     var body: some View {
         let selection = Selection(scope: scope, path: path, side: side)
-        // Keep the board mounted between moves. Its position and last move
-        // must come from the same completed lookup, even during a refresh.
+        // Keep the board mounted and disable the old branches until the new report arrives.
         ReportSnapshot(revision: library.changeNumber, filter: selection, keepPreviousWhileLoading: true) {
             [games = library.games, analyses = library.analyses] in
             let node = OpeningExplorer(games: games, analyses: analyses, pool: selection.scope.pool, side: selection.side,
@@ -101,7 +100,13 @@ struct OpeningsView: View {
     }
 
     private func explorer(_ node: OpeningExplorer, path: [Move]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // The next move is already known. Apply it to this exact path while
+        // the library finds matching games, so a drop stays on its square.
+        let advancing = self.path.count == path.count + 1 && self.path.starts(with: path)
+        let next = advancing ? self.path.last : nil
+        let position = next.map { node.position.playing($0) } ?? node.position
+        let boardPath = advancing ? self.path : path
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Your openings").font(.displayTitle)
                 Spacer()
@@ -120,7 +125,7 @@ struct OpeningsView: View {
             }
             HStack(spacing: 18) {
                 VStack(spacing: 10) {
-                    ChessBoard(position: node.position, side: side, highlight: path.last, replayPly: path.count) { move in
+                    ChessBoard(position: position, side: side, highlight: boardPath.last, replayPly: boardPath.count) { move in
                         if node.branches.contains(where: { $0.move == move }) { follow(move) }
                         else { message = "No matching games with \(node.position.san(move))." }
                     }

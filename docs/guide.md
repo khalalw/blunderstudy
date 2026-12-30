@@ -215,7 +215,9 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
-For openings you actually face, use **Progress → Openings**. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result. Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
+For openings you actually face, use **Progress → Openings**. When you play a move from your games, the board updates immediately. You can choose the next reply once the game list refreshes. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result.
+
+Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
 
 ### Beyond preparation
 

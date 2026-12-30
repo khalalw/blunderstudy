@@ -92,8 +92,14 @@ struct PieceMovementTests {
         let openings = OpeningsView(library: library, scope: ReportScope(pool: MaterialPool(item), days: 0))
         try await withBoard(openings.environment(library), mode: .both, threats: nil,
                             size: CGSize(width: 1140, height: 760)) { host in
-            try await host.pressSquare("e2", dragTo: "e4")
-            try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
+            try await host.pressSquare("e2", dragTo: "e4") {
+                // Inspect the drop before yielding the main actor to the lookup result.
+                #expect(whyNotControl("e4, White Pawn", in: host) != nil)
+                #expect(whyNotControl("Show games (1)", in: host)?.isAccessibilityEnabled?() == false)
+                #expect(host.replaySurface == nil)
+            }
+            try await host.waitForUI { whyNotControl("Show games (1)", in: host)?.isAccessibilityEnabled?() == true }
+            #expect(whyNotControl("e4, White Pawn", in: host) != nil)
             #expect(host.replaySurface == nil)
             let back = try #require(whyNotControl("Back", in: host))
             try #require(back.accessibilityPerformPress?() == true)
@@ -131,7 +137,8 @@ struct PieceMovementTests {
 }
 
 private extension NSView {
-    func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0) async throws {
+    func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0,
+                     onRelease: (() -> Void)? = nil) async throws {
         let window = try #require(window)
         func send(_ type: NSEvent.EventType, _ square: String) async throws {
             let frame = try #require(whyNotControl(square, in: self)?.accessibilityFrame?())
@@ -141,6 +148,10 @@ private extension NSView {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             NSApp.sendEvent(event)
+            if type == .leftMouseUp, let onRelease {
+                refreshHost()
+                onRelease()
+            }
             try await Task.sleep(for: .milliseconds(20))
             refreshHost()
         }

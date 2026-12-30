@@ -143,8 +143,11 @@ struct ReplayControlsTests {
         let review = GameReview(item: item, library: library, startPly: 2, back: {})
         let window = window(review.environment(LocalEngine(preferences: defaults))
             .environment(library).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
-        defer { window.contentView = nil }
         window.setContentSize(NSSize(width: 1140, height: 760))
+        window.setFrameOrigin(NSPoint(x: -3900, y: -3900))
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
         let host = try #require(window.contentView)
         // Check the submitted animations directly so the test needs no frame-rate threshold.
         try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
@@ -172,8 +175,19 @@ struct ReplayControlsTests {
         host.refreshHost()
         let reverse = try #require(host.replaySurface)
         #expect(reverse !== forward)
-        #expect(reverse.layer?.sublayers?.first?.opacity == 1)
-        #expect(reverse.layer?.sublayers?.last?.position == origin)
+        let capture = try #require(reverse.layer?.sublayers?.first)
+        let piece = try #require(reverse.layer?.sublayers?.last)
+        #expect(capture.opacity == 1)
+        #expect(piece.position == origin)
+
+        // Only the capture fade may finish. Neither the old slide's cancellation
+        // nor the nominal duration should remove the paused piece.
+        piece.speed = 0
+        for layer in layers { layer.removeAllAnimations() }
+        try await host.waitForUI { capture.animation(forKey: "opacity") == nil }
+        #expect(host.replaySurface === reverse)
+        #expect(piece.animation(forKey: "position") != nil)
+        piece.speed = 1
         try await host.waitForUI { host.replaySurface == nil }
         #expect(whyNotControl("e4, White Pawn", in: host) != nil)
         #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
