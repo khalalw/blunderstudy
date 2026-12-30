@@ -133,6 +133,20 @@ struct StudyForm: View {
     }
 }
 
+struct StudySearchRequest: Equatable {
+    let query: LabSearch
+    let hidden: Set<String>
+    let revision: Int
+
+    @MainActor init(_ query: LabSearch, in library: Library) {
+        self.query = query
+        hidden = library.hiddenLabBoards
+        // Study, lab and source edits publish practice. A game checkpoint
+        // must leave the results and the reader's scroll position in place.
+        revision = library.practiceChangeNumber
+    }
+}
+
 struct StudyBrowser<Header: View>: View {
     let library: Library
     @Binding var query: LabSearch
@@ -143,14 +157,8 @@ struct StudyBrowser<Header: View>: View {
     @State private var problem: String?
     @State private var entries = [StudyMatch]()
     @State private var endings = [LabMatch]()
-    @State private var published: Request?
+    @State private var published: StudySearchRequest?
     @Environment(\.closeWorkspace) private var close
-
-    private struct Request: Equatable {
-        let query: LabSearch
-        let hidden: Set<String>
-        let revision: Int
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -166,7 +174,7 @@ struct StudyBrowser<Header: View>: View {
     }
 
     private var results: some View {
-        let request = Request(query: query, hidden: library.hiddenLabBoards, revision: library.changeNumber)
+        let request = StudySearchRequest(query, in: library)
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 TextField("Search titles, books, concepts, notes or a starting FEN", text: $query.text)
@@ -218,7 +226,7 @@ struct StudyBrowser<Header: View>: View {
                 let rows = try await library.practice.searchStudies(request.query, games: library.gamesByID, hidden: request.hidden)
                 let labs = try await library.lab.search(request.query, linked: sources, hidden: request.hidden)
                 try Task.checkCancellation()
-                guard request.query == query, request.revision == library.changeNumber else { return }
+                guard request == StudySearchRequest(query, in: library) else { return }
                 entries = rows
                 endings = labs.flatMap(\.choices)
                 published = request

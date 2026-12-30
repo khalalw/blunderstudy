@@ -8,6 +8,8 @@ struct PuzzleCard: View {
     @State private var deck: PersonalPuzzles?
     @Environment(LocalEngine.self) private var engine
     @Environment(\.analysisHold) private var hold
+    @Environment(\.queueSummary) private var summary
+    @Environment(\.preparingPersonalPuzzle) private var preparing
     @AppStorage("puzzles.paused") private var paused = false
     @AppStorage("personalPuzzleCount") private var count = 5
     @AppStorage("combinationsOnly") private var combinationsOnly = false
@@ -39,8 +41,8 @@ struct PuzzleCard: View {
                     Text("No combinations are ready yet. Turn off the filter to include single moves.")
                 } else {
                     Text("Stockfish checks your misses for other good moves. Positions with alternatives stay in game review.")
-                    if !library.hasQueuedAnalysis {
-                        Text("You can manage local analysis in Games.").font(.callout).foregroundStyle(.secondary)
+                    if !library.gameAnalysisActive {
+                        Text("You can manage analysis in Games.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -51,9 +53,13 @@ struct PuzzleCard: View {
                 Button("Retry puzzle checks") { library.retryPuzzles() }
             } else if engine.url == nil {
                 AnalysisSettingsLink { Text("Connect Stockfish to check solutions") }
-            } else if paused || library.nextPuzzle(engine: engine, now: now) != nil {
+            } else if paused || library.gameAnalysisActive || preparing {
                 HStack {
-                    Text(paused ? "Puzzle checks paused" : hold?.rawValue ?? "Checking for a single solution…")
+                    if paused { Text("Puzzle checks paused") }
+                    else if let hold { Text(hold.rawValue) }
+                    else if preparing { Text("Checking for a single solution…") }
+                    else if !library.reportingGames.isEmpty || summary.phase == .recent { Text("Waiting for game analysis") }
+                    else { Text("Puzzle checks use one Mac slot when ready") }
                     Spacer()
                     Button(paused ? "Resume" : "Pause") { paused.toggle() }
                         .buttonStyle(QuietButton())

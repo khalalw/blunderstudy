@@ -40,15 +40,15 @@ private struct LabJobs {
     /// Run behind the engine queue. Practice saves can proceed during a scan,
     /// but never overwrite a newer analysis, dispute or deletion.
     func refreshEndings(using tables: EndgameTables) async -> Int? {
-        guard library.ready, library.busy == nil, library.analysisProblem == nil, library.reportingGames.isEmpty,
-              !library.hasQueuedAnalysis, !Task.isCancelled else { return nil }
+        guard library.ready, library.busy == nil, library.analysisProblem == nil,
+              !library.gameAnalysisActive, !Task.isCancelled else { return nil }
         let start = library.analysisChangeNumber
         let installation = tables.installationGeneration
         guard let changes = try? await tables.updates(games: library.games, analyses: library.analyses) else { return nil }
         let committed = await library.checkpoint {
             guard library.ready, library.analysisChangeNumber == start, tables.installationGeneration == installation,
                   library.busy == nil, library.analysisProblem == nil,
-                  library.reportingGames.isEmpty, !library.hasQueuedAnalysis else { return [] }
+                  !library.gameAnalysisActive else { return [] }
             return changes
         }
         // publishAnalyses assigns one dictionary entry per changed game.

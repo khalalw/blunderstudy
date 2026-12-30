@@ -409,7 +409,15 @@ struct ReferencePuzzleTests {
 
         engine.workerCount = min(LocalEngine.workerLimit, 4)
         let parallel = store("parallel")
-        let result = try await parallel.generate(source: source, rows: rows.reversed(), engine: engine) { _ in }
+        let priority = ReferenceScanPriority { engine.workerHold != nil }
+        let result = try await parallel.generate(source: source, rows: rows.reversed(), engine: engine,
+                                                 priority: priority) { batch in
+            if batch.examined == 1 {
+                engine.updatePool(hold: .lowPower, reduced: false)
+                priority.interrupt()
+                Task { @MainActor in engine.updatePool(hold: nil, reduced: false) }
+            }
+        }
         let actual = try await parallel.load()
         #expect(result == first)
         #expect(actual.checked == expected.checked)

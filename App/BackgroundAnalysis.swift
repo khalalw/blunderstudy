@@ -20,7 +20,7 @@ struct QueueSummary: Sendable {
     private var counts = [String: Entry]()
 
     func refreshed(games: [LibraryGame], analyses: [String: GameAnalysis], revisions: [String: Int],
-                   reporting: Set<String>) -> Self {
+                   reporting: Set<String>, reviewSources: [String: Set<Int>] = [:]) -> Self {
         var summary = Self()
         for item in games {
             if Task.isCancelled { return self }
@@ -43,7 +43,8 @@ struct QueueSummary: Sendable {
             }
         }
         if !summary.queued.isEmpty {
-            summary.phase = AnalysisPhase.current(games: games, analyses: analyses, reporting: reporting)
+            summary.phase = AnalysisPhase.current(games: games, analyses: analyses, reporting: reporting,
+                                                  reviewSources: reviewSources)
         }
         return summary
     }
@@ -51,6 +52,7 @@ struct QueueSummary: Sendable {
 
 extension EnvironmentValues {
     @Entry var queueSummary = QueueSummary()
+    @Entry var preparingPersonalPuzzle = false
     @Entry var analysisHold: AnalysisHold? = .unknown
 }
 
@@ -82,6 +84,13 @@ final class IdleAnalysisQueue {
     func unavailable() {
         stop()
         completed = nil
+    }
+
+    // Completions can arrive faster than one pass through a large library.
+    // Finish assigning the open slots, then pick up all newly freed ones.
+    func refill(restart: Bool, run: @escaping @MainActor () async -> Void) {
+        if restart { unavailable() }
+        update((latest ?? 0) + 1, run: run)
     }
 
     func update(_ revision: Int?, session: UUID? = nil, debounce: Duration = .zero,
@@ -136,14 +145,20 @@ struct BackgroundAnalysis: ViewModifier {
 
     @State private var summary = QueueSummary()
     @State private var pool = AnalysisPool()
+    @State private var refills = IdleAnalysisQueue()
     @State private var scannedRevision: EndingScan?
     private struct SummaryRevision: Equatable {
         let revision: Int
         let reporting: Set<String>
     }
     private struct Schedule: Equatable {
-        let epoch: UUID?
         let revision, completions: Int
+        let policy: Policy
+    }
+    private struct Policy: Equatable {
+        let epoch: UUID?
+        let queueRevision: Int
+        let practice: Int
         let reporting: Set<String>
         let hold: AnalysisHold?
         let reduced: Bool
@@ -179,7 +194,7 @@ struct BackgroundAnalysis: ViewModifier {
     }
 
     private var pendingEndings: EndingScan? {
-        guard summary.queued.isEmpty, !engine.interactiveAnalysisActive else { return nil }
+        guard !library.gameAnalysisActive, !engine.interactiveAnalysisActive else { return nil }
         return Self.pendingEndingScan(library, after: scannedRevision)
     }
 
@@ -203,22 +218,25 @@ struct BackgroundAnalysis: ViewModifier {
         let watch = Self.pendingMurphy(library, enabled: maiaAvailable && canRunIdleAnalysis,
                                        reportPractice: reportPractice, hold: hold,
                                        engine: engine.name, session: engine.interactiveSession)
-        let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
-            completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
+        let policy = Policy(epoch: engine.backgroundSession, queueRevision: library.queueRevision,
+            practice: library.practiceChangeNumber, reporting: library.reportingGames, hold: hold, reduced: reduced,
             paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
+        let schedule = Schedule(revision: library.changeNumber, completions: pool.completions, policy: policy)
         let workspace = NSWorkspace.shared.notificationCenter
         let endingRevision = pending?.permitted(hold: hold)
         content
-            .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
+            .modifier(PuzzleRefillHost(library: library))
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
-            .task(id: SummaryRevision(revision: schedule.revision, reporting: schedule.reporting)) {
+            .environment(\.preparingPersonalPuzzle, pool.preparingPersonalPuzzle)
+            .task(id: SummaryRevision(revision: schedule.revision, reporting: policy.reporting)) {
                 let worker = Task.detached(priority: .utility) {
                     [summary, games = library.games, analyses = library.analyses,
-                     revisions = library.analysisRevisions, reporting = schedule.reporting] in
-                    summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting)
+                     revisions = library.analysisRevisions, reporting = policy.reporting, sources = library.reviewSources] in
+                    summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting,
+                                      reviewSources: sources)
                 }
                 let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
                 if !Task.isCancelled { summary = result }
@@ -237,7 +255,7 @@ struct BackgroundAnalysis: ViewModifier {
                 if !canRunIdleAnalysis { pool.stopWitnessChecks() }
             }
             .onChange(of: rankRevision, initial: true) { _, revision in
-                ranks.update(revision, debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                ranks.update(revision, debounce: library.gameAnalysisActive ? .seconds(3) : .zero) {
                     let available = await library.refreshMaiaRanks()
                     if !available && !Task.isCancelled {
                         maiaAvailable = false
@@ -249,13 +267,14 @@ struct BackgroundAnalysis: ViewModifier {
             .onPreferenceChange(ReportPracticeKey.self) { reportPractice = $0 }
             .onChange(of: watch, initial: true) { _, pass in
                 murphy.update(pass?.revision, session: pass?.session,
-                              debounce: library.hasQueuedAnalysis ? .seconds(3) : .zero) {
+                              debounce: library.gameAnalysisActive ? .seconds(3) : .zero) {
                     await library.refreshMurphy(using: engine)
                 }
             }
             .onReceive(workspace.publisher(for: NSWorkspace.willSleepNotification)) { _ in
                 ranks.stop()
                 murphy.stop()
+                refills.unavailable()
                 pool.stop()
                 sleeping = true
                 hold = .sleeping
@@ -277,14 +296,17 @@ struct BackgroundAnalysis: ViewModifier {
                     now = .now
                 }
             }
-            .task(id: schedule, priority: .utility) {
+            .onChange(of: schedule, initial: true) { previous, current in
                 if monitoring { refresh() }
-                await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
-                            mixed: !mixedPaused, episodes: !episodesPaused, recheckWitnesses: canRunIdleAnalysis)
+                refills.refill(restart: previous.policy != current.policy) {
+                    await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
+                                      mixed: !mixedPaused, episodes: !episodesPaused, recheckWitnesses: canRunIdleAnalysis)
+                }
             }
             .onDisappear {
                 ranks.stop()
                 murphy.stop()
+                refills.unavailable()
                 pool.stop()
             }
             .task(id: endingRevision, priority: .utility) {
@@ -336,7 +358,7 @@ struct AnalysisBar: View {
         case .recent: return "Checking the newest games"
         case .players: return "Checking your moves"
         case .replies: return "Checking opponent moves"
-        case nil: return "Checking a game report"
+        case nil: return library.reportingGames.isEmpty ? "Waiting for a practice answer" : "Checking a game report"
         }
     }
 
@@ -369,7 +391,7 @@ struct AnalysisBar: View {
                     } else if !queued.isEmpty {
                         if engine.url == nil {
                             AnalysisSettingsLink { Text("Connect Stockfish to continue") }
-                        } else if hold == nil {
+                        } else if hold == nil && library.gameAnalysisActive {
                             Text(activity + (paused.isEmpty ? "" : "    \(paused.count) paused"))
                                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         }

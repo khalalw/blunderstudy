@@ -41,7 +41,7 @@ struct OfflineAnalysisCoverageTests {
                 position*" moves e2e4") best=e7e5 ;;
                 position*) best=e2e4 ;;
                 go*)
-                    if [ -f "$0.hold" ]; then continue; fi
+                    if [ -f "$0.hold" ]; then : > "$0.searching"; continue; fi
                     root=$best
                     case "$line" in
                         *searchmoves*" a1a4"*) root=a1a4 ;;
@@ -87,6 +87,11 @@ struct OfflineAnalysisCoverageTests {
             let deadline = ContinuousClock.now + .seconds(5)
             while engine.localRunning == 0 && ContinuousClock.now < deadline { await Task.yield() }
             try #require(engine.localRunning > 0 && library.reportingGames.contains(item.id))
+            #expect(library.gameAnalysisActive && !library.hasQueuedAnalysis)
+            let jobs = library.candidates(session: try #require(engine.backgroundSession), now: .now)
+            let waiting = await jobs.select(local: [0], remote: [], worker: nil, allowed: [.screen, .puzzle],
+                                            starting: 0, reserved: [], drawing: [], preparing: [])
+            #expect(waiting.work.isEmpty && !waiting.searched)
             if report {
                 do {
                     try await library.checkMove(0, in: item, using: engine)
@@ -101,6 +106,7 @@ struct OfflineAnalysisCoverageTests {
             try #require(library.reportingGames.contains(item.id))
             try await library.checkMove(0, in: item, using: engine)
             await #expect(throws: CancellationError.self) { try await first.value }
+            #expect(!library.gameAnalysisActive)
             let saved = try #require(library.analyses[item.id])
             #expect(saved.earlier?[0]?.count == 1 && saved.earlier?[0]?.first?.checked == original.checked)
             #expect(saved.results[0]?.checked != original.checked && library.reportingGames.isEmpty)
@@ -185,6 +191,35 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
+    @Test func resumingHigherPriorityWorkInvalidatesRefillsButMoveSavesDoNot() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let games = try (0..<12).map { i in
+            let text = "[Event \"Synthetic \(i)\"]\n\n1.e4 e5 2.Nf3 1-0"
+            let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+            return LibraryGame(game: game, side: .white, imported: Date(timeIntervalSince1970: Double(i)))
+        }
+        library.confirmImport(games, analyze: true)
+        library.setAnalysis(.paused, for: Array(games.suffix(10)))
+        let revision = library.queueRevision
+        func phase() -> AnalysisPhase? { .current(games: games, analyses: library.analyses, reporting: []) }
+        #expect(phase() == .players)
+        for game in games.prefix(2) {
+            var job = try #require(library.analyses[game.id])
+            for ply in game.playerPlies {
+                let move = game.game.moves[ply].uci
+                let result = Assessment(best: move, bestLine: [move], playedLine: [move], verdict: "Fixture",
+                                        detail: "", stable: true, material: .init([], .clear, "Fixture"))
+                try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: ply, in: game, screening: true)
+                library.checkpoint([job])
+                #expect(library.queueRevision == revision)
+            }
+        }
+        #expect(phase() == .replies)
+        library.setAnalysis(.queued, for: [games[11]])
+        #expect(phase() == .recent && library.queueRevision != revision)
+    }
+
     @Test func newestTenThenEveryPlayerMoveBeforeOlderRepliesAcrossRestart() async throws {
         try await withEngine { engine, folder in
             let file = folder.appendingPathComponent("priority.sqlite")
@@ -238,7 +273,7 @@ struct OfflineAnalysisCoverageTests {
                     let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
                                          budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
                     let work = await jobs.select(local: Array(0..<12), remote: Array(12..<24), worker: plan,
-                                                 allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+                                                 allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: []).work
                     let remote = work.filter { $0.0 >= 12 }.map(\.2)
                     #expect(!remote.isEmpty)
                     for move in remote where !move.isDraft {
@@ -268,7 +303,7 @@ struct OfflineAnalysisCoverageTests {
                                  budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
             let jobs = library.candidates(session: session, now: .now)
             let work = await jobs.select(local: [0, 1, 2, 3], remote: [4, 5], worker: plan, allowed: [.screen],
-                                         starting: 0, reserved: [], drawing: [], preparing: [])
+                                         starting: 0, reserved: [], drawing: [], preparing: []).work
             let local = work.filter { $0.0 < 4 }.map(\.2)
             let remote = work.filter { $0.0 >= 4 }.map(\.2)
             #expect(remote.count == 2 && local.count == 2)
@@ -283,7 +318,7 @@ struct OfflineAnalysisCoverageTests {
             #expect(library.draftScores(for: item, using: engine).isEmpty)
             #expect(local.allSatisfy { !library.validScreen($0, engine) })
             let resumed = await library.candidates(session: session, now: .now).select(
-                local: [0], remote: [], worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+                local: [0], remote: [], worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: []).work
             let next = try #require(resumed.first?.2)
             await library.analyze(next, using: engine)
             engine.disconnect()
@@ -325,7 +360,7 @@ struct OfflineAnalysisCoverageTests {
             })
             let candidates = library.candidates(session: try #require(engine.backgroundSession), now: .now)
             let overflow = await candidates.select(local: [], remote: [1], worker: plan, allowed: [.screen],
-                                                   starting: 0, reserved: [], drawing: reserved, preparing: [])
+                                                   starting: 0, reserved: [], drawing: reserved, preparing: []).work
             #expect(overflow.isEmpty)
             // Inspect reservations on the main actor, then cancel before any search starts.
             for reduced in [true, false] {

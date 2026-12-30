@@ -56,7 +56,7 @@ struct PuzzlePlayer: View {
 
     private func preparation(ready: Bool) -> Preparation? {
         guard ready, visible, phase == .active, online?.locked == false, hold == nil, !puzzlesPaused,
-              personalPuzzle, let connection = engine.backgroundSession else { return nil }
+              personalPuzzle, !library.gameAnalysisActive, let connection = engine.backgroundSession else { return nil }
         return Preparation(run: run, connection: connection, smallNet: engine.usesSmallNet)
     }
 
@@ -322,7 +322,8 @@ struct PuzzlePlayer: View {
             Button("OK", role: .cancel) {}
         }
         .task(id: preparation, priority: .utility) {
-            guard let preparation, preparation.connection == engine.backgroundSession else { return }
+            guard let preparation, !Task.isCancelled, !library.gameAnalysisActive,
+                  preparation.connection == engine.backgroundSession else { return }
             try? await engine.preparePuzzleSolution(preparation.run, decision: decision)
         }
         .task(id: awaitingReply) {

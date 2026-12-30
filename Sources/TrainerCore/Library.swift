@@ -80,6 +80,7 @@ public final class Library {
     public internal(set) var games: [LibraryGame] = [] {
         didSet {
             gamesByID = games.indexed
+            clearedNewestAt = nil
             #if os(macOS)
             if murphyWatchEnabled {
                 murphyScannedEngine = nil
@@ -91,6 +92,7 @@ public final class Library {
     public private(set) var gamesByID: [String: LibraryGame] = [:]
     public private(set) var practice = Practice() {
         didSet {
+            reviewSources = practice.reviewSources
             practiceChangeNumber += 1
             #if os(macOS)
             if murphyWatchEnabled, let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
@@ -105,11 +107,19 @@ public final class Library {
     }
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
+    package private(set) var reviewSources = [String: Set<Int>]()
     public internal(set) var analyses: [String: GameAnalysis] = [:] {
         didSet { analysisChangeNumber += 1 }
     }
     /// Ending scans depend on published analyses, independent of practice saves.
     public private(set) var analysisChangeNumber = 0
+    /// Adding or resuming work can move the scheduler back to an earlier
+    /// phase. Ordinary saves within a game leave the current refill valid.
+    package private(set) var queueRevision = 0
+    /// Idle results include finished games, rechecks and saved puzzle proofs.
+    /// Individual moves in a running job cannot unlock a personal puzzle.
+    private(set) var puzzleInputsRevision = 0
+    @ObservationIgnored private var clearedNewestAt: Int?
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     package private(set) var analysisRevisions = [String: Int]()
@@ -697,6 +707,20 @@ public final class Library {
 extension Library {
     public var hasQueuedAnalysis: Bool { analyses.values.contains { $0.state == .queued } }
 
+    func needsReviewSource(_ gameID: String, ply: Int) -> Bool {
+        reviewSources[gameID]?.contains(ply) == true
+    }
+
+    /// Reports and manual move checks also reserve the engines ahead of puzzle preparation.
+    package var gameAnalysisActive: Bool {
+        if !reportRequests.isEmpty { return true }
+        if reviewSources.isEmpty { return hasQueuedAnalysis }
+        return analyses.values.contains { job in
+            guard job.state == .queued, let item = gamesByID[job.gameID] else { return false }
+            return job.hasScreenableMoves(in: item, protecting: reviewSources[item.id])
+        }
+    }
+
     // Imports can arrive in pages. Add them to the active batch until it
     // drains, including across a pause or restart.
     var analysisBatch: UUID {
@@ -801,29 +825,43 @@ extension Library {
 
     public func retryMixed() { mixedProblem = nil }
     public func retryPuzzles() { puzzleProblem = nil }
-    public func retryTables() { waitingForTables.removeAll() }
+    public func retryTables() {
+        if !waitingForTables.isEmpty { puzzleInputsRevision += 1 }
+        waitingForTables.removeAll()
+    }
     public var needsPracticeTables: Bool { !waitingForTables.isEmpty }
 
     public func retryEpisodes() { episodeProblem = nil }
 
-    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
+    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> GameAnalysis? {
         guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
-              reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
-              let job = analyses[ticket.gameID], job.generation == ticket.generation,
+              reportRequests.isEmpty, engine == nil || engine?.backgroundSession == ticket.engineSession,
+              let job = analyses[ticket.gameID], job.generation == ticket.generation, job.state == .idle,
               !job.disputed(ticket.ply) else { return nil }
+        if gameAnalysisActive {
+            guard puzzle, let item = gamesByID[ticket.gameID], job.fullyChecked(in: item) else { return nil }
+            // Validating a running puzzle on every refill must not re-sort the
+            // library. Only new queue work or a released answer can reopen the
+            // newest phase while the game list stays the same.
+            let revision = queueRevision + practiceChangeNumber
+            if clearedNewestAt != revision {
+                guard AnalysisPhase.current(games: games, analyses: analyses, reporting: [],
+                                            reviewSources: reviewSources) != .recent else { return nil }
+                clearedNewestAt = revision
+            }
+        }
         return job
     }
 
     func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
         guard ready, !temporary, practice.daily == nil, let job = preparationJob(ticket, engine) else { return false }
-        return job.state == .idle && job.needsWitnessCheck(at: ticket.ply) &&
-            !practice.needsReviewSource(ticket.gameID, ply: ticket.ply)
+        return job.needsWitnessCheck(at: ticket.ply) &&
+            !needsReviewSource(ticket.gameID, ply: ticket.ply)
     }
 
     func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> Bool {
-        guard let job = preparationJob(ticket, engine), job.results[ticket.ply] != nil,
-              let item = gamesByID[ticket.gameID],
-              puzzle ? job.canPreparePuzzles(in: item) : job.state == .idle else { return false }
+        guard let job = preparationJob(ticket, engine, puzzle: puzzle), job.results[ticket.ply] != nil,
+              let item = gamesByID[ticket.gameID] else { return false }
         let key = Exercise.game(item.id, ticket.ply)
         return !waitingForTables.contains(key) &&
             (item.automaticPractice || practice.schedule[key]?.manual == true)
@@ -954,7 +992,13 @@ extension Library {
     }
 
     private func publishAnalyses(_ changes: [GameAnalysis]) {
+        if changes.contains(where: { job in
+            guard job.state == .queued else { return false }
+            let prior = analyses[job.gameID]
+            return prior?.generation != job.generation || prior?.analyzesBothSides != job.analyzesBothSides
+        }) { queueRevision += 1 }
         for job in changes {
+            if job.state == .idle { puzzleInputsRevision += 1 }
             #if os(macOS)
             if murphyWatchEnabled, observedPlies[job.gameID]?.contains(where: {
                 analyses[job.gameID]?.grade(at: $0) != job.grade(at: $0)
@@ -997,7 +1041,7 @@ extension Library {
 
     func candidates(session: UUID, now: Date) -> AnalysisCandidates {
         AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, drafts: drafts, practice: practice,
-                           waitingForTables: waitingForTables,
+                           reviewSources: reviewSources, gameAnalysisActive: gameAnalysisActive, waitingForTables: waitingForTables,
                            session: session, now: now)
     }
 
@@ -1014,11 +1058,13 @@ extension Library {
               let item = gamesByID[ticket.gameID] else { return false }
         if ticket.isDraft {
             guard job.analyzesBothSides, item.game.positions.indices.contains(ticket.ply) else { return false }
+            if let sources = reviewSources[item.id],
+               !job.canScreen(ticket.ply, in: item, protecting: sources),
+               !job.canScreen(ticket.ply - 1, in: item, protecting: sources) { return false }
             let previous = drafts[item.id]
             return previous?.session != ticket.engineSession || previous?.attempted(ticket.ply) != true
         }
-        return job.needsAnalysis(at: ticket.ply, in: item) &&
-            (job.results[ticket.ply] == nil || !practice.needsReviewSource(item.id, ply: ticket.ply))
+        return job.canScreen(ticket.ply, in: item, protecting: reviewSources[item.id])
     }
 
     func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine? = nil,

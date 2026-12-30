@@ -133,7 +133,11 @@ In **Games**, search by player, date, result, time control or [opening name or E
 
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
 
-The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. As soon as your moves in a game are checked, Stockfish can start verifying your personal puzzles from it. Pausing and resuming keeps the same order.
+The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. Pausing and resuming keeps the same order.
+
+Personal puzzle checks wait for the ten newest queued games, reports and manual move checks. After the newest ten, one slot on your Mac can prepare puzzles from fully checked games while the remaining slots keep analyzing. You can still play saved puzzles. If you paused puzzle checks yourself, they stay paused until you choose **Resume**.
+
+If an unanswered practice turn still needs an older evaluation, the queue skips that move and works on the others. It picks the move up again when the answer is graded.
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
@@ -223,7 +227,7 @@ Choose **Library → Reference games → Add collection**. Import PGNs offline o
 
 - **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes. To switch to the smaller index, choose **Build index**. The old index stays on disk until the new one finishes.
 - **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.
-- In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
+- In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. During game analysis, **Match my misses** searches saved puzzles only. Keep the scan open and it resumes automatically after a game check or sync finishes. Choosing **Pause** stops it until you request another scan. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
 
 ### Online opening explorer
 
@@ -277,7 +281,7 @@ Open **Settings → Resources** to check installed tools. Choose **Refresh** aft
 
 The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
 
-Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. It can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
+Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. When game analysis is idle, it can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
 
 Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 
