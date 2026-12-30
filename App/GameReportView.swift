@@ -514,6 +514,7 @@ struct BlindReportRetry: View {
     var body: some View {
         // Before reveal, even keyboard replay must stop at the submitted move.
         let canReplay = revealed || (answer?.stable == true && answer?.grade == .sound)
+        let checking = answer == nil && error == nil && (engine.url != nil || board.smallEnding)
         let played = canReplay ? answer?.playedLine : nil
         let moves = comparing ? solution.bestLine : played ?? [submitted?.uci].compactMap { $0 }
         let replay = Replay(position: board, line: moves, step: step, limit: 255, comparisonFrom: 0)
@@ -582,7 +583,7 @@ struct BlindReportRetry: View {
                             playback = nil
                             whyNot = $0
                         }
-                        .disabled(answer == nil && error == nil && (engine.url != nil || board.smallEnding))
+                        .disabled(checking)
                     }
                     if let next {
                         Button("Next mistake", action: next).buttonStyle(DeskButton(primary: true, wide: true))
@@ -593,6 +594,10 @@ struct BlindReportRetry: View {
                     if let error { Text(error) }
                     HintButton(scored: false) { hint = true }
                         .buttonStyle(DeskButton(wide: true)).disabled(hint)
+                }
+                if submitted != nil, revealed || !checking {
+                    PracticeGameLink(library: library, gameID: decision.exercise.gameID, ply: decision.ply,
+                                     playback: $playback, backTitle: "Back to puzzle")
                 }
             }.buttonStyle(DeskButton())
         } header: {

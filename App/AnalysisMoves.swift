@@ -197,7 +197,7 @@ struct MoveNavigation: View {
                 .frame(width: 32).disabled(tree?.gameFork == nil && ply == count).help("End")
         }
         // Keep the same hit targets under the pointer when stepping out of a variation.
-        .padding(.horizontal, 34)
+        .padding(.horizontal, 32)
         .overlay(alignment: .trailing) {
             if let fork = tree?.gameFork {
                 Button("Back to fork", systemImage: "arrow.triangle.branch") { go(fork) }

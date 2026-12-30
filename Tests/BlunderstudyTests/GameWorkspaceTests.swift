@@ -87,6 +87,17 @@ struct GameWorkspaceTests {
         await refresh(window)
     }
 
+    private func play(_ from: String, to: String, in window: NSWindow) async throws {
+        let host = try #require(window.contentView)
+        for square in [from, to] {
+            let cell = try #require(whyNotControl(square, in: host))
+            let actions = try #require(cell.accessibilityCustomActions?())
+            let select = try #require(actions.first { $0.name == "Select \(square)" })
+            try #require(select.handler?() == true)
+            await refresh(window)
+        }
+    }
+
     private func refresh(_ window: NSWindow) async {
         window.contentView?.layoutSubtreeIfNeeded()
         await Task.yield()
@@ -277,13 +288,7 @@ struct GameWorkspaceTests {
         try await host.waitForUI { whyNotControl("Exit Focus", in: host) != nil && !engine.interactiveAnalysisActive }
         #expect(labels(host).contains(score))
 
-        for square in ["b1", "c3"] {
-            let cell = try #require(whyNotControl(square, in: host))
-            let actions = try #require(cell.accessibilityCustomActions?())
-            let select = try #require(actions.first { $0.name == "Select \(square)" })
-            try #require(select.handler?() == true)
-            await refresh(window)
-        }
+        try await play("b1", to: "c3", in: window)
         try await host.waitForUI { whyNotControl("c3, White Knight", in: host) != nil }
         #expect(!labels(host).contains { $0.hasPrefix("White evaluation ") })
         try #require(try await key(window, "\u{f702}", code: 123))
@@ -513,6 +518,118 @@ struct GameWorkspaceTests {
             try await host.waitForUI { has("h3, White Pawn") }
             #expect(has("Show threats") == !overlap)
             #expect(library.lab.current?.id == run.id && !library.showsOpeningNames)
+        }
+    }
+
+    @Test func puzzleGameOpensBeforeTheRecordedMoveAndReturnsToTheAnswer() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = "[Date \"2026.03.09\"]\n" + pgn
+        let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 1)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 0, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        let move = try #require(game.positions[1].parse("d5"))
+        try #require(library.edit { $0.submit(move, library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let result = Assessment(best: move.uci, bestLine: [move.uci], playedLine: [move.uci],
+                                verdict: "Best", detail: "", stable: true, grade: .sound)
+        try #require(library.edit { $0.record(result, for: id, library: [item]) })
+        let session = try #require(library.practice.active)
+        let workspace = WorkspaceNavigation()
+        let view = SessionView(library: library, session: session, close: {}).workspaceHost(workspace)
+        try await mounted(view, library: library) { window in
+            let host = try #require(window.contentView)
+            let link = "Open game at move 1, black to move, \(item.title), \(item.date) · PGN · 10+0"
+            try await host.waitForUI { whyNotControl(link, in: host) != nil }
+            #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
+            let text = accessiblePracticeText(host)
+            #expect(!text.contains("1786") && !text.contains("1817"))
+            try await press(window, link)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            try expectBottom(.black, in: controls(window))
+            #expect(whyNotControl("f3, White Pawn", in: host) != nil)
+            #expect(whyNotControl("e7, Black Pawn", in: host) != nil)
+            #expect(whyNotControl("d7, Black Pawn", in: host) != nil)
+            try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+            try await host.waitForUI { whyNotControl("e5, Black Pawn", in: host) != nil }
+            try expectBottom(.black, in: controls(window))
+            try await press(window, "Puzzle position · Move 1")
+            try await host.waitForUI { whyNotControl("e7, Black Pawn", in: host) != nil }
+            try #require(try await key(window, "\u{1b}", code: 53))
+            try await host.waitForUI { workspace.isEmpty && whyNotControl(link, in: host) != nil }
+            #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
+            #expect(library.practice.attempts.map(\.id) == [id])
+            #expect(library.practice.answer?.score == .sound)
+        }
+    }
+
+    @Test func savedOpponentPuzzleReplaysAfterTheMistakeWithoutAnalysis() async throws {
+        let (library, item, job) = try gameWithScoredReply()
+        library.checkpoint([job])
+        try #require(library.showsOpeningNames)
+        let exercise = Exercise.punish(item.id, 0)
+        let decision = try #require(Decision(exercise, library: library.gamesByID))
+        let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "e7e5", san: "e5")
+        let view = DecisionView(library: library, decision: decision, exercise: exercise, answer: answer, history: true)
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(view, library: library) { window in
+            let host = try #require(window.contentView)
+            try await press(window, "Open game at move 1, black to move, \(item.title), Undated · PGN · 10+0")
+            try await host.waitForUI { whyNotControl("Back to attempt", in: host) != nil }
+            try expectBottom(.white, in: controls(window))
+            #expect(whyNotControl("f3, White Pawn", in: host) != nil)
+            #expect(whyNotControl("e7, Black Pawn", in: host) != nil)
+            try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+            try await host.waitForUI { whyNotControl("e5, Black Pawn", in: host) != nil }
+            for name in ["Game report", "Engine", "Show threats", "Analyze from here", "Recheck"] {
+                #expect(whyNotControl(name, in: host) == nil)
+            }
+            let replay = accessiblePracticeText(host)
+            #expect(!replay.contains("evaluation") && !replay.contains("Fool's Mate"))
+        }
+    }
+
+    @Test func hintKeepsTheGameHiddenUntilReveal() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                                verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                witness: .init(discovery: "e2e4", best: ["e2e4"], played: ["g2g4"]))
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        try #require(library.edit { $0.requestHint(for: exercise, expectedPly: 0, library: [item], analyses: [item.id: job]) })
+        let id = try #require(library.practice.answer?.id)
+        let due = try #require(library.practice.dueDate(exercise))
+        let session = try #require(library.practice.active)
+        let view = SessionView(library: library, session: session, close: {}).workspaceHost(WorkspaceNavigation())
+        try await mounted(view, library: library) { window in
+            let host = try #require(window.contentView)
+            let link = "Open game at move 2, white to move, \(item.title), Undated · PGN · 10+0"
+            try await host.waitForUI { accessiblePracticeText(host).contains("Move the highlighted piece") }
+            #expect(whyNotControl(link, in: host) == nil)
+            #expect(!accessiblePracticeText(host).contains("Alpha"))
+            try #require(try await key(window, "v", code: 9))
+            try await host.waitForUI { whyNotControl(link, in: host) != nil }
+            try await press(window, link)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            try await press(window, "Back to practice")
+            try await host.waitForUI { whyNotControl(link, in: host) != nil }
+            try #require(try await key(window, "r", code: 15))
+            try await host.waitForUI { whyNotControl("Show solution", in: host) != nil }
+            #expect(whyNotControl(link, in: host) == nil)
+            #expect(library.practice.answer?.id == id)
+            #expect(library.practice.answer?.score == .miss)
+            #expect(library.practice.dueDate(exercise) == due)
         }
     }
 
@@ -1636,15 +1753,35 @@ struct GameWorkspaceTests {
                                 verdict: "Best", detail: "", stable: true, grade: .sound)
         try #require(library.edit { $0.record(result, for: id, library: [item]) })
         let session = try #require(library.practice.active)
-        try await mounted(SessionView(library: library, session: session, close: {}), library: library, storage: defaults) { window in
+        defaults.set(true, forKey: "evaluationBar")
+        let practice = SessionView(library: library, session: session, close: {})
+            .environment(OnlinePlay(defaults: defaults))
+        try await mounted(practice, library: library, storage: defaults) { window in
             let host = try #require(window.contentView)
             try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
+            let frame = try boardFrame(in: host)
             let link = try #require(whyNotControl("Analyze from here", in: host))
             try #require(link.accessibilityPerformPress?() == true)
             try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            #expect(try boardFrame(in: host) == frame)
             try await step(window, side: .black)
             try #require(try await key(window, "\u{1b}", code: 53))
             #expect(whyNotControl("Analyze from here", in: host) != nil)
+            #expect(try boardFrame(in: host) == frame)
+
+            // Enter by playing a reply on a width-limited board as well.
+            window.setContentSize(NSSize(width: 860, height: 760))
+            await refresh(window)
+            let narrow = try boardFrame(in: host)
+            try await play("b1", to: "c3", in: window)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            #expect(whyNotControl("c3, White Knight", in: host) != nil)
+            #expect(try boardFrame(in: host) == narrow)
+            #expect(try replayFrames(in: host).allSatisfy { $0.minX > narrow.maxX })
+            try expectBottom(.black, in: controls(window))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl("b1, White Knight", in: host) != nil)
+            #expect(try boardFrame(in: host) == narrow)
             #expect(library.practice.attempts.map(\.id) == [id])
         }
     }

@@ -99,8 +99,12 @@ struct EpisodeReplay: View {
                     library.revealedSolution(episode.punish)
                 }
                 .workspaceDestination(isPresented: $showGame) {
-                    GameReview(item: item, library: library, startPly: episode.ply + 1, backTitle: "Comparison") {
-                        showGame = false
+                    if let attempt, let decision = Decision(attempt.exercise, library: library.gamesByID) {
+                        PracticeGameReplay(item: item, startPly: decision.ply, backTitle: "Back to comparison")
+                    } else {
+                        GameReview(item: item, library: library, startPly: episode.ply + 1, backTitle: "Comparison") {
+                            showGame = false
+                        }
                     }
                 }
         } else {

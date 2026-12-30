@@ -52,6 +52,8 @@ After solving or choosing **Show solution**, step through the line with ← and 
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 
+After you finish a puzzle from your games or choose **Show solution**, **From your game** shows the players, date, source and time control when available. A hint alone keeps the game hidden. Click the link to replay the recorded game from the puzzle’s starting position without analysis. Use ← and → to step through the moves, **Puzzle position** to jump back to the decision and **Escape** to return to feedback.
+
 Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
 
 ![Compare a move with Show threats on. The explanation and pink reply arrow show how cxd5 allows Rxc1#. The threat list labels the capture Checkmate.](images/why-not-threats.png)
@@ -211,7 +213,7 @@ Use the controls below the board or press ← and → to step through moves. Ste
 
 On Today’s latest game, play the recorded move to step forward. Play a different move to open [game review](#review-a-game) with your move already on the board. **Back to Today** returns to the position you left. **Review** opens the recorded game at the current position. While practice hides opening names and analysis, you can only play the recorded next move.
 
-In a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. In puzzle feedback, **Analyze from here** includes only the moves already shown.
+In a reference game, playing a different move opens a separate analysis board with the game history. Escape closes that board and discards its temporary lines. After solving a puzzle, play a reply or choose **Analyze from here** to explore from the moves already shown. The board stays in place and the move controls appear in the side panel. Press Escape to return to feedback.
 
 ## Study notebook
 
