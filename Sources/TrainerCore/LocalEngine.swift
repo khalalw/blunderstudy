@@ -777,7 +777,7 @@ public final class LocalEngine {
     /// The caller reserves a route. Recheck that reservation on admission and
     /// before each worker request, even when a report spans many checkpoints.
     private func gameSearch<T: Sendable>(_ item: LibraryGame, priority: AnalysisWorkers.Priority,
-        remote: Bool, manual: Bool = false, current: @escaping @MainActor @Sendable () -> Bool,
+        remote: Bool, current: @escaping @MainActor @Sendable () -> Bool,
         _ search: @escaping @MainActor (URL, EngineWorker, ReviewSearchCache) async throws -> T) async throws -> T {
         guard ["1-0", "0-1", "1/2-1/2"].contains(item.game.tags["Result"] ?? "") else {
             throw EngineProbe.Failure.invalidRequest
@@ -790,7 +790,7 @@ public final class LocalEngine {
                 defer { localRunning -= 1 }
                 return try await search(executable, worker, reviewCache)
             }
-            if manual { return try await local(verify(session), worker) }
+            if priority == .manual { return try await local(verify(session), worker) }
             return try await pooled(priority, local)
         }
 
@@ -814,7 +814,8 @@ public final class LocalEngine {
         var priority: AnalysisWorkers.Priority {
             switch self {
             case .screen, .witness: .routine
-            case .report, .manual: .requested
+            case .report: .requested
+            case .manual: .manual
             }
         }
     }
@@ -828,15 +829,12 @@ public final class LocalEngine {
         guard var source = remote ? remoteName(for: item) : name else { throw EngineProbe.Failure.invalidRequest }
         let decision = Decision(.game(item.id, ply), library: [item])
         let profile = kind == .screen ? automatic : AnalysisProfile(.standard)
-        let manual: Bool
-        if case .manual = kind { manual = true } else { manual = false }
-        if manual { foregroundChecks += 1 }
-        defer { if manual { foregroundChecks -= 1 } }
+        if kind.priority == .manual { foregroundChecks += 1 }
+        defer { if kind.priority == .manual { foregroundChecks -= 1 } }
 
         // Turn affects the evidence we collect, never which pool runs it.
         func compare(remote: Bool, reuse: Bool) async throws -> Assessment {
-            try await gameSearch(item, priority: kind.priority, remote: remote, manual: manual,
-                                 current: current) { [self] _, worker, lines in
+            try await gameSearch(item, priority: kind.priority, remote: remote, current: current) { [self] _, worker, lines in
                 let cache = reuse ? lines : nil
                 if let decision {
                     let attack: AttackCheck = kind == .manual(recheck: true) ? .recheck : .automatic

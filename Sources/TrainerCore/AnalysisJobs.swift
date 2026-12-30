@@ -386,16 +386,20 @@ struct AnalysisJobs {
                 sameSource(item) && library.analyses[item.id]?.generation == generation &&
                 library.analyses[item.id]?.reportMove(at: ply)?.checked == previous?.checked
         }
+        var allowRemote = !library.temporary
         while current(), let epoch = engine.backgroundSession {
-            let remote = !library.temporary && engine.remoteAvailable > 0 && engine.remoteName(for: item) != nil
+            let remote = allowRemote && engine.remoteAvailable > 0 && engine.remoteName(for: item) != nil
             let review: ReviewedMove
             do {
                 review = try await engine.reviewMove(item, ply: ply, kind: kind, remote: remote, current: current)
             } catch {
                 guard current() else { throw CancellationError() }
                 if engine.backgroundSession != epoch { continue }
-                guard remote, !(error is CancellationError) else { throw error }
-                engine.workerFailed(error)
+                guard remote else { throw error }
+                // A hold can cancel the pool's task while the caller is
+                // still waiting. Finish on the Mac even if the hold lifts.
+                if error is CancellationError { allowRemote = false }
+                else { engine.workerFailed(error) }
                 continue
             }
             let committed = try await library.checkpoint {

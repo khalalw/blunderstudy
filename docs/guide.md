@@ -167,7 +167,7 @@ The report graph uses your perspective. Scores in the move list, Explore and Ana
 
 **Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Add your own explanation under **What happened?**
 
-Use the circular arrow to recheck a move. If a report is running for that game, finish or cancel it first. You can start a new check immediately after cancelling a check or report. It starts once the previous work stops.
+Use the circular arrow to recheck a move. If a report is running for that game, finish or cancel it first. You can start a new check immediately after cancelling a check or report. It starts once the previous work stops. If Low Power Mode pauses worker analysis during a manual check, the Mac finishes that check. Reports wait for analysis to resume.
 
 ### Free analysis
 
