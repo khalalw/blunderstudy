@@ -88,6 +88,10 @@ struct OfflineAnalysisCoverageTests {
             while engine.localRunning == 0 && ContinuousClock.now < deadline { await Task.yield() }
             try #require(engine.localRunning > 0 && library.reportingGames.contains(item.id))
             #expect(library.gameAnalysisActive && !library.hasQueuedAnalysis)
+            let jobs = library.candidates(session: try #require(engine.backgroundSession), now: .now)
+            let waiting = await jobs.select(local: [0], remote: [], worker: nil, allowed: [.screen, .puzzle],
+                                            starting: 0, reserved: [], drawing: [], preparing: [])
+            #expect(waiting.work.isEmpty && !waiting.searched)
             if report {
                 do {
                     try await library.checkMove(0, in: item, using: engine)
@@ -269,7 +273,7 @@ struct OfflineAnalysisCoverageTests {
                     let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
                                          budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
                     let work = await jobs.select(local: Array(0..<12), remote: Array(12..<24), worker: plan,
-                                                 allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+                                                 allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: []).work
                     let remote = work.filter { $0.0 >= 12 }.map(\.2)
                     #expect(!remote.isEmpty)
                     for move in remote where !move.isDraft {
@@ -299,7 +303,7 @@ struct OfflineAnalysisCoverageTests {
                                  budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
             let jobs = library.candidates(session: session, now: .now)
             let work = await jobs.select(local: [0, 1, 2, 3], remote: [4, 5], worker: plan, allowed: [.screen],
-                                         starting: 0, reserved: [], drawing: [], preparing: [])
+                                         starting: 0, reserved: [], drawing: [], preparing: []).work
             let local = work.filter { $0.0 < 4 }.map(\.2)
             let remote = work.filter { $0.0 >= 4 }.map(\.2)
             #expect(remote.count == 2 && local.count == 2)
@@ -314,7 +318,7 @@ struct OfflineAnalysisCoverageTests {
             #expect(library.draftScores(for: item, using: engine).isEmpty)
             #expect(local.allSatisfy { !library.validScreen($0, engine) })
             let resumed = await library.candidates(session: session, now: .now).select(
-                local: [0], remote: [], worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+                local: [0], remote: [], worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: []).work
             let next = try #require(resumed.first?.2)
             await library.analyze(next, using: engine)
             engine.disconnect()
@@ -356,7 +360,7 @@ struct OfflineAnalysisCoverageTests {
             })
             let candidates = library.candidates(session: try #require(engine.backgroundSession), now: .now)
             let overflow = await candidates.select(local: [], remote: [1], worker: plan, allowed: [.screen],
-                                                   starting: 0, reserved: [], drawing: reserved, preparing: [])
+                                                   starting: 0, reserved: [], drawing: reserved, preparing: []).work
             #expect(overflow.isEmpty)
             // Inspect reservations on the main actor, then cancel before any search starts.
             for reduced in [true, false] {

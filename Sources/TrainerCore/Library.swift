@@ -80,6 +80,7 @@ public final class Library {
     public internal(set) var games: [LibraryGame] = [] {
         didSet {
             gamesByID = games.indexed
+            clearedNewestAt = nil
             #if os(macOS)
             if murphyWatchEnabled {
                 murphyScannedEngine = nil
@@ -115,6 +116,7 @@ public final class Library {
     /// Adding or resuming work can move the scheduler back to an earlier
     /// phase. Ordinary saves within a game leave the current refill valid.
     package private(set) var queueRevision = 0
+    @ObservationIgnored private var clearedNewestAt: Int?
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     package private(set) var analysisRevisions = [String: Int]()
@@ -825,11 +827,23 @@ extension Library {
 
     public func retryEpisodes() { episodeProblem = nil }
 
-    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
+    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> GameAnalysis? {
         guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
-              !gameAnalysisActive, engine == nil || engine?.backgroundSession == ticket.engineSession,
+              reportRequests.isEmpty, engine == nil || engine?.backgroundSession == ticket.engineSession,
               let job = analyses[ticket.gameID], job.generation == ticket.generation, job.state == .idle,
               !job.disputed(ticket.ply) else { return nil }
+        if gameAnalysisActive {
+            guard puzzle, let item = gamesByID[ticket.gameID], job.fullyChecked(in: item) else { return nil }
+            // Validating a running puzzle on every refill must not re-sort the
+            // library. Only new queue work or a released answer can reopen the
+            // newest phase while the game list stays the same.
+            let revision = queueRevision + practiceChangeNumber
+            if clearedNewestAt != revision {
+                guard AnalysisPhase.current(games: games, analyses: analyses, reporting: [],
+                                            reviewSources: reviewSources) != .recent else { return nil }
+                clearedNewestAt = revision
+            }
+        }
         return job
     }
 
@@ -839,8 +853,8 @@ extension Library {
             !needsReviewSource(ticket.gameID, ply: ticket.ply)
     }
 
-    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
-        guard let job = preparationJob(ticket, engine), job.results[ticket.ply] != nil,
+    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> Bool {
+        guard let job = preparationJob(ticket, engine, puzzle: puzzle), job.results[ticket.ply] != nil,
               let item = gamesByID[ticket.gameID] else { return false }
         let key = Exercise.game(item.id, ticket.ply)
         return !waitingForTables.contains(key) &&

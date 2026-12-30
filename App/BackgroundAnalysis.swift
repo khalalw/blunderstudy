@@ -52,6 +52,7 @@ struct QueueSummary: Sendable {
 
 extension EnvironmentValues {
     @Entry var queueSummary = QueueSummary()
+    @Entry var preparingPersonalPuzzle = false
     @Entry var analysisHold: AnalysisHold? = .unknown
 }
 
@@ -229,6 +230,7 @@ struct BackgroundAnalysis: ViewModifier {
             .modifier(PuzzleRefillHost(library: library))
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
+            .environment(\.preparingPersonalPuzzle, pool.preparingPersonalPuzzle)
             .task(id: SummaryRevision(revision: schedule.revision, reporting: policy.reporting)) {
                 let worker = Task.detached(priority: .utility) {
                     [summary, games = library.games, analyses = library.analyses,

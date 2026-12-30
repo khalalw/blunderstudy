@@ -135,7 +135,7 @@ Choose **Analyze all missing moves** in **Games** to fill gaps across your whole
 
 The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. Pausing and resuming keeps the same order.
 
-Queued game checks, reports and move rechecks take priority over puzzle preparation on both computers. You can still play saved puzzles. Automatic preparation can resume when game analysis finishes or you pause the queue. If you paused puzzle checks yourself, they stay paused until you choose **Resume**.
+Personal puzzle checks wait for the ten newest queued games, reports and manual move checks. After the newest ten, one slot on your Mac can prepare puzzles from fully checked games while the remaining slots keep analyzing. You can still play saved puzzles. If you paused puzzle checks yourself, they stay paused until you choose **Resume**.
 
 If an unanswered practice turn still needs an older evaluation, the queue skips that move and works on the others. It picks the move up again when the answer is graded.
 

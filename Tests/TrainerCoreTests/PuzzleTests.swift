@@ -96,7 +96,7 @@ struct PuzzleTests {
         #expect(phase() == .recent && library.gameAnalysisActive)
         // The opponent's reply shares board 2 with the protected upgrade.
         let drafts = await library.candidates(session: session, now: clock).select(local: [0, 1, 2, 3], remote: [],
-            worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+            worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: []).work
         #expect(drafts.map { $0.2.ply } == [1, 2])
         try outdated.recordReply(reply, at: 1, in: item, screening: true)
         library.checkpoint([outdated])
@@ -185,7 +185,62 @@ struct PuzzleTests {
         }
     }
 
-    @MainActor @Test func opponentBackfillHoldsAllPuzzleChecksUntilTheQueueDrains() async throws {
+    @MainActor @Test func onlyOneMacSlotChecksFinishedGamesDuringBothOlderPhases() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let games = try (0..<24).map { i in
+            LibraryGame(game: try sample(900 + i).0.game, side: .white, imported: clock.addingTimeInterval(Double(i)))
+        }
+        library.confirmImport(games, analyze: true)
+        let session = UUID()
+        let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0, budgetUSDCents: 0,
+                             allowCompletedGames: true, persistent: true)
+        func refill(preparing: Set<String> = []) async -> (work: [AnalysisCandidates.Assignment], searched: Bool) {
+            await library.candidates(session: session, now: clock).select(local: [0, 1, 2], remote: Array(3..<27),
+                worker: plan, allowed: Set(AnalysisPool.Kind.allCases), starting: 0,
+                reserved: [], drawing: [], preparing: preparing)
+        }
+        let opening = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"], verdict: "",
+                                 detail: "", stable: true, material: .init([], .clear, "Fixture"))
+        let first = ReviewedMove(assessment: opening, engine: "Fixture", checked: clock)
+        let second = try #require(try sample(900).1.results[2])
+        let reply = GameReportTests().move(played: "e7e5", best: "e7e5", before: 500, after: 500)
+        func save(_ item: LibraryGame, finish: Bool) throws {
+            var job = try #require(library.analyses[item.id])
+            try job.record(first, at: 0, in: item, screening: true)
+            try job.record(second, at: 2, in: item, screening: true)
+            if finish { try job.recordReply(reply, at: 1, in: item, screening: true) }
+            library.checkpoint([job])
+        }
+        // Even a newer idle personal miss is ineligible while its reply is missing.
+        let partial = LibraryGame(game: try sample(960).0.game, side: .white, imported: clock.addingTimeInterval(100))
+        library.confirmImport([partial])
+        library.checkpoint([GameAnalysis(partial)])
+        try save(partial, finish: false)
+        for item in games.suffix(9) { try save(item, finish: true) }
+        let recent = await refill()
+        #expect(!recent.searched && recent.work.allSatisfy { $0.1 == .screen })
+        try save(games[14], finish: true)
+        for phase in [AnalysisPhase.players, .replies] {
+            let jobs = library.candidates(session: session, now: clock)
+            #expect(jobs.screeningQueue.stage == phase)
+            let shared = await refill()
+            let puzzles = shared.work.filter { $0.1 == .puzzle }
+            #expect(shared.searched && puzzles.count == 1)
+            let puzzle = try #require(puzzles.first)
+            #expect(puzzle.0 < 3 && puzzle.2.gameID == games[23].id)
+            #expect(library.validPreparation(puzzle.2, nil, puzzle: true))
+            #expect(!library.validPreparation(puzzle.2, nil))
+            #expect(shared.work.count == 27 && shared.work.count { $0.1 == .screen } == 26)
+            let busy = await refill(preparing: [puzzle.2.gameID])
+            #expect(!busy.searched && busy.work.allSatisfy { $0.1 == .screen })
+            if phase == .players {
+                for item in games.prefix(14) { try save(item, finish: false) }
+            }
+        }
+    }
+
+    @MainActor @Test func newestGameHoldsPuzzleChecksEvenWhileWaitingForDrafts() async throws {
         let (item, checked) = try sample(555)
         let (other, original) = try sample(556, opening: "d4 d5")
         let library = Library()
@@ -213,12 +268,12 @@ struct PuzzleTests {
         for start in AnalysisPool.Kind.allCases.indices {
             let work = await candidates.select(local: [0, 1], remote: [], worker: nil,
                 allowed: Set(AnalysisPool.Kind.allCases), starting: start, reserved: [],
-                drawing: [.game(item.id, 1)], preparing: [])
+                drawing: [.game(item.id, 1)], preparing: []).work
             #expect(work.count == 1 && work[0].1 == .screen && work[0].2.ply == 2)
         }
         let waiting = await candidates.select(local: [0], remote: [], worker: nil,
             allowed: Set(AnalysisPool.Kind.allCases), starting: 0, reserved: [],
-            drawing: [.game(item.id, 1), .game(item.id, 2)], preparing: [])
+            drawing: [.game(item.id, 1), .game(item.id, 2)], preparing: []).work
         #expect(waiting.isEmpty)
 
         library.setAnalysis(.paused, for: [item])
