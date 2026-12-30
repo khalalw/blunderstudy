@@ -112,7 +112,7 @@ public final class Library {
     public private(set) var analysisChangeNumber = 0
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
-    private var analysisRevisions = [String: Int]()
+    package private(set) var analysisRevisions = [String: Int]()
     @ObservationIgnored private(set) var dailyReportCache = DailyReports.Cache()
 
     private func resetAnalysisVersions() {

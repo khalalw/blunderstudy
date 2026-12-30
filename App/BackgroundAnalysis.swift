@@ -7,6 +7,46 @@ struct QueueSummary: Sendable {
     var queued = [LibraryGame]()
     var paused = [LibraryGame]()
     var backfill = Library.Backfill()
+    var remaining = GameAnalysis.Missing()
+    var phase: AnalysisPhase?
+
+    // A game generation spans multiple saves. Use publication revisions to
+    // recount only games whose saved decisions or queue scope changed.
+    private struct Entry: Sendable {
+        let imported: Date
+        let revision: Int?
+        let missing: GameAnalysis.Missing
+    }
+    private var counts = [String: Entry]()
+
+    func refreshed(games: [LibraryGame], analyses: [String: GameAnalysis], revisions: [String: Int],
+                   reporting: Set<String>) -> Self {
+        var summary = Self()
+        for item in games {
+            if Task.isCancelled { return self }
+            let job = analyses[item.id]
+            let revision = job == nil ? nil : revisions[item.id, default: 0]
+            let entry: Entry
+            if let saved = counts[item.id], saved.imported == item.imported, saved.revision == revision {
+                entry = saved
+            } else {
+                entry = Entry(imported: item.imported, revision: revision, missing: (job ?? GameAnalysis(item)).missing(in: item))
+            }
+            summary.counts[item.id] = entry
+            if let job, job.state != .idle {
+                if job.state == .queued { summary.queued.append(item) } else { summary.paused.append(item) }
+                summary.remaining.player += entry.missing.player
+                if job.analyzesBothSides { summary.remaining.opponent += entry.missing.opponent }
+            }
+            if !reporting.contains(item.id) {
+                summary.backfill.add(item, job: job, missing: entry.missing)
+            }
+        }
+        if !summary.queued.isEmpty {
+            summary.phase = AnalysisPhase.current(games: games, analyses: analyses, reporting: reporting)
+        }
+        return summary
+    }
 }
 
 extension EnvironmentValues {
@@ -175,22 +215,12 @@ struct BackgroundAnalysis: ViewModifier {
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
             .task(id: SummaryRevision(revision: schedule.revision, reporting: schedule.reporting)) {
-                let worker = Task.detached(priority: .utility) { [games = library.games, analyses = library.analyses, reporting = schedule.reporting] in
-                    var summary = QueueSummary()
-                    for item in games {
-                        let job = analyses[item.id]
-                        if job?.state == .paused { summary.paused.append(item); continue }
-                        if job?.state == .queued {
-                            summary.queued.append(item)
-                            if job?.analyzesBothSides == true { continue }
-                        }
-                        if !reporting.contains(item.id) {
-                            summary.backfill.add(item, job: job, missing: (job ?? GameAnalysis(item)).missing(in: item))
-                        }
-                    }
-                    return summary
+                let worker = Task.detached(priority: .utility) {
+                    [summary, games = library.games, analyses = library.analyses,
+                     revisions = library.analysisRevisions, reporting = schedule.reporting] in
+                    summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting)
                 }
-                let result = await worker.value
+                let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
                 if !Task.isCancelled { summary = result }
             }
             .task(id: installationCheck) {
@@ -297,27 +327,51 @@ struct AnalysisBar: View {
     @Environment(\.analysisHold) private var hold
     @Environment(\.queueSummary) private var summary
 
+    private var phase: String {
+        if library.analysisProblem != nil || summary.queued.isEmpty { return "Analysis paused" }
+        if engine.url == nil { return "Analysis queued" }
+        if let hold { return hold.rawValue }
+        switch summary.phase {
+        case .recent: return "Checking the newest games"
+        case .players: return "Checking your moves"
+        case .replies: return "Checking opponent moves"
+        case nil: return "Checking a game report"
+        }
+    }
+
+    private var activity: String {
+        let local = "Mac · \(engine.localRunning) active"
+        if engine.remoteScreening && !library.temporary {
+            return local + "    Private worker · \(engine.workerRunning) active"
+        }
+        return local
+    }
+
     var body: some View {
         let queued = summary.queued, paused = summary.paused
         if !queued.isEmpty || !paused.isEmpty || library.analysisProblem != nil {
             HStack(spacing: 12) {
-                Image(systemName: "cpu").foregroundStyle(.secondary)
+                Image(systemName: "cpu").foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    let route = engine.remoteScreening && !library.temporary ? "Local analysis + private worker" : "Local analysis"
-                    Text("\(route)  ·  \(queued.count) queued  ·  \(paused.count) paused")
-                        .font(.headline)
+                    let games = Desk.count(queued.count + paused.count, "game")
+                    let moves = summary.remaining
+                    Text(phase).font(.headline)
+                    Text("\(games) left  ·  Your moves \(moves.player)  ·  Opponent moves \(moves.opponent)")
+                        .monospacedDigit()
+                        .accessibilityLabel("\(games) left, \(moves.player) of your moves and \(moves.opponent) opponent moves remaining")
                     if let issue = library.analysisProblem {
                         Text(issue).font(.callout)
                     } else if !queued.isEmpty {
                         if engine.url == nil {
                             AnalysisSettingsLink { Text("Connect Stockfish to continue") }
-                        } else {
-                            Text(hold?.rawValue ?? "\(engine.automatic.preset.rawValue) · Newest games first")
-                                .foregroundStyle(.secondary)
+                        } else if hold == nil {
+                            Text(activity + (paused.isEmpty ? "" : "    \(paused.count) paused"))
+                                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         }
                     }
                 }
-                Spacer()
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
                 if engine.remoteScreening && !library.temporary {
                     Button("Use local") {
                         engine.useLocalAnalysis()
