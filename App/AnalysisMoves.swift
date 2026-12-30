@@ -36,7 +36,7 @@ struct MoveList<Cell: View>: View {
                                             Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                                         }
                                     }
-                                }
+                                }.id("turn-\(row)")
                             }
                             if let tree {
                                 // Replies beyond the recorded game go below its last row.
@@ -55,13 +55,20 @@ struct MoveList<Cell: View>: View {
                 }
             }
             .onChange(of: tree?.currentID ?? ply, initial: true) {
-                proxy.scrollTo(anchor)
-                if let tree, tree.gameFork != nil { proxy.scrollTo("reply-\(tree.currentID)") }
+                revealSelection(in: proxy, row: anchor)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { oldHeight, height in
-                if height < oldHeight { proxy.scrollTo(anchor) }
+                if height < oldHeight { revealSelection(in: proxy, row: anchor) }
             }
         }
+    }
+
+    private func revealSelection(in proxy: ScrollViewProxy, row: Int) {
+        // Materialize the lazy row, then target the move itself. A turn and
+        // all its variations can be taller than the visible list.
+        proxy.scrollTo(row)
+        guard let tree else { return }
+        proxy.scrollTo(tree.gameFork == nil ? "turn-\(row)" : "reply-\(tree.currentID)")
     }
 
     private func variation(_ line: [AnalysisBoard.Step], after prefix: ArraySlice<AnalysisBoard.Step>) -> some View {

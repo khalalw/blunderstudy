@@ -61,13 +61,18 @@ extension NSView {
     // Scroll areas may omit SwiftUI controls from their children in an offscreen window.
     // Hit-test the visible rows even when several controls share one native subview.
     func visibleControls(named label: String) -> [AnyObject] {
+        visibleControls { $0 == label }
+    }
+
+    func visibleControls(matching matchesLabel: (String) -> Bool) -> [AnyObject] {
         guard let window else { return [] }
         var matches: [AnyObject] = []
         var frames: Set<NSRect> = []
         for y in stride(from: CGFloat(8), to: bounds.height, by: 16) {
             for x in stride(from: CGFloat(20), to: bounds.width, by: 50) {
                 let point = window.convertPoint(toScreen: convert(CGPoint(x: x, y: y), to: nil))
-                guard let hit = accessibilityHitTest(point) as AnyObject?, hit.accessibilityLabel?() == label,
+                guard let hit = accessibilityHitTest(point) as AnyObject?,
+                      let label = hit.accessibilityLabel?(), matchesLabel(label),
                       let frame = hit.accessibilityFrame?(), frames.insert(frame).inserted else { continue }
                 matches.append(hit)
             }

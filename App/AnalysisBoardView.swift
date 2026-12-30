@@ -192,7 +192,8 @@ struct AnalysisBoardView: View {
                 }
                 Divider()
             }
-            TrainingLayout(inspectorWidth: perspective == nil ? 300 : TrainingInspector.practice, allowsFocus: true) {
+            TrainingLayout(inspectorWidth: perspective == nil ? 300 : TrainingInspector.practice,
+                           allowsFocus: true, fillsInspector: true) {
                 let side = perspective ?? (session.flipped ? BoardPerspective.black : .white)
                 ChessBoard(position: tree.position, side: side,
                            highlight: tree.lastMove, replayPly: tree.ply,
@@ -200,7 +201,7 @@ struct AnalysisBoardView: View {
                            play: tree.canPlay ? { play($0) } : nil)
                     .evaluationBar(boardScore, side: side)
             } inspector: {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     if perspective != nil {
                         HStack {
                             back
@@ -293,7 +294,7 @@ struct AnalysisBoardView: View {
                         session.tree.select(Array(moves.prefix(index + 1)))
                     }
                 }
-                .containerRelativeFrame(.vertical) { height, _ in max(140, height - 392) }
+                .frame(minHeight: 130)
                 VariationReplies(tree: tree, play: play)
             }
         }

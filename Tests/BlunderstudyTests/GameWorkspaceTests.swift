@@ -1272,6 +1272,71 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func forwardKeepsTheRecordedMoveVisibleAboveATallFork() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let pgn = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O 1-0"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        library.confirmImport([item])
+        let review = GameReview(item: item, library: library, startPly: 6, back: {})
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 780, height: 542))
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            // Make the turn taller than the list without relying on engine line lengths.
+            for file in "abcdgh" {
+                for rank in [3, 4] {
+                    try await host.pressSquare("\(file)2", dragTo: "\(file)\(rank)")
+                    try #require(whyNotControl("Back to fork", in: host) != nil)
+                    try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window, modifiers: .command))
+                    await refresh(window)
+                }
+            }
+            try #require(try await key(window, "\u{f703}", code: 124))
+            try await host.waitForUI {
+                host.visibleControls(named: "Move 4, white, Ba4").first?.isAccessibilitySelected?() == true
+            }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func analyzeFitsFiveLinesAndFourBranchesAtMinimumSize() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = LocalEngine(preferences: defaults)
+        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
+        try await engine.connect(URL(fileURLWithPath: path))
+        defer { engine.disconnect() }
+        engine.interactive.lines = 5
+
+        var tree = try AnalysisBoard()
+        try tree.openVariation(["e2e4"])
+        for reply in ["e7e5", "c7c5", "e7e6", "d7d5", "c7c6"] {
+            tree.goBack(to: 1)
+            try tree.openVariation([reply])
+        }
+        try tree.openVariation(["g1f3", "d7d5", "e4d5"])
+        tree.select(tree.mainLine)
+        let analyze = AnalysisBoardView(session: AnalysisSession(tree), library: library)
+        try await mounted(analyze, library: library, storage: defaults, engine: engine) { window in
+            let host = try #require(window.contentView)
+            // The 860 × 570 window also holds the navigation rail and status bar.
+            window.setContentSize(NSSize(width: 780, height: 542))
+            try await host.waitForUI {
+                host.visibleControls { $0.hasPrefix("White evaluation ") }.count == 5
+            }
+            #expect(!host.visibleControls(named: "Move 1, White, e4").isEmpty)
+            #expect(!host.visibleControls(named: "Move 3, White, exd5").isEmpty)
+            #expect(!host.visibleControls(named: "Show threats").isEmpty)
+        }
+    }
+
     @Test(arguments: [ReplaySpeed.slow, .off])
     func analyzeSteppingFromTheSidebarAndPuzzleFeedback(speed: ReplaySpeed) async throws {
         let suite = UUID().uuidString
