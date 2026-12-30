@@ -203,7 +203,21 @@ Endgame Lab has one current run and ordered rows for archived runs, views, catal
 
 Up to five damaged records and their dependencies can be isolated after a full `Before-recovery` backup. Stop persistent recovery on wider damage, loss of all games, unsafe history or unreadable sync state. Verify notebook count, order, IDs and replay. Bad structure or a wholly unreadable notebook blocks edits. Temporary changes do not persist. Preserve originals and backups when uncertain.
 
-Quit before copying. From the checkout root, create a consistent snapshot.
+**Settings → Storage** exports a versioned, logical snapshot of the current games, analysis, practice, studies, provider cursors and deletion history, puzzle store and, by default, linked reference collections. The export budgets each collection’s metadata and encoded rows against the remaining space. A failed collection requires an explicit choice to omit all collections. Record that choice separately from an empty catalog. Keep original PGN bytes and reference ordinals, including gaps. Rebuild collections under the destination support directory. Omit SQLite schemas, obsolete journal rows, external paths, credentials, engine choices, optional tools, search indexes and partially staged CSV downloads. Imported accounts start disconnected. Respect any later provider retry deadline on the destination.
+
+Version 1 stores the library schema alongside the format version in the encrypted document. Check the schema before decoding records. Reject newer schemas with an update instruction. Only schema 30 is supported initially. Older schemas require an explicit migration, even if their fields still decode.
+
+Compress the snapshot as one Apple Compression LZ4 stream before encrypting it. The file header holds the versioned prefix, big-endian 32-bit compressed and original byte counts, and a fresh 16-byte salt. Derive the key from the NFC password using PBKDF2-HMAC-SHA256 with 600,000 iterations. Each 1 MiB block of compressed data uses AES-256-GCM with its own random nonce. Authenticate the entire header and the block’s byte offset. Check both lengths against limits before allocating, verify the ciphertext length and authenticate all blocks before decompressing. Enforce the advertised expansion bound during decoding and require the stream to end exactly.
+
+The 320 MiB expanded limit leaves about 27% headroom over the 251 MiB synthetic benchmark with 3,000 games and 220,500 analyzed plies. On a 16 GiB Apple silicon Mac with macOS 27.2.1, the debug benchmark produced a 33.2 MiB encrypted file. Peak resident memory reached 3.41 GiB across export, preview and restore over a library of the same size. Allow 321 MiB compressed for frame overhead on incompressible inputs. See [repeatable checks](release.md#repeatable-checks) for the memory test.
+
+Stage only encrypted data in a private temporary directory on the destination volume. Sync and close the file before publishing by exclusive rename. If unsupported, try an exclusive hard link. On filesystems without either operation, publish the populated directory under a fresh name and report the actual file location. Never put an empty placeholder or a partially written file at the selected path.
+
+The preview validates the records and holds the exact snapshot for confirmation. Restore checks the destination revision, puzzle rows and reference catalog again, saves and verifies both local SQLite copies, then replaces the personal and attached puzzle stores in one rollback-journal transaction. Reopen the records through the strict audit before commit. Reference publication only adds immutable files and updates the catalog. On a normal failure restore the previous catalog and remove only newly linked files. A process or power interruption can leave additional collection files or catalog entries. Existing collection files are kept.
+
+For local rollback, quit and preserve the entire support folder first. From the same `Before-restore-…` directory use `Library.sqlite`, `References/puzzles-v1.sqlite` and the previous `References/collections-v2.json` if present. Move the replaced databases and all matching sidecars and the current catalog aside before copying these files into their corresponding locations. Leave the catalog absent if the rollback copy had none. Keep the existing `References/Collections` files. These private, unencrypted rollback folders stay on the destination Mac until removed.
+
+For a manual database snapshot, quit first. From the checkout root run the following command.
 
 ```sh
 (

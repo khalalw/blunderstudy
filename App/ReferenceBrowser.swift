@@ -58,24 +58,13 @@ final class ReferenceShelf {
         catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
-    private nonisolated static func decode(_ data: Data?) throws -> [ReferenceSource] {
-        guard let data else { return [] }
-        let decoded = try JSONDecoder().decode([ReferenceSource].self, from: data)
-        guard Set(decoded.map(\.id)).count == decoded.count, decoded.allSatisfy({ source in
-            source.file.isFileURL && source.file.pathExtension == "stgames" &&
-            (1...Int(Int32.max) + 1).contains(source.count) &&
-            source.id.utf8.count == 64 && source.id.allSatisfy { $0.isASCII && $0.isHexDigit }
-        }) else { throw CocoaError(.fileReadCorruptFile) }
-        return decoded
-    }
-
     nonisolated static func linkedCollections(in folder: URL = AppPaths.references) async -> Set<String> {
-        guard let sources = try? decode(readCatalog(in: folder)) else { return [] }
+        guard let sources = try? ReferenceSource.catalog(readCatalog(in: folder)) else { return [] }
         return Set(sources.filter { !Task.isCancelled && (try? $0.checkFile()) != nil }.map(\.id))
     }
 
     nonisolated static func availablePacks(in folder: URL = AppPaths.references) async throws -> Int {
-        let sources = try decode(readCatalog(in: folder))
+        let sources = try ReferenceSource.catalog(readCatalog(in: folder))
         return Set(sources.compactMap { source -> String? in
             guard !source.isArchive, let pack = source.pack, (try? source.checkFile()) != nil else { return nil }
             return pack.id
@@ -85,7 +74,7 @@ final class ReferenceShelf {
     func load() {
         do {
             snapshot = try Self.readCatalog(in: folder)
-            sources = try Self.decode(snapshot)
+            sources = try ReferenceSource.catalog(snapshot)
             selected = collections.first?.id ?? ""
             catalogUnavailable = false
             notice = nil

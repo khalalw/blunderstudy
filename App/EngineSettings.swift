@@ -70,6 +70,7 @@ struct EngineSettings: View {
                 }.settingsTarget(.confidence)
             case .storage:
                 StorageSettings(library: library, canManage: canOpenResources)
+                    .environment(connection)
             case .resources:
                 UpdateSettings().settingsTarget(.updates)
                 Divider()

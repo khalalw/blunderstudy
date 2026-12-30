@@ -55,7 +55,10 @@ struct StorageUsage: Sendable {
             for name in try fs.contentsOfDirectory(atPath: directory.path).sorted() {
                 try Task.checkCancellation()
                 let file = directory.appendingPathComponent(name, isDirectory: false)
-                let attrs = try fs.attributesOfItem(atPath: file.path)
+                // SQLite can remove its journal while we count a just-restored store.
+                let attrs: [FileAttributeKey: Any]
+                do { attrs = try fs.attributesOfItem(atPath: file.path) }
+                catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { continue }
                 switch attrs[.type] as? FileAttributeType {
                 case .typeDirectory:
                     try files(in: file, top: top ?? name, visit: visit)

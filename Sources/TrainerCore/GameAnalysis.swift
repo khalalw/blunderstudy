@@ -314,6 +314,9 @@ public struct GameAnalysis: Codable, Sendable {
 
     public private(set) var generation = UUID()
 
+    /// Even a restore of this same game must invalidate outstanding engine tickets.
+    mutating func retireSearches() { generation = UUID() }
+
     package init(_ item: LibraryGame) { gameID = item.id }
 
     mutating func set(_ state: State, playerOnly: Bool = false, batch: UUID? = nil) {

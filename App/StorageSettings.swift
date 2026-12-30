@@ -8,7 +8,7 @@ struct StorageSettings: View {
     @State private var selected = Set<StorageUsage.Backup>()
     @State private var confirmation = [StorageUsage.Backup]()
     @State private var confirmCleanup = false
-    @State private var refreshing = false
+    @State private var refreshing = true
     @State private var notice: String?
 
     private func size(_ bytes: Int64) -> String {
@@ -16,6 +16,12 @@ struct StorageSettings: View {
     }
 
     var body: some View {
+        LibraryBackupSettings(library: library, canManage: canManage && !refreshing) {
+            notice = nil
+            Task { await refresh() }
+        }
+        .settingsTarget(.storage)
+        Divider()
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("File sizes").font(.headline).accessibilityAddTraits(.isHeader)
@@ -36,10 +42,11 @@ struct StorageSettings: View {
                     row("Caches", "internaldrive", usage.caches)
                 }
                 .padding(16).background(Desk.surface, in: RoundedRectangle(cornerRadius: 10))
+            } else if !refreshing {
+                Text("Couldn’t read file sizes. Check permissions and refresh.")
             }
             if let notice { Text(notice).fixedSize(horizontal: false, vertical: true) }
         }
-        .settingsTarget(.storage)
         .task { await refresh() }
         Divider()
         VStack(alignment: .leading, spacing: 8) {
@@ -126,10 +133,7 @@ struct StorageSettings: View {
         selected.removeAll()
         do { usage = try await StorageUsage.scan() }
         catch is CancellationError { return }
-        catch {
-            usage = nil
-            notice = "Couldn’t read file sizes. Check permissions and refresh."
-        }
+        catch { usage = nil }
     }
 
     private func compact() async {

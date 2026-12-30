@@ -177,6 +177,8 @@ public final class Library {
 
     private var reportRequests = [String: ReviewRequest]()
     public var reportingGames: Set<String> { Set(reportRequests.keys) }
+    /// A restored game can share an ID with a different revision of the same game.
+    package private(set) var restoreGeneration = 0
     public private(set) var ready = false
     public internal(set) var busy: String?
     public var problem: String?
@@ -1064,3 +1066,77 @@ extension Library {
         }
     }
 }
+
+#if os(macOS)
+extension Library {
+    @discardableResult
+    public func exportBackup(to url: URL, password: String, includeReferenceCollections: Bool = true) async throws -> URL {
+        try await backupTask("Creating backup…") { file, _ in
+            try LibraryBackup.export(file, to: url, password: password,
+                                     includeReferenceCollections: includeReferenceCollections)
+        }
+    }
+
+    public func previewBackup(from url: URL, password: String) async throws -> LibraryBackupPreview {
+        try await backupTask("Checking backup…") { file, revision in
+            try LibraryBackup.preview(url, password: password, destination: file, revision: revision)
+        }
+    }
+
+    public func restoreBackup(_ preview: LibraryBackupPreview) async throws {
+        _ = try await backupTask("Restoring library…", publish: publishRestoredLibrary) { file, revision in
+            try LibraryBackup.restore(preview, to: file, revision: revision)
+        }
+    }
+
+    private func publishRestoredLibrary(_ saved: HistoryCleanup.CheckedLibrary) {
+        games = saved.games
+        practice = saved.practice
+        analyses = saved.analyses
+        accounts = saved.accounts
+        revision = saved.report.revision
+        resetAnalysisVersions()
+        queueRevision += 1
+        puzzleInputsRevision += 1
+        maiaScores.removeAll()
+        maiaRevision += 1
+        observedPlies.removeAll()
+        retryAnalysis()
+        retryMixed()
+        retryPuzzles()
+        retryEpisodes()
+        analysisSchedule.retryTables()
+        problem = nil
+        restoreGeneration += 1
+    }
+
+    private func backupTask<Result: Sendable>(_ message: String, publish: ((Result) -> Void)? = nil,
+        operation: @escaping @Sendable (URL, Int) throws -> Result) async throws -> Result {
+        try Task.checkCancellation()
+        guard canCompactHistory, let current = store else {
+            throw StorageError("Wait until your saved library is idle and try again.")
+        }
+        busy = message
+        // Detach through publication so a delayed save cannot write old state
+        // and the watcher cannot compare answers across libraries.
+        if publish != nil {
+            ready = false
+            store = nil
+        }
+        defer {
+            if publish != nil {
+                store = current
+                ready = true
+            }
+            busy = nil
+        }
+        let task = Task.detached(priority: .userInitiated) { [revision] in
+            try operation(current.file, revision)
+        }
+        let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        // Publish a committed restore even if the view has since closed.
+        publish?(result)
+        return result
+    }
+}
+#endif

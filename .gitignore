@@ -13,6 +13,8 @@ Sources/TrainerCore/RustBuild.generated.swift
 *.*db-*
 
 # Personal library snapshots, recovery copies and SQLite sidecars
+*.blunderstudy
+!Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

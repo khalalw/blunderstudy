@@ -368,11 +368,11 @@ struct Connection {
 
     // The migration holds a reserved writer lock. Read through a second connection so
     // sqlite3_backup can take a read snapshot without running inside a write transaction.
-    func backup(to url: URL) throws {
+    func backup(to url: URL, database: String = "main") throws {
         var source: OpaquePointer?
         var copy: OpaquePointer?
         defer { sqlite3_close(source); sqlite3_close(copy) }
-        guard let path = sqlite3_db_filename(handle, "main"),
+        guard let path = sqlite3_db_filename(handle, database),
               sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               sqlite3_open_v2(url.path, &copy, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
               let backup = sqlite3_backup_init(copy, "main", source, "main") else {

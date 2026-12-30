@@ -116,14 +116,14 @@ public enum HistoryCleanup {
         }
     }
 
-    private static func audit(_ db: Connection) throws -> CheckedLibrary {
+    static func audit(_ db: Connection) throws -> CheckedLibrary {
         guard try db.number("PRAGMA user_version") == LocalStore.schemaVersion,
               try db.number("SELECT count(*) FROM changes") == 1,
               try db.number("SELECT count(*) FROM changes WHERE typeof(revision)='integer' AND revision BETWEEN 0 AND \(Int.max - 1)") == 1,
               try db.number("SELECT count(*) FROM sqlite_schema WHERE type='trigger'") == 0,
               try db.number("SELECT count(*) FROM pragma_integrity_check WHERE integrity_check != 'ok'") == 0,
               try db.number("SELECT count(*) FROM pragma_foreign_key_check") == 0 else {
-            throw StorageError("Cleanup requires a healthy, current Blunderstudy library.")
+            throw StorageError("This operation requires a healthy, current Blunderstudy library.")
         }
         // Use the app's validation path, but refuse even a single isolated row.
         // A head with no lengths must never turn an existing journal into an empty one.
@@ -151,7 +151,7 @@ public enum HistoryCleanup {
                   return board.parse(move)?.uci == move
               }),
               lengths == [practice.attempts.count, practice.measurements?.records.count ?? 0, practice.thoughts.count] else {
-            throw StorageError("Library validation failed. Cleanup cannot repair or remove damaged records.")
+            throw StorageError("Library validation failed. Damaged records cannot be repaired or removed here.")
         }
         let journals = try zip(tables, lengths).map { table, count in
             let name = table.rawValue
