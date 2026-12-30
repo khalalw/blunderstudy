@@ -1,11 +1,9 @@
-import CBlunderstudy
-
 extension MoveComment {
     var placement: String? {
         guard !Task.isCancelled, !after.inCheck, !before.captures(move), move.promotion == nil else { return nil }
         let replies = after.legalMoves
         func exposed(_ square: Int) -> Bool {
-            replies.contains { $0.to == square && after.exchangeResult($0, minimum: 1) != .disproved }
+            after.canTakeAttacker(square, replies: replies)
         }
         guard !replies.isEmpty, !exposed(move.to) else { return nil }
 
@@ -70,9 +68,9 @@ extension MoveComment {
             let pawn = after.pieces[square]
             if ahead > 0, pawn == (white ? "p" : "P") { return nil }
             if ahead == -1, pawn == (white ? "P" : "p"),
-               st_inspect(after.native.state, UInt8(square)).pinned & (1 << square) == 0,
-               after.legalMoves.allSatisfy({ reply in
-                   reply.to != move.to || after.playing(reply).legalMoves.contains(Move(square, move.to))
+               after.pinner(of: square) == nil,
+               after.captures(of: move.to, among: after.legalMoves).allSatisfy({
+                   $0.recapturers.contains(square)
                }) { support = square }
         }
         return support

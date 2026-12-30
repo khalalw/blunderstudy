@@ -1,5 +1,5 @@
 import Testing
-import TrainerCore
+@testable import TrainerCore
 
 struct ThreatMapTests {
     @Test(arguments: [
@@ -87,6 +87,16 @@ struct ThreatMapTests {
         #expect(info.defenders.isEmpty)
         #expect(map.threats.map(\.move.uci) == ["d4c3"])
         #expect(map.threats.first?.gain == 5)
+    }
+
+    @Test func aDefenderCanRecaptureOnlyWhenTheAttackerClearsItsDiagonal() throws {
+        let board = try Position(fen: "7k/8/2B2n2/3b4/4P3/8/8/K7 b - - 0 1")
+        let bishop = try #require(board.parse("Bxe4"))
+        let knight = try #require(board.parse("Nxe4"))
+        // Both attacks take e4, but only Bxe4 clears d5 for the bishop on c6.
+        #expect(ThreatMap(board).inspect(bishop.to)?.defenders == [42])
+        #expect(board.captureFact(bishop)?.recapturers == [42])
+        #expect(board.captureFact(knight)?.recapturers == [])
     }
 
     @Test func noHypotheticalCaptureThroughCheck() throws {

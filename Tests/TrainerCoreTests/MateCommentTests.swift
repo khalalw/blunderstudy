@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TrainerCore
 
@@ -6,6 +7,32 @@ struct MateCommentTests {
         let before = try Position(fen: fen)
         let move = try #require(before.parse(uci))
         return MoveComment(before: before, move: move, after: before.playing(move)).checkmate
+    }
+
+    @Test(arguments: [
+        ("4k3/8/8/8/8/8/4B3/K3R3 w - - 0 1", "e2b5",
+         "Bb5+ gives double check with the rook on e1 and the bishop on b5. The king must move."),
+        ("4k3/8/8/8/8/8/4B3/K3R3 w - - 0 1", "e2d3",
+         "Bd3+ uncovers a check from the rook on e1."),
+        ("8/8/8/R4pPk/8/8/8/K7 w - f6 0 2", "g5f6",
+         "gxf6+ takes the pawn en passant and uncovers a check from the rook on a5.")
+    ])
+    func uncoveredChecksInPracticeAndReview(_ fen: String, _ uci: String, _ expected: String) throws {
+        let board = try Position(fen: fen)
+        let move = try #require(board.parse(uci))
+        #expect(PracticeLesson.line(from: board, moves: [uci]) == expected)
+        let setup = "[SetUp \"1\"]\n[FEN \"\(fen)\"]\n\n\(board.fullmoveNumber)."
+        let game = try #require(PGN.parse(Data("\(setup)\(board.san(move)) 1/2-1/2".utf8)).games.first)
+        #expect(game.reviewAction(at: 0, analysis: nil) == expected)
+        let other = try #require(PGN.parse(Data("\(setup)Kb1 1/2-1/2".utf8)).games.first)
+        #expect(ReviewAction(game: other, index: 0, result: nil, alternative: (move, nil)).text() == expected)
+    }
+
+    @Test func aMovingCheckerDoesNotGiveDiscoveredCheck() throws {
+        let rook = try Position(fen: "4k3/8/8/8/8/8/8/K2R4 w - - 0 1")
+        #expect(PracticeLesson.line(from: rook, moves: ["d1e1"]) == "Re1+ gives check.")
+        let castle = try Position(fen: "5k2/8/8/8/8/8/8/4K2R w K - 0 1")
+        #expect(PracticeLesson.line(from: castle, moves: ["e1g1"]) == "O-O+ gives check.")
     }
 
     @Test(arguments: [

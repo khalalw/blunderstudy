@@ -24,6 +24,12 @@ STStep st_first_mate(STBoard board);
 typedef struct { STMove attack, defense, finish; } STMateLine;
 STMateLine st_mate_in_two(STBoard board, STMove only, uint8_t (*cancelled)(void));
 int32_t st_attacked(STBoard board, uint8_t square, uint8_t black);
+// Geometric origins, including pinned pieces, even for an empty square.
+// 0 for invalid input. The color flag is 0 for White and 1 for Black.
+uint64_t st_attackers_to(STBoard board, uint8_t square, uint8_t black);
+// Slider pinning the piece to its king, or 64 if absent or invalid.
+// The pinned piece can still have legal moves along the pin line.
+uint8_t st_pinner(STBoard board, uint8_t square);
 // Space-separated normalized main line. Positive count on success, negative
 // first invalid ply on a parse error, zero for an invalid call.
 int32_t st_replay(STBoard board, const char *text, size_t length, uint8_t uci,
@@ -62,6 +68,11 @@ int32_t st_possible_mate(STBoard current, uint8_t black);
 uint8_t st_sacrifice(STBoard current, const STMove *line, size_t count);
 // Occupied target only. 0 incomplete or unsupported, 1 proved, 2 disproved.
 uint8_t st_exchange_at_least(STBoard current, STMove capture, uint8_t minimum);
+// One legal capture for the side to move. Target is the victim's square,
+// or 64 for invalid input or a noncapture. Recapturers can legally take
+// on capture.to. Gain is signed for the mover, INT16_MIN when unknown.
+typedef struct { uint64_t recapturers; int16_t gain; uint8_t target; } STCaptureFact;
+STCaptureFact st_capture_fact(STBoard board, STMove capture);
 // Same exchange codes. Only test the quiet branch if the pass proved recovery.
 // Both searches poll cancelled synchronously before each exchange.
 typedef struct { uint8_t passed, quiet; } STRecovery;

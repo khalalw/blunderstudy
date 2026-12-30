@@ -3,9 +3,10 @@ import CBlunderstudy
 extension Position {
     /// An equal exchange can break a pin. For an ordinary attack, rule
     /// out a profitable capture of the attacker. Unknown exchanges stay out.
-    func canTakeAttacker(_ square: Int, pinnedSquare: Int? = nil) -> Bool {
-        legalMoves.contains { reply in
-            reply.to == square && exchangeResult(reply, minimum: reply.from == pinnedSquare ? 0 : 1) != .disproved
+    func canTakeAttacker(_ square: Int, pinnedSquare: Int? = nil, replies: [Move]? = nil) -> Bool {
+        captures(of: square, among: replies ?? legalMoves).contains { take in
+            guard let gain = take.gain else { return true }
+            return gain >= (take.move.from == pinnedSquare ? 0 : 1)
         }
     }
 }
@@ -46,17 +47,14 @@ extension MoveComment {
         let pins = RustBoard.squares(in: blocked).compactMap { target -> PinAttack? in
             guard takes.contains(where: { $0.from == move.to && $0.to == target }),
                   !before.legalMoves.contains(where: { $0.from == move.from && $0.to == target }),
-                  let pinner = TacticalShape.pinner(of: target, in: before.pieces), pinner != move.from
+                  let pinner = before.pinner(of: target), pinner != move.from
             else { return nil }
             return PinAttack(target: target, pinner: pinner)
         }
         guard !pins.isEmpty else { return [] }
         let replies = after.legalMoves
-        guard !replies.isEmpty, !replies.contains(where: { reply in
-            // An en passant capture removes the attacker off its landing square.
-            let enPassant = after.pieces[reply.to] == " " && after.captures(reply)
-            return (reply.to == move.to || enPassant) && after.exchangeResult(reply, minimum: 1) != .disproved
-        }), after.native.firstMate == nil, pass.native.firstMate == nil,
+        guard !replies.isEmpty, !after.canTakeAttacker(move.to, replies: replies),
+            after.native.firstMate == nil, pass.native.firstMate == nil,
             preventsMate == nil, !Task.isCancelled else { return [] }
         return pins
     }
@@ -96,7 +94,7 @@ extension MoveComment {
         for target in targets {
             // A pinned slider can still move along the pin. Check the target
             // itself, independently of the legality of those moves.
-            guard st_inspect(after.native.state, UInt8(target)).pinned & (1 << target) == 0,
+            guard after.pinner(of: target) == nil,
                   moves.contains(where: { $0.to == target && pass.winsExchange($0, minimum: 1) }) else { continue }
             let exits = replies.filter { $0.from == target }
             guard exits.allSatisfy({ exit in
@@ -141,7 +139,8 @@ extension MoveComment {
         guard !Task.isCancelled, attack.isNew else { return false }
         if before.captures(move), !"NnBbRrQq".contains(after.pieces[attack.target]) { return false }
         if before.inCheck || attack.move.from != move.to {
-            guard !before.attacked(attack.target, by: before.turn) else { return false }
+            let origin = attack.move.from == move.to ? move.from : attack.move.from
+            guard !before.attackers(to: attack.target, by: before.turn).contains(origin) else { return false }
         } else if before.legalMoves.contains(Move(move.from, attack.target)) {
             return false
         }
@@ -168,12 +167,11 @@ extension MoveComment {
 
             // A checking capture may trade off the attacker. Only make an
             // exception for a supported capture that already pays for itself.
-            let captures = replies.filter { $0.to == attacker }
+            let captures = after.captures(of: attacker, among: replies)
             if !captures.isEmpty {
                 guard attacker == move.to, before.captures(move), before.winsExchange(move, minimum: 1),
-                      captures.allSatisfy({ reply in
-                          (!targets.contains(reply.from) || after.exchangeResult(reply, minimum: 1) == .disproved) &&
-                              after.playing(reply).legalMoves.contains { $0.to == attacker }
+                      captures.allSatisfy({ take in
+                          (!targets.contains(take.move.from) || (take.gain ?? 1) <= 0) && !take.recapturers.isEmpty
                       }) else { continue }
             }
             guard canWinTargets(of: shape, replies: replies) else { continue }
@@ -205,10 +203,8 @@ extension MoveComment {
         }
         guard !forks.isEmpty else { return nil }
         let replies = after.legalMoves
-        guard !replies.isEmpty, !replies.contains(where: { reply in
-            // An en passant reply takes the advancing pawn off its square.
-            if after.pieces[reply.to] == " " && after.captures(reply) { return true }
-            return reply.to == move.to && after.exchangeResult(reply, minimum: 0) != .disproved
+        guard !replies.isEmpty, after.captures(of: move.to, among: replies).allSatisfy({
+            ($0.gain ?? 0) < 0
         }) else { return nil }
         return forks.first { canWinTargets(of: $0, replies: replies) }
     }

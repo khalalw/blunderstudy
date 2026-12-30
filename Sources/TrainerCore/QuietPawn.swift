@@ -38,7 +38,7 @@ extension MoveComment {
             let step = white ? 1 : -1
             if let square = center.first(where: {
                 after.pieces[$0] == " " && $0 / 8 == move.to / 8 + step && abs($0 % 8 - move.to % 8) == 1
-            }), st_inspect(after.native.state, UInt8(move.to)).pinned & (1 << move.to) == 0 {
+            }), after.pinner(of: move.to) == nil {
                 facts.append("controls \(squareName(square))")
             }
             let bishop: Character = white ? "B" : "b"

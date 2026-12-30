@@ -65,8 +65,11 @@ fn exchange_gain(pos: &Chess, capture: Move) -> Option<i32> {
 
 // The map also admits en passant. Recaptures are on the landing square.
 fn capture_gain(pos: &Chess, capture: Move) -> Option<i32> {
-    let target = destination(capture);
-    Some(gain(&played(pos, capture), pos.turn(), target, 1, &mut 256)? - balance(pos, pos.turn()))
+    capture_gain_after(pos, &played(pos, capture), destination(capture))
+}
+
+fn capture_gain_after(pos: &Chess, after: &Chess, landing: Square) -> Option<i32> {
+    Some(gain(after, pos.turn(), landing, 1, &mut 256)? - balance(pos, pos.turn()))
 }
 
 #[unsafe(no_mangle)]

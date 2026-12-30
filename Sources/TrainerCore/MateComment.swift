@@ -1,9 +1,21 @@
 extension MoveComment {
+    var uncoveredCheck: String? {
+        guard let king = after.checkedKing, !after.legalMoves.isEmpty else { return nil }
+        let checkers = after.attackers(to: king, by: before.turn)
+        guard let first = checkers.first else { return nil }
+        if checkers.count == 2 {
+            return "\(san) gives double check with \(name(first)) and \(name(checkers[1])). The king must move."
+        }
+        // An uncovered checker stayed put. This includes en passant but
+        // excludes a rook that moved to its checking square by castling.
+        guard before.pieces[first] == after.pieces[first] else { return nil }
+        return "\(san) uncovers a check from \(name(first))."
+    }
+
     var checkmate: String? {
-        // The moving piece need not be the checker. Inspect the king after the move,
-        // including the rook after castling and lines uncovered by en passant.
-        guard let king = after.checkedKing, after.legalMoves.isEmpty,
-              let checkers = ThreatMap(after).inspect(king)?.attackers, let first = checkers.first else { return nil }
+        guard let king = after.checkedKing, after.legalMoves.isEmpty else { return nil }
+        let checkers = after.attackers(to: king, by: before.turn)
+        guard let first = checkers.first else { return nil }
         if checkers.count == 2 {
             return "\(san) is checkmate. The double check from \(name(first)) and \(name(checkers[1])) leaves the king no safe square."
         }

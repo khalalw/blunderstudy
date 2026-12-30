@@ -15,14 +15,14 @@ extension MoveComment {
         let replies = after.legalMoves
         let old = opponent.legalMoves.filter { opponent.captures($0) }
         if let attacker = old.first(where: { $0.to == move.from && opponent.winsExchange($0, minimum: 1) }),
-           !replies.contains(where: { $0.to == move.to }) {
+           after.captures(of: move.to, among: replies).isEmpty {
             return "\(san) moves the \(role) away from \(name(attacker.from))."
         }
         for capture in old where capture.to != move.from && replies.contains(capture) && after.captures(capture) {
             let target = capture.to
             guard before.pieces[target] != " ", before.pieces[target] == after.pieces[target],
-                  after.playing(capture).legalMoves.contains(Move(move.to, target)),
-                  !opponent.playing(capture).legalMoves.contains(Move(move.from, target)) else { continue }
+                  after.captureFact(capture)?.recapturers.contains(move.to) == true,
+                  opponent.captureFact(capture)?.recapturers.contains(move.from) == false else { continue }
             return "\(san) defends \(name(target)) against \(name(capture.from))."
         }
         return nil
@@ -58,8 +58,10 @@ extension MoveComment {
             return "After \(san), \(after.turn == .white ? "White" : "Black") can play \(mate.notation)."
         }
         if let response = matingReplyToCapture { return response }
-        if !positiveOnly, let take = playedReply, take.to == move.to, replies.contains(take), after.winsExchange(take, minimum: 1) {
-            return "In the game, \(san) was met by \(after.san(take)), taking the \(role) on \(destination)."
+        if !positiveOnly, let take = playedReply, after.captures(take), let fact = after.captureFact(take),
+           fact.target == move.to, (fact.gain ?? 0) > 0 {
+            let suffix = take.to == fact.target ? "" : " en passant"
+            return "In the game, \(san) was met by \(after.san(take)), taking the \(role) on \(destination)\(suffix)."
         }
         if let tactic = prevention { return tactic }
         let attack = allowAttack ? freshAttack : nil

@@ -20,7 +20,8 @@ extension MoveComment {
     /// conditional line, independent of what the opponent actually played.
     var matingReplyToCapture: String? {
         guard !Task.isCancelled, !after.inCheck, !before.captures(move) else { return nil }
-        for take in after.legalMoves where take.to == move.to && after.captures(take) {
+        for capture in after.captures(of: move.to, among: after.legalMoves) {
+            let take = capture.move
             let next = after.playing(take)
             if let mate = next.native.firstMate {
                 return "After \(san), taking the \(role) with \(after.san(take)) allows \(mate.notation)."
@@ -37,7 +38,7 @@ extension MoveExplanation {
         guard let tried = played, let reply = tried.reply, let king = reply.position.checkedKing,
               reply.san.hasSuffix("+"), "Pp".contains(root.pieces[tried.first.move.from]),
               "RrBbQq".contains(reply.position.pieces[reply.move.to]),
-              ThreatMap(reply.position).inspect(king)?.attackers.contains(reply.move.to) == true
+              reply.position.attackers(to: king, by: tried.first.position.turn).contains(reply.move.to)
         else { return nil }
         let gap = tried.first.move.from, from = reply.move.to
         let dx = king % 8 - from % 8, dy = king / 8 - from / 8

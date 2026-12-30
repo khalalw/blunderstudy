@@ -8,6 +8,47 @@ pub(super) fn victim(m: Move) -> Square {
     }
 }
 
+#[repr(C)]
+struct CaptureFact {
+    recapturers: u64,
+    gain: i16,
+    target: u8,
+}
+
+impl Default for CaptureFact {
+    fn default() -> Self {
+        Self {
+            recapturers: 0,
+            gain: i16::MIN,
+            target: 64,
+        }
+    }
+}
+
+// Unlike a square inspection, condition every reply on this exact capture.
+#[unsafe(no_mangle)]
+extern "C" fn st_capture_fact(board: Frame, capture: WireMove) -> CaptureFact {
+    guard(|| {
+        let pos = board.position()?;
+        let take = capture.resolve(&pos)?;
+        if !take.is_capture() {
+            return None;
+        }
+        let after = played(&pos, take);
+        let mut recapturers = Bitboard::EMPTY;
+        for reply in after.capture_moves() {
+            if reply.to() == take.to() {
+                recapturers.add(reply.from()?);
+            }
+        }
+        Some(CaptureFact {
+            recapturers: recapturers.0,
+            gain: capture_gain_after(&pos, &after, take.to()).map_or(i16::MIN, |v| v as i16),
+            target: victim(take).into(),
+        })
+    })
+}
+
 // Shakmaty refuses a swap out of check. Stalemate is terminal too.
 fn hypothetical_turn(pos: &Chess) -> Option<Chess> {
     if pos.is_stalemate() {
@@ -194,6 +235,30 @@ fn support(original: &Board, pos: &Chess, take: Move, front: &mut [u8; 64]) -> b
     false
 }
 
+// Only the newly exposed slider can pin this piece, even if its king
+// is already in check from another direction.
+fn pinner(pieces: &Board, from: Square) -> Option<Square> {
+    let side = pieces.color_at(from)?;
+    let king = pieces.king_of(side)?;
+    let occupied = pieces.occupied();
+    pieces
+        .attacks_to(king, !side, occupied.without(from))
+        .without(pieces.attacks_to(king, !side, occupied))
+        .first()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn st_pinner(board: Frame, square: u8) -> u8 {
+    guard(|| {
+        if square >= 64 {
+            return None;
+        }
+        let pos = board.position()?;
+        Some(pinner(pos.board(), Square::new(square.into())))
+    })
+    .map_or(64, u8::from)
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn st_inspect(board: Frame, square: u8) -> Inspection {
     guard(|| {
@@ -267,13 +332,7 @@ extern "C" fn st_inspect(board: Frame, square: u8) -> Inspection {
         candidates |=
             pieces.attacks_to(target, !piece.color, occupied) | attackers | defenders | target;
         for from in candidates {
-            let side = pieces.color_at(from)?;
-            let king = pieces.king_of(side)?;
-            let exposed = pieces.attacks_to(king, !side, occupied.without(from));
-            if exposed
-                .without(pieces.attacks_to(king, !side, occupied))
-                .any()
-            {
+            if pinner(pieces, from).is_some() {
                 pinned.add(from);
             }
         }

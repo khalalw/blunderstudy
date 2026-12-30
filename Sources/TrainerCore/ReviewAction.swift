@@ -108,6 +108,7 @@ struct ReviewAction {
                     (alternative == nil && evenTrade) {
                     return sentence(role == victim ? "trades \(role)s\(suffix)." : "trades a \(role) for a \(victim).")
                 }
+                if let check = note.uncoveredCheck { return alternative == nil ? check : note.captureLead(check) }
             }
             if alternative == nil, move.promotion == nil, suffix.isEmpty, victim == "pawn", "Pp".contains(piece),
                let observation = note.activity { return observation }
@@ -118,7 +119,7 @@ struct ReviewAction {
         if alternative != nil, let save = defense { return save }
         if san.hasPrefix("O-O") { return sentence(move.to > move.from ? "castles kingside." : "castles queenside.") }
         if alternative != nil, let threat = threat(refuted: refuted) { return threat }
-        if after.inCheck { return sentence("gives check.") }
+        if after.inCheck { return note.uncoveredCheck ?? sentence("gives check.") }
         if alternative == nil {
             // An off-square recapture can refund the whole attack in the saved line.
             let refund = facts?.best.shared.dropFirst(3).first
@@ -179,8 +180,10 @@ struct ReviewAction {
         }
         for danger in dangers where danger.target != move.from && !after.inCheck {
             let target = danger.target
-            if !current.candidates.contains(where: { $0.target == target }), let info = current.inspect(target),
-               info.defenders.contains(move.to) || !info.attackers.contains(danger.move.from) {
+            guard !current.candidates.contains(where: { $0.target == target }) else { continue }
+            // The move can block this capture or add a legal recapture against it.
+            let capture = after.captureFact(danger.move)
+            if capture == nil || capture?.recapturers.contains(move.to) == true {
                 return sentence("protects the \(TacticalOpportunity.role(before.pieces[target])) on \(squareName(target)).")
             }
         }

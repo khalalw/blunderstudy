@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TrainerCore
 
@@ -23,6 +24,23 @@ struct KingLineCommentTests {
         #expect(try line("6k1/5p2/8/5n2/8/8/5R2/K4R2 b - - 0 1", "f5d6") == nil)
         #expect(try line("6k1/5p2/8/5n2/8/8/5R2/K4R2 b - - 0 1", "f5h4") ==
                 "Nh4 lets White’s rook on f2 attack the pawn on f7 beside Black’s king.")
+    }
+
+    @Test func aSecondPieceCanJoinAnAttackBesideTheKing() throws {
+        let pgn = """
+        [SetUp "1"]
+        [FEN "6k1/5p2/8/8/2B2N2/8/8/K4R2 w - - 0 1"]
+
+        1.Nd3 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        // The bishop already attacks f7. Nd3 clears the rook's file.
+        #expect(game.positions[0].attackers(to: 53, by: .white).map(squareName) == ["c4"])
+        #expect(game.positions[1].attackers(to: 53, by: .white).map(squareName) == ["f1", "c4"])
+        #expect(PracticeLesson.line(from: game.positions[0], moves: ["f4d3"]) ==
+                "After Nd3, White’s rook on f1 attacks the pawn on f7 beside Black’s king.")
+        #expect(game.reviewExplanation(at: 0, analysis: nil) ==
+                "Nd3 lets White’s rook on f1 attack the pawn on f7 beside Black’s king.")
     }
 
     @Test func directAimNamesTheTargetWithoutRepeatingThePiece() throws {

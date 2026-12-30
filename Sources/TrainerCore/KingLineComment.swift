@@ -24,10 +24,13 @@ extension MoveComment {
             let replies = now.legalMoves
             for line in attacks.legalMoves where adjacent(line.to, king) {
                 let target = line.to
+                // A second attacker can join an existing attack. Sliding up
+                // a file the same rook already covered adds no new attacker.
+                let origin = line.from == move.to ? move.from : line.from
                 guard "BbRrQq".contains(after.pieces[line.from]),
                       !replies.contains(where: { $0.to == line.from }),
                       before.pieces[target] == after.pieces[target],
-                      !before.attacked(target, by: attacks.turn) else { continue }
+                      !before.attackers(to: target, by: attacks.turn).contains(origin) else { continue }
                 let role = TacticalOpportunity.role(after.pieces[line.from])
                 let slider = "\(white ? "White" : "Black")’s \(role) on \(squareName(line.from))"
                 if after.pieces[target] != " " {
