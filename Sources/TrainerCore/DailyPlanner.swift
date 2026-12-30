@@ -154,19 +154,18 @@ struct DailyPlanner: Sendable {
         }
 
         if !session.samples && (resources.includeStudies || session.studiesOnly == true) {
-            for card in practice.studyDue(games: index, at: now) {
+            for card in practice.availableStudyPrompts(games: index, at: now, group: session.studyGroup) {
                 let board = card.position
-                guard available(board, due: card.due) else { continue }
+                guard available(board, due: card.reviewDate) else { continue }
                 let use = card.use(in: index)
                 let origins = use.sources ?? []
                 if session.studiesOnly != true,
-                   use.allGames.contains(where: { blocks(usedGames[$0], due: card.due) }) ||
-                   origins.contains(where: { blocks(sources[$0], due: card.due) }) {
+                   use.allGames.contains(where: { blocks(usedGames[$0], due: card.reviewDate) }) ||
+                   origins.contains(where: { blocks(sources[$0], due: card.reviewDate) }) {
                     continue
                 }
-                let slot = DailySlot(kind: .study, due: true, reason: "A saved study line was due for recall.",
-                                     use: use, study: StudyReturn(cardID: card.id))
-                candidates.append(DailyChoice(slot: slot, due: card.due, seconds: pace(.study)))
+                let slot = card.slot(use: use, turn: card.startingTurn)
+                candidates.append(DailyChoice(slot: slot, due: card.reviewDate, seconds: pace(.study)))
             }
         }
         if session.studiesOnly == true { return select(candidates, using: &random) }
@@ -362,6 +361,7 @@ extension DailyPlanner {
 
     func select(_ choices: [DailyChoice], using rng: inout DailyRandom) -> [DailyChoice] {
         var pool = choices.shuffled(using: &rng)
+        lazy var starts = NewStudyStarts(practice, turns: choices.compactMap { $0.slot.due ? nil : $0.slot.study })
         var remaining = session.remaining
         var selected = [DailyChoice]()
         var counts = Dictionary(grouping: session.results, by: \.kind).mapValues(\.count)
@@ -406,7 +406,16 @@ extension DailyPlanner {
                     let a = gameRank($0), b = gameRank($1)
                     return a == b ? rank($0) < rank($1) : a < b
                 }
-                return pool.indices.filter { $0 == game || !personal(pool[$0].slot.kind) }.min { rank($0) < rank($1) }
+                // Choose from the remaining positions, including after a skip.
+                // The entire repertoire still gets one entry against the best game.
+                let studyIDs = Set(pool.compactMap { $0.slot.study?.cardID })
+                let start = starts.pick(among: studyIDs, using: &rng)
+                let study = pool.firstIndex { $0.slot.kind == .study && $0.slot.study?.cardID == start }
+                let local = [game, study].compactMap { $0 }.shuffled(using: &rng).min { rank($0) < rank($1) }
+                return pool.indices.filter {
+                    let kind = pool[$0].slot.kind
+                    return $0 == local || (!personal(kind) && kind != .study)
+                }.min { rank($0) < rank($1) }
             }
             guard let i = review ?? freshChoice() else { break }
             let choice = pool.remove(at: i)

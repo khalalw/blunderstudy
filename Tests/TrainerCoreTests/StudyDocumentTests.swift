@@ -185,6 +185,33 @@ struct StudyDocumentTests {
         #expect(library.lab.studyRuns(study.id).isEmpty && library.lab.cards.isEmpty)
     }
 
+    @Test func newStudyPositionsDoNotHideTheNextReviewOrMakeAChapterDue() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let now = Date.now
+        let study = try Study.importing("1. e4 e5 2. Nf3 *", metadata: .init(title: "Development"))
+        try #require(library.saveStudy(study))
+        let drill = try StudyDrill(study: study, item: nil, side: .white, start: [], lines: [study.mainLine])
+        try #require(library.enrollStudy(drill, now: now))
+        var due = LabSearch()
+        due.activity = .due
+        let fresh = try await library.practice.searchStudies(LabSearch(), games: [:], now: now)
+        #expect(fresh.first?.newPositions == 2 && fresh.first?.review == nil)
+        #expect(try await library.practice.searchStudies(due, games: [:], now: now).isEmpty)
+
+        try #require(library.beginStudyReviews(minutes: 5, now: now))
+        let session = try #require(library.practice.daily)
+        let prompt = try #require(library.studyPrompt)
+        try #require(library.answerStudy(prompt, move: nil, session: session, now: now))
+        try #require(library.advanceToday(session, seconds: 1, finish: true, now: now))
+        let tomorrow = now.addingTimeInterval(86400)
+        let mixed = try await library.practice.searchStudies(LabSearch(), games: [:], now: now)
+        #expect(mixed.first?.newPositions == 1 && mixed.first?.review == tomorrow)
+        #expect(try await library.practice.searchStudies(due, games: [:], now: now).isEmpty)
+        let ready = try await library.practice.searchStudies(due, games: [:], now: tomorrow)
+        #expect(ready.first?.id == study.id && ready.first?.newPositions == 1)
+    }
+
     @Test func numericCastlingIsNotAMoveNumber() throws {
         let text = """
         [SetUp "1"]

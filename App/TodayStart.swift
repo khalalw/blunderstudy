@@ -37,7 +37,7 @@ struct TodayStart: View {
 
     private enum Launch: Equatable {
         case daily
-        case review(DueActivity)
+        case review(TodayActivity)
     }
 
     private enum Request: Equatable {
@@ -69,7 +69,7 @@ struct TodayStart: View {
                 Text(notice).font(.callout).foregroundStyle(Desk.muted)
             }
             if case .review = launch {
-                Button("Cancel review check") { launch = nil }
+                Button("Cancel practice check") { launch = nil }
                     .buttonStyle(DeskButton(wide: true)).keyboardShortcut(.cancelAction)
             } else {
                 Button {
@@ -85,7 +85,7 @@ struct TodayStart: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(starting || plan?.count == 0)
             }
-            if library.games.isEmpty && !library.temporary && badge.count == 0 {
+            if library.games.isEmpty && !library.temporary && !badge.hasChoices {
                 let empty = library.chessAccounts.isEmpty && library.lichessAccounts.isEmpty
                 VStack(alignment: .leading, spacing: 7) {
                     Text(empty ? "Start with the included puzzles or bring your own games. Import a PGN offline or add a Chess.com or Lichess username." :
@@ -153,12 +153,12 @@ struct TodayStart: View {
             !library.practice.hasSavedSession
     }
 
-    private func startReview(_ activity: DueActivity) async {
+    private func startReview(_ activity: TodayActivity) async {
         guard canStartReview else { return }
         do {
             switch activity {
-            case .studies:
-                if library.beginStudyReviews(minutes: options.unlimited ? 0 : options.minutes) {
+            case .study(let group):
+                if library.beginStudyReviews(minutes: options.unlimited ? 0 : options.minutes, group: group) {
                     training = true
                     return
                 }
@@ -177,7 +177,7 @@ struct TodayStart: View {
                     return
                 }
             }
-            notice = "No reviews available in this group right now."
+            notice = "No positions available in this group right now."
         } catch {
             if !Task.isCancelled { notice = error.localizedDescription }
         }

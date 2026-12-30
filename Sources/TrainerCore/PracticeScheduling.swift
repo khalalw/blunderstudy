@@ -7,6 +7,8 @@ public struct DueReviews: Sendable {
     public var decisions = [Exercise]()
     public var puzzles = [ReferencePuzzle]()
     public var studies = [StudyPrompt]()
+    public var newStudies = [StudyPrompt]()
+    /// Only scheduled returns contribute to the badge.
     public var count: Int { decisions.count + puzzles.count + studies.count }
 
     public init() {}
@@ -200,7 +202,14 @@ extension Practice {
         var reviews = DueReviews()
         reviews.decisions = todayDecisions(in: games, analyses: analyses, now: now)
         guard !Task.isCancelled else { return DueReviews() }
-        if includeStudies { reviews.studies = studyDue(games: games.indexed, at: now) }
+        if includeStudies {
+            for prompt in availableStudyPrompts(games: games.indexed, at: now) {
+                switch prompt.group {
+                case .due: reviews.studies.append(prompt)
+                case .new: reviews.newStudies.append(prompt)
+                }
+            }
+        }
         if !linked.isEmpty, !Task.isCancelled {
             reviews.puzzles = (try? await todayReferenceReviews(in: games.indexed, linked: linked, store: store, at: now)) ?? []
         }

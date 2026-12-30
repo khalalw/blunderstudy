@@ -7,6 +7,7 @@ struct ReviewBadge: Equatable {
     var decisions = 0
     var puzzles = 0
     var studies = 0
+    var newStudies = 0
     // The first measurement describes the snapshot already being planned.
     // Later count changes can mean new work became due between minute ticks.
     private(set) var previewRevision = 0
@@ -14,11 +15,13 @@ struct ReviewBadge: Equatable {
     func replacing(_ previous: Self?) -> Self {
         guard let previous else { return self }
         var next = self
-        next.previewRevision = previous.previewRevision + (previous.count == count ? 0 : 1)
+        let changed = previous.count != count || previous.newStudies != newStudies
+        next.previewRevision = previous.previewRevision + (changed ? 1 : 0)
         return next
     }
 
     var count: Int { decisions + puzzles + studies }
+    var hasChoices: Bool { count > 0 || newStudies > 0 }
 
     var label: String? {
         guard count > 0 else { return nil }
@@ -77,8 +80,8 @@ struct ReviewBadges: ViewModifier {
                     games: library.games, analyses: library.analyses, linked: linked,
                     includeStudies: request.includeStudies)
                 guard !Task.isCancelled else { return }
-                badge = ReviewBadge(decisions: due.decisions.count,
-                                    puzzles: due.puzzles.count, studies: due.studies.count).replacing(badge)
+                badge = ReviewBadge(decisions: due.decisions.count, puzzles: due.puzzles.count,
+                                    studies: due.studies.count, newStudies: due.newStudies.count).replacing(badge)
             }
     }
 }

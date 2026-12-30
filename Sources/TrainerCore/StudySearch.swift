@@ -39,6 +39,7 @@ public struct StudyMatch: Identifiable, Sendable {
     public let study: Study
     public let phase: StudyPhase?
     public let lastPractice: Date?
+    public let newPositions: Int
     public let review: Date?
     public var id: UUID { study.id }
 }
@@ -60,11 +61,17 @@ public extension Practice {
             if let id = card.exercise.studyID { reviews[id] = min(reviews[id] ?? .distantFuture, card.card.due) }
         }
         let reserved = reservedReviewBoards(in: games, at: now)
+        var newPositions = [UUID:Int]()
         for link in studyCards ?? [] {
             if let last = link.card?.lastReview {
                 labs[link.studyID] = max(labs[link.studyID] ?? .distantPast, last)
             }
             guard !reserved.contains(link.decision.key) else { continue }
+            // Before the first grade, the date tells us when practice can start.
+            if link.group == .new {
+                if link.due <= now { newPositions[link.studyID, default: 0] += 1 }
+                continue
+            }
             reviews[link.studyID] = min(reviews[link.studyID] ?? .distantFuture, link.due)
         }
         let scheduled = schedule
@@ -99,7 +106,8 @@ public extension Practice {
             case .attempted: guard practiced != nil else { continue }
             case .new: guard practiced == nil else { continue }
             }
-            matches.append(StudyMatch(study: study, phase: phase, lastPractice: practiced, review: review))
+            matches.append(StudyMatch(study: study, phase: phase, lastPractice: practiced,
+                                      newPositions: newPositions[study.id] ?? 0, review: review))
         }
         return matches.sorted { a, b in
             switch query.order {

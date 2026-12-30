@@ -27,7 +27,7 @@ struct DailyRecap: View {
                             Text("Ungraded · \(summary.ungraded.count == 1 ? "Position" : "Positions") \(positions)")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if summary.studies > 0 { Text(Desk.count(summary.studies, "study review")) }
+                        if summary.studies > 0 { Text(Desk.count(summary.studies, "study position")) }
                         if summary.endings > 0 { Text(Desk.count(summary.endings, "endgame")) }
                         let other = done.count - summary.graded - summary.ungraded.count - summary.studies - summary.endings
                         if other > 0 { Text("\(other) unscored or unavailable").foregroundStyle(Desk.muted) }

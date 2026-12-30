@@ -169,7 +169,8 @@ struct TodayStartTests {
         #expect(library.practice.daily == nil)
     }
 
-    @Test func emptyTodayOffersOneAddGamesMenu() async throws {
+    @Test(arguments: [false, true])
+    func todayWithoutGamesOffersNewStudiesOrOneAddGamesMenu(hasNew: Bool) async throws {
         _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -181,6 +182,7 @@ struct TodayStartTests {
                               training: .constant(false),
                               store: ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles")))
             .environment(\.accessibilityEnabled, true)
+            .environment(\.reviewBadge, ReviewBadge(newStudies: hasNew ? 2 : 0))
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 292, height: 400),
                               styleMask: .borderless, backing: .buffered, defer: false)
@@ -188,6 +190,14 @@ struct TodayStartTests {
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
         let menus = (host.accessibilityChildren() ?? []).filter { ($0 as AnyObject).accessibilityRole?() == .menuButton }
+        if hasNew {
+            #expect(menus.isEmpty)
+            let toggle = try #require(whyNotControl("2 new study positions", in: host))
+            try #require(toggle.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("New study positions, 2", in: host) != nil }
+            #expect(whyNotControl("Study reviews", in: host) == nil)
+            return
+        }
         try #require(menus.count == 1)
         let menu = try #require(menus.first as? NSObject)
         // A styled native menu can expose an attributed title on macOS 26.
@@ -196,6 +206,50 @@ struct TodayStartTests {
         #expect(name == "Add games")
         #expect(whyNotControl("Add username", in: host) == nil)
         #expect(whyNotControl("Import games…", in: host) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func studyChoicesStartOnlyTheSelectedGroup(selectNew: Bool) async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("Library.sqlite"))
+        let study = try Study.importing("1. e4 e5 2. Nf3 Nc6 *", metadata: .init(title: "Opening"))
+        let drill = try StudyDrill(study: study, item: nil, side: .black, start: [], lines: [study.mainLine])
+        let past = Date.now.addingTimeInterval(-172800)
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill, now: past))
+        try #require(library.beginStudyReviews(minutes: 5, group: .new, now: past))
+        let initial = try #require(library.practice.daily)
+        let first = try #require(library.studyPrompt)
+        try #require(library.answerStudy(first, move: nil, session: initial, now: past))
+        try #require(library.advanceToday(initial, seconds: 1, finish: true, now: past))
+        let finished = try #require(library.practice.daily)
+        try #require(library.endToday(finished))
+
+        var started = false
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()),
+                              options: TodayOptions(minutes: 5, unlimited: false, samples: false), now: .now,
+                              training: Binding(get: { started }, set: { started = $0 }),
+                              store: ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))) { [] }
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.reviewBadge, ReviewBadge(studies: 1, newStudies: 1))
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 300, height: 440),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let toggle = try #require(whyNotControl("1 review due, 1 new study position", in: host))
+        try #require(toggle.accessibilityPerformPress?() == true)
+        let title = selectNew ? "New study positions, 1" : "Study reviews, 1 due"
+        try await host.waitForUI { whyNotControl(title, in: host) != nil }
+        let row = try #require(whyNotControl(title, in: host))
+        try #require(row.accessibilityPerformPress?() == true)
+        try await host.waitForUI { started }
+        let prompt = try #require(library.studyPrompt)
+        #expect((prompt.id != first.id) == selectNew)
+        #expect(library.practice.daily?.isScheduledReview == !selectNew)
     }
 
     @Test func immediateReturnResolvesEligibilityAndHonorsPreferences() async throws {

@@ -87,7 +87,8 @@ extension Library {
         switch choice.slot.kind {
         case .study:
             guard let id = choice.slot.study?.cardID,
-                  let prompt = practice.studyDue(games: gamesByID, at: now).first(where: { $0.id == id }),
+                  let prompt = practice.availableStudyPrompts(games: gamesByID, at: now, group: session.studyGroup)
+                    .first(where: { $0.id == id }),
                   draft.installStudy(prompt, in: session, games: gamesByID, now: now) else { return false }
             return edit { $0 = draft }
         case .reference: break
@@ -111,14 +112,19 @@ extension Library {
         return edit { $0 = draft }
     }
 
-    public func beginStudyReviews(minutes: Int, now: Date = .now) -> Bool {
+    public func beginStudyReviews(minutes: Int, group: StudyReviewGroup? = nil, now: Date = .now) -> Bool {
         guard ready, !practice.hasSavedSession else { return false }
-        let due = practice.studyDue(games: gamesByID, at: now)
-        guard let first = due.first else { return false }
-        let session = DailySession(minutes: minutes, count: due.count, studiesOnly: true, samples: false,
-                                   seed: .random(in: .min ... .max))
+        let prompts = practice.availableStudyPrompts(games: gamesByID, at: now, group: group)
+        guard !prompts.isEmpty else { return false }
+        let session = DailySession(minutes: minutes, count: prompts.count, studiesOnly: true, studyGroup: group,
+                                   samples: false, seed: .random(in: .min ... .max))
+        var random = DailyRandom(state: session.seed)
+        let first = prompts.first { $0.group == .due } ??
+            NewStudyStarts(practice, turns: prompts.map(\.startingTurn)).pick(using: &random).flatMap { id in
+                prompts.first { $0.id == id }
+            }
         var draft = practice
-        guard draft.installStudy(first, in: session, games: gamesByID, now: now) else { return false }
+        guard let first, draft.installStudy(first, in: session, games: gamesByID, now: now) else { return false }
         return edit { $0 = draft }
     }
 

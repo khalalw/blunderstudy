@@ -72,9 +72,11 @@ Opening names and opening search stay hidden during practice to avoid giving hin
 
 In automatic practice, Today checks for due reviews at the start and every time you choose **Next**. Eligible reviews come first, oldest due first. If you resume tomorrow, you keep your current position. A position you answered earlier in the same session can return when its next review is due. A graded review leaves the due count even if you miss it.
 
-Once reviews are clear, roughly seven of ten new positions come from your games when available. Most revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
+Once reviews are clear, roughly seven of ten new positions come from your games and any study lines you’ve included, when available. A large repertoire gets the same chance as a small one when a study position and a game position are equally suitable. Most game positions revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
-The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.
+The Today and Dock badges count reviews eligible for automatic practice. Today shows new study positions separately. Click the counts to choose **New study positions** for first attempts or **Study reviews** for positions that have come back due. Your choice applies to the whole session, including follow-up moves. **Start practice** mixes eligible groups and starts with due reviews.
+
+Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.
 
 Verified personal misses normally return the next day. If you solve a game mistake within 48 hours of playing, importing or reviewing it, a new review can follow three days later. FSRS-6 adjusts subsequent intervals. Early practice and inconclusive checks leave dates alone. Use the bookmark menu to save, reschedule or remove a review.
 
@@ -241,9 +243,11 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
-In Today, play up to five of your moves in a row. After a correct move, Blunderstudy plays an opponent reply from your saved branches if another position is due along that line and time remains. The reply can vary each time. Some reviews last just one move. Feedback at the end shows the moves you played and your notes.
+When starting a new line, Today gives each eligible chapter an equal chance and starts with the first available new position on a branch. If you skip that position, you can still practice later moves in the same session.
 
-Each position counts separately and keeps its own review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) leaves that position due.
+In Today, play up to five of your moves in a row. After a correct move, Blunderstudy can play an opponent reply from your saved branches if time remains. The reply can vary each time. In **Start practice**, a new move can lead to another new move or a due review. After a review, the line continues only if the next position is also due. Otherwise the line ends and **Next** checks for waiting reviews before introducing any new moves. Feedback at the end shows the moves you played and your notes.
+
+Each position counts separately. It stays new until your first graded attempt sets its review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) keeps a new position new and a due review due.
 
 To extend a chapter, open **Lines → Short branches** below the line map. It lists unfinished positions with fewer than three of your moves since the last split, shortest first. If another move order in the same chapter already continues from that position, the list skips it. Choose a line to jump to its end and play the follow-up on the board. Use **Train this line → Whole chapter → Schedule reviews** to include the new moves. Unchanged replies keep their dates.
 

@@ -5,6 +5,23 @@ import Testing
 struct DailyAllocationTests {
     private let store = ReferencePuzzleStore(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
 
+    @Test func largeNewRepertoiresDoNotCrowdGamesOutOfTheFirstDraw() throws {
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store, includeStudies: true)
+        let game = DailyChoice(slot: DailySlot(kind: .decision, due: false, reason: ""), due: nil, seconds: 60)
+        let study = DailyChoice(slot: DailySlot(kind: .study, due: false, reason: ""), due: nil, seconds: 60)
+        let pool = [game] + Array(repeating: study, count: 200)
+        var games = 0
+        for seed in 0..<100 {
+            let session = DailySession(minutes: 1, count: 1, samples: false, seed: UInt64(seed))
+            let planner = DailyPlanner(practice: Practice(), games: [], analyses: [:], resources: resources,
+                                       now: .now, session: session)
+            var random = DailyRandom(state: session.seed)
+            let first = try #require(planner.select(pool, using: &random).first)
+            if first.slot.kind == .decision { games += 1 }
+        }
+        #expect((30...70).contains(games))
+    }
+
     @Test func twoHundredSessionsWithOneClearWeakness() throws {
         // Analyzed games yielded eight missed pins in ten chances. Each session
         // has two reviews, three personal activities and ample fresh puzzles.

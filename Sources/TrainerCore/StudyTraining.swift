@@ -78,6 +78,17 @@ struct StudyCard: Codable, Sendable, Equatable {
     var card: Card?
     var lastContext: TrainingContext?
     var lastMiss: Bool?
+
+    var group: StudyReviewGroup { card == nil ? .new : .due }
+
+    static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
+        if lhs.group != rhs.group { return lhs.group == .due }
+        return lhs.due < rhs.due
+    }
+}
+
+public enum StudyReviewGroup: String, Codable, Sendable {
+    case new, due
 }
 
 public struct StudyPrompt: Sendable, Identifiable {
@@ -91,8 +102,14 @@ public struct StudyPrompt: Sendable, Identifiable {
     public internal(set) var history: [StudyRecallStep] = []
     var linkedIDs: [UUID] = []
     var relatedGames = Set<String>()
+    var group: StudyReviewGroup
     public internal(set) var due: Date
+    var reviewDate: Date? { group == .due ? due : nil }
     public let gameID: String?
+
+    var startingTurn: StudyReturn {
+        StudyReturn(cardID: id, linkedIDs: linkedIDs.isEmpty ? nil : linkedIDs)
+    }
 }
 
 struct StudyReturn: Codable, Sendable, Equatable {
@@ -105,6 +122,48 @@ struct StudyReturn: Codable, Sendable, Equatable {
     var answer: String?
     var revealed = false
     var finished: Bool { answer != nil || revealed }
+}
+
+/// Group shared prompts once per preview. Selecting a chapter before
+/// a branch gives small and large chapters the same chance.
+struct NewStudyStarts {
+    private typealias Entry = (prompt: UUID, paths: [[String]])
+    private let chapters: [[Entry]]
+
+    init(_ practice: Practice, turns: [StudyReturn]) {
+        guard !turns.isEmpty else { chapters = []; return }
+        var primary = [UUID: UUID]()
+        for turn in turns {
+            primary[turn.cardID] = turn.cardID
+            for id in turn.linkedIDs ?? [] { primary[id] = turn.cardID }
+        }
+        var grouped = [UUID: [Entry]]()
+        for card in practice.studyCards ?? [] {
+            if let id = primary[card.id] {
+                grouped[card.studyID, default: []].append((id, card.decision.paths))
+            }
+        }
+        // Use saved chapter order so the same seed gives the same result.
+        chapters = practice.studies.compactMap { grouped[$0.id] }
+    }
+
+    func pick(among remaining: Set<UUID>? = nil, using random: inout DailyRandom) -> UUID? {
+        func available(_ entry: Entry) -> Bool { remaining?.contains(entry.prompt) ?? true }
+        let eligible = chapters.filter { $0.contains(where: available) }
+        guard let chapter = eligible.randomElement(using: &random) else { return nil }
+
+        // Each path includes the answer. Only an earlier available board
+        // on that move order blocks a start, never a skipped move or a sibling.
+        let entries = chapter.filter(available)
+        let positions = Set(entries.flatMap { $0.paths.map { $0.dropLast() } })
+        let starts = entries.filter { entry in
+            entry.paths.contains { path in
+                let prefix = path.dropLast()
+                return prefix.indices.allSatisfy { !positions.contains(prefix.prefix($0)) }
+            }
+        }
+        return starts.randomElement(using: &random)?.prompt
+    }
 }
 
 extension Practice {
@@ -195,7 +254,8 @@ extension Practice {
         let moves = decision.answers.compactMap { position.parse($0) }
         guard moves.count == decision.answers.count else { return nil }
         var prompt = StudyPrompt(id: card.id, studyID: study.id, position: position, path: path,
-                                 answers: moves, due: card.due, gameID: item?.id)
+                                 answers: moves, group: card.group,
+                                 due: card.due, gameID: item?.id)
         if let continuation {
             guard decision.paths.contains(where: { $0.dropLast() == path[...] }),
                   prompt.restore(continuation, in: study, item: item) else { return nil }
@@ -204,9 +264,10 @@ extension Practice {
     }
 
     /// Identical blind prompts accept any enrolled reply in the same source
-    /// pool. Only due links share the next interval. Future cards stay intact.
-    func studyDue(games: [String: LibraryGame], at date: Date,
-                  following branches: [UUID: StudyContinuation]? = nil) -> [StudyPrompt] {
+    /// pool. A position with a returning link counts once as due. Future
+    /// links contribute answers only, never a grade or a review date.
+    func availableStudyPrompts(games: [String: LibraryGame], at date: Date, group filter: StudyReviewGroup? = nil,
+                               following branches: [UUID: StudyContinuation]? = nil) -> [StudyPrompt] {
         struct Group: Hashable {
             let board: String
             let pool: MaterialPool?
@@ -228,15 +289,24 @@ extension Practice {
         return groups.values.compactMap { group -> StudyPrompt? in
             // Keep the actual move order as the anchor, even if another
             // chapter's equivalent decision has an earlier review date.
-            let eligible = group.lazy.filter { branches == nil || branches?[$0.id] != nil }
-            guard !Task.isCancelled, let first = eligible.min(by: { $0.due < $1.due }), first.due <= date,
-                  var value = prompt(first, games: games, continuation: branches?[first.id]) else { return nil }
+            let ready = group.lazy.filter { $0.due <= date }
+            guard !Task.isCancelled, let priority = ready.min(by: StudyCard.precedes),
+                  filter == nil || priority.group == filter else { return nil }
+            let first: StudyCard
+            if let branches {
+                guard let anchor = ready.filter({ branches[$0.id] != nil }).min(by: StudyCard.precedes) else { return nil }
+                first = anchor
+            } else {
+                first = priority
+            }
+            guard var value = prompt(first, games: games, continuation: branches?[first.id]) else { return nil }
+            value.group = priority.group
+            value.due = priority.due
             for other in group where other.id != first.id {
                 for answer in other.decision.answers {
                     if let move = value.position.parse(answer), !value.answers.contains(move) { value.answers.append(move) }
                 }
                 if other.due <= date {
-                    value.due = min(value.due, other.due)
                     value.linkedIDs.append(other.id)
                     if let id = sources[other.studyID]?.gameID { value.relatedGames.insert(id) }
                 }
@@ -319,10 +389,16 @@ public extension Library {
     }
 
     var studyPrompt: StudyPrompt? {
-        guard let turn = practice.daily?.slot?.study,
-              let card = practice.studyCards?.first(where: { $0.id == turn.cardID }),
+        guard let slot = practice.daily?.slot, let turn = slot.study,
+              let cards = practice.studyCards, let card = cards.first(where: { $0.id == turn.cardID }),
               var prompt = practice.prompt(card, games: gamesByID, continuation: turn.continuation) else { return nil }
+        prompt.group = slot.due ? .due : .new
         prompt.linkedIDs = turn.linkedIDs ?? []
+        if !turn.finished, !prompt.linkedIDs.isEmpty {
+            let shared = Set([card.id] + prompt.linkedIDs)
+            let priority = cards.lazy.filter { shared.contains($0.id) }.min(by: StudyCard.precedes)
+            prompt.due = priority?.due ?? card.due
+        }
         let board = prompt.position
         if let responses = turn.responses { prompt.answers = responses.compactMap { board.parse($0) } }
         return prompt
