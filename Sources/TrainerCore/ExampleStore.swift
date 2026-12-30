@@ -168,22 +168,6 @@ extension ReferencePuzzleStore {
         }
     }
 
-    private struct Visit: Codable {
-        let id: UUID
-        let skill: ExampleSkill
-        var attempt: ReferenceAttempt?
-        var lineInputs: [Int: TrainingContext]?
-        var latestRetry: TrainingContext?
-        var retired = false
-        var ply: Int?
-        var finished: Bool?
-        var firstAttemptPly: Int?
-        // Only a newly recorded first outcome opens a feedback opportunity.
-        // Legacy answers and retries cannot manufacture an earlier exposure.
-        var awaitingFeedback: Bool?
-        var feedback: ExampleFeedback?
-    }
-
     // A CSV invitation records its first result once. Ignore incomplete,
     // legacy first-move-only and unrated database visits. A retry never
     // replaces that initial result, even when it finishes the line.
@@ -202,7 +186,7 @@ extension ReferencePuzzleStore {
             ) WHERE rating IS NOT NULL ORDER BY issued
             """) { value, data in
             guard let rating = Int(value), (1...5000).contains(rating),
-                  let visit = try? decoder.decode(Visit.self, from: data),
+                  let visit = try? decoder.decode(ExampleVisit.self, from: data),
                   visit.ply != nil, let attempt = visit.attempt, attempt.blind, let grade = attempt.grade else { return }
             level.record(rating: rating, solved: grade == .sound)
         }
@@ -212,7 +196,7 @@ extension ReferencePuzzleStore {
 
     private func addResults(_ db: Connection, summary: inout ExampleSummary) throws {
         try db.records("SELECT id,record FROM invitations") { _, data in
-            guard let visit = try? JSONDecoder().decode(Visit.self, from: data) else {
+            guard let visit = try? JSONDecoder().decode(ExampleVisit.self, from: data) else {
                 summary.unreadable += 1
                 return
             }
@@ -461,7 +445,8 @@ extension ReferencePuzzleStore {
             if let turnID {
                 try ReferenceCursor(key: selected.id, skill: label).save(turnID, in: db)
             }
-            let visit = Visit(id: turnID ?? UUID(), skill: label, ply: selected.fromCSV ? 0 : nil)
+            let invitation = ExampleInvitation(id: turnID ?? UUID(), example: selected, skill: label)
+            let visit = ExampleVisit(invitation)
             // Reserve before display. Abandonment burns novelty without grading.
             try db.run("INSERT INTO invitations VALUES (?,?)", key: selected.id, data: JSONEncoder().encode(visit))
             try db.run("INSERT INTO seen VALUES (?)", key: selected.id)
@@ -473,56 +458,18 @@ extension ReferencePuzzleStore {
                     try db.run("INSERT OR IGNORE INTO related VALUES (?)", key: key)
                 }
             }
-            return ExampleInvitation(id: visit.id, example: selected, skill: label)
+            return invitation
         }
     }
 
-    /// The store owns the cursor so a stale UI event cannot skip a solver
-    /// decision. Save a grade only on the first error or the final success.
+    /// Commit the visit, exposed boards and optional daily cursor together.
     public func playExample(_ invitation: ExampleInvitation, at ply: Int, move: Move?,
                             now: Date = .now, context: TrainingContext? = nil) throws -> ExampleProgress {
         try access { db in
             let example = invitation.example
             var visit = try activeVisit(invitation, in: db)
-            guard visit.ply == ply, visit.finished != true, let line = example.solution,
-                  line.indices.contains(ply), ply.isMultiple(of: 2),
-                  let frames = example.puzzle.board.replay(line) else { throw LabError.changed }
-            let board = ply == 0 ? example.puzzle.board : frames[ply - 1].position
-            let progress: ExampleProgress
-            if let move {
-                guard board.legalMoves.contains(move) else { throw LabError.invalid }
-                let after = board.playing(move)
-                if after.inCheck && after.legalMoves.isEmpty {
-                    progress = .solved
-                } else if move.uci != line[ply] {
-                    progress = .missed
-                } else if ply + 1 == line.count {
-                    progress = .solved
-                } else {
-                    progress = .reply
-                    visit.ply = ply + 2
-                    for position in [after, frames[ply + 1].position] {
-                        try markSeen(position, in: db)
-                    }
-                }
-            } else { progress = .missed }
-            if visit.attempt != nil {
-                visit.latestRetry = context
-            } else if let context {
-                if visit.lineInputs == nil { visit.lineInputs = [:] }
-                visit.lineInputs?[ply] = context
-            }
-            if progress != .reply && visit.attempt == nil {
-                visit.awaitingFeedback = true
-                visit.firstAttemptPly = ply
-                visit.attempt = ReferenceAttempt(date: now, move: move?.uci, hint: move == nil,
-                                                 grade: progress == .solved ? .sound : .miss, blind: true,
-                                                 interactions: visit.lineInputs)
-                visit.lineInputs = nil
-            } else if visit.attempt != nil {
-                visit.awaitingFeedback = nil
-            }
-            if progress == .solved { visit.finished = true }
+            let (progress, exposed) = try visit.playPublished(example, at: ply, move: move, now: now, context: context)
+            for position in exposed { try markSeen(position, in: db) }
             if var state = try cursor(invitation.id, in: db) {
                 guard state.key == example.id, state.ply == ply else { throw LabError.changed }
                 state.ply = visit.ply ?? ply
@@ -532,7 +479,7 @@ extension ReferencePuzzleStore {
                 state.retry = visit.attempt?.grade == .miss
                 try state.save(invitation.id, in: db)
             }
-            try db.run("UPDATE invitations SET record=?2 WHERE id=?1", key: example.id, data: JSONEncoder().encode(visit))
+            try save(visit, for: example.id, in: db)
             return progress
         }
     }
@@ -556,40 +503,36 @@ extension ReferencePuzzleStore {
         return (answer, 0, visit.retired)
     }
 
-    private func activeVisit(_ invitation: ExampleInvitation, in db: Connection, allowRetired: Bool = false) throws -> Visit {
+    private func activeVisit(_ invitation: ExampleInvitation, in db: Connection, allowRetired: Bool = false) throws -> ExampleVisit {
         let visit = try db.statement("SELECT i.record FROM invitations i JOIN examples e ON i.id=e.id WHERE i.id=?") { stmt in
             guard sqlite3_bind_text(stmt, 1, invitation.example.id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK,
                   sqlite3_step(stmt) == SQLITE_ROW, let bytes = sqlite3_column_blob(stmt, 0) else { throw LabError.changed }
-            return try JSONDecoder().decode(Visit.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+            return try JSONDecoder().decode(ExampleVisit.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
         }
         guard visit.id == invitation.id, visit.skill == invitation.skill, !visit.retired || allowRetired else { throw LabError.changed }
         return visit
     }
 
+    private func save(_ visit: ExampleVisit, for key: String, in db: Connection) throws {
+        try db.run("UPDATE invitations SET record=?2 WHERE id=?1", key: key, data: JSONEncoder().encode(visit))
+    }
+
     public func answerExample(_ invitation: ExampleInvitation, move: Move?, result: Assessment?,
                               retry: Bool = false, now: Date = .now, context: TrainingContext? = nil) throws -> ReferencePuzzle {
         try access { db in
-            var puzzle = invitation.example.puzzle
             var visit = try activeVisit(invitation, in: db)
-            guard !invitation.example.fromCSV, visit.ply == nil,
-                  retry ? visit.attempt?.grade == .miss : visit.attempt == nil else { throw LabError.changed }
-            if retry { puzzle.restoreMiss(visit.attempt) }
             let state = try cursor(invitation.id, in: db)
-            try puzzle.record(move, result: move.flatMap(puzzle.cached) ?? result, retry: retry, blind: true,
-                              now: now, schedule: false, context: state?.pending == nil ? context : state?.pendingContext)
-            if retry { visit.latestRetry = puzzle.latestRetry }
+            let (puzzle, checked) = try visit.answerCollection(invitation.example, move: move, result: result,
+                                                               retry: retry, now: now,
+                                                               context: state?.pending == nil ? context : state?.pendingContext)
             if state != nil {
-                try recordDailyReference(invitation.id, in: db, puzzle: puzzle, move: move,
-                                         result: move.flatMap(puzzle.cached) ?? result, retry: retry)
+                try recordDailyReference(invitation.id, in: db, puzzle: puzzle, move: move, result: checked, retry: retry)
             }
-            visit.attempt = puzzle.first
-            visit.awaitingFeedback = retry ? nil : true
-            visit.retired = puzzle.retired
             if puzzle.retired, var original = try current(puzzle.id, in: db) {
                 original.retire()
                 _ = try save(original, in: db)
             }
-            try db.run("UPDATE invitations SET record=?2 WHERE id=?1", key: puzzle.id, data: JSONEncoder().encode(visit))
+            try save(visit, for: puzzle.id, in: db)
             return puzzle
         }
     }
@@ -600,22 +543,8 @@ extension ReferencePuzzleStore {
         try access { db in
             var visit = try activeVisit(invitation, in: db, allowRetired: true)
             let example = invitation.example
-            guard visit.awaitingFeedback == true, visit.feedback == nil,
-                  let attempt = visit.attempt, attempt.blind, attempt.date <= date,
-                  example.skills.contains(visit.skill), example.fromCSV == (visit.ply != nil) else { return nil }
-            let puzzle = example.puzzle
-            let proof = puzzle.proof?.choices.first
-            let detector = proof == nil ? nil : (visit.skill == .defense ? example.attack?.detector : MaterialReview.version)
-            let event = ExampleFeedback(id: visit.id, exampleID: example.id, board: puzzle.board.practiceKey,
-                                        skill: visit.skill, submitted: attempt.date, feedback: date,
-                                        grade: attempt.grade, hint: attempt.hint, fromCSV: example.fromCSV,
-                                        method: SkillBaseline.method, detector: detector,
-                                        rules: ReviewedMove.rulesVersion, engine: puzzle.engine,
-                                        profile: proof?.searchProfile, budgets: proof?.comparisonBudgets,
-                                        exact: puzzle.proof?.exact == true, interactions: attempt.interactions)
-            visit.awaitingFeedback = nil
-            visit.feedback = event
-            try db.run("UPDATE invitations SET record=?2 WHERE id=?1", key: example.id, data: JSONEncoder().encode(visit))
+            guard let event = visit.recordFeedback(for: example, at: date) else { return nil }
+            try save(visit, for: example.id, in: db)
             if event.qualifies { try enqueueFeedback(event, in: db) }
             return event
         }
@@ -649,7 +578,7 @@ extension ReferencePuzzleStore {
                 SELECT i.id, i.record FROM pendingExampleFeedback f JOIN invitations i ON i.id=f.exampleID
                 ORDER BY f.shown, f.id
                 """) { id, data in
-                guard let visit = try? JSONDecoder().decode(Visit.self, from: data),
+                guard let visit = try? JSONDecoder().decode(ExampleVisit.self, from: data),
                       visit.attempt?.blind == true,
                       let event = visit.feedback, event.qualifies, event.exampleID == id, event.id == visit.id,
                       event.skill == visit.skill, event.submitted == visit.attempt?.date,
