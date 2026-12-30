@@ -225,7 +225,7 @@ Choose **Library → Reference games → Add collection**. Import PGNs offline o
 
 - **Position** matches pieces, turn, castling rights and legal en passant captures. **Build index** or **Resume index** expands coverage. Partial counts reflect only indexed games. Large collections may need hours and several gigabytes. To switch to the smaller index, choose **Build index**. The old index stays on disk until the new one finishes.
 - **Pattern** works without an index. Mark required pieces or empty squares and leave the rest unrestricted. Try **Isolated queen’s pawn → White**, then require a white pawn on d4. Open a match and choose **Save to Studies**.
-- In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. During game analysis, **Match my misses** searches saved puzzles only. If a scan stops for game analysis, choose **Scan game** or **Scan page** again afterward to continue from saved checks. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
+- In **Puzzles**, choose **Scan game** or **Scan page** for local Stockfish checks. During game analysis, **Match my misses** searches saved puzzles only. Keep the scan open and it resumes automatically after a game check or sync finishes. Choosing **Pause** stops it until you request another scan. **Practice up to 5** uses separate reviews. Removing a collection discards its index. Reconnect the same source to restore linked exercises.
 
 ### Online opening explorer
 

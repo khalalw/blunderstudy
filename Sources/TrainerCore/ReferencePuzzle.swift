@@ -1,6 +1,7 @@
 import CSQLite
 import Foundation
 import FSRS
+import Observation
 
 /// Only the verified prefix travels to Stockfish. The next game move and result
 /// have no role in nomination, selection of a solution or adjudication.
@@ -504,11 +505,65 @@ public struct ReferenceBatch: Sendable, Equatable {
     public var games = 0
 }
 
+/// Keep the batch, its search budget and its ordered checkpoints alive while
+/// game work borrows the engines. Only unfinished searches need to restart.
+@MainActor public final class ReferenceScanPriority {
+    private let waiting: @MainActor () -> Bool
+    private var active = [UUID: Task<ReferencePuzzle?, Error>]()
+
+    package init(waiting: @escaping @MainActor () -> Bool) {
+        self.waiting = waiting
+    }
+
+    package func interrupt() {
+        for task in active.values { task.cancel() }
+    }
+
+    func waitUntilReady() async throws {
+        try Task.checkCancellation()
+        while waiting() {
+            // Observe before suspending, including when a short recheck ends
+            // before the canceled engine has finished draining its reply.
+            let (changes, signal) = AsyncStream<Void>.makeStream()
+            let blocked = withObservationTracking { waiting() } onChange: { signal.finish() }
+            if blocked { for await _ in changes {} }
+            try Task.checkCancellation()
+        }
+    }
+
+    func check(publicScan: Bool = false,
+               _ search: @escaping @MainActor () async throws -> ReferencePuzzle?) async throws -> ReferencePuzzle? {
+        let id = UUID()
+        defer { active[id] = nil }
+        var retryPreemption = publicScan
+        while true {
+            try Task.checkCancellation()
+            let task = Task {
+                try await waitUntilReady()
+                return try await search()
+            }
+            active[id] = task
+            do {
+                return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            } catch is CancellationError {
+                try Task.checkCancellation()
+                if task.isCancelled || waiting() { continue }
+                // A private worker can preempt an opportunistic scan and finish
+                // a short check within one UI update. Revalidate access and the
+                // engine session on one retry, never spin on a failed route.
+                guard retryPreemption else { throw CancellationError() }
+                retryPreemption = false
+            }
+        }
+    }
+}
+
 public extension ReferencePuzzleStore {
     // Checkpoint only a completed comparison. Interrupted work stays eligible.
     // One bounded pass through the visible page prevents an unbounded engine job.
     func generate(source: ReferenceSource, rows: [ReferenceSummary], engine: LocalEngine,
                   publicScan: Bool = false,
+                  priority: ReferenceScanPriority? = nil,
                   canScan: @escaping @MainActor @Sendable () -> Bool = { true },
                   progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws -> ReferenceBatch {
         guard await canScan() else { throw CancellationError() }
@@ -521,7 +576,7 @@ public extension ReferencePuzzleStore {
         let records = try await source.records(Array(ids))
         try source.checkFile()
         return try await scan(source: source, records: records, previous: previous, missing: ids.count - records.count,
-                              engine: engine, publicScan: publicScan, canScan: canScan, progress: progress)
+                              engine: engine, publicScan: publicScan, priority: priority, canScan: canScan, progress: progress)
     }
 
     private struct Scan {
@@ -530,6 +585,7 @@ public extension ReferencePuzzleStore {
         let epoch: UUID?
         let limit: Int
         let publicScan: Bool
+        let priority: ReferenceScanPriority?
         let canScan: @MainActor @Sendable () -> Bool
         var saved: Set<String>
         var batch = ReferenceBatch()
@@ -538,6 +594,7 @@ public extension ReferencePuzzleStore {
         var capacity: Int { min(limit, 12 - searches, 5 - batch.added) }
 
         func validate() async throws {
+            try await priority?.waitUntilReady()
             guard await canScan(), await engine.backgroundSession == epoch else { throw CancellationError() }
             try Task.checkCancellation()
             try source.checkFile()
@@ -551,14 +608,21 @@ public extension ReferencePuzzleStore {
         guard !work.pending.isEmpty else { return }
         try await work.validate()
         let wave = work.pending, engine = work.engine, publicScan = work.publicScan, canScan = work.canScan
+        let priority = work.priority, epoch = work.epoch
         work.pending.removeAll()
         work.searches += wave.count
         typealias Proof = Result<ReferencePuzzle?, Error>
         try await withThrowingTaskGroup(of: (Int, Proof).self) { group in
             for (index, lead) in wave.enumerated() {
                 group.addTask {
-                    guard !Task.isCancelled, await canScan() else { throw CancellationError() }
-                    do { return (index, .success(try await engine.referencePuzzle(lead, publicScan: publicScan))) }
+                    @MainActor func search() async throws -> ReferencePuzzle? {
+                        guard !Task.isCancelled, canScan(), engine.backgroundSession == epoch else { throw CancellationError() }
+                        return try await engine.referencePuzzle(lead, publicScan: publicScan)
+                    }
+                    do {
+                        if let priority { return (index, .success(try await priority.check(publicScan: publicScan, search))) }
+                        return (index, .success(try await search()))
+                    }
                     catch { return (index, .failure(error)) }
                 }
             }
@@ -589,13 +653,14 @@ public extension ReferencePuzzleStore {
     private func scan(source: ReferenceSource, records: [ReferenceRecord], previous: ReferenceDeck,
                       missing: Int = 0, matching: ReferenceFocus? = nil, excluding: ReferenceExposure? = nil,
                       engine: LocalEngine, publicScan: Bool = false,
+                      priority: ReferenceScanPriority? = nil,
                       canScan: @escaping @MainActor @Sendable () -> Bool,
                       progress: @MainActor @Sendable (ReferenceBatch) -> Void) async throws -> ReferenceBatch {
         // Keep a single candidate in flight on an explicitly selected public
         // page. The next game must never wait behind a wave of puzzle jobs.
         var work = Scan(source: source, engine: engine, epoch: await engine.backgroundSession,
                         limit: publicScan ? 1 : await engine.workerCount, publicScan: publicScan,
-                        canScan: canScan, saved: Set(previous.puzzles.map(\.id)))
+                        priority: priority, canScan: canScan, saved: Set(previous.puzzles.map(\.id)))
         work.batch.skipped = missing
         for row in records {
             try Task.checkCancellation()
