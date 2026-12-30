@@ -26,6 +26,24 @@ struct WinningCommentTests {
         #expect(other.parse("Bg1") != nil)
     }
 
+    @Test(arguments: [
+        ("5rk1/6p1/8/4P3/5B1P/6Pq/3Q3P/R4R1K", "h4g5", 1),
+        ("5rk1/6p1/8/4P3/4NB2/6Pq/3Q3P/R4R1K", "e4g5", 1),
+        ("5rk1/6p1/8/4P2P/5B2/6Pq/3Q3P/R4R1K", "h5g6", 1), // En passant.
+        ("5rk1/6pp/8/4P2P/5B2/6Pq/3Q3P/R4R1K", "h5g6", 0) // ...hxg6 trades evenly.
+    ])
+    func anotherCaptureCanRefuteTheBishopTrap(_ setup: String, _ reply: String, _ gain: Int) throws {
+        let board = try Position(fen: "\(setup) b - - 0 1")
+        let move = try #require(board.parse("g5"))
+        let after = board.playing(move)
+        let take = try #require(after.parse(reply))
+        #expect(after.captureFact(take)?.gain == gain)
+        // The bishop capture still leads to mate in every position.
+        #expect(after.replay(["f4g5", "f8f1", "a1f1", "h3f1"])?.last?.san == "Qxf1#")
+        let idea = MoveComment(before: board, move: move, after: after).matingClearance()
+        #expect((idea != nil) == (gain == 0))
+    }
+
     @Test func theMateNeedsAForcedReplyAndAnActualFinish() throws {
         for fen in [
             "5rk1/6p1/8/4P3/5B2/6Pq/3QN2P/R4R1K b - - 0 1", // Ng1 can also block.

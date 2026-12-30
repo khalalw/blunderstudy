@@ -112,12 +112,14 @@ extension MoveComment {
 
     /// The attacked piece can legally take the attacker, but doing so
     /// opens a line for a check with one legal answer and then mate.
+    /// A different piece might win the attacker without clearing that line.
     func matingClearance(matching finish: [Move]? = nil) -> String? {
         guard !Task.isCancelled, !after.inCheck, move.promotion == nil, !before.captures(move) else { return nil }
         let replies = after.legalMoves
         for take in replies where take.to == move.to && "BbNnRrQq".contains(after.pieces[take.from]) {
             guard after.afterPass?.legalMoves.contains(Move(move.to, take.from)) == true,
-                  !before.legalMoves.contains(Move(move.from, take.from)) else { continue }
+                  !before.legalMoves.contains(Move(move.from, take.from)),
+                  !after.canTakeAttacker(move.to, replies: replies.filter { $0.from != take.from }) else { continue }
             let next = after.playing(take)
             for check in next.legalMoves where "BbRrQq".contains(next.pieces[check.from]) {
                 guard let line = clearance(from: check.from, to: check.to, gap: take.from) else { continue }

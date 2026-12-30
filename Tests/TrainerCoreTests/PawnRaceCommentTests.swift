@@ -16,6 +16,22 @@ struct PawnRaceCommentTests {
         #expect(PracticeLesson.line(from: nearby, moves: ["b6b5"])?.hasPrefix("b5 covers a4.") == true)
     }
 
+    @Test(arguments: [
+        ("8/8/1p6/6k1/1PP5/P7/8/4K3", "c4b5", 1),
+        ("8/8/Kp6/6k1/1P6/P7/8/8", "a6b5", 1),
+        ("8/1p6/8/2P3k1/1P6/P7/8/4K3", "c5b6", 1), // En passant.
+        ("8/8/1pp5/6k1/1PP5/P7/8/4K3", "c4b5", 0) // ...cxb5 trades evenly.
+    ])
+    func winningTheBlockingPawnRefutesTheTimingNote(_ setup: String, _ reply: String, _ gain: Int) throws {
+        let board = try Position(fen: "\(setup) b - - 0 1")
+        let move = try #require(board.parse("b5"))
+        let after = board.playing(move)
+        let take = try #require(after.parse(reply))
+        #expect(after.captureFact(take)?.gain == gain)
+        let idea = MoveComment(before: board, move: move, after: after).pawnBreakTiming
+        #expect((idea != nil) == (gain == 0))
+    }
+
     @Test func bothMoveOrdersMustProduceAPasser() throws {
         for fen in [
             "8/8/pp6/6k1/1P6/P7/8/4K3 b - - 0 1", // a5 would still be blocked.

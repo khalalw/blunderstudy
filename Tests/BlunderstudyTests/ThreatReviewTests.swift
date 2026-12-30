@@ -51,6 +51,29 @@ struct ThreatReviewTests {
         #expect(display.arrows.first?.move.uci == "h4h7")
     }
 
+    @Test func practiceAnalysisHidesTheCaptureNoteWhenItAllowsMate() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let board = try Position(fen: "2r3k1/5ppp/p7/3n4/2P1P3/1P6/5PPP/2N3K1 w - - 0 1")
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1080, height: 740),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        defer { window.contentView = nil }
+        // Both moves take the knight. Only cxd5 opens the c-file for Rxc1#.
+        for uci in ["e4d5", "c4d5"] {
+            let note = try #require(PracticeLesson.line(from: board, moves: [uci]))
+            let session = try AnalysisSession(AnalysisBoard(line: LabLine(start: board), continuation: [uci]))
+            let host = NSHostingView(rootView: AnalysisBoardView(session: session, perspective: .white,
+                                                                library: nil, threatAccess: .feedback)
+                .environment(LocalEngine(preferences: defaults)).defaultAppStorage(defaults)
+                .environment(\.accessibilityEnabled, true))
+            window.contentView = host
+            try await host.waitForUI { whyNotControl("Show threats", in: host) != nil }
+            #expect(accessiblePracticeText(host).contains(note) == (uci == "e4d5"))
+        }
+    }
+
     @Test func matingCaptureReplacesTheGainButCheckDoesNot() throws {
         let start = try Position(fen: "2r3k1/5ppp/p7/3n4/2P1P3/1P6/5PPP/2N3K1 w - - 0 1")
         let board = start.playing(try #require(start.parse("cxd5")))

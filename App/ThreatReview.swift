@@ -372,7 +372,8 @@ struct AnalysisMoveIdea: View {
     @Environment(\.showThreats) private var permission
 
     var body: some View {
-        if permission != nil, let text = PracticeLesson.line(from: before, moves: [move.uci]) {
+        if permission != nil, !before.playing(move).hasMateInOne,
+           let text = PracticeLesson.line(from: before, moves: [move.uci]) {
             ExplanationText(text, at: before, lines: [[move.uci]])
                 .fixedSize(horizontal: false, vertical: true)
         }

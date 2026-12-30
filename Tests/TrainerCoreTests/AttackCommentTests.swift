@@ -13,6 +13,23 @@ struct AttackCommentTests {
     }
 
     @Test(arguments: [
+        // The queen already sees g4, but Qxg4 would lose to the c8 bishop.
+        ("2b3k1/7p/7p/4P3/3B2n1/8/7P/3Q1RK1", ", which has no safe square."),
+        // Nxe5 wins a rook even though the knight can be taken.
+        ("2b5/1k5p/7p/4R3/3B2n1/8/7P/3Q1RK1", ". If it moves anywhere except e5, White can win material by taking it."),
+        // With the king on g8 the immediate threat of Re8# takes priority.
+        ("2b3k1/7p/7p/4R3/3B2n1/8/7P/3Q1RK1", "."),
+        // The g7 bishop can recapture on e5. No one attacks h6.
+        ("2b3k1/6bp/8/4P3/3B2n1/8/7P/3Q1RK1", ". If it moves anywhere except e5 or h6, White can win material by taking it."),
+        // With e3 available as well, keep the short attack note.
+        ("2b3k1/6bp/8/4P3/6n1/8/7P/3Q1RK1", ".")
+    ])
+    func aPawnAttackCanLeaveTheKnightFewExits(_ setup: String, _ detail: String) throws {
+        let board = try Position(fen: "\(setup) w - - 0 1")
+        #expect(PracticeLesson.line(from: board, moves: ["h2h3"]) == "h3 attacks the knight on g4\(detail)")
+    }
+
+    @Test(arguments: [
         ("4k3/8/8/4p3/8/8/5P2/4R1K1 w - - 0 1", "f2f4", "e5", "e1"),
         ("4r1k1/5p2/8/8/4P3/8/8/4K3 b - - 0 1", "f7f5", "e4", "e8"),
         ("4k3/8/8/4n3/8/8/8/4R1NK w - - 0 1", "g1f3", "e5", "e1"),

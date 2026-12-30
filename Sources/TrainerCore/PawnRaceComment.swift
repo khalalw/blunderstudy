@@ -4,9 +4,11 @@ extension MoveComment {
     var pawnBreakTiming: String? {
         guard !Task.isCancelled, "Pp".contains(piece), !after.inCheck,
               after.pieces.allSatisfy({ " KkPp".contains($0) }), let prior = before.afterPass else { return nil }
+        let replies = after.legalMoves
+        guard !after.canTakeAttacker(move.to, replies: replies) else { return nil }
         let side = before.turn == .white ? "White" : "Black"
         let other = before.turn == .white ? "Black" : "White"
-        for push in after.legalMoves where "Pp".contains(after.pieces[push.from]) && !after.captures(push) {
+        for push in replies where "Pp".contains(after.pieces[push.from]) && !after.captures(push) {
             guard !Task.isCancelled else { return nil }
             guard abs(push.to % 8 - move.to % 8) == 1, push.promotion == nil else { continue }
             let take = Move(move.to, push.to)

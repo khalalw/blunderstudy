@@ -38,12 +38,13 @@ extension MoveComment {
             let target = threat.target
             // A pawn challenge already names this attack in pawnPurpose.
             if "Pp".contains(piece), "Pp".contains(after.pieces[target]) { continue }
+            let replies = after.legalMoves
             guard pass.legalMoves.contains(threat.move), createsAttack(threat),
-                  after.legalMoves.contains(where: { reply in
+                  replies.contains(where: { reply in
                       reply.from != target && reply.to != move.to &&
                           after.playing(reply).winsExchange(threat.move, minimum: 1)
                   }) else { continue }
-            return "\(san) attacks \(name(target))."
+            return knightPressure(on: target, replies: replies) ?? "\(san) attacks \(name(target))."
         }
         return nil
     }
