@@ -34,6 +34,47 @@ struct ReviewChangeTests {
         }
     }
 
+    @MainActor @Test func liveAndResumedAnswersShareSavedEvidenceAndRejectStaleChecks() async throws {
+        let game = try item("1.f3 e5 2.g4 Qh4# 0-1", side: .white)
+        let key = Exercise.game(game.id, 0)
+        let decision = try #require(Decision(key, library: [game]))
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([game])
+        let engine = LocalEngine()
+        // Simulate a saved answer committed before the game's evidence arrived.
+        try #require(library.edit {
+            $0.start(items: [key], minutes: 5, games: [game])
+            $0.submit(decision.example, library: [game])
+        })
+        let answer = try #require(library.practice.answer)
+        try #require(answer.assessment == nil)
+        var job = GameAnalysis(game)
+        try record(assessment("f2f3", "e2e4"), at: 0, in: game, job: &job)
+        library.checkpoint([job])
+        var run = PuzzleRun(line: ["e2e4"])
+        _ = run.accept(decision.example)
+
+        let stale = PracticeAnswerCheck(library: library, engine: engine, decision: decision, connection: UUID())
+        try await stale.record(answer, retry: false, unscored: false)
+        #expect(library.practice.answer?.assessment == nil)
+        await #expect(throws: CancellationError.self) { try await stale.puzzle(run, personal: true) }
+
+        let current = PracticeAnswerCheck(library: library, engine: engine, decision: decision, connection: nil)
+        let cancelled = Task { @MainActor in
+            try await current.record(answer, retry: false, unscored: false)
+        }
+        cancelled.cancel()
+        try await cancelled.value
+        #expect(library.practice.answer?.assessment == nil)
+
+        let result = try await current.puzzle(run, personal: true)
+        #expect(result.grade == .miss)
+        try await current.record(answer, retry: false, unscored: false)
+        #expect(library.practice.answer?.assessment == result)
+        #expect(library.practice.attempts.count == 1)
+    }
+
     @Test func bandsIncludeBothEdgesOfEquality() {
         for (cp, expected, band) in [
             (-50, 850, ReviewBalance.worse), (-49, 851, .equal), (49, 1149, .equal), (50, 1150, .slight),
