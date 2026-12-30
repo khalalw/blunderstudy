@@ -44,8 +44,10 @@ struct MoveList<Cell: View>: View {
                                 ForEach(max(0, white)...end, id: \.self) { fork in
                                     if fork <= moves.count {
                                         let parent = fork == 0 ? 0 : moves[fork - 1].id
-                                        ForEach(tree.variations(after: parent), id: \.first?.id) { line in
-                                            variation(line, after: moves.prefix(fork))
+                                        let lines = tree.variations(after: parent)
+                                        ForEach(lines, id: \.first?.id) { line in
+                                            variation(line, after: moves.prefix(fork),
+                                                      last: line.first?.id == lines.last?.first?.id)
                                         }
                                     }
                                 }
@@ -71,30 +73,47 @@ struct MoveList<Cell: View>: View {
         proxy.scrollTo(tree.gameFork == nil ? "turn-\(row)" : "reply-\(tree.currentID)")
     }
 
-    private func variation(_ line: [AnalysisBoard.Step], after prefix: ArraySlice<AnalysisBoard.Step>) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            Image(systemName: "arrow.turn.down.right").font(.caption)
-                .foregroundStyle(Desk.muted).frame(width: 30, height: 26, alignment: .trailing)
-                .accessibilityHidden(true)
-            VariationLayout {
-                ForEach(line.indices, id: \.self) { index in
-                    HStack(spacing: 1) {
-                        let ply = prefix.count + index + (root.turn == .black ? 1 : 0)
-                        let number = root.fullmoveNumber + ply / 2
-                        let white = ply.isMultiple(of: 2)
-                        if white || index == 0 {
-                            Text(white ? "\(number)." : "\(number)…").font(.caption.monospacedDigit())
-                                .foregroundStyle(Desk.muted).accessibilityHidden(true)
-                        }
-                        let side = white ? "White" : "Black"
-                        NotationButton(step: line[index], label: "Variation, move \(number), \(side)",
-                                       selected: tree?.currentID == line[index].id, inline: true) {
-                            select(Array(prefix + line.prefix(index + 1)))
-                        }
+    private func variation(_ line: [AnalysisBoard.Step], after prefix: ArraySlice<AnalysisBoard.Step>,
+                           last: Bool) -> some View {
+        VariationLayout {
+            ForEach(line.indices, id: \.self) { index in
+                HStack(spacing: 1) {
+                    let ply = prefix.count + index + (root.turn == .black ? 1 : 0)
+                    let number = root.fullmoveNumber + ply / 2
+                    let white = ply.isMultiple(of: 2)
+                    if white || index == 0 {
+                        Text(white ? "\(number)." : "\(number)…").font(.caption.monospacedDigit())
+                            .foregroundStyle(Desk.muted).accessibilityHidden(true)
                     }
-                    .id("reply-\(line[index].id)")
+                    let side = white ? "White" : "Black"
+                    NotationButton(step: line[index], label: "Variation, move \(number), \(side)",
+                                   selected: tree?.currentID == line[index].id, inline: true) {
+                        select(Array(prefix + line.prefix(index + 1)))
+                    }
                 }
+                .id("reply-\(line[index].id)")
             }
+        }
+        .padding(.leading, 34)
+        .background(alignment: .leading) {
+            VariationGuide(last: last)
+                .stroke(Desk.segmentEdge.opacity(0.65), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                .frame(width: 30).accessibilityHidden(true)
+        }
+    }
+}
+
+/// Continue through wrapped replies until the final sibling at this fork.
+private struct VariationGuide: Shape {
+    let last: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let junction = CGPoint(x: 20, y: 13)
+        return Path { path in
+            path.move(to: CGPoint(x: junction.x, y: 0))
+            path.addLine(to: last ? junction : CGPoint(x: junction.x, y: rect.maxY))
+            path.move(to: junction)
+            path.addLine(to: CGPoint(x: rect.maxX, y: junction.y))
         }
     }
 }
@@ -110,11 +129,10 @@ struct NotationButton: View {
         Button(action: select) {
             Text(step.san)
                 .font(.callout.weight(inline ? .regular : .semibold))
-                .foregroundStyle(selected ? Desk.accent : inline ? Desk.muted : Color.primary)
+                .foregroundStyle(selected ? Desk.segmentText : inline ? Desk.muted : Color.primary)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: inline ? nil : .infinity, minHeight: 26, alignment: .leading)
-                .background(selected ? Desk.accent.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 4))
-                .contentShape(Rectangle())
+                .modifier(DeskSelection(selected: selected))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(label), \(step.san)")
@@ -151,14 +169,45 @@ private struct VariationLayout: Layout {
     }
 }
 
-struct BackToFork: View {
-    let go: () -> Void
+struct MoveNavigation: View {
+    let label: String
+    let ply: Int
+    let count: Int
+    let tree: AnalysisBoard?
+    let canAdvance: Bool
+    let go: (Int) -> Void
+    let back: () -> Void
+    let forward: () -> Void
 
     var body: some View {
-        Button("Back to fork", action: go)
-            .buttonStyle(QuietButton())
-            .keyboardShortcut(.leftArrow, modifiers: .command)
-            .help("Return to the position where you left the game line  ⌘←")
+        let atStart = tree?.gameFork == nil && ply == 0
+        HStack(spacing: 2) {
+            Button("Start", systemImage: "backward.end.fill") { go(0) }
+                .frame(width: 32).disabled(atStart).help("Start")
+            Button("Back", systemImage: "chevron.left", action: back)
+                .frame(width: 32).keyboardShortcut(.leftArrow, modifiers: [])
+                .disabled(atStart).help("Back  ←")
+            Group {
+                if let tree, tree.gameFork != nil { Text("Variation · \(tree.position.fullmoveNumber)") }
+                else { Text(label) }
+            }
+            .font(.callout.monospacedDigit()).frame(minWidth: 88)
+            Button("Forward", systemImage: "chevron.right", action: forward)
+                .frame(width: 32).keyboardShortcut(.rightArrow, modifiers: [])
+                .disabled(!canAdvance).help("Forward  →")
+            Button("End", systemImage: "forward.end.fill") { go(count) }
+                .frame(width: 32).disabled(tree?.gameFork == nil && ply == count).help("End")
+        }
+        // Keep the same hit targets under the pointer when stepping out of a variation.
+        .padding(.horizontal, 34)
+        .overlay(alignment: .trailing) {
+            if let fork = tree?.gameFork {
+                Button("Back to fork", systemImage: "arrow.triangle.branch") { go(fork) }
+                    .frame(width: 32).keyboardShortcut(.leftArrow, modifiers: .command)
+                    .help("Back to fork  ⌘←")
+            }
+        }
+        .labelStyle(.iconOnly).buttonStyle(BoardControlStyle(alignment: .center))
     }
 }
 

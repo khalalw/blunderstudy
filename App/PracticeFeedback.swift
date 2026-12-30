@@ -110,7 +110,7 @@ struct RetryPrompt<Actions: View>: View {
                 actions()
             }
             .labelStyle(ActionLabel())
-            .buttonStyle(PuzzleControlStyle())
+            .buttonStyle(BoardControlStyle())
             .disabled(rewind.locked)
         }
     }

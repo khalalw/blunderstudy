@@ -1052,6 +1052,12 @@ struct GameWorkspaceTests {
         return h1.union(a8)
     }
 
+    private func replayFrames(in host: NSView) throws -> [NSRect] {
+        try ["Start", "Back", "Forward", "End"].map { title in
+            try #require(whyNotControl(title, in: host)?.accessibilityFrame?(), "Missing \(title)")
+        }
+    }
+
     private func analysisEnabled(in host: NSView) throws -> Bool {
         let toggle = try #require(whyNotControl("Analysis", in: host))
         let value: String? = toggle.accessibilityValue?()
@@ -1073,20 +1079,29 @@ struct GameWorkspaceTests {
         return (library, item)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
-    func reviewSwitchCancelsStockfishAndRestartsAtTheNewMove() async throws {
-        let (library, item) = try gameWithSavedMiss()
-        let version = try #require(library.analysisVersion(for: item.id))
+    private func mountedWithStockfish(_ view: some View, library: Library, evaluationBar: Bool = false,
+                                      run: (NSWindow, LocalEngine) async throws -> Void) async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(evaluationBar, forKey: "evaluationBar")
         let engine = LocalEngine(preferences: defaults)
         let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
         try await engine.connect(URL(fileURLWithPath: path))
         defer { engine.disconnect() }
-        engine.interactive.preset = .max
+        let board = view.environment(OnlinePlay(defaults: defaults))
+        try await mounted(board, library: library, storage: defaults, engine: engine) { window in
+            try await run(window, engine)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
+    func reviewSwitchCancelsStockfishAndRestartsAtTheNewMove() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let version = try #require(library.analysisVersion(for: item.id))
         let review = GameReview(item: item, library: library, startPly: 2, back: {})
-        try await mounted(review, library: library, storage: defaults, engine: engine) { window in
+        try await mountedWithStockfish(review, library: library) { window, engine in
+            engine.interactive.preset = .max
             let host = try #require(window.contentView)
             @MainActor func candidates() -> [String] {
                 labels(host).filter { $0.hasPrefix("White evaluation ") && $0.contains(", ") }
@@ -1103,6 +1118,45 @@ struct GameWorkspaceTests {
                 !engine.interactiveAnalysisActive && candidates().contains("White evaluation −M1, Qh4#")
             }
             #expect(library.analysisVersion(for: item.id) == version)
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil), arguments: [true, false])
+    func hidingEngineLinesKeepsEvaluationAndReplayOnTheBoard(review: Bool) async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let session = try AnalysisSession(AnalysisBoard(reviewing: item.game, ply: 2))
+        let view = Group {
+            if review { GameReview(item: item, library: library, startPly: 2, back: {}) }
+            else { AnalysisBoardView(session: session, library: library) }
+        }
+        try await mountedWithStockfish(view, library: library, evaluationBar: true) { window, engine in
+            engine.interactive = AnalysisProfile(.quick, interactive: true)
+            let host = try #require(window.contentView)
+            @MainActor func hasLines() -> Bool {
+                !host.visibleControls { $0.hasPrefix("White evaluation ") && $0.contains(", ") }.isEmpty
+            }
+            if review { try await press(window, "Analysis") }
+            try await host.waitForUI { !engine.interactiveAnalysisActive && hasLines() }
+            let board = try boardFrame(in: host)
+            let buttons = try replayFrames(in: host)
+            #expect(buttons.allSatisfy { $0.maxY <= board.minY })
+            try await press(window, "Hide engine lines")
+            #expect(!hasLines())
+            #expect(labels(host).contains { $0.hasPrefix("White evaluation ") && !$0.contains(", ") })
+            #expect(try boardFrame(in: host) == board)
+            #expect(try replayFrames(in: host) == buttons)
+
+            // With the lines still hidden, 2.g4 gives Black mate in one.
+            try await press(window, "Forward")
+            try await host.waitForUI { labels(host).contains("White evaluation −M1") }
+            #expect(!hasLines())
+            let mate = "White evaluation −M1, Qh4#"
+            #expect(!labels(host).contains(mate))
+            let afterMove = try replayFrames(in: host)
+            try await press(window, "Show engine lines")
+            try await host.waitForUI { !host.visibleControls(named: mate).isEmpty }
+            #expect(try boardFrame(in: host) == board)
+            #expect(try replayFrames(in: host) == afterMove)
         }
     }
 
@@ -1214,12 +1268,14 @@ struct GameWorkspaceTests {
             #expect(controls(window)["e5, Black Pawn"] != nil)
             #expect(try !analysisEnabled(in: host))
 
+            let buttons = try replayFrames(in: host)
             // Trying 2.Nc3 starts analysis. Switching it off keeps the board and line.
             let variation = "Variation, move 2, White, Nc3"
             try await host.pressSquare("b1", dragTo: "c3")
             try await host.waitForUI { whyNotControl(variation, in: host) != nil }
             #expect(try analysisEnabled(in: host))
             #expect(try boardFrame(in: host) == frame)
+            #expect(try replayFrames(in: host) == buttons)
             #expect(controls(window)["c3, White Knight"] != nil)
             try expectBottom(.black, in: controls(window))
             try await press(window, "Analysis")
@@ -1306,14 +1362,6 @@ struct GameWorkspaceTests {
     func analyzeFitsFiveLinesAndFourBranchesAtMinimumSize() async throws {
         let library = Library()
         library.useTemporaryLibrary()
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let engine = LocalEngine(preferences: defaults)
-        let path = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
-        try await engine.connect(URL(fileURLWithPath: path))
-        defer { engine.disconnect() }
-        engine.interactive.lines = 5
 
         var tree = try AnalysisBoard()
         try tree.openVariation(["e2e4"])
@@ -1324,7 +1372,8 @@ struct GameWorkspaceTests {
         try tree.openVariation(["g1f3", "d7d5", "e4d5"])
         tree.select(tree.mainLine)
         let analyze = AnalysisBoardView(session: AnalysisSession(tree), library: library)
-        try await mounted(analyze, library: library, storage: defaults, engine: engine) { window in
+        try await mountedWithStockfish(analyze, library: library) { window, engine in
+            engine.interactive.lines = 5
             let host = try #require(window.contentView)
             // The 860 × 570 window also holds the navigation rail and status bar.
             window.setContentSize(NSSize(width: 780, height: 542))
@@ -1334,6 +1383,38 @@ struct GameWorkspaceTests {
             #expect(!host.visibleControls(named: "Move 1, White, e4").isEmpty)
             #expect(!host.visibleControls(named: "Move 3, White, exd5").isEmpty)
             #expect(!host.visibleControls(named: "Show threats").isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func analysisEndFollowsTheRecordedGameOrPreferredLine(linked: Bool) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        var tree = try linked ? AnalysisBoard(reviewing: game, ply: 2)
+                              : AnalysisBoard(game: game, ply: 0, continuation: game.moves.map(\.uci))
+        tree.goBack(to: 2)
+        try tree.openVariation(["b1c3", "b8c6"])
+        let session = AnalysisSession(tree)
+        let view = AnalysisBoardView(session: session, library: library)
+        try await mounted(view, library: library) { window in
+            let host = try #require(window.contentView)
+            let board = try boardFrame(in: host)
+            if linked {
+                let buttons = try replayFrames(in: host)
+                try await press(window, "Back to fork")
+                #expect(try replayFrames(in: host) == buttons)
+                #expect(session.tree.position == game.positions[2])
+                try await press(window, "Variation, move 2, White, Nc3")
+            }
+            try await press(window, "End")
+            let expected = linked ? ["1.f3", "e5", "2.g4", "Qh4#"] : ["1.f3", "e5", "2.Nc3", "Nc6"]
+            #expect(session.tree.notation == expected)
+            try await press(window, "Start")
+            #expect(session.tree.ply == 0)
+            try await press(window, "End")
+            #expect(session.tree.notation == expected)
+            #expect(try boardFrame(in: host) == board)
         }
     }
 

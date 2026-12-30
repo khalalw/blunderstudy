@@ -153,6 +153,7 @@ struct AnalysisBoardView: View {
     @Environment(\.chessnutEnabled) private var chessnutEnabled
 
     @State private var showSettings = false
+    @State private var linesHidden = false
     @State private var notice: String?
     @State private var setup: PositionEditor.Source?
 
@@ -163,6 +164,7 @@ struct AnalysisBoardView: View {
     }
 
     var body: some View {
+        let moves = tree.mainLine
         VStack(spacing: 0) {
             if perspective == nil {
                 HStack(spacing: 10) {
@@ -193,13 +195,16 @@ struct AnalysisBoardView: View {
                 Divider()
             }
             TrainingLayout(inspectorWidth: perspective == nil ? 300 : TrainingInspector.practice,
-                           allowsFocus: true, fillsInspector: true) {
+                           allowsFocus: true, fillsHeight: true) {
                 let side = perspective ?? (session.flipped ? BoardPerspective.black : .white)
-                ChessBoard(position: tree.position, side: side,
-                           highlight: tree.lastMove, replayPly: tree.ply,
-                           sound: perspective == nil || gameReview ? .analysis : nil,
-                           play: tree.canPlay ? { play($0) } : nil)
-                    .evaluationBar(boardScore, side: side)
+                VStack(spacing: 8) {
+                    ChessBoard(position: tree.position, side: side,
+                               highlight: tree.lastMove, replayPly: tree.ply,
+                               sound: perspective == nil || gameReview ? .analysis : nil,
+                               play: tree.canPlay ? { play($0) } : nil)
+                        .evaluationBar(boardScore, side: side)
+                    navigation(moves).frame(height: 32)
+                }
             } inspector: {
                 VStack(alignment: .leading, spacing: 8) {
                     if perspective != nil {
@@ -212,9 +217,7 @@ struct AnalysisBoardView: View {
                     HStack {
                         Text(tree.turnStatus).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        if let fork = tree.gameFork {
-                            BackToFork { session.tree.goBack(to: fork) }
-                        } else if tree.canPlay {
+                        if tree.canPlay {
                             Text(perspective == nil ? "Play either side" : "Temporary analysis")
                                 .font(.callout).foregroundStyle(Desk.muted)
                         }
@@ -225,7 +228,7 @@ struct AnalysisBoardView: View {
                     if tree.canPlay && setup == nil { analysis }
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     Divider()
-                    navigation
+                    moveList(moves)
                     ThreatControls()
                 }
             }
@@ -259,44 +262,35 @@ struct AnalysisBoardView: View {
                     .buttonStyle(DeskButton())
             }
         } else {
-            LiveAnalysis(tree: tree, showSettings: $showSettings, pause: { session.paused = true }) { moves in
+            LiveAnalysis(tree: tree, showSettings: $showSettings, linesHidden: $linesHidden,
+                         pause: { session.paused = true }) { moves in
                 do { try session.tree.openVariation(moves) }
                 catch { notice = "This variation can’t be played here." }
             }
         }
     }
 
-    private var navigation: some View {
-        let choices = tree.continuations
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button("Start", systemImage: "backward.end.fill") { session.tree.goBack(to: 0) }
-                    .disabled(tree.ply == 0)
-                Button("Back", systemImage: "chevron.left") { session.tree.goBack(to: tree.ply - 1) }
-                    .keyboardShortcut(.leftArrow, modifiers: []).disabled(tree.ply == 0)
-                Spacer()
-                let number = tree.position.fullmoveNumber
-                Text(tree.gameFork == nil ? "Move \(number)" : "Variation · Move \(number)")
-                    .font(.callout.monospacedDigit()).foregroundStyle(Desk.muted)
-                Spacer()
-                Button("Forward", systemImage: "chevron.right") {
-                    if let next = tree.continuations.first { play(next) }
-                }.keyboardShortcut(.rightArrow, modifiers: []).disabled(choices.isEmpty)
-            }.labelStyle(.iconOnly).buttonStyle(DeskButton())
-            if tree.currentID != 0 || !choices.isEmpty {
-                let moves = tree.mainLine
-                MoveList(root: tree.root, count: moves.count, ply: tree.ply, tree: tree,
-                         select: { session.tree.select($0) }) { index in
-                    let ply = index + (tree.root.turn == .black ? 1 : 0)
-                    let side = ply.isMultiple(of: 2) ? "White" : "Black"
-                    let label = "Move \(tree.root.fullmoveNumber + ply / 2), \(side)"
-                    NotationButton(step: moves[index], label: label, selected: tree.currentID == moves[index].id) {
-                        session.tree.select(Array(moves.prefix(index + 1)))
-                    }
+    private func navigation(_ moves: [AnalysisBoard.Step]) -> some View {
+        MoveNavigation(label: "Move \(tree.position.fullmoveNumber)", ply: tree.ply, count: moves.count,
+                       tree: tree, canAdvance: !tree.continuations.isEmpty,
+                       go: { session.tree.select(Array(moves.prefix($0))) },
+                       back: { session.tree.goBack(to: tree.ply - 1) },
+                       forward: { if let next = tree.continuations.first { play(next) } })
+    }
+
+    @ViewBuilder private func moveList(_ moves: [AnalysisBoard.Step]) -> some View {
+        if tree.currentID != 0 || !tree.continuations.isEmpty {
+            MoveList(root: tree.root, count: moves.count, ply: tree.ply, tree: tree,
+                     select: { session.tree.select($0) }) { index in
+                let ply = index + (tree.root.turn == .black ? 1 : 0)
+                let side = ply.isMultiple(of: 2) ? "White" : "Black"
+                let label = "Move \(tree.root.fullmoveNumber + ply / 2), \(side)"
+                NotationButton(step: moves[index], label: label, selected: tree.currentID == moves[index].id) {
+                    session.tree.select(Array(moves.prefix(index + 1)))
                 }
-                .frame(minHeight: 130)
-                VariationReplies(tree: tree, play: play)
             }
+            .frame(minHeight: 130)
+            VariationReplies(tree: tree, play: play)
         }
     }
 

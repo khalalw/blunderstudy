@@ -216,40 +216,12 @@ struct PuzzleMoveControls: View {
             }
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(PuzzleControlStyle(alignment: .center))
+        .buttonStyle(BoardControlStyle(alignment: .center))
         .padding(2)
         .background(Desk.base, in: shape)
         .overlay { shape.strokeBorder(Desk.rule) }
         .task(id: playback) {
             if let playback { await rewind.animate(id: playback, speed: speed, reduceMotion: reduceMotion) }
-        }
-    }
-}
-
-/// Each control keeps its own hit area and focus inside the shared strip or list.
-struct PuzzleControlStyle: ButtonStyle {
-    var alignment: Alignment = .leading
-
-    func makeBody(configuration: Configuration) -> some View {
-        Control(configuration: configuration, alignment: alignment)
-    }
-
-    private struct Control: View {
-        let configuration: Configuration
-        let alignment: Alignment
-        @Environment(\.isEnabled) private var enabled
-        @State private var hovered = false
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Desk.accent)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: alignment)
-                .contentShape(Rectangle())
-                .background(Desk.accent.opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0),
-                            in: RoundedRectangle(cornerRadius: 5))
-                .opacity(enabled ? 1 : 0.38)
-                .onHover { hovered = $0 }
         }
     }
 }

@@ -469,6 +469,7 @@ struct GameReview: View {
     @State private var invalidLine = false
     @State private var analyzing = false
     @State private var showSettings = false
+    @State private var linesHidden = false
     @State private var reading: AnalysisReading?
     private var branching: Bool { tree?.gameFork != nil }
     private var nextMove: Move? {
@@ -578,26 +579,13 @@ struct GameReview: View {
     }
 
     private func controls(focused: Bool) -> some View {
-        HStack(spacing: 18) {
-            Button("Start", systemImage: "backward.end.fill") { go(0) }.disabled(!branching && ply == 0)
-            Button("Back", systemImage: "chevron.left") { stepBack() }
-                .keyboardShortcut(.leftArrow, modifiers: []).disabled(!branching && ply == 0)
-            Group {
-                if branching, let tree { Text("Variation · \(tree.position.fullmoveNumber)") }
-                else { Text("\(ply) / \(game.moves.count)") }
-            }.font(.callout.monospacedDigit()).frame(minWidth: 74, minHeight: 30)
-            Button("Forward", systemImage: "chevron.right") { stepForward() }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(nextMove == nil)
-            Button("End", systemImage: "forward.end.fill") { go(game.moves.count) }
-                .disabled(!branching && ply == game.moves.count)
-            if branching {
-                BackToFork { go(ply) }
-            } else if !focused {
-                SparringLink(item: item, ply: ply)
-            }
+        MoveNavigation(label: "\(ply) / \(game.moves.count)", ply: ply, count: game.moves.count,
+                       tree: tree, canAdvance: nextMove != nil, go: go, back: stepBack, forward: stepForward)
+        .padding(.trailing, focused ? 0 : 32)
+        .frame(maxWidth: 420)
+        .overlay(alignment: .trailing) {
+            if !branching && !focused { SparringLink(item: item, ply: ply) }
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain)
         .background {
             if branching && !showSettings {
                 Button("Return to game") { go(ply) }.keyboardShortcut(.cancelAction).hidden()
@@ -674,7 +662,7 @@ struct GameReview: View {
                     HiddenOpening(library: library)
                 } else {
                     if !focused {
-                        LiveAnalysis(tree: tree, showSettings: $showSettings,
+                        LiveAnalysis(tree: tree, showSettings: $showSettings, linesHidden: $linesHidden,
                                      toggle: Binding(get: { analyzing }, set: { toggle($0, preview: preview) }),
                                      select: chooseCandidate)
                         Divider()
@@ -962,7 +950,7 @@ private struct GameMoveCell: View, Equatable {
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     Text(san).font(.callout.weight(.semibold))
-                        .foregroundStyle(quality?.badgeStyle.color ?? .primary)
+                        .foregroundStyle(quality?.badgeStyle.color ?? (selected ? Desk.segmentText : .primary))
                     Spacer(minLength: 0)
                     if let score { Text(score).font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
                 }
@@ -971,8 +959,7 @@ private struct GameMoveCell: View, Equatable {
             .lineLimit(1).minimumScaleFactor(0.78)
             .padding(.horizontal, 4).padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Desk.rule : .clear, in: RoundedRectangle(cornerRadius: 4))
-            .contentShape(Rectangle())
+            .modifier(DeskSelection(selected: selected))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(descriptions.compactMap { $0 }.joined(separator: ", "))

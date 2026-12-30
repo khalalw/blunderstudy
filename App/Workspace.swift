@@ -130,15 +130,25 @@ struct SegmentedChoice<Value: Hashable>: View {
 
 struct SegmentButton: ButtonStyle {
     let selected: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 5)
         configuration.label
             .font(.system(size: 13, weight: selected ? .semibold : .regular))
             .foregroundStyle(selected ? Desk.segmentText : Desk.muted)
             .padding(.horizontal, 4)
             .frame(minWidth: 36, maxWidth: .infinity, minHeight: 24)
+            .modifier(DeskSelection(selected: selected))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+struct DeskSelection: ViewModifier {
+    let selected: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5)
+        content
             .background(selected ? Desk.segmentActive : .clear, in: shape)
             .overlay {
                 if selected {
@@ -146,7 +156,6 @@ struct SegmentButton: ButtonStyle {
                 }
             }
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -535,6 +544,34 @@ struct TurnHeading: View {
                 .overlay { Circle().strokeBorder(Color.gray, lineWidth: 1) }
                 .frame(width: 16, height: 16).accessibilityHidden(true)
             Text("\(turn.rawValue.capitalized) to move").font(.displayTitle)
+        }
+    }
+}
+
+/// Each control keeps its own hit area and focus inside the shared strip or list.
+struct BoardControlStyle: ButtonStyle {
+    var alignment: Alignment = .leading
+
+    func makeBody(configuration: Configuration) -> some View {
+        Control(configuration: configuration, alignment: alignment)
+    }
+
+    private struct Control: View {
+        let configuration: Configuration
+        let alignment: Alignment
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Desk.accent)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: alignment)
+                .contentShape(Rectangle())
+                .background(Desk.accent.opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0),
+                            in: RoundedRectangle(cornerRadius: 5))
+                .opacity(enabled ? 1 : 0.38)
+                .onHover { hovered = $0 }
         }
     }
 }
