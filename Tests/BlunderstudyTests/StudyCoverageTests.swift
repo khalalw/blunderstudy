@@ -54,6 +54,38 @@ struct StudyCoverageTests {
         #expect(result.document?.original == nil)
     }
 
+    @Test func studySearchStaysVisibleAcrossGameCheckpoints() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        let study = try #require(Study(item: item, ply: 0, title: "Opening"))
+        try #require(library.saveStudy(study))
+        var query = LabSearch()
+        query.text = "Opening"
+        let visible = StudySearchRequest(query, in: library)
+        let revision = library.changeNumber
+        var job = GameAnalysis(item)
+        for ply in item.playerPlies {
+            let move = game.moves[ply].uci
+            let assessment = Assessment(best: move, bestLine: [move], playedLine: [move], verdict: "Fixture",
+                                        detail: "", stable: true, material: .init([], .clear, "Fixture"))
+            try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: ply, in: item)
+            library.checkpoint([job])
+            #expect(StudySearchRequest(query, in: library) == visible)
+        }
+        #expect(library.changeNumber > revision)
+        #expect(StudySearchRequest(LabSearch(), in: library) != visible)
+        var edited = study
+        edited.note = "Check the center."
+        try #require(library.saveStudy(edited))
+        let updated = StudySearchRequest(query, in: library)
+        #expect(updated != visible)
+        library.remove(item)
+        #expect(StudySearchRequest(query, in: library) != updated)
+    }
+
     @Test func wholeGameActionReopensAnnotationsWithoutDuplicatingTheGame() async throws {
         let library = Library()
         library.useTemporaryLibrary()
