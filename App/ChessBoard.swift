@@ -218,13 +218,14 @@ struct ChessBoard: View {
                     correction(square: attempted, target: false, size: size)
                 }
                 if let practiceMark, let highlight {
-                    practiceMark.badge.mark(highlight.to, side: side, size: size)
+                    practiceMark.badge.mark(highlight.to, side: side, size: size, padding: coordinateInset)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 } else if let quality, let highlight, highlight.to != warning?.winner {
                     let diameter = min(size * 0.48, max(16, size * 0.38))
                     QualityMark(quality: quality, diameter: diameter, onBoard: true)
-                        .position(badgeCenter(square: highlight.to, side: side, size: size, diameter: diameter))
+                        .position(badgeCenter(square: highlight.to, side: side, size: size,
+                                              diameter: diameter, padding: coordinateInset))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

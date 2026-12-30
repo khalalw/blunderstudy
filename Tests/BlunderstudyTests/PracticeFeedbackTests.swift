@@ -100,6 +100,27 @@ struct PracticeFeedbackTests {
         }
     }
 
+    @Test(arguments: BoardPerspective.allCases)
+    func moveBadgesKeepTheirCornerOffsetWithinTheBoardPadding(side: BoardPerspective) {
+        let size: CGFloat = 100
+        let diameter: CGFloat = 35
+        func center(_ cell: Int, padding: CGFloat = 20) -> CGPoint {
+            badgeCenter(square: side.square(at: cell), side: side, size: size, diameter: diameter, padding: padding)
+        }
+
+        let right = center(47) // h3 for White, a6 for Black
+        #expect(right.x == center(46).x + size)
+        #expect(right.x + diameter / 2 > 8 * size)
+        let corner = center(7)
+        #expect(corner.x == right.x)
+        #expect(corner.y + size == center(15).y)
+        #expect(corner.y < diameter / 2)
+
+        let tight = center(7, padding: 4)
+        #expect(tight.x + diameter / 2 == 8 * size + 4)
+        #expect(tight.y - diameter / 2 == -4)
+    }
+
     private struct Session: View {
         let library: Library
 
