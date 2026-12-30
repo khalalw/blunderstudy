@@ -335,22 +335,15 @@ struct PuzzlePlayer: View {
             started = uptime
         }
         .task(id: "\(revealing)-\(run.requestID?.uuidString ?? "")-\(connection?.uuidString ?? "")-\(retry)") {
-            guard !Task.isCancelled, connection == engine.interactiveSession, !takingBack, !revealing,
-                  practiceBoard?.outcome == nil, let id = run.requestID, canCheck else { return }
+            let check = PracticeAnswerCheck(library: library, engine: engine, decision: decision, connection: connection)
+            guard check.isCurrent, !takingBack, !revealing, practiceBoard?.outcome == nil,
+                  let id = run.requestID, canCheck else { return }
             error = nil
             do {
-                let result: Assessment
-                if let saved = decision.originalAnswer(for: run, in: library.analyses) {
-                    result = saved
-                } else if let proof = library.practice.answer?.mixed?.proof, let pending = run.pending,
-                   let move = decision.position.parse(pending) {
-                    result = try await engine.checkMixed(proof, decision: decision, move: move)
-                } else {
-                    result = try await engine.checkPuzzle(run, decision: decision, personal: personalPuzzle)
-                }
-                if !Task.isCancelled, connection == engine.interactiveSession { resolve(id, check: result) }
+                let result = try await check.puzzle(run, personal: personalPuzzle, mixed: library.practice.answer?.mixed?.proof)
+                if check.isCurrent { resolve(id, check: result) }
             } catch {
-                if !Task.isCancelled, connection == engine.interactiveSession { self.error = error.localizedDescription }
+                if check.isCurrent { self.error = error.localizedDescription }
             }
         }
     }

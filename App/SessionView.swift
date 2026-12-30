@@ -543,70 +543,13 @@ struct DecisionView: View {
     }
 
     private func checkAnswer(connection: UUID?) async {
-        guard !Task.isCancelled, connection == engine.interactiveSession,
-              (!history || retry > 0), let answer, answer.assessment == nil,
-              let uci = answer.uci, let move = position.parse(uci) else { return }
+        let check = PracticeAnswerCheck(library: library, engine: engine, decision: decision, connection: connection)
+        guard check.isCurrent, !history || retry > 0, let answer, answer.assessment == nil, answer.uci != nil else { return }
         analysisError = nil
-        if let puzzle = answer.puzzle {
-            guard retry > 0, engine.url != nil || puzzle.run.position(from: position)?.smallEnding == true else { return }
-            do {
-                let check: Assessment
-                if let saved = decision.originalAnswer(for: puzzle.run, in: library.analyses) {
-                    check = saved
-                } else {
-                    let personal = if case .game = answer.exercise { answer.pair == nil && answer.mixed == nil } else { false }
-                    check = try await engine.checkPuzzle(puzzle.run, decision: decision, personal: personal)
-                }
-                guard !Task.isCancelled, connection == engine.interactiveSession else { return }
-                let saved = library.edit {
-                    $0.recordDeferredPuzzle(check, for: answer.id, library: library.gamesByID, analyses: library.analyses)
-                }
-                let updated = unscored ? library.practice.answer : library.practice.attempts.last(where: { $0.id == answer.id })
-                if !saved || updated?.assessment == nil {
-                    analysisError = "The saved puzzle has changed or is unavailable."
-                }
-            } catch {
-                if !Task.isCancelled, connection == engine.interactiveSession { analysisError = error.localizedDescription }
-            }
-            return
-        }
-        let reviewing = answer.exercise.gameID != nil && answer.mixed == nil && answer.puzzleSet == nil
-        let solution: Assessment?
-        if reviewing {
-            solution = decision.savedReview(in: library.analyses)
-        } else if answer.puzzleSet != nil {
-            solution = PersonalPuzzles.solution(for: answer.exercise, games: library.gamesByID, analyses: library.analyses,
-                                                issuedIn: library.practice.active)
-        } else {
-            solution = nil
-        }
-        // A resumed answer from an earlier build may predate instant grading.
-        if let match = decision.originalAnswer(move, in: library.analyses) ?? solution?.matchingSolution(move) {
-            if !library.edit({ $0.record(match, for: answer.id, library: library.gamesByID, analyses: library.analyses) }) {
-                analysisError = "The result could not be saved."
-            }
-            return
-        }
-        guard engine.url != nil || (reviewing && position.smallEnding) else { return }
         do {
-            let assessment: Assessment
-            if let proof = answer.mixed?.proof {
-                assessment = try await engine.checkMixed(proof, decision: decision, move: move)
-            } else if reviewing {
-                assessment = try await engine.checkReview(solution, decision: decision, move: move)
-            } else {
-                assessment = try await engine.evaluate(position: position, initial: decision.initialFEN,
-                                                       prefix: decision.prefix, move: move, puzzleSolution: solution?.best)
-            }
-            if !Task.isCancelled, connection == engine.interactiveSession {
-                let saved = library.edit {
-                    $0.record(assessment, for: answer.id, library: library.gamesByID, analyses: library.analyses,
-                              disputed: library.isDisputed(answer.exercise))
-                }
-                if !saved { analysisError = "The result could not be saved." }
-            }
+            try await check.record(answer, retry: retry > 0, unscored: unscored)
         } catch {
-            if !Task.isCancelled, connection == engine.interactiveSession { analysisError = error.localizedDescription }
+            if check.isCurrent { analysisError = error.localizedDescription }
         }
     }
 
