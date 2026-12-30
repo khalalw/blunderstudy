@@ -541,12 +541,7 @@ struct BatchWorkerTests {
         #expect(reopened.nextAnalysis(engine: engine, hold: nil) == nil)
     }
 
-    @Test(arguments: [true, false])
-    func trainingOnlyRemoteMissNeedsLocalAgreement(agrees: Bool) async throws {
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let library = try await open()
-        let item = try game()
-        library.confirmImport([item], analyze: true)
+    private func simulatedMiss(agrees: Bool = true, localDisconnects: Int = 0) async throws -> (LocalEngine, BatchWorker, URL) {
         // Same WDL for both moves. Only the centipawn drop makes f3 a miss.
         let file = dir.appendingPathComponent("stockfish")
         let script = """
@@ -563,7 +558,12 @@ struct BatchWorkerTests {
                 *quit*) exit 0 ;;
                 go*|*'"search"'*)
                     case "$request" in
-                        *searchmoves*f2f3) root=f2f3; cp=\(agrees ? -180 : -20); : > "$0.checked" ;;
+                        *searchmoves*f2f3)
+                            root=f2f3; cp=\(agrees ? -180 : -20)
+                            count=0
+                            if [ -f "$0.checked" ]; then read -r count < "$0.checked"; fi
+                            echo $((count + 1)) > "$0.checked"
+                            if [ "$count" -lt \(localDisconnects) ]; then exit 1; fi ;;
                         *f2f3*) root=f2f3; cp=-180 ;;
                         *) root=e2e4; cp=0 ;;
                     esac
@@ -576,13 +576,23 @@ struct BatchWorkerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         let engine = LocalEngine(preferences: try #require(UserDefaults(suiteName: UUID().uuidString)))
         try await engine.connect(file)
-        defer { engine.disconnect() }
         let batch = BatchWorker(testExecutable: file, arguments: ["remote"], name: stub.name, digest: stub.digest)
+        return (engine, batch, file.appendingPathExtension("checked"))
+    }
+
+    @Test(arguments: [true, false])
+    func trainingOnlyRemoteMissNeedsLocalAgreement(agrees: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let (engine, batch, checked) = try await simulatedMiss(agrees: agrees)
+        defer { engine.disconnect() }
         engine.useBatchWorker(batch, plan: plan())
         let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
         await library.analyze(ticket, using: engine)
         #expect(engine.workerReturned == 1)
-        #expect(FileManager.default.fileExists(atPath: file.path + ".checked"))
+        #expect(FileManager.default.fileExists(atPath: checked.path))
         if agrees {
             let saved = try #require(library.analyses[item.id]?.results[0])
             #expect(saved.assessment.grade == nil && saved.assessment.trainingGrade == .miss)
@@ -595,6 +605,109 @@ struct BatchWorkerTests {
             let saved = try #require(library.analyses[item.id]?.results[0])
             #expect(saved.engine == engine.name && saved.assessment.trainingGrade == .sound)
         }
+    }
+
+    @Test(arguments: [1, 2])
+    func interruptedMacConfirmationKeepsThePrivatePool(localDisconnects: Int) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let (engine, batch, checked) = try await simulatedMiss(localDisconnects: localDisconnects)
+        defer { engine.disconnect() }
+        engine.useBatchWorker(batch, plan: BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
+            budgetUSDCents: 0, allowCompletedGames: true, persistent: true))
+        let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        await library.analyze(ticket, using: engine)
+        #expect(engine.remoteScreening && engine.workerNotice == nil && engine.backgroundSession == ticket.engineSession)
+        #expect(engine.workerReturned == 1)
+        if localDisconnects == 1 {
+            let saved = try #require(library.analyses[item.id]?.results[ticket.ply])
+            #expect(saved.engine.hasSuffix("verified locally") && engine.workerVerified == 1)
+            #expect(library.analysisProblem == nil)
+        } else {
+            #expect(try String(contentsOf: checked, encoding: .utf8) == "2\n")
+            #expect(engine.workerVerified == 0 && library.analyses[item.id]?.results.isEmpty == true)
+            #expect(library.analysisProblem?.contains("on this Mac stopped responding") == true)
+            library.retryAnalysis()
+            #expect(library.nextAnalysis(engine: engine, hold: nil) == ticket)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func cancelledOrPausedConfirmationKeepsWorkerConnected(pause: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item], analyze: true)
+        let (engine, batch, checked) = try await simulatedMiss(localDisconnects: 1)
+        defer { engine.disconnect() }
+        engine.useBatchWorker(batch, plan: plan())
+        let ticket = try #require(library.nextAnalysis(engine: engine, hold: nil))
+        let work = Task { await library.analyze(ticket, using: engine) }
+        defer { work.cancel() }
+        try await wait { FileManager.default.fileExists(atPath: checked.path) && engine.localRunning == 0 }
+        if pause { library.setAnalysis(.paused, for: [item]) }
+        else { work.cancel() }
+        await work.value
+        #expect(engine.workerReturned == 1 && engine.workerVerified == 0)
+        #expect(engine.remoteScreening && engine.backgroundSession == ticket.engineSession)
+        #expect(library.analysisProblem == nil && library.analyses[item.id]?.results.isEmpty == true)
+        #expect(library.analyses[item.id]?.state == (pause ? .paused : .queued))
+        #expect(try String(contentsOf: checked, encoding: .utf8) == "1\n")
+    }
+
+    @Test func failedWitnessConfirmationKeepsOriginalReviewAndPrivatePool() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        let saved = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["f2f3"], verdict: "",
+                               detail: "", stable: true, grade: .miss)
+        let old = ReviewedMove(assessment: saved, engine: "Fixture", checked: .distantPast)
+        let data = try JSONEncoder().encode(old)
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy["witnessCheck"] = nil
+        try job.record(JSONDecoder().decode(ReviewedMove.self, from: JSONSerialization.data(withJSONObject: legacy)),
+                       at: 0, in: item)
+        library.checkpoint([job])
+        let (engine, batch, _) = try await simulatedMiss(localDisconnects: 2)
+        defer { engine.disconnect() }
+        engine.useBatchWorker(batch, plan: plan())
+        let epoch = try #require(engine.backgroundSession)
+        let ticket = try #require(library.candidates(session: epoch, now: .now).witness(skipping: []))
+        await AnalysisJobs(library: library).recheckWitness(ticket, using: engine, remote: true)
+        let review = try #require(library.analyses[item.id]?.results[0])
+        #expect(review.witnessCheck == .unavailable && review.assessment == saved)
+        #expect(engine.remoteScreening && engine.backgroundSession == epoch)
+        #expect(engine.workerReturned == 1 && engine.workerVerified == 0)
+    }
+
+    @Test func failedMacConfirmationKeepsWorkerAndPreviouslyCheckedReply() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let game = try #require(PGN.parse(Data("1.f3 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .now)
+        library.confirmImport([item])
+        let (engine, batch, checked) = try await simulatedMiss(localDisconnects: 2)
+        defer { engine.disconnect() }
+        engine.useBatchWorker(batch, plan: plan())
+        let epoch = engine.backgroundSession
+        await #expect(throws: LocalEngine.LocalConfirmationFailure.self) {
+            try await library.buildReport(for: item, using: engine)
+        }
+        try #require(engine.remoteScreening && library.analyses[item.id]?.reportMove(at: 0) == nil)
+        try await library.checkMove(0, in: item, using: engine)
+        let saved = try #require(library.analyses[item.id]?.reportMove(at: 0))
+        // Interrupt both local attempts again for a recheck of the saved result.
+        try FileManager.default.removeItem(at: checked)
+        await #expect(throws: LocalEngine.LocalConfirmationFailure.self) {
+            try await library.checkMove(0, in: item, using: engine)
+        }
+        #expect(engine.remoteScreening && engine.backgroundSession == epoch && engine.workerNotice == nil)
+        #expect(engine.workerReturned == 3 && engine.workerVerified == 1)
+        #expect(library.reportingGames.isEmpty && library.analyses[item.id]?.reportMove(at: 0)?.checked == saved.checked)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))

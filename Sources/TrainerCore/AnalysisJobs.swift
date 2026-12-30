@@ -93,11 +93,8 @@ struct AnalysisJobs {
         } catch is CancellationError {
             // A suspended unit stays pending. The next task starts from its last committed move.
         } catch {
-            guard library.validScreen(ticket, engine) else { return }
-            if remote {
-                engine?.workerFailed(error)
-                return
-            }
+            guard library.validScreen(ticket, engine), !remote || sameSource(item) else { return }
+            if remote, engine?.workerFailed(error) == true { return }
             library.analysisFailed(error, during: .screen, ticket: ticket)
         }
     }
@@ -120,13 +117,12 @@ struct AnalysisJobs {
         } catch is CancellationError {
             return
         } catch {
-            if remote {
-                if library.validWitnessCheck(ticket, engine) { engine.workerFailed(error) }
-                return
-            }
+            guard library.validWitnessCheck(ticket, engine), !remote || sameSource(item) else { return }
+            if remote, engine.workerFailed(error) { return }
             // Only a failed local check can mark a historical line unavailable.
             await library.checkpoint {
-                guard library.validWitnessCheck(ticket, engine), var job = library.analyses[item.id] else { return [] }
+                guard library.validWitnessCheck(ticket, engine), !remote || sameSource(item),
+                      var job = library.analyses[item.id] else { return [] }
                 job.markWitnessCheckFailed(at: ply)
                 return [job]
             }
@@ -345,8 +341,7 @@ struct AnalysisJobs {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    guard useWorker, current() else { throw error }
-                    engine.workerFailed(error)
+                    guard useWorker, current(), engine.workerFailed(error) else { throw error }
                     throw CancellationError()
                 }
             }
@@ -399,7 +394,7 @@ struct AnalysisJobs {
                 // A hold can cancel the pool's task while the caller is
                 // still waiting. Finish on the Mac even if the hold lifts.
                 if error is CancellationError { allowRemote = false }
-                else { engine.workerFailed(error) }
+                else if !engine.workerFailed(error) { throw error }
                 continue
             }
             let committed = try await library.checkpoint {

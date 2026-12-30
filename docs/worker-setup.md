@@ -195,7 +195,7 @@ open ".build/Blunderstudy.app" --args --completed-game-worker "$cfg" --allow-com
 
 For a worker on your LAN, allow Blunderstudy to access the local network when macOS asks. If Settings keeps showing **Reconnecting** even though the Terminal comparison passed, check **System Settings → Privacy & Security → Local Network** for Blunderstudy.
 
-Settings counts running, returned and saved moves. Saving requires validation and identical local assessments for proposed misses. Disconnections resume work locally. Sleep closes sessions. Reapprove timed plans afterward. Ongoing plans reconnect after restart or wake and retry interruptions with empty handshakes.
+Settings counts running, returned and saved moves. Saving requires validation and identical local assessments for proposed misses. If Stockfish on the Mac times out or stops responding during confirmation, the Mac retries that check once and keeps the worker connected. If confirmation still fails, the proposed result stays unsaved. Choose **Retry** for background analysis or run the report or move check again. A worker disconnection still moves work to the Mac. Sleep closes sessions. Reapprove timed plans afterward. Ongoing plans reconnect after restart or wake and retry interruptions with empty handshakes.
 
 ## Public puzzle scans
 
