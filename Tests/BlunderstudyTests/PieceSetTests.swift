@@ -28,7 +28,7 @@ struct PieceSetTests {
     @Test func allPiecesRenderBeforeFallback() throws {
         #expect(PieceSet.allCases.map(\.rawValue) == [
             "Mellow", "Sahne", "Kosal", "MindTheCheck", "Classic Staunton",
-            "Modern Staunton", "MTC Staunton", "Meridian Shaded"
+            "Modern Staunton", "MTC Staunton", "Meridian Shaded", "Caliente", "Caliente Wood"
         ])
         for set in PieceSet.allCases {
             var drawings = Set<Data>()

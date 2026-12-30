@@ -189,6 +189,7 @@ struct BoardSquareContent: View {
     case mellow = "Mellow", sahne = "Sahne", kosal = "Kosal", mindTheCheck = "MindTheCheck"
     case classicStaunton = "Classic Staunton", modernStaunton = "Modern Staunton"
     case mtcStaunton = "MTC Staunton", meridianShaded = "Meridian Shaded"
+    case caliente = "Caliente", calienteWood = "Caliente Wood"
 
     static let defaultSet = PieceSet.mellow
 
