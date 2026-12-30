@@ -84,6 +84,13 @@ final class IdleAnalysisQueue {
         completed = nil
     }
 
+    // Completions can arrive faster than one pass through a large library.
+    // Finish assigning the open slots, then pick up all newly freed ones.
+    func refill(restart: Bool, run: @escaping @MainActor () async -> Void) {
+        if restart { unavailable() }
+        update((latest ?? 0) + 1, run: run)
+    }
+
     func update(_ revision: Int?, session: UUID? = nil, debounce: Duration = .zero,
                 run: @escaping @MainActor () async -> Void) {
         guard let revision else { stop(); return }
@@ -136,14 +143,20 @@ struct BackgroundAnalysis: ViewModifier {
 
     @State private var summary = QueueSummary()
     @State private var pool = AnalysisPool()
+    @State private var refills = IdleAnalysisQueue()
     @State private var scannedRevision: EndingScan?
     private struct SummaryRevision: Equatable {
         let revision: Int
         let reporting: Set<String>
     }
     private struct Schedule: Equatable {
-        let epoch: UUID?
         let revision, completions: Int
+        let policy: Policy
+    }
+    private struct Policy: Equatable {
+        let epoch: UUID?
+        let queueRevision: Int
+        let practice: Int
         let reporting: Set<String>
         let hold: AnalysisHold?
         let reduced: Bool
@@ -203,21 +216,22 @@ struct BackgroundAnalysis: ViewModifier {
         let watch = Self.pendingMurphy(library, enabled: maiaAvailable && canRunIdleAnalysis,
                                        reportPractice: reportPractice, hold: hold,
                                        engine: engine.name, session: engine.interactiveSession)
-        let schedule = Schedule(epoch: engine.backgroundSession, revision: library.changeNumber,
-            completions: pool.completions, reporting: library.reportingGames, hold: hold, reduced: reduced,
+        let policy = Policy(epoch: engine.backgroundSession, queueRevision: library.queueRevision,
+            practice: library.practiceChangeNumber, reporting: library.reportingGames, hold: hold, reduced: reduced,
             paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis],
             problems: [library.busy, library.analysisProblem, library.episodeProblem, library.mixedProblem, library.puzzleProblem],
             ready: library.ready, now: now)
+        let schedule = Schedule(revision: library.changeNumber, completions: pool.completions, policy: policy)
         let workspace = NSWorkspace.shared.notificationCenter
         let endingRevision = pending?.permitted(hold: hold)
         content
             .modifier(PuzzleRefillHost(library: library))
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
-            .task(id: SummaryRevision(revision: schedule.revision, reporting: schedule.reporting)) {
+            .task(id: SummaryRevision(revision: schedule.revision, reporting: policy.reporting)) {
                 let worker = Task.detached(priority: .utility) {
                     [summary, games = library.games, analyses = library.analyses,
-                     revisions = library.analysisRevisions, reporting = schedule.reporting] in
+                     revisions = library.analysisRevisions, reporting = policy.reporting] in
                     summary.refreshed(games: games, analyses: analyses, revisions: revisions, reporting: reporting)
                 }
                 let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
@@ -256,6 +270,7 @@ struct BackgroundAnalysis: ViewModifier {
             .onReceive(workspace.publisher(for: NSWorkspace.willSleepNotification)) { _ in
                 ranks.stop()
                 murphy.stop()
+                refills.unavailable()
                 pool.stop()
                 sleeping = true
                 hold = .sleeping
@@ -277,14 +292,17 @@ struct BackgroundAnalysis: ViewModifier {
                     now = .now
                 }
             }
-            .task(id: schedule, priority: .utility) {
+            .onChange(of: schedule, initial: true) { previous, current in
                 if monitoring { refresh() }
-                await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
-                            mixed: !mixedPaused, episodes: !episodesPaused, recheckWitnesses: canRunIdleAnalysis)
+                refills.refill(restart: previous.policy != current.policy) {
+                    await pool.update(library: library, engine: engine, hold: hold, reduced: reduced, puzzles: !puzzlesPaused,
+                                      mixed: !mixedPaused, episodes: !episodesPaused, recheckWitnesses: canRunIdleAnalysis)
+                }
             }
             .onDisappear {
                 ranks.stop()
                 murphy.stop()
+                refills.unavailable()
                 pool.stop()
             }
             .task(id: endingRevision, priority: .utility) {

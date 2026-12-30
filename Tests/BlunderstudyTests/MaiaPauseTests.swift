@@ -159,6 +159,29 @@ struct MaiaPauseTests {
         #expect(queue.task == nil)
     }
 
+    @Test func workerBurstFinishesSelectionButAChangeOfPolicyCancelsIt() async {
+        let queue = IdleAnalysisQueue()
+        var order = [String]()
+        queue.refill(restart: false) {
+            if order.isEmpty {
+                order.append("selecting")
+                for _ in 0..<24 {
+                    queue.refill(restart: false) { Issue.record("Concurrent selection") }
+                }
+                await Task.yield()
+                #expect(!Task.isCancelled)
+                order.append("assigned")
+            } else {
+                order.append("refilling")
+                queue.refill(restart: true) { order.append("paused") }
+                #expect(Task.isCancelled)
+            }
+        }
+        await queue.task?.value
+        await queue.task?.value
+        #expect(order == ["selecting", "assigned", "refilling", "paused"])
+    }
+
     @Test func pauseAndResumeWaitForTheOldProcessToTearDown() async {
         let queue = IdleAnalysisQueue()
         var order = [String]()

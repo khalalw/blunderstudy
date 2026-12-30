@@ -99,6 +99,7 @@ public final class AnalysisPool {
         }
         let local = free(localSlots), remote = free(remoteSlots)
         guard !local.isEmpty || !remote.isEmpty else { return }
+        let queueRevision = library.queueRevision
         let jobs = library.candidates(session: epoch, now: now)
         let allowed = Set(Kind.allCases.filter(enabled))
         let pending = running.values.map(\.ticket) + confirming.keys
@@ -109,7 +110,7 @@ public final class AnalysisPool {
                                      allowed: allowed, starting: nextKind,
                                      reserved: reserved, drawing: drawing, preparing: preparing)
         guard request == id, !Task.isCancelled, engine.backgroundSession == epoch,
-              jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
+              library.queueRevision == queueRevision, jobs.gameAnalysisActive == library.gameAnalysisActive else { return }
         for (slot, kind, ticket, next) in plan {
             guard running[slot] == nil, enabled(kind) else { continue }
             nextKind = next

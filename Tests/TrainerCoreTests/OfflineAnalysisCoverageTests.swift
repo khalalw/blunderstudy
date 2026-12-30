@@ -187,6 +187,35 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
+    @Test func resumingHigherPriorityWorkInvalidatesRefillsButMoveSavesDoNot() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let games = try (0..<12).map { i in
+            let text = "[Event \"Synthetic \(i)\"]\n\n1.e4 e5 2.Nf3 1-0"
+            let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+            return LibraryGame(game: game, side: .white, imported: Date(timeIntervalSince1970: Double(i)))
+        }
+        library.confirmImport(games, analyze: true)
+        library.setAnalysis(.paused, for: Array(games.suffix(10)))
+        let revision = library.queueRevision
+        func phase() -> AnalysisPhase? { .current(games: games, analyses: library.analyses, reporting: []) }
+        #expect(phase() == .players)
+        for game in games.prefix(2) {
+            var job = try #require(library.analyses[game.id])
+            for ply in game.playerPlies {
+                let move = game.game.moves[ply].uci
+                let result = Assessment(best: move, bestLine: [move], playedLine: [move], verdict: "Fixture",
+                                        detail: "", stable: true, material: .init([], .clear, "Fixture"))
+                try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: ply, in: game, screening: true)
+                library.checkpoint([job])
+                #expect(library.queueRevision == revision)
+            }
+        }
+        #expect(phase() == .replies)
+        library.setAnalysis(.queued, for: [games[11]])
+        #expect(phase() == .recent && library.queueRevision != revision)
+    }
+
     @Test func newestTenThenEveryPlayerMoveBeforeOlderRepliesAcrossRestart() async throws {
         try await withEngine { engine, folder in
             let file = folder.appendingPathComponent("priority.sqlite")

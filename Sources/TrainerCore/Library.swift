@@ -110,6 +110,9 @@ public final class Library {
     }
     /// Ending scans depend on published analyses, independent of practice saves.
     public private(set) var analysisChangeNumber = 0
+    /// Adding or resuming work can move the scheduler back to an earlier
+    /// phase. Ordinary saves within a game leave the current refill valid.
+    package private(set) var queueRevision = 0
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     package private(set) var analysisRevisions = [String: Int]()
@@ -956,6 +959,11 @@ extension Library {
     }
 
     private func publishAnalyses(_ changes: [GameAnalysis]) {
+        if changes.contains(where: { job in
+            guard job.state == .queued else { return false }
+            let prior = analyses[job.gameID]
+            return prior?.generation != job.generation || prior?.analyzesBothSides != job.analyzesBothSides
+        }) { queueRevision += 1 }
         for job in changes {
             #if os(macOS)
             if murphyWatchEnabled, observedPlies[job.gameID]?.contains(where: {
