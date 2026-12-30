@@ -362,6 +362,22 @@ private struct LabImporter: View {
     }
 }
 
+struct LabReplayControls: View {
+    @Binding var ply: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        // A held arrow can repeat before SwiftUI refreshes the disabled state.
+        HStack {
+            Button("Previous move") { ply = max(range.lowerBound, ply - 1) }
+                .disabled(ply == range.lowerBound).keyboardShortcut(.leftArrow, modifiers: [])
+            Text("\(ply - range.lowerBound) / \(range.upperBound - range.lowerBound)").monospacedDigit()
+            Button("Next move") { ply = min(range.upperBound, ply + 1) }
+                .disabled(ply == range.upperBound).keyboardShortcut(.rightArrow, modifiers: [])
+        }
+    }
+}
+
 struct LabSourceReplay: View {
     let seed: LabExercise
     let library: Library
@@ -385,11 +401,7 @@ struct LabSourceReplay: View {
                     .onChange(of: ply, initial: true) { _, value in
                         library.sawLabBoard(boardList[value], source: seed.source, screen: .source, ply: value, run: runID)
                     }
-                HStack {
-                    Button("Previous move") { ply -= 1 }.disabled(ply == 0).keyboardShortcut(.leftArrow, modifiers: [])
-                    Text("\(ply) / \(moves.count)").monospacedDigit()
-                    Button("Next move") { ply += 1 }.disabled(ply == moves.count).keyboardShortcut(.rightArrow, modifiers: [])
-                }
+                LabReplayControls(ply: $ply, range: 0...moves.count)
             } else if failed {
                 EmptyPane("Source unavailable", systemImage: "books.vertical")
             } else {

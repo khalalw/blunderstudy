@@ -17,6 +17,7 @@ struct ExplorerVisibilityTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(origin == .game, forKey: "play.browserHandoff")
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
         let play = OnlinePlay(defaults: defaults)
         let session = ExplorerSession(defaults: defaults)
         let library = Library()
@@ -33,8 +34,9 @@ struct ExplorerVisibilityTests {
         case .missingGame: "removed"
         case .localStudy, .localOpening: nil
         }
-        let browser = try ReferenceBrowser(side: .white, personal: personal, gameID: gameID, tree: AnalysisBoard(),
-                                           mode: 1, localOnly: origin == .localStudy)
+        let tree = try AnalysisBoard(game: game, ply: 0, continuation: origin == .localStudy ? ["e2e4"] : [])
+        let browser = ReferenceBrowser(side: .white, personal: personal, gameID: gameID, tree: tree,
+                                       mode: 1, localOnly: origin == .localStudy)
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 760),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let host = NSHostingView(rootView: browser.workspaceHost(WorkspaceNavigation()).defaultAppStorage(defaults)
@@ -51,6 +53,15 @@ struct ExplorerVisibilityTests {
             (host.accessibilityChildren() ?? []).contains { ($0 as AnyObject).accessibilityLabel?() == "Opening hidden" }
         }
         await refresh()
+        if origin == .localStudy {
+            for (arrow, square) in [(NSLeftArrowFunctionKey, "e2"), (NSRightArrowFunctionKey, "e4")] {
+                let old = host.replaySurface
+                try #require(try pressReplayArrow(arrow, in: window))
+                host.refreshHost()
+                try host.expectSlide(replacing: old, speed: .slow)
+                #expect(whyNotControl("\(square), White Pawn", in: host) != nil)
+            }
+        }
         #expect(play.locked == (origin == .game))
         #expect(host.segments(containing: "Masters") == nil)
         #expect(host.segments(containing: "Rated") == nil)

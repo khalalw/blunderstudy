@@ -13,11 +13,16 @@ func syntheticReplayPerformance() async throws {
         """, id: 123)
     let decisions = game.playerPlies.map { Exercise.game(game.id, $0) }
     try #require(decisions.count == 21)
-    for count in [0, 1_000, 5_000] {
+    // Unrelated attempts must not be rescanned when a view or reveal is saved.
+    for (count, attempts) in [(0, 0), (1_000, 0), (5_000, 0), (0, 50_000)] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("Replay.sqlite")
         var practice = Practice(), log = ObservationLog()
+        practice.attempts = (0..<attempts).map { i in
+            Attempt(id: UUID(), exercise: decisions[0], submitted: game.imported.addingTimeInterval(Double(i)),
+                    uci: "e2e4", san: "e4")
+        }
         practice.mixedViews = (0..<count).map { i in
             let at = game.imported.addingTimeInterval(Double(i))
             let index = i % decisions.count
@@ -39,10 +44,11 @@ func syntheticReplayPerformance() async throws {
                 times.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
             }
             let saved = try #require(store.snapshot(recover: true).practice)
+            try #require(saved.attempts.count == attempts)
             try #require(saved.mixedViews?.count == count + decisions.count)
             try #require(saved.measurements?.reveals.count == count + pass * decisions.count)
             times.sort()
-            print("Synthetic replay · \(count) prior views and reveals · pass \(pass) · ms median \(times[10]) p95 \(times[19])")
+            print("Synthetic replay · \(count) prior views and reveals · \(attempts) attempts · pass \(pass) · ms median \(times[10]) p95 \(times[19])")
         }
     }
 }

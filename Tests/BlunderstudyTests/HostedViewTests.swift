@@ -1,7 +1,38 @@
 import AppKit
 import Testing
+@testable import Blunderstudy
+
+// Dispatch through SwiftUI's shortcut registration without showing a window.
+@MainActor func pressReplayArrow(_ key: Int, in window: NSWindow,
+                                 modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) throws -> Bool {
+    if !isRepeat { window.contentView?.refreshHost() }
+    let character = String(try #require(Unicode.Scalar(key)))
+    let event = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]),
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: character, charactersIgnoringModifiers: character,
+        isARepeat: isRepeat, keyCode: key == NSLeftArrowFunctionKey ? 123 : 124))
+    return window.performKeyEquivalent(with: event)
+}
 
 extension NSView {
+    var replaySurface: ReplayLayer.Surface? {
+        if let overlay = self as? ReplayLayer.Surface { return overlay }
+        return subviews.lazy.compactMap { $0.replaySurface }.first
+    }
+
+    func expectSlide(replacing old: ReplayLayer.Surface? = nil, speed: ReplaySpeed,
+                     sourceLocation: SourceLocation = #_sourceLocation) throws {
+        if speed == .off || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(replaySurface == nil, sourceLocation: sourceLocation)
+            return
+        }
+        let surface = try #require(replaySurface, sourceLocation: sourceLocation)
+        #expect(surface !== old, sourceLocation: sourceLocation)
+        let slide = surface.layer?.sublayers?.last?.animation(forKey: "position")
+        #expect(slide?.duration == speed.duration, sourceLocation: sourceLocation)
+    }
+
     // Exercise the same named options and selection that VoiceOver uses.
     var segmentedGroups: [AnyObject] {
         func groups(in children: [Any]) -> [AnyObject] {

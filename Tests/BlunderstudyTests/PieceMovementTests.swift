@@ -83,16 +83,49 @@ struct PieceMovementTests {
         }
     }
 
-    private func withBoard(_ board: ChessBoard, mode: PieceMovement?, threats: ThreatDisplay?,
+    @Test func openingLookupKeepsTheBoardMountedThroughDragBackAndClick() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.e4 d5 2.exd5 Qxd5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        library.confirmImport([item])
+        let openings = OpeningsView(library: library, scope: ReportScope(pool: MaterialPool(item), days: 0))
+        try await withBoard(openings.environment(library), mode: .both, threats: nil,
+                            size: CGSize(width: 1140, height: 760)) { host in
+            try await host.pressSquare("e2", dragTo: "e4") {
+                // Inspect the drop before yielding the main actor to the lookup result.
+                #expect(whyNotControl("e4, White Pawn", in: host) != nil)
+                #expect(whyNotControl("Show games (1)", in: host)?.isAccessibilityEnabled?() == false)
+                #expect(host.replaySurface == nil)
+            }
+            try await host.waitForUI { whyNotControl("Show games (1)", in: host)?.isAccessibilityEnabled?() == true }
+            #expect(whyNotControl("e4, White Pawn", in: host) != nil)
+            #expect(host.replaySurface == nil)
+            let back = try #require(whyNotControl("Back", in: host))
+            try #require(back.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("e2, White Pawn", in: host) != nil }
+            try host.expectSlide(speed: .slow)
+
+            let previous = host.replaySurface
+            try await host.pressSquare("e2")
+            try await host.pressSquare("e4")
+            try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
+            try host.expectSlide(replacing: previous, speed: .slow)
+        }
+    }
+
+    private func withBoard(_ board: some View, mode: PieceMovement?, threats: ThreatDisplay?,
+                           size: CGSize = CGSize(width: 520, height: 520),
                            test: (NSView) async throws -> Void) async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         if let mode { defaults.set(mode.rawValue, forKey: PieceMovement.key) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
         let host = BoardEventHost(rootView: board.defaultAppStorage(defaults)
             .environment(\.threatDisplay, threats).environment(\.accessibilityEnabled, true))
-        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 520, height: 520),
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -3900, y: -3900), size: size),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
         window.alphaValue = 0.01
@@ -104,7 +137,8 @@ struct PieceMovementTests {
 }
 
 private extension NSView {
-    func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0) async throws {
+    func pressSquare(_ square: String, dragTo destination: String? = nil, drift: CGFloat = 0,
+                     onRelease: (() -> Void)? = nil) async throws {
         let window = try #require(window)
         func send(_ type: NSEvent.EventType, _ square: String) async throws {
             let frame = try #require(whyNotControl(square, in: self)?.accessibilityFrame?())
@@ -114,6 +148,10 @@ private extension NSView {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             NSApp.sendEvent(event)
+            if type == .leftMouseUp, let onRelease {
+                refreshHost()
+                onRelease()
+            }
             try await Task.sleep(for: .milliseconds(20))
             refreshHost()
         }

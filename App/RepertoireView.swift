@@ -131,12 +131,9 @@ private struct PreparationBoard: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let choice {
-                ChessBoard(position: entry.position.playing(choice), side: entry.position.turn, highlight: choice)
-            } else {
-                ChessBoard(position: entry.position, side: entry.position.turn,
-                           highlight: entry.example.item.game.moves[entry.example.ply - 1]) { choice = $0 }
-            }
+            ChessBoard(position: choice.map { entry.position.playing($0) } ?? entry.position, side: entry.position.turn,
+                       highlight: choice ?? entry.example.item.game.moves[entry.example.ply - 1],
+                       replayPly: choice == nil ? 0 : 1, play: choice == nil ? { choice = $0 } : nil)
             if let match = matches.first(where: { $0 == selected }) ?? matches.first,
                let study = chapter(match), library.canBrowse(study) {
                 chapterLinks(match, study: study)
@@ -215,8 +212,8 @@ private struct RecallView: View {
         let physical = TrainingTurn(id: turnID.uuidString, position: visible,
                                     phase: played == nil ? .answer : .feedback, play: action)
         TrainingLayout(inspectorWidth: 268, physical: physical) {
-            ChessBoard(position: visible, side: board.turn,
-                       highlight: played, play: action)
+            ChessBoard(position: visible, side: board.turn, highlight: played,
+                       replayPly: played == nil ? 0 : 1, play: action)
         } inspector: {
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(remaining) remaining").foregroundStyle(.secondary)

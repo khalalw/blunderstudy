@@ -404,7 +404,7 @@ struct ReferenceBrowser: View {
     private var positionSearch: some View {
         HStack(spacing: 18) {
             VStack {
-                ChessBoard(position: position, side: side, highlight: tree.lastMove,
+                ChessBoard(position: position, side: side, highlight: tree.lastMove, replayPly: tree.ply,
                            play: tree.canPlay ? { follow($0) } : nil)
                     .onChange(of: position, initial: true) { _, board in
                         Task { _ = try? await ReferencePuzzleStore.shared.expose(board) }
@@ -649,11 +649,11 @@ struct ReferenceBrowser: View {
                         }
                     }
                 HStack(spacing: 16) {
-                    Button("Previous", systemImage: "chevron.left") { ply -= 1 }.disabled(ply == 0)
-                        .keyboardShortcut(.leftArrow, modifiers: [])
+                    Button("Previous", systemImage: "chevron.left") { ply = max(0, ply - 1) }
+                        .disabled(ply == 0).keyboardShortcut(.leftArrow, modifiers: [])
                     Text("\(ply) / \(game.moves.count)").monospacedDigit()
-                    Button("Next", systemImage: "chevron.right") { ply += 1 }.disabled(ply == game.moves.count)
-                        .keyboardShortcut(.rightArrow, modifiers: [])
+                    Button("Next", systemImage: "chevron.right") { ply = min(game.moves.count, ply + 1) }
+                        .disabled(ply == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
                 }
             }
             VStack(alignment: .leading, spacing: 12) {

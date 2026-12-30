@@ -5,7 +5,6 @@ struct StudyVerificationTools: View {
     let library: Library
     let study: Study
     let item: LibraryGame?
-    let side: BoardPerspective
     @State private var selected: StudyVerificationMode?
 
     var body: some View {
@@ -20,8 +19,7 @@ struct StudyVerificationTools: View {
         }
         .workspaceDestination(item: $selected) { mode in
             if let position = study.position(in: item) {
-                VerificationBoard(library: library, studyID: study.id, path: study.path, initial: position,
-                                  side: side, mode: mode)
+                VerificationBoard(library: library, studyID: study.id, path: study.path, initial: position, mode: mode)
             }
         }
     }
@@ -32,7 +30,6 @@ private struct VerificationBoard: View {
     let studyID: UUID
     let path: [String]
     let initial: Position
-    let side: BoardPerspective
     let mode: StudyVerificationMode
     @Environment(LocalEngine.self) private var engine
     @Environment(\.isEnabled) private var enabled
@@ -57,7 +54,8 @@ private struct VerificationBoard: View {
             let physical = TrainingTurn(id: serial.uuidString, position: board,
                                         phase: done ? .feedback : action == nil ? .checking : .answer, play: action)
             TrainingLayout(inspectorWidth: 320, physical: physical) {
-                ChessBoard(position: board, side: side, highlight: current?.previous, play: action)
+                ChessBoard(position: board, side: initial.turn, highlight: current?.previous,
+                           replayPly: current?.ply ?? 0, play: action)
             } inspector: {
                 VStack(alignment: .leading, spacing: 16) {
                     WorkspaceBackButton(action: close)

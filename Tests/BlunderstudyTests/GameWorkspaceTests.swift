@@ -220,6 +220,40 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func moveListUpdatesOpponentAnalysisAndHidesItDuringPractice() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item], analyze: true)
+        var job = try #require(library.analyses[item.id])
+        let generation = job.generation
+        let line = try #require(SearchLine("info depth 12 score cp 0 wdl 0 1000 0 pv e7e5"))
+        let pair = ReviewStanding(Comparison(best: line, played: line, practiceTolerance: false))
+        let result = Assessment(best: line.root, bestLine: line.moves, playedLine: line.moves,
+                                verdict: "", detail: "", stable: true, grade: .sound,
+                                scores: .init(earlyBest: 1000, earlyPlayed: 1000, best: 1000, played: 1000, agreed: true),
+                                reviewEvidence: .init(early: pair, late: pair, playedWasBest: true))
+        try job.recordReply(.init(assessment: result, engine: "Fixture", checked: .now), at: 1, in: item, screening: true)
+        try #require(job.generation == generation)
+
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            let host = try #require(window.contentView)
+            let plain = "Move 1, black, e5, Clock 0:09:51"
+            let scored = "Move 1, black, e5, Best, White evaluation 0.0, Clock 0:09:51"
+            try await host.waitForUI { whyNotControl(plain, in: host) != nil }
+            library.checkpoint([job])
+            try await host.waitForUI { whyNotControl(scored, in: host) != nil }
+            let move = try #require(whyNotControl(scored, in: host))
+            try #require(move.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("e5, Black Pawn", in: host) != nil }
+
+            try #require(library.edit { $0.start(items: [.game(item.id, 2)], minutes: 0) })
+            try await host.waitForUI { whyNotControl(plain, in: host) != nil }
+            #expect(whyNotControl(scored, in: host) == nil)
+        }
+    }
+
     @Test func currentMissAndOpponentCommentFollowReplayButStayOutOfPractice() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -983,6 +1017,56 @@ struct GameWorkspaceTests {
             #expect(controls(window)["e1, White King, checkmate"] != nil)
             #expect(library.analyses[item.id]?.generation == job.generation)
             #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
+    @Test(arguments: [ReplaySpeed.slow, .off])
+    func analyzeSteppingFromTheSidebarAndPuzzleFeedback(speed: ReplaySpeed) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(speed.rawValue, forKey: "replaySpeed")
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        func step(_ window: NSWindow, side: BoardPerspective) async throws {
+            let host = try #require(window.contentView)
+            for (back, square) in [(true, "e7, Black Pawn"), (false, "e5, Black Pawn")] {
+                let old = host.replaySurface
+                try #require(try await key(window, back ? "\u{f702}" : "\u{f703}", code: back ? 123 : 124))
+                try host.expectSlide(replacing: old, speed: speed)
+                #expect(whyNotControl(square, in: host) != nil)
+                try expectBottom(side, in: controls(window))
+            }
+        }
+
+        let analysis = try AnalysisSession(AnalysisBoard(game: game, ply: 0, continuation: ["f2f3", "e7e5"]))
+        try await mounted(AnalysisBoardView(session: analysis, library: library), library: library, storage: defaults) { window in
+            try await step(window, side: .white)
+            #expect(analysis.tree.notation == ["1.f3", "e5"])
+        }
+
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 1)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 0, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        try #require(library.edit { $0.submit(game.moves[1], library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let result = Assessment(best: "e7e5", bestLine: ["e7e5"], playedLine: ["e7e5"],
+                                verdict: "Best", detail: "", stable: true, grade: .sound)
+        try #require(library.edit { $0.record(result, for: id, library: [item]) })
+        let session = try #require(library.practice.active)
+        try await mounted(SessionView(library: library, session: session, close: {}), library: library, storage: defaults) { window in
+            let host = try #require(window.contentView)
+            try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
+            let link = try #require(whyNotControl("Analyze from here", in: host))
+            try #require(link.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            try await step(window, side: .black)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl("Analyze from here", in: host) != nil)
+            #expect(library.practice.attempts.map(\.id) == [id])
         }
     }
 

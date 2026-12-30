@@ -180,7 +180,7 @@ struct AnalysisBoardView: View {
                 let side = perspective ?? (session.flipped ? BoardPerspective.black : .white)
                 ChessBoard(position: tree.position, side: side,
                            highlight: tree.lastMove, replayPly: tree.ply,
-                           sound: perspective == nil || gameReview ? .analysis : nil, immediateDrops: true,
+                           sound: perspective == nil || gameReview ? .analysis : nil,
                            play: tree.canPlay ? { play($0) } : nil)
                     .evaluationBar(boardScore, side: side)
             } inspector: {
@@ -293,21 +293,7 @@ struct AnalysisBoardView: View {
                     if let next = tree.continuations.first { play(next) }
                 }.keyboardShortcut(.rightArrow, modifiers: []).disabled(tree.continuations.isEmpty)
             }.labelStyle(.iconOnly).buttonStyle(DeskButton())
-            if tree.ply > 0 {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 4) {
-                            ForEach(Array(tree.notation.enumerated()), id: \.offset) { i, text in
-                                Button(text) { session.tree.goBack(to: i + 1) }
-                                    .buttonStyle(.plain).padding(.horizontal, 6).padding(.vertical, 5)
-                                    .background(i + 1 == tree.ply ? Desk.accent.opacity(0.17) : Desk.inset,
-                                                in: RoundedRectangle(cornerRadius: 4)).id(i)
-                            }
-                        }
-                    }
-                    .onChange(of: tree.ply, initial: true) { _, ply in proxy.scrollTo(ply - 1, anchor: .trailing) }
-                }
-            }
+            if tree.ply > 0 { AnalysisTrail(session: session) }
             let choices = tree.continuations
             if !choices.isEmpty {
                 HStack {
@@ -335,6 +321,28 @@ struct AnalysisBoardView: View {
 
     private func play(_ move: Move) {
         if !session.tree.play(move) { notice = "That move is unavailable." }
+    }
+}
+
+/// Observe the path here so incoming evaluations don't rebuild its notation.
+private struct AnalysisTrail: View {
+    let session: AnalysisSession
+
+    var body: some View {
+        let moves = session.tree.notation
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(moves.indices, id: \.self) { i in
+                        Button(moves[i]) { session.tree.goBack(to: i + 1) }
+                            .buttonStyle(.plain).padding(.horizontal, 6).padding(.vertical, 5)
+                            .background(i + 1 == moves.count ? Desk.accent.opacity(0.17) : Desk.inset,
+                                        in: RoundedRectangle(cornerRadius: 4)).id(i)
+                    }
+                }
+            }
+            .onChange(of: moves.count, initial: true) { _, ply in proxy.scrollTo(ply - 1, anchor: .trailing) }
+        }
     }
 }
 

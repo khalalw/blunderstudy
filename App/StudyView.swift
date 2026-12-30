@@ -474,7 +474,7 @@ private struct StudyEditor: View {
                 .id(study.path)
             Divider()
         }
-        StudyVerificationTools(library: library, study: study, item: item, side: side)
+        StudyVerificationTools(library: library, study: study, item: item)
         ending
         Button("Play this out") { sparring = try? AnalysisBoard(line: study.legalLine(in: item)) }
             .buttonStyle(DeskButton(wide: true))

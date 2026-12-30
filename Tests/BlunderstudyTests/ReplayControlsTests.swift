@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-import TrainerCore
+@testable import TrainerCore
 @testable import Blunderstudy
 
 struct ReplayControlsTests {
@@ -57,16 +57,61 @@ struct ReplayControlsTests {
         return window
     }
 
-    // Dispatch through SwiftUI's shortcut registration without showing a window.
-    @MainActor private func press(_ key: Int, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) throws -> Bool {
+    @MainActor @Test(arguments: [0...4, 12...16])
+    func heldArrowsRespectTheSourceAndHistoryBounds(range: ClosedRange<Int>) throws {
+        _ = NSApplication.shared
+        var ply = range.lowerBound + 2
+        let controls = LabReplayControls(ply: Binding(get: { ply }, set: { ply = $0 }), range: range)
+        let window = window(controls)
+        defer { window.contentView = nil }
         window.contentView?.refreshHost()
-        let character = String(try #require(Unicode.Scalar(key)))
-        let event = try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers.union([.function, .numericPad]),
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, characters: character, charactersIgnoringModifiers: character,
-            isARepeat: false, keyCode: key == NSLeftArrowFunctionKey ? 123 : 124))
-        return window.performKeyEquivalent(with: event)
+
+        // Dispatch every repeat against the same rendered buttons, including one past each end.
+        for (arrow, delta) in [(NSRightArrowFunctionKey, 1), (NSLeftArrowFunctionKey, -1)] {
+            let end = delta > 0 ? range.upperBound : range.lowerBound
+            while ply != end {
+                let expected = ply + delta
+                try #require(try pressReplayArrow(arrow, in: window, isRepeat: true))
+                try #require(ply == expected)
+            }
+            _ = try pressReplayArrow(arrow, in: window, isRepeat: true)
+            #expect(ply == end)
+        }
+    }
+
+    @MainActor @Test func repertoirePreviewAndUndoSlideTheSameReplyWithoutSaving() async throws {
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .now)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        let pool = MaterialPool(item)
+        let coverage = OpeningCoverage(games: [item], analyses: [:], practice: library.practice,
+                                       pool: pool, side: .black, days: nil)
+        let entry = try #require(coverage.entries.first)
+        let reply = try #require(entry.position.parse("c5"))
+        let chapter = try entry.makeChapter(adding: reply)
+        try #require(library.saveStudy(chapter))
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
+        let view = RepertoireView(library: library, scope: ReportScope(pool: pool, days: 0), side: .black, explore: { _ in })
+        let window = window(view.environment(library).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
+        defer { window.contentView = nil }
+        window.setContentSize(NSSize(width: 1140, height: 760))
+        let host = try #require(window.contentView)
+        try await host.waitForUI { whyNotControl("Try c5", in: host) != nil }
+
+        for (button, square) in [("Try c5", "c5"), ("Undo", "c7")] {
+            let previous = host.replaySurface
+            let control = try #require(whyNotControl(button, in: host))
+            try #require(control.accessibilityPerformPress?() == true)
+            host.refreshHost()
+            #expect(whyNotControl("\(square), Black Pawn", in: host) != nil)
+            try host.expectSlide(replacing: previous, speed: .slow)
+        }
+        #expect(library.practice.repertoire?[entry.id] == nil)
     }
 
     @MainActor @Test func todayKeyboardReplayReachesBothEnds() throws {
@@ -78,11 +123,74 @@ struct ReplayControlsTests {
         let window = window(RecentBoard(item: item, library: library))
         defer { window.contentView = nil }
 
-        #expect(try !press(NSLeftArrowFunctionKey, in: window))
+        #expect(try !pressReplayArrow(NSLeftArrowFunctionKey, in: window))
         for key in [NSRightArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey] {
-            for _ in game.moves { #expect(try press(key, in: window)) }
-            #expect(try !press(key, in: window))
+            for _ in game.moves { #expect(try pressReplayArrow(key, in: window)) }
+            #expect(try !pressReplayArrow(key, in: window))
         }
+    }
+
+    @MainActor @Test func reviewRefreshKeepsTheSlideAndReversingReplacesIt() async throws {
+        let game = try #require(PGN.parse(Data("1.e4 d5 2.exd5 Qxd5 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .now)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
+        let review = GameReview(item: item, library: library, startPly: 2, back: {})
+        let window = window(review.environment(LocalEngine(preferences: defaults))
+            .environment(library).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
+        window.setContentSize(NSSize(width: 1140, height: 760))
+        window.setFrameOrigin(NSPoint(x: -3900, y: -3900))
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        let host = try #require(window.contentView)
+        // Check the submitted animations directly so the test needs no frame-rate threshold.
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        host.refreshHost()
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(host.replaySurface == nil)
+            return
+        }
+        let forward = try #require(host.replaySurface)
+        let layers = try #require(forward.layer?.sublayers)
+        try #require(layers.count == 2)
+        let slide = try #require(layers[1].animation(forKey: "position") as? CABasicAnimation)
+        #expect(slide.duration == ReplaySpeed.slow.duration)
+        #expect(layers[0].animation(forKey: "opacity") != nil && layers[0].opacity == 0)
+        #expect(layers[0].position == layers[1].position)
+        let origin = try #require((slide.fromValue as? NSValue)?.pointValue)
+        #expect(origin.x < layers[1].position.x && origin.y < layers[1].position.y)
+        library.revealedSolution(.game(item.id, 1))
+        host.refreshHost()
+        #expect(host.replaySurface === forward)
+        #expect(forward.layer?.sublayers?.last === layers[1])
+        #expect(layers[1].animation(forKey: "position") === slide)
+
+        try #require(try pressReplayArrow(NSLeftArrowFunctionKey, in: window))
+        host.refreshHost()
+        let reverse = try #require(host.replaySurface)
+        #expect(reverse !== forward)
+        let capture = try #require(reverse.layer?.sublayers?.first)
+        let piece = try #require(reverse.layer?.sublayers?.last)
+        #expect(capture.opacity == 1)
+        #expect(piece.position == origin)
+
+        // Only the capture fade may finish. Neither the old slide's cancellation
+        // nor the nominal duration should remove the paused piece.
+        piece.speed = 0
+        for layer in layers { layer.removeAllAnimations() }
+        try await host.waitForUI { capture.animation(forKey: "opacity") == nil }
+        #expect(host.replaySurface === reverse)
+        #expect(piece.animation(forKey: "position") != nil)
+        piece.speed = 1
+        try await host.waitForUI { host.replaySurface == nil }
+        #expect(whyNotControl("e4, White Pawn", in: host) != nil)
+        #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
     }
 
     @MainActor @Test func puzzleHistoryShortcutsStepAndJumpWithinThePlayedLine() throws {
@@ -91,27 +199,27 @@ struct ReplayControlsTests {
         defer { window.contentView = nil }
         let left = NSLeftArrowFunctionKey, right = NSRightArrowFunctionKey
 
-        #expect(try !press(right, in: window))
-        #expect(try !press(right, in: window, modifiers: .command))
-        #expect(try press(left, in: window))
+        #expect(try !pressReplayArrow(right, in: window))
+        #expect(try !pressReplayArrow(right, in: window, modifiers: .command))
+        #expect(try pressReplayArrow(left, in: window))
         #expect(rewind.distance == 1 && rewind.locked)
-        #expect(try press(left, in: window, modifiers: .command))
+        #expect(try pressReplayArrow(left, in: window, modifiers: .command))
         #expect(rewind.distance == 3 && rewind.locked)
-        #expect(try !press(left, in: window))
-        #expect(try !press(left, in: window, modifiers: .command))
-        #expect(try press(right, in: window))
+        #expect(try !pressReplayArrow(left, in: window))
+        #expect(try !pressReplayArrow(left, in: window, modifiers: .command))
+        #expect(try pressReplayArrow(right, in: window))
         #expect(rewind.distance == 2 && rewind.locked)
-        #expect(try press(right, in: window, modifiers: .command))
+        #expect(try pressReplayArrow(right, in: window, modifiers: .command))
         #expect(rewind.distance == 0 && !rewind.locked)
 
         // During playback even the shortcuts normally available mid-line must be disabled.
-        #expect(try press(left, in: window))
-        #expect(try press(left, in: window))
+        #expect(try pressReplayArrow(left, in: window))
+        #expect(try pressReplayArrow(left, in: window))
         rewind.play()
         let playback = try #require(rewind.playback)
         for key in [left, right] {
-            #expect(try !press(key, in: window))
-            #expect(try !press(key, in: window, modifiers: .command))
+            #expect(try !pressReplayArrow(key, in: window))
+            #expect(try !pressReplayArrow(key, in: window, modifiers: .command))
         }
         #expect(rewind.playback == playback && rewind.locked)
     }

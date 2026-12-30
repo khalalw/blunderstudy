@@ -215,7 +215,9 @@ Use **Merge PGN** in the destination study to add returned branches and annotati
 
 Open **Library → Repertoire → New opening** or assign a side under **Lines** in a study. Choose **Train this line**, select your side and pick a line, branches or the whole chapter. **Rehearse** is unscored. **Schedule reviews** adds selected replies to Today. Any eligible saved reply counts for recall. A different move can be good chess and still miss the recall prompt. Removing branches can restart or remove affected reviews.
 
-For openings you actually face, use **Progress → Openings**. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result. Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
+For openings you actually face, use **Progress → Openings**. When you play a move from your games, the board updates immediately. You can choose the next reply once the game list refreshes. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result.
+
+Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
 
 ### Beyond preparation
 
@@ -258,6 +260,8 @@ For timed games press **Start clock** when ready. Switching apps keeps the clock
 ## Customize the board
 
 Preview pieces and squares under **Settings → Board**. The defaults are Mellow and Dusk. Adjust coordinates, replay speed and arrow color. **Evaluation bar** shows available scores in Analyze and game review. **Move sounds** covers replay, Analyze and Sparring. Both start off. Use **Focus mode** on supported boards to hide panels.
+
+**Replay speed** controls single steps forward and backward in game review, Analyze, puzzles, studies and opening lines. Choose **Off** or turn on macOS **Reduce Motion** to change positions instantly. Dragging a piece moves it once. Jumping several moves goes straight to the selected position.
 
 Under **Move pieces**, choose **Click only** to click a piece and then its destination, **Drag only** to drag it there, or **Both** (the default). This setting applies to mouse and trackpad moves across the app.
 

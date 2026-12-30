@@ -92,7 +92,11 @@ public final class Library {
     public private(set) var gamesByID: [String: LibraryGame] = [:]
     public private(set) var practice = Practice() {
         didSet {
-            reviewSources = practice.reviewSources
+            // Replay saves share the unchanged arrays. Only issued exercises
+            // and deferred attempts can change which reviews are protected.
+            if oldValue.active?.items != practice.active?.items || oldValue.attempts != practice.attempts {
+                reviewSources = practice.reviewSources
+            }
             practiceChangeNumber += 1
             #if os(macOS)
             if murphyWatchEnabled, let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {

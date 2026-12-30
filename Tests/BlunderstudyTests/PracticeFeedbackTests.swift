@@ -185,6 +185,8 @@ struct PracticeFeedbackTests {
             $0.submit(game.moves[2], library: [item])
             if let id = $0.answer?.id { $0.record(miss, for: id, library: [item]) }
         })
+        host.refreshHost()
+        try host.expectSlide(speed: .slow)
         let id = try #require(library.practice.answer?.id)
         let due = try #require(library.practice.dueDate(exercise))
         try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }

@@ -164,15 +164,11 @@ private struct WhyNotView: View {
         // move handler, prompt or LED target ever follows the analysis board.
         let idle = physical.map { TrainingTurn(id: $0.id, position: $0.position, phase: .feedback) }
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: idle) {
-            if let showing {
-                let replay = showing.replay
-                ChessBoard(position: replay.position, side: question.side, highlight: replay.highlight,
-                           replayPly: replay.current, lessonMoves: showing.arrows, lessonInk: replyInk, inspectPieces: true)
-                    .environment(\.playingSolution, playback != nil)
-            } else {
-                ChessBoard(position: visible, side: question.side,
-                           highlight: move, play: play)
-            }
+            let replay = showing?.replay
+            ChessBoard(position: visible, side: question.side, highlight: replay == nil ? move : replay?.highlight,
+                       replayPly: replay?.current ?? (move == nil ? 0 : 1),
+                       lessonMoves: showing?.arrows ?? [], lessonInk: replyInk, inspectPieces: showing != nil, play: play)
+                .environment(\.playingSolution, playback != nil)
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
                 WorkspaceBackButton("Back to feedback", wide: true, action: close)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Testing
 @testable import TrainerCore
@@ -5,6 +6,36 @@ import Testing
 
 @MainActor
 struct SolvedPuzzleTests {
+    @Test func manualPuzzleHistoryAnimatesOnlyThePlayedPrefix() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample("sample-03")
+        let decision = try #require(Decision(exercise, library: []))
+        let run = PuzzleRun(line: ["d5e7", "g8h8", "e7c8"], ply: 2)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
+        let prompt = PuzzlePlayer(library: library, exercise: exercise, decision: decision, run: run, next: {})
+        let host = NSHostingView(rootView: prompt.defaultAppStorage(defaults)
+            .environment(library).environment(LocalEngine(preferences: defaults)).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1140, height: 820),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { whyNotControl("h8, Black King", in: host) != nil }
+        for (back, square) in [(true, "g8, Black King, in check"), (true, "d5, White Knight"), (false, "e7, White Knight")] {
+            let old = host.replaySurface
+            try #require(try pressReplayArrow(back ? NSLeftArrowFunctionKey : NSRightArrowFunctionKey, in: window))
+            host.refreshHost()
+            try host.expectSlide(replacing: old, speed: .slow)
+            #expect(whyNotControl(square, in: host) != nil)
+            #expect(!accessiblePracticeText(host).contains("Nxc8"))
+        }
+        #expect(library.practice.attempts.isEmpty)
+    }
+
     @Test func personalPickReasonRequiresTheMatchingAnswerAndStaysOffBlindRetries() throws {
         let game = try #require(PGN.parse(Data("1.e4 c5 2.Nf3 d6 1-0".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)

@@ -467,7 +467,6 @@ struct GameReview: View {
     @State private var reportMode = false
     @State private var blind = [Int]()
     @State private var whyNot: WhyNotQuestion?
-    @State private var detailHeight: CGFloat?
 
     var body: some View {
         if let index = blind.first, let decision = Decision(.game(item.id, index), library: library.gamesByID),
@@ -657,10 +656,8 @@ struct GameReview: View {
         }
     }
 
-    // Keep at least two clocked moves visible. Short reviews give their unused space
-    // back to the list, and a longer explanation scrolls independently of the board.
     private func moveDetails(at index: Int) -> some View {
-        ScrollView {
+        MoveDetails(index: index) {
             VStack(alignment: .leading, spacing: 12) {
                 if game.positions[index].turn == item.side {
                     ReviewMenu(library: library, exercise: .game(item.id, index))
@@ -684,12 +681,7 @@ struct GameReview: View {
                 if let error { Text(error).font(.caption) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { detailHeight = $0 }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: detailHeight)
-        .layoutPriority(1)
-        .id(index)
     }
 
     private func savedReview(_ review: ReviewedMove, at index: Int) -> some View {
@@ -731,6 +723,9 @@ struct GameReview: View {
 
     private var moveList: some View {
         let clocks = game.replayClocks
+        let showAnalysis = library.showsOpeningNames
+        let version = showAnalysis ? library.analysisVersion(for: item.id) : nil
+        let analysis = showAnalysis ? job : nil
         let offset = game.positions[0].turn == .black ? 1 : 0
         let rows = game.moves.isEmpty ? 0 : (game.moves.count + offset + 1) / 2
         return ScrollViewReader { proxy in
@@ -749,7 +744,9 @@ struct GameReview: View {
                                 .accessibilityHidden(true)
                             ForEach([white, white + 1], id: \.self) { index in
                                 if game.moves.indices.contains(index) {
-                                    moveCell(index, clock: clocks[index])
+                                    GameMoveCell(item: item, index: index, clock: clocks[index], selected: ply == index + 1,
+                                                 showAnalysis: showAnalysis, version: version, job: analysis, go: go)
+                                        .equatable()
                                 } else {
                                     Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                                 }
@@ -767,12 +764,79 @@ struct GameReview: View {
         }
     }
 
-    private func moveCell(_ index: Int, clock: String?) -> some View {
-        let quality = library.showsOpeningNames ? game.quality(at: index, analysis: job) : nil
-        let review = library.showsOpeningNames && job?.disputed(index) == false ? job?.reportMove(at: index) : nil
+    private func cancel() {
+        work?.cancel()
+        work = nil
+        checking = false
+    }
+
+    private func go(_ target: Int) {
+        cancel()
+        line = nil
+        error = nil
+        ply = min(max(0, target), game.moves.count)
+    }
+
+    private func evaluate() {
+        guard let index = selectedIndex else { return }
+        checking = true
+        line = nil
+        error = nil
+        work = Task {
+            do {
+                try await library.checkMove(index, in: item, using: engine)
+            } catch is CancellationError {
+                // Navigation or changed analysis superseded this check.
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+            if !Task.isCancelled { checking = false }
+        }
+    }
+}
+
+// Measure the explanation locally. As commentary arrives it can resize the
+// scroll area without rebuilding the board or the move list.
+private struct MoveDetails<Content: View>: View {
+    let index: Int
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: height)
+        .layoutPriority(1)
+        .id(index)
+    }
+}
+
+private struct GameMoveCell: View, Equatable {
+    let item: LibraryGame
+    let index: Int
+    let clock: String?
+    let selected: Bool
+    let showAnalysis: Bool
+    let version: Int?
+    let job: GameAnalysis?
+    let go: (Int) -> Void
+
+    // A step changes selection on just two cells. A new analysis publication
+    // can change earlier badges even when the job generation stays the same.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item.id == rhs.item.id && lhs.item.imported == rhs.item.imported &&
+            lhs.index == rhs.index && lhs.clock == rhs.clock && lhs.selected == rhs.selected &&
+            lhs.showAnalysis == rhs.showAnalysis && lhs.version == rhs.version
+    }
+
+    var body: some View {
+        let game = item.game
+        let quality = showAnalysis ? game.quality(at: index, analysis: job) : nil
+        let review = job?.disputed(index) == false ? job?.reportMove(at: index) : nil
         let mover = game.positions[index].turn
         let score = review?.assessment.replayEvaluation(mover: mover)
-        let selected = ply == index + 1
         let san = game.san[index]
         let number = String(game.positions[index].fullmoveNumber)
         let chance = review == nil ? nil : game.missedChance(at: index, analysis: job)
@@ -804,36 +868,6 @@ struct GameReview: View {
         .buttonStyle(.plain)
         .accessibilityLabel(descriptions.compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func cancel() {
-        work?.cancel()
-        work = nil
-        checking = false
-    }
-
-    private func go(_ target: Int) {
-        cancel()
-        line = nil
-        error = nil
-        ply = min(max(0, target), game.moves.count)
-    }
-
-    private func evaluate() {
-        guard let index = selectedIndex else { return }
-        checking = true
-        line = nil
-        error = nil
-        work = Task {
-            do {
-                try await library.checkMove(index, in: item, using: engine)
-            } catch is CancellationError {
-                // Navigation or changed analysis superseded this check.
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
-            if !Task.isCancelled { checking = false }
-        }
     }
 }
 

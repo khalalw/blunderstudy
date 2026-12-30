@@ -624,7 +624,7 @@ struct ReferenceTurn: View {
         let play: ((Move) -> Void)? = answerMove != nil ? answerMove :
             canExplore ? { explore($0, from: frame.position) } : nil
         return ChessBoard(position: frame.position, side: board.turn, highlight: frame.lastMove,
-                   replayPly: frame.ply, immediateDrops: true,
+                   replayPly: frame.ply,
                    hintSquare: hint?.from, inspectPieces: review, play: play)
             .environment(\.playingSolution, playback != nil)
             .transformEnvironment(\.practiceMark) { if replying { $0 = .correct } }
@@ -940,11 +940,13 @@ struct ReferenceTurn: View {
         WorkspaceBackButton("Back to solution", wide: true) { original = nil }
         Text("Source game").font(.title3.bold())
         HStack {
-            Button("Previous") { originalPly -= 1 }.disabled(originalPly == 0).keyboardShortcut(.leftArrow, modifiers: [])
+            Button("Previous") { originalPly = max(0, originalPly - 1) }
+                .disabled(originalPly == 0).keyboardShortcut(.leftArrow, modifiers: [])
             Spacer()
             Text("\(originalPly) / \(game.moves.count)").monospacedDigit()
             Spacer()
-            Button("Next") { originalPly += 1 }.disabled(originalPly == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
+            Button("Next") { originalPly = min(game.moves.count, originalPly + 1) }
+                .disabled(originalPly == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
         }
         AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
             try AnalysisBoard(line: LabLine.reference(game, at: originalPly))

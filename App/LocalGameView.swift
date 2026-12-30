@@ -44,7 +44,7 @@ struct LocalGameView: View {
                        practice: game.sparring != nil, allowsFocus: allowsFocus, focusClock: focusClock) {
             ChessBoard(position: preview?.position ?? tree.position, side: game.side, highlight: preview?.move ?? tree.lastMove,
                        replayPly: tree.ply, sound: game.sparring == nil ? nil : .sparring,
-                       immediateDrops: true, play: game.myTurn ? { game.play($0) } : nil)
+                       play: game.myTurn ? { game.play($0) } : nil)
         } inspector: {
             if let opponent = game.sparring {
                 SparringPanel(game: $game, opponent: opponent, close: close, failure: $failure)

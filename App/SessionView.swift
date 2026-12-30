@@ -374,7 +374,7 @@ struct DecisionView: View {
                                     previous: answering ? decision.previous : nil,
                                     lastMove: answering ? decision.previousMove : nil, play: action)
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: !history, physical: history ? nil : physical) {
-            board(replay: replay, before: rewound, replyTree: replyTree, answerMove: action, boardFlash: boardFlash)
+            board(visible: visible, replay: replay, before: rewound, replyTree: replyTree, answerMove: action, boardFlash: boardFlash)
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
                 if history {
@@ -511,36 +511,35 @@ struct DecisionView: View {
         }
     }
 
-    @ViewBuilder private func board(replay: Replay?, before: Bool, replyTree: AnalysisBoard?,
-                                    answerMove: ((Move) -> Void)?, boardFlash: PracticeFlash?) -> some View {
-        if let replay, let answer {
-            let play: ((Move) -> Void)? = replyTree?.canPlay == true ? {
-                if let replyTree { explore($0, tree: replyTree, answer: answer, replay: replay) }
-            } : nil
-            ChessBoard(position: returning ? position : replay.position, side: position.turn,
-                       highlight: returning ? nil : replay.highlight, replayPly: returning ? 0 : replay.current,
-                       quality: history || solutionRevealed ? feedbackMark(replay.current) : nil,
-                       lessonMoves: solutionRevealed && replay.current == 0 && playback == nil &&
-                           line == answer.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
-                       inspectPieces: true, play: play)
-                .environment(\.playingSolution, playback != nil)
-                .practiceFlash(boardFlash) {
-                    // A one-move decision hands off to a new board in PuzzlePlayer.
-                    // Slide back on this board while it still has the submitted frame.
-                    let delay = opening.settlingDelay
-                    if delay > .zero {
-                        returning = true
-                        defer { returning = false }
-                        try await Task.sleep(for: delay)
-                        try Task.checkCancellation()
-                    }
-                    takeBack()
-                }
+    private func board(visible: Position, replay: Replay?, before: Bool, replyTree: AnalysisBoard?,
+                       answerMove: ((Move) -> Void)?, boardFlash: PracticeFlash?) -> some View {
+        let play: ((Move) -> Void)?
+        if let replay, let answer, let replyTree, replyTree.canPlay {
+            play = { explore($0, tree: replyTree, answer: answer, replay: replay) }
         } else {
-            ChessBoard(position: before ? decision.previous ?? position : position, side: position.turn,
-                       highlight: before ? nil : decision.previousMove, replayPly: before ? -1 : 0,
-                       play: answerMove)
+            play = answerMove
         }
+        // Keep the prompt mounted through feedback so a click slides once and a drag stays put.
+        let highlight = replay == nil && !before ? decision.previousMove : replay?.highlight
+        let ply = replay?.current ?? (before ? -1 : 0)
+        return ChessBoard(position: returning ? position : visible, side: position.turn,
+                          highlight: returning ? nil : highlight, replayPly: returning ? 0 : ply,
+                          quality: history || solutionRevealed ? feedbackMark(ply) : nil,
+                          lessonMoves: solutionRevealed && replay?.current == 0 && playback == nil &&
+                              line == answer?.assessment?.bestLine ? confirmedTactic?.moves ?? [] : [],
+                          inspectPieces: replay != nil, play: play)
+            .environment(\.playingSolution, playback != nil)
+            .practiceFlash(boardFlash) {
+                // Slide back before the retry hands off to a new board in PuzzlePlayer.
+                let delay = opening.settlingDelay
+                if delay > .zero {
+                    returning = true
+                    defer { returning = false }
+                    try await Task.sleep(for: delay)
+                    try Task.checkCancellation()
+                }
+                takeBack()
+            }
     }
 
     private func checkAnswer(connection: UUID?) async {

@@ -22,6 +22,7 @@ struct ReportSnapshot<Filter: Equatable, Output: Sendable, Content: View>: View 
     let revision: Int
     let filter: Filter
     var loading: LocalizedStringKey? = nil
+    var keepPreviousWhileLoading = false
     let compute: @Sendable () async -> Output
     @ViewBuilder let content: (Output) -> Content
 
@@ -39,10 +40,11 @@ struct ReportSnapshot<Filter: Equatable, Output: Sendable, Content: View>: View 
         // SwiftUI starts just the latest revision if more saves arrived.
         let active = running.flatMap { $0.filter == filter ? $0 : nil } ?? request
         Group {
-            if let cached, cached.0.filter == filter {
+            if let cached, cached.0.filter == filter || keepPreviousWhileLoading {
                 // Screening saves each move separately. Keep the current report interactive
                 // until its replacement is ready so every save doesn't dim the whole page.
                 content(cached.1)
+                    .disabled(cached.0.filter != filter)
             } else {
                 ProgressView { if let loading { Text(loading) } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

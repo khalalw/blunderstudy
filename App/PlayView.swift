@@ -277,7 +277,7 @@ struct OnlineRoom: View {
                 }
             } else {
                 ChessBoard(position: game.position, side: side, highlight: game.moves.last,
-                           immediateDrops: true, showsCheck: false, showsTargets: false,
+                           showsCheck: false, showsTargets: false,
                            play: canMove ? { move in
                                guard play.game?.id == game.id, play.game?.moves.count == game.moves.count else { return }
                                play.send(.move(move, .screen))
