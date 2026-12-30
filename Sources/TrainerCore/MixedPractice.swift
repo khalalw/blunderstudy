@@ -124,33 +124,27 @@ public struct MixedDeck: Sendable {
         self.mode = mode
         let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
-        let schedule = practice.schedule
-        let puzzles = Set(practice.attempts.filter { $0.puzzle != nil }.map(\.exercise))
-        let retired = Set(practice.ambiguousPuzzles.compactMap(key))
-        var blocked = practice.labProtectedBoards.union(excluding.compactMap(key))
-        blocked.formUnion(practice.familyHolds(at: now).compactMap(key))
-        let usedGames = Set(excluding.compactMap(\.gameID))
-        for (exercise, reminder) in schedule where reminder.due > now || puzzles.contains(exercise) {
-            if let value = key(exercise) { blocked.insert(value) }
-        }
+        // A due puzzle belongs to its puzzle deck even if the position also qualifies here.
+        let puzzles = Set(practice.attempts.compactMap { $0.puzzle == nil ? nil : $0.exercise })
+        let exclusions = DeckExclusions(practice, in: index, at: now, excluding: excluding, reserveEvenWhenDue: puzzles)
         lazy var seen = Set(practice.attempts.compactMap { key($0.exercise) } +
                             (practice.mixedViews ?? []).compactMap { key($0.exercise) })
         var picks = [Pick]()
         var checked = 0, qualified = 0, several = 0
-        for item in games where !usedGames.contains(item.id) {
+        for item in games where !exclusions.excludedGames.contains(item.id) {
             guard let job = analyses[item.id], let reviews = job.mixed else { continue }
             for (ply, review) in reviews where review.current && !job.disputed(ply) {
                 let exercise = Exercise.game(item.id, ply)
-                let reminder = schedule[exercise]
+                let reminder = exclusions.schedule[exercise]
                 guard (item.automaticPractice || reminder?.manual == true), !practice.mixedDisputed(exercise) else { continue }
                 checked += 1
-                guard let proof = review.qualified, let key = key(exercise), !retired.contains(key) else { continue }
+                guard let proof = review.qualified, let key = key(exercise), !exclusions.retiredBoards.contains(key) else { continue }
                 if proof.uniqueness == nil {
                     several += 1
                     if mode == .precision { continue }
                 }
                 qualified += 1
-                guard !blocked.contains(key), exercise.eligibleForStudy(in: index, analyses: analyses) else { continue }
+                guard !exclusions.blockedBoards.contains(key), exercise.eligibleForStudy(in: index, analyses: analyses) else { continue }
                 let board = item.game.positions[ply]
                 picks.append(Pick(exercise: exercise, key: key, kind: proof.kind,
                                   phase: MixedSample.phase(board, ply: ply), original: review.original,
