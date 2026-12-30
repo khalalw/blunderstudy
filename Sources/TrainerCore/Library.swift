@@ -592,7 +592,7 @@ public final class Library {
     }
 
     public func beginToday(_ plan: TodayPlan) async -> Bool {
-        guard ready, busy == nil, practice.active == nil, practice.daily == nil, !Task.isCancelled, plan.library == ObjectIdentifier(self)
+        guard ready, busy == nil, !practice.hasSavedSession, !Task.isCancelled, plan.library == ObjectIdentifier(self)
         else { return false }
         if let preview = plan.daily { return await beginMixedToday(plan, preview: preview) }
         var current = plan

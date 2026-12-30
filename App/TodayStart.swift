@@ -150,7 +150,7 @@ struct TodayStart: View {
 
     private var canStartReview: Bool {
         !Task.isCancelled && enabled && library.ready && library.busy == nil && library.pending == nil &&
-            library.practice.active == nil && library.practice.daily == nil
+            !library.practice.hasSavedSession
     }
 
     private func startReview(_ activity: DueActivity) async {

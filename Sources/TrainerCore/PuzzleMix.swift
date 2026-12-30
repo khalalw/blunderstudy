@@ -110,11 +110,11 @@ extension Library {
                         store: ReferencePuzzleStore = .shared, prepared: MixPreview? = nil) async throws -> MixTurn? {
         try Task.checkCancellation()
         finishPendingWrite()
-        guard ready, busy == nil, practice.active == nil, practice.daily == nil else { throw MixError.changed }
+        guard ready, busy == nil, !practice.hasSavedSession else { throw MixError.changed }
         let snapshot = practiceSnapshot
         func check() throws {
             try Task.checkCancellation()
-            guard snapshot == practiceSnapshot, busy == nil, practice.active == nil, practice.daily == nil else { throw MixError.changed }
+            guard snapshot == practiceSnapshot, busy == nil, !practice.hasSavedSession else { throw MixError.changed }
         }
         let now = Date.now
         let preview = prepared.flatMap {
