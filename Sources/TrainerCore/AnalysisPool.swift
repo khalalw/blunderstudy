@@ -83,17 +83,20 @@ public final class AnalysisPool {
                        recheckWitnesses: Bool = true, now: Date = .now) async {
         guard !Task.isCancelled else { return }
         engine.updatePool(hold: hold, reduced: reduced)
-        guard hold == nil, let epoch = engine.backgroundSession, library.ready,
-              library.busy == nil, library.analysisProblem == nil else { stop(); return }
+        let schedule = library.analysisSchedule
+        guard hold == nil, let epoch = engine.backgroundSession, schedule.canStart(.screen, in: library) else {
+            stop()
+            return
+        }
         func enabled(_ kind: Kind) -> Bool {
-            if kind != .screen && (library.temporary || library.practice.active != nil || library.labBlocksBackgroundWork) { return false }
-            return switch kind {
+            let requested = switch kind {
             case .screen: true
-            case .episode: episodes && library.episodeProblem == nil
-            case .mixed: mixed && library.mixedProblem == nil
-            case .puzzle: puzzles && library.puzzleProblem == nil
-            case .witness: recheckWitnesses && library.practice.daily == nil
+            case .episode: episodes
+            case .mixed: mixed
+            case .puzzle: puzzles
+            case .witness: recheckWitnesses
             }
+            return requested && schedule.canStart(kind, in: library)
         }
         let worker = library.temporary ? nil : engine.screeningWorker
         let localSlots = 0..<engine.workerCount
@@ -276,13 +279,7 @@ struct AnalysisCandidates: Sendable {
             let kind = kinds[start]
             start = (start + 1) % kinds.count
             guard remaining.contains(kind) else { continue }
-            let ticket: AnalysisTicket? = switch kind {
-            case .screen: nil
-            case .episode: episode(skipping: preparing)
-            case .puzzle: puzzle(skipping: preparing)
-            case .mixed: mixed(skipping: preparing)
-            case .witness: witness(skipping: preparing)
-            }
+            let ticket = preparation(kind, skipping: preparing)
             guard let ticket else { remaining.remove(kind); continue }
             slots.removeFirst()
             choices.append((slot, kind, ticket, start))
@@ -302,6 +299,16 @@ struct AnalysisCandidates: Sendable {
             }
         }
         return (choices, false)
+    }
+
+    func preparation(_ kind: Kind, skipping: Set<String>) -> AnalysisTicket? {
+        switch kind {
+        case .screen: nil
+        case .episode: episode(skipping: skipping)
+        case .puzzle: puzzle(skipping: skipping)
+        case .mixed: mixed(skipping: skipping)
+        case .witness: witness(skipping: skipping)
+        }
     }
 
     // Never put a partially reviewed game back in the player screening queue.

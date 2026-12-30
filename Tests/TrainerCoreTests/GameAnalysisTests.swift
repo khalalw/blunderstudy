@@ -55,6 +55,32 @@ struct GameAnalysisTests {
         return ReviewedMove(assessment: result, engine: "Fixture", checked: item.imported)
     }
 
+    @Test func preparationFailuresStayLocalAndTableWaitsFollowTheGame() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let item = try game()
+        library.confirmImport([item])
+        let schedule = library.analysisSchedule
+        let ticket = AnalysisTicket(gameID: item.id, ply: 1, generation: UUID(), engineSession: session)
+        #expect(AnalysisPool.Kind.allCases.allSatisfy { schedule.canStart($0, in: library) })
+        schedule.failed(LabError.invalid, during: .mixed, ticket: ticket)
+        #expect(!schedule.canStart(.mixed, in: library))
+        #expect(schedule.canStart(.puzzle, in: library) && schedule.canStart(.screen, in: library))
+        library.retryMixed()
+        #expect(schedule.canStart(.mixed, in: library))
+
+        schedule.failed(LabError.unavailable, during: .puzzle, ticket: ticket)
+        #expect(library.needsPracticeTables && library.puzzleProblem == nil)
+        #expect(library.candidates(session: session, now: .now).waitingForTables == [.game(item.id, 1)])
+        library.remove(item)
+        #expect(!library.needsPracticeTables)
+
+        schedule.failed(LabError.invalid, during: .screen, ticket: ticket)
+        #expect(AnalysisPool.Kind.allCases.allSatisfy { !schedule.canStart($0, in: library) })
+        library.retryAnalysis()
+        #expect(AnalysisPool.Kind.allCases.allSatisfy { schedule.canStart($0, in: library) })
+    }
+
     @Test func opponentBackfillPreservesVerifiedPuzzleAndReviewHistory() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let item = try GameReportTests().example(side: .white)

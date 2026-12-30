@@ -80,7 +80,7 @@ public final class Library {
     public internal(set) var games: [LibraryGame] = [] {
         didSet {
             gamesByID = games.indexed
-            clearedNewestAt = nil
+            analysisSchedule.gamesChanged()
             #if os(macOS)
             if murphyWatchEnabled {
                 murphyScannedEngine = nil
@@ -126,7 +126,6 @@ public final class Library {
     /// Idle results include finished games, rechecks and saved puzzle proofs.
     /// Individual moves in a running job cannot unlock a personal puzzle.
     private(set) var puzzleInputsRevision = 0
-    @ObservationIgnored private var clearedNewestAt: Int?
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
     package private(set) var analysisRevisions = [String: Int]()
@@ -143,10 +142,11 @@ public final class Library {
         analyses[id] == nil ? nil : analysisRevisions[id, default: 0]
     }
 
-    public private(set) var analysisProblem: String?
-    public private(set) var mixedProblem: String?
-    public private(set) var puzzleProblem: String?
-    public private(set) var episodeProblem: String?
+    let analysisSchedule = AnalysisSchedule()
+    public var analysisProblem: String? { analysisSchedule.analysisProblem }
+    public var mixedProblem: String? { analysisSchedule.mixedProblem }
+    public var puzzleProblem: String? { analysisSchedule.puzzleProblem }
+    public var episodeProblem: String? { analysisSchedule.episodeProblem }
     var drafts = [String: BackgroundDraft]()
 
     public func draftScores(for item: LibraryGame, using engine: LocalEngine) -> [Int: Double] {
@@ -177,7 +177,6 @@ public final class Library {
 
     private var reportRequests = [String: ReviewRequest]()
     public var reportingGames: Set<String> { Set(reportRequests.keys) }
-    private var waitingForTables: Set<Exercise> = []
     public private(set) var ready = false
     public internal(set) var busy: String?
     public var problem: String?
@@ -528,8 +527,8 @@ public final class Library {
             analysisRevisions[id] = nil
             drafts[id] = nil
         }
-        waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }
-        if !hasQueuedAnalysis { analysisProblem = nil }
+        analysisSchedule.remove(deleted)
+        if !hasQueuedAnalysis { retryAnalysis() }
     }
 
     @discardableResult
@@ -830,55 +829,25 @@ extension Library {
         checkpoint([job])
     }
 
-    public func retryMixed() { mixedProblem = nil }
-    public func retryPuzzles() { puzzleProblem = nil }
+    public func retryMixed() { analysisSchedule.mixedProblem = nil }
+    public func retryPuzzles() { analysisSchedule.puzzleProblem = nil }
+    public func retryEpisodes() { analysisSchedule.episodeProblem = nil }
     public func retryTables() {
-        if !waitingForTables.isEmpty { puzzleInputsRevision += 1 }
-        waitingForTables.removeAll()
+        if needsPracticeTables { puzzleInputsRevision += 1 }
+        analysisSchedule.retryTables()
     }
-    public var needsPracticeTables: Bool { !waitingForTables.isEmpty }
-
-    public func retryEpisodes() { episodeProblem = nil }
-
-    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> GameAnalysis? {
-        guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
-              reportRequests.isEmpty, engine == nil || engine?.backgroundSession == ticket.engineSession,
-              let job = analyses[ticket.gameID], job.generation == ticket.generation, job.state == .idle,
-              !job.disputed(ticket.ply) else { return nil }
-        if gameAnalysisActive {
-            guard puzzle, let item = gamesByID[ticket.gameID], job.fullyChecked(in: item) else { return nil }
-            // Validating a running puzzle on every refill must not re-sort the
-            // library. Only new queue work or a released answer can reopen the
-            // newest phase while the game list stays the same.
-            let revision = queueRevision + practiceChangeNumber
-            if clearedNewestAt != revision {
-                guard AnalysisPhase.current(games: games, analyses: analyses, reporting: [],
-                                            reviewSources: reviewSources) != .recent else { return nil }
-                clearedNewestAt = revision
-            }
-        }
-        return job
-    }
+    public var needsPracticeTables: Bool { !analysisSchedule.waitingForTables.isEmpty }
 
     func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
-        guard ready, !temporary, practice.daily == nil, let job = preparationJob(ticket, engine) else { return false }
-        return job.needsWitnessCheck(at: ticket.ply) &&
-            !needsReviewSource(ticket.gameID, ply: ticket.ply)
+        analysisSchedule.validWitnessCheck(ticket, engine, in: self)
     }
 
     func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> Bool {
-        guard let job = preparationJob(ticket, engine, puzzle: puzzle), job.results[ticket.ply] != nil,
-              let item = gamesByID[ticket.gameID] else { return false }
-        let key = Exercise.game(item.id, ticket.ply)
-        return !waitingForTables.contains(key) &&
-            (item.automaticPractice || practice.schedule[key]?.manual == true)
+        analysisSchedule.validPreparation(ticket, engine, in: self, puzzle: puzzle)
     }
 
     public func nextEpisode(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
-        guard ready, busy == nil, !temporary, analysisProblem == nil,
-              episodeProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
-              let session = engine.backgroundSession else { return nil }
-        return candidates(session: session, now: now).episode(skipping: skipping)
+        analysisSchedule.next(.episode, in: self, engine: engine, now: now, skipping: skipping)
     }
 
     public func prepareEpisode(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
@@ -886,10 +855,7 @@ extension Library {
     }
 
     public func nextPuzzle(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
-        guard ready, busy == nil, !temporary, analysisProblem == nil,
-              puzzleProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
-              let session = engine.backgroundSession else { return nil }
-        return candidates(session: session, now: now).puzzle(skipping: skipping)
+        analysisSchedule.next(.puzzle, in: self, engine: engine, now: now, skipping: skipping)
     }
 
     public func preparePuzzle(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
@@ -897,10 +863,7 @@ extension Library {
     }
 
     public func nextMixed(engine: LocalEngine, now: Date = .now, skipping: Set<String> = []) -> AnalysisTicket? {
-        guard ready, busy == nil, !temporary, analysisProblem == nil,
-              mixedProblem == nil, practice.active == nil, !labBlocksBackgroundWork,
-              let session = engine.backgroundSession else { return nil }
-        return candidates(session: session, now: now).mixed(skipping: skipping)
+        analysisSchedule.next(.mixed, in: self, engine: engine, now: now, skipping: skipping)
     }
 
     public func prepareMixed(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
@@ -917,22 +880,9 @@ extension Library {
         try await analysisJobs.checkMoment(exercise, using: engine)
     }
 
-    public func retryAnalysis() { analysisProblem = nil }
+    public func retryAnalysis() { analysisSchedule.analysisProblem = nil }
 
     private var analysisJobs: AnalysisJobs { AnalysisJobs(library: self) }
-
-    func analysisFailed(_ error: Error, during kind: AnalysisPool.Kind, ticket: AnalysisTicket) {
-        if kind != .screen, case LabError.unavailable = error {
-            waitingForTables.insert(.game(ticket.gameID, ticket.ply))
-            return
-        }
-        switch kind {
-        case .screen, .witness: analysisProblem = error.localizedDescription
-        case .episode: episodeProblem = error.localizedDescription
-        case .puzzle: puzzleProblem = error.localizedDescription
-        case .mixed: mixedProblem = error.localizedDescription
-        }
-    }
 
     /// Prepare from committed state, without a suspension between checking
     /// the ticket, reading sibling results and submitting the new snapshot.
@@ -985,7 +935,7 @@ extension Library {
         } catch {
             if pendingWrite?.write === write {
                 pendingWrite = nil
-                analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
+                analysisSchedule.analysisProblem = "Couldn’t save analysis. \(error.localizedDescription)"
                 problem = analysisProblem
             }
             return false
@@ -995,7 +945,7 @@ extension Library {
     private func publish(_ changes: [GameAnalysis]) {
         revision += 1
         publishAnalyses(changes)
-        if !hasQueuedAnalysis { analysisProblem = nil }
+        if !hasQueuedAnalysis { retryAnalysis() }
     }
 
     private func publishAnalyses(_ changes: [GameAnalysis]) {
@@ -1042,14 +992,14 @@ extension Library {
     }
 
     func nextAnalysis(session: UUID, excluding: Set<Exercise> = []) -> AnalysisTicket? {
-        guard ready, busy == nil, analysisProblem == nil, hasQueuedAnalysis else { return nil }
+        guard analysisSchedule.canStart(.screen, in: self), hasQueuedAnalysis else { return nil }
         return candidates(session: session, now: .now).screen(excluding: excluding)
     }
 
     func candidates(session: UUID, now: Date) -> AnalysisCandidates {
         AnalysisCandidates(games: games, reporting: reportingGames, analyses: analyses, drafts: drafts, practice: practice,
-                           reviewSources: reviewSources, gameAnalysisActive: gameAnalysisActive, waitingForTables: waitingForTables,
-                           session: session, now: now)
+                           reviewSources: reviewSources, gameAnalysisActive: gameAnalysisActive,
+                           waitingForTables: analysisSchedule.waitingForTables, session: session, now: now)
     }
 
     public func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
@@ -1059,19 +1009,7 @@ extension Library {
     }
 
     func validScreen(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
-        guard !Task.isCancelled, ready, busy == nil, analysisProblem == nil,
-              reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
-              let job = analyses[ticket.gameID], job.state == .queued, job.generation == ticket.generation,
-              let item = gamesByID[ticket.gameID] else { return false }
-        if ticket.isDraft {
-            guard job.analyzesBothSides, item.game.positions.indices.contains(ticket.ply) else { return false }
-            if let sources = reviewSources[item.id],
-               !job.canScreen(ticket.ply, in: item, protecting: sources),
-               !job.canScreen(ticket.ply - 1, in: item, protecting: sources) { return false }
-            let previous = drafts[item.id]
-            return previous?.session != ticket.engineSession || previous?.attempted(ticket.ply) != true
-        }
-        return job.canScreen(ticket.ply, in: item, protecting: reviewSources[item.id])
+        reportRequests[ticket.gameID] == nil && analysisSchedule.validScreen(ticket, engine, in: self)
     }
 
     func analyze(_ ticket: AnalysisTicket, engineName: String, engine: LocalEngine? = nil,
