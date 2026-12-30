@@ -14,6 +14,9 @@ Apple silicon · macOS 15 or later · Free
 
 ## Why Blunderstudy
 
+> **understudy** *(noun)* An actor who learns another actor’s lines in case they need to step in.<br>
+> **blunderstudy** *(noun)* A chess player who learns the right line one game too late.
+
 Lichess and Chess.com are great for playing and analyzing. The hard part is knowing what to practice next. Blunderstudy takes care of that and works alongside them.
 
 - **It starts with your games.** Stockfish finds your mistakes, and they become your practice.
