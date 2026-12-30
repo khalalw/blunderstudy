@@ -4,7 +4,7 @@ import Testing
 
 struct WinningCommentTests {
     private let pinSetup = "4k2r/5ppp/3p4/4p3/8/8/5PPP/4R1K1 w k - 0 1"
-    private let pin = "f4 attacks the e5 pawn. It can’t take on f4 because the rook on e1 pins it to the king."
+    private let pin = "f4 attacks the e5 pawn. That pawn can’t take on f4 because the rook on e1 pins it to the king."
     private let attack = "f4 attacks the pinned pawn on e5, which can’t take on f4."
 
     @Test func theCaptureMustMatchBothTheAttackerAndThePinnedPiece() throws {
@@ -108,7 +108,7 @@ struct WinningCommentTests {
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let decision = try #require(Decision(.game(item.id, 0), library: [item]))
-        let knight = "Nf3 attacks the e5 knight. It can’t take on f3 because the rook on e1 pins it to the king."
+        let knight = "Nf3 attacks the e5 knight. That knight can’t take on f3 because the rook on e1 pins it to the king."
         #expect(game.reviewExplanation(at: 0, analysis: nil) == knight)
         let assessment = Assessment(best: "g1f3", bestLine: ["g1f3"], playedLine: ["f2f4"],
                                     verdict: "", detail: "", stable: true, grade: .sound,

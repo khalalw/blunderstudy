@@ -329,6 +329,24 @@ struct ReviewChangeTests {
             "The better move, Bxa6, wins a knight. You were winning, but now the position is equal.")
     }
 
+    @Test func betterMoveNamesThePinnedPieceThatCannotCapture() throws {
+        let entry = try item("""
+        [SetUp "1"]
+        [FEN "4k2r/5ppp/3p4/4p3/8/8/5PPP/4R1K1 w k - 0 1"]
+
+        1.h3 O-O 1/2-1/2
+        """, side: .white)
+        var job = GameAnalysis(entry)
+        // Both searches identify the miss but disagree on the size of White's advantage.
+        let result = try assessment("h2h3 e8g8", "f2f4 e8g8", before: "cp 250", early: "cp 350")
+        try record(result, at: 0, in: entry, job: &job)
+        try #require(job.grade(at: 0) == .miss)
+        for inReport in [false, true] {
+            let note = try #require(entry.game.reviewNote(at: 0, analysis: job, inReport: inReport))
+            #expect(note.text == "f4 was better. It attacks the e5 pawn. That pawn can’t take on f4 because the rook on e1 pins it to the king.")
+        }
+    }
+
     @Test func betterMoveUsesItsOwnBoardAndSavedDefense() throws {
         for (pgn, best, action) in [
             ("""

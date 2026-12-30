@@ -74,7 +74,7 @@ extension MoveComment {
         let victim = TacticalOpportunity.role(after.pieces[pin.target])
         let target = squareName(pin.target)
         guard captured != nil else {
-            return "\(san) attacks the \(target) \(victim). It can’t take on \(destination) because \(name(pin.pinner)) pins it to the king."
+            return "\(san) attacks the \(target) \(victim). That \(victim) can’t take on \(destination) because \(name(pin.pinner)) pins it to the king."
         }
         let idea = "\(san) attacks the pinned \(victim) on \(target), which can’t take on \(destination)."
         let take = inGame ? "In the game, \(line[1].san) took the \(victim) after \(line[0].san)."
