@@ -167,7 +167,9 @@ A comment can name a better move even when the move you played stays out of **Ke
 
 After **7.b4**, for example, **7…Bb6** gets “Moves the bishop away from the b4 pawn.” [See the position](images/review-bb6-after.png).
 
-Capture notes name the piece taken before explaining a follow-up. Quiet moves can guard a fork square, add a defender, free a bishop or bring the rooks together. For example, **Rd2** can clear d1 for the rook on e1. If the front rook can attack the pawn on d6 both now and after doubling, the note names that pawn. Otherwise it names the file. A gain needs a line that shows what happens after the reply.
+Capture notes name the piece taken before explaining a follow-up. Quiet moves can guard a fork square, add a defender, free a bishop or bring the rooks together. A gain needs a line that shows what happens after the reply.
+
+For example, **Rd2** can clear d1 for the rook on e1. If the front rook can attack the pawn on d6 both now and after doubling, the note names that pawn. When **Red1** doubles the rooks, the note names d6 only if the file is half-open and the front rook can still legally take the pawn. Otherwise it names the file.
 
 A move can uncover a second attack on a piece that was already under pressure. For a discovered check, the note can name the piece whose line opened. For a double check, it can name both checkers and explain why the king must move.
 

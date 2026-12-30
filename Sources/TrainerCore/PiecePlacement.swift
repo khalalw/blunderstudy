@@ -36,8 +36,15 @@ extension MoveComment {
                 }
                 if file {
                     let action = board[b] == rook ? "doubles the rooks" : "lines up the rook and queen"
-                    let description = rookFile(a) ?? "\(squareName(a).prefix(1))-file"
-                    ideas.append("\(action) on the \(description)")
+                    let openFile = rookFile(a)
+                    let front = white ? max(a, b) : min(a, b)
+                    if board[b] == rook, openFile != nil, let next = after.afterPass,
+                       let attack = pawnAttack(from: front, among: next.legalMoves) {
+                        ideas.append("\(action) against \(name(attack.to))")
+                    } else {
+                        let description = openFile ?? "\(squareName(a).prefix(1))-file"
+                        ideas.append("\(action) on the \(description)")
+                    }
                 } else {
                     ideas.append("connects the rooks on \(squareName(a)) and \(squareName(b))")
                 }
@@ -56,6 +63,15 @@ extension MoveComment {
         return ideas.isEmpty ? nil : "\(san) \(ideas.joined(separator: " and "))."
     }
 
+    private func pawnAttack(from rook: Int, among moves: [Move]) -> Move? {
+        let white = before.turn == .white
+        let pawn: Character = white ? "p" : "P"
+        return moves.first {
+            $0.from == rook && $0.to % 8 == rook % 8 && (white ? $0.to > rook : $0.to < rook) &&
+                after.pieces[$0.to] == pawn
+        }
+    }
+
     /// The route must work on the current board and survive at least one
     /// legal reply without either rook losing material on its square.
     private func doublingPlan(replies: [Move]) -> (partner: Int, target: Int?)? {
@@ -64,11 +80,7 @@ extension MoveComment {
         guard advances, let next = after.afterPass, after.native.firstMate == nil else { return nil }
         let path = stride(from: move.from, through: move.to, by: white ? 8 : -8)
         let moves = next.legalMoves
-        let pawn: Character = white ? "p" : "P"
-        let attack = moves.first {
-            $0.from == move.to && $0.to % 8 == move.to % 8 && (white ? $0.to > move.to : $0.to < move.to) &&
-                after.pieces[$0.to] == pawn
-        }
+        let attack = pawnAttack(from: move.to, among: moves)
         func safe(_ doubled: Position) -> Bool {
             let captures = doubled.legalMoves
             return !doubled.canTakeAttacker(move.from, replies: captures) &&
@@ -86,7 +98,7 @@ extension MoveComment {
                 guard safe(doubled) else { continue }
                 guard let attack else { return (follow.from, nil) }
                 // One reply may move or shield the pawn while another leaves it under pressure.
-                if doubled.pieces[attack.to] == pawn, doubled.legalThreats(to: attack.to).contains(attack) {
+                if doubled.pieces[attack.to] == after.pieces[attack.to], doubled.legalThreats(to: attack.to).contains(attack) {
                     return (follow.from, attack.to)
                 }
                 if fallback == nil { fallback = follow.from }
