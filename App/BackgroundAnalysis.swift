@@ -324,6 +324,7 @@ struct BackgroundAnalysis: ViewModifier {
 struct AnalysisBar: View {
     let library: Library
     @Environment(LocalEngine.self) private var engine
+    @Environment(EngineConnection.self) private var connection: EngineConnection?
     @Environment(\.analysisHold) private var hold
     @Environment(\.queueSummary) private var summary
 
@@ -349,16 +350,20 @@ struct AnalysisBar: View {
 
     var body: some View {
         let queued = summary.queued, paused = summary.paused
-        if !queued.isEmpty || !paused.isEmpty || library.analysisProblem != nil {
+        let hasQueue = !queued.isEmpty || !paused.isEmpty || library.analysisProblem != nil
+        let needsPermission = !library.temporary && connection?.workerNeedsPermission == true
+        if hasQueue || needsPermission {
             HStack(spacing: 12) {
                 Image(systemName: "cpu").foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    let games = Desk.count(queued.count + paused.count, "game")
-                    let moves = summary.remaining
-                    Text(phase).font(.headline)
-                    Text("\(games) left  ·  Your moves \(moves.player)  ·  Opponent moves \(moves.opponent)")
-                        .monospacedDigit()
-                        .accessibilityLabel("\(games) left, \(moves.player) of your moves and \(moves.opponent) opponent moves remaining")
+                    if hasQueue {
+                        let games = Desk.count(queued.count + paused.count, "game")
+                        let moves = summary.remaining
+                        Text(phase).font(.headline)
+                        Text("\(games) left  ·  Your moves \(moves.player)  ·  Opponent moves \(moves.opponent)")
+                            .monospacedDigit()
+                            .accessibilityLabel("\(games) left, \(moves.player) of your moves and \(moves.opponent) opponent moves remaining")
+                    }
                     if let issue = library.analysisProblem {
                         Text(issue).font(.callout)
                     } else if !queued.isEmpty {
@@ -368,6 +373,12 @@ struct AnalysisBar: View {
                             Text(activity + (paused.isEmpty ? "" : "    \(paused.count) paused"))
                                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                         }
+                    }
+                    if needsPermission {
+                        HStack(spacing: 6) {
+                            Text("Your private worker needs permission to check both sides.")
+                            AnalysisSettingsLink { Text("Review in Settings") }.buttonStyle(.link)
+                        }.font(.callout)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

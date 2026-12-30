@@ -8,7 +8,7 @@ Your Mac checks eligibility. FEN, reversible history and comparison moves can id
 
 ## Updating an existing worker
 
-Game analysis now shares drafts, both sides of a completed game, explicit report searches and move rechecks between the Mac and the worker. On the first launch after upgrading from player-only screening, the Mac keeps the saved destination but runs locally. Review the new scope in **Settings → Analysis** and enable the worker again. Public scans still need separate approval. Personal puzzle verification and confirmation of proposed misses stay on the Mac.
+Game analysis now shares drafts, both sides of a completed game, explicit report searches and move rechecks between the Mac and the worker. On the first launch after upgrading from player-only screening, the Mac keeps the saved destination but runs locally. In **Games**, choose **Review in Settings** in the analysis bar. Review the expanded permissions in **Settings → Analysis** and enable the worker again. Public scans still need separate approval. Personal puzzle verification and confirmation of proposed misses stay on the Mac.
 
 These searches use the same v1 protocol. A compatible host needs no reinstall. Keep matching slot counts on both ends. For more than eight slots, use the app and host versions that support 24 slots. A matching parity receipt remains valid with unchanged pins, settings and search rules. Repeat the synthetic checks below after changing any of them.
 
