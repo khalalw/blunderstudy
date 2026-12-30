@@ -64,12 +64,11 @@ struct ChessBoard: View {
     @AppStorage("moveSounds") private var moveSounds = false
     @Environment(OnlinePlay.self) private var online: OnlinePlay?
     @Environment(\.playMoveSound) private var playMoveSound
-    private var immediateDrops = false
     private var showsTargets = true
     private let coordinateInset: CGFloat
 
     init(position: Position, side: BoardPerspective, highlight: Move? = nil, replayPly: Int? = nil,
-         sound: MoveSound.Context? = nil, immediateDrops: Bool = false, quality: MoveQuality? = nil, hintSquare: Int? = nil,
+         sound: MoveSound.Context? = nil, quality: MoveQuality? = nil, hintSquare: Int? = nil,
          lessonMoves: [Move] = [], lessonInk: BoardAnnotations.Ink? = nil,
          inspectPieces: Bool = false, showsCheck: Bool = true, showsTargets: Bool = true,
          coordinateInset: CGFloat = 20, showsCoordinates: Bool = true, play: ((Move) -> Void)? = nil) {
@@ -77,7 +76,6 @@ struct ChessBoard: View {
         self.side = side
         self.highlight = highlight
         self.sound = sound
-        self.immediateDrops = immediateDrops
         self.showsTargets = showsTargets
         self.coordinateInset = coordinateInset
         warning = showsCheck ? KingWarning(position) : nil
@@ -391,7 +389,7 @@ struct ChessBoard: View {
 
     private func release(_ start: Int, _ end: Int?, dragged: Bool) {
         guard let input else { return }
-        let drop = immediateDrops && dragged && start != end
+        let drop = replay != nil && dragged && start != end
         switch input.release(from: start, to: end, selected: selected, dragged: dragged, onIllegal: { illegal?() }) {
         case .select(let square):
             selected = dragged && (threats != nil || pieceMovement == .dragOnly) ? nil : square

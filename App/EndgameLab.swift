@@ -254,7 +254,7 @@ struct LabSession: View {
                               practice: true, physical: ending || showingSource ? nil : physical) {
             ChessBoard(position: visible, side: run.side,
                        highlight: previous ? nil : preview?.move ?? submitted ?? (index > 0 ? run.line.moves[index - 1] : nil),
-                       replayPly: previous ? index - 1 : submitted == nil ? index : index + 1, immediateDrops: true,
+                       replayPly: previous ? index - 1 : submitted == nil ? index : index + 1,
                        hintSquare: reviewing || submitted != nil ? nil : run.hintSquare, inspectPieces: reviewing,
                        play: action)
         } inspector: {

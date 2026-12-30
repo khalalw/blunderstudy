@@ -120,7 +120,7 @@ struct PuzzlePlayer: View {
                     .environment(\.practiceMark, matched && playback == nil ? .correct : nil)
             } else {
                 ChessBoard(position: visible, side: decision.position.turn,
-                           highlight: displayed.lastMove, replayPly: displayed.ply, immediateDrops: true,
+                           highlight: displayed.lastMove, replayPly: displayed.ply,
                            hintSquare: enabled ? practiceBoard?.hintSquare(from: decision.position) : nil,
                            inspectPieces: final != nil && !previous,
                            play: play)

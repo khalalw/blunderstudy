@@ -146,11 +146,8 @@ private struct LabHistoryReplay: View {
             }
             ChessBoard(position: board, side: run.side,
                        highlight: ply > run.start ? run.line.moves[ply - 1] : nil, replayPly: ply, inspectPieces: true)
-            HStack {
-                Button("Previous move") { reviewing = ply - 1 }.keyboardShortcut(.leftArrow, modifiers: []).disabled(ply == run.start)
-                Text("\(ply - run.start) / \(run.ply - run.start)").monospacedDigit()
-                Button("Next move") { reviewing = ply + 1 }.keyboardShortcut(.rightArrow, modifiers: []).disabled(ply == run.ply)
-            }
+            LabReplayControls(ply: Binding(get: { reviewing ?? run.reviewPly }, set: { reviewing = $0 }),
+                              range: run.start...run.ply)
             if let miss = run.firstMiss, ply == miss.ply || ply == miss.ply + 1 {
                 let before = run.line.boards[miss.ply]
                 Text(run.consequence(miss))

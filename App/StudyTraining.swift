@@ -32,6 +32,7 @@ struct StudyReviewBoard: View {
                                 showingHint: showingHint, play: action)
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: turn) {
             ChessBoard(position: visible, side: prompt.position.turn, highlight: done ? played : nil,
+                       replayPly: done && played != nil ? 1 : 0,
                        hintSquare: showingHint ? prompt.answers.first?.from : nil, play: action)
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
@@ -268,7 +269,8 @@ struct RehearsalBoard: View {
                                         phase: answering ? .answer : .feedback,
                                         previous: prior, lastMove: edge, play: action)
             TrainingLayout(inspectorWidth: 304, physical: physical) {
-                ChessBoard(position: shown, side: drill.side, highlight: mistake ?? edge, replayPly: prefix.count, play: action)
+                ChessBoard(position: shown, side: drill.side, highlight: mistake ?? edge,
+                           replayPly: prefix.count + (mistake == nil ? 0 : 1), play: action)
             } inspector: {
                 VStack(alignment: .leading, spacing: 15) {
                     WorkspaceBackButton("Back to study", action: close)

@@ -259,6 +259,8 @@ For timed games press **Start clock** when ready. Switching apps keeps the clock
 
 Preview pieces and squares under **Settings → Board**. The defaults are Mellow and Dusk. Adjust coordinates, replay speed and arrow color. **Evaluation bar** shows available scores in Analyze and game review. **Move sounds** covers replay, Analyze and Sparring. Both start off. Use **Focus mode** on supported boards to hide panels.
 
+**Replay speed** controls single steps forward and backward in game review, Analyze, puzzles, studies and opening lines. Choose **Off** or turn on macOS **Reduce Motion** to change positions instantly. Dragging a piece moves it once. Jumping several moves goes straight to the selected position.
+
 Under **Move pieces**, choose **Click only** to click a piece and then its destination, **Drag only** to drag it there, or **Both** (the default). This setting applies to mouse and trackpad moves across the app.
 
 Right-drag and release to draw an arrow. **Auto** uses amber. Right-click to highlight a square in red, regardless of your arrow color. Hold Shift for blue, Command for red or both for amber. Repeat a mark to remove it. An ordinary click clears marks.

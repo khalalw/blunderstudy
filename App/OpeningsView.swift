@@ -88,15 +88,19 @@ struct OpeningsView: View {
 
     var body: some View {
         let selection = Selection(scope: scope, path: path, side: side)
-        ReportSnapshot(revision: library.changeNumber, filter: selection) { [games = library.games, analyses = library.analyses] in
-            OpeningExplorer(games: games, analyses: analyses, pool: selection.scope.pool, side: selection.side,
-                            days: selection.scope.days == 0 ? nil : selection.scope.days, path: selection.path)
-        } content: { node in
-            explorer(node)
-        }
+        // Keep the board mounted between moves. Its position and last move
+        // must come from the same completed lookup, even during a refresh.
+        ReportSnapshot(revision: library.changeNumber, filter: selection, keepPreviousWhileLoading: true) {
+            [games = library.games, analyses = library.analyses] in
+            let node = OpeningExplorer(games: games, analyses: analyses, pool: selection.scope.pool, side: selection.side,
+                                       days: selection.scope.days == 0 ? nil : selection.scope.days, path: selection.path)
+            return (node, selection.path)
+        } content: { node, path in
+            explorer(node, path: path)
+        }.id(side)
     }
 
-    private func explorer(_ node: OpeningExplorer) -> some View {
+    private func explorer(_ node: OpeningExplorer, path: [Move]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Your openings").font(.displayTitle)
@@ -116,14 +120,14 @@ struct OpeningsView: View {
             }
             HStack(spacing: 18) {
                 VStack(spacing: 10) {
-                    ChessBoard(position: node.position, side: side, highlight: path.last) { move in
+                    ChessBoard(position: node.position, side: side, highlight: path.last, replayPly: path.count) { move in
                         if node.branches.contains(where: { $0.move == move }) { follow(move) }
                         else { message = "No matching games with \(node.position.san(move))." }
-                    }.id(path)
+                    }
                     HStack {
                         Button("Start", systemImage: "backward.end", action: reset).disabled(path.isEmpty)
                         Button("Back", systemImage: "chevron.left") {
-                            if !path.isEmpty { path.removeLast() }
+                            if !self.path.isEmpty { self.path.removeLast() }
                             expanded = nil
                             message = nil
                         }.disabled(path.isEmpty).keyboardShortcut("[", modifiers: .command)
@@ -162,7 +166,7 @@ struct OpeningsView: View {
         .workspaceDestination(isPresented: $repertoire) {
             RepertoireView(library: library, scope: scope, side: side) { moves in
                 reset()
-                path = moves
+                self.path = moves
                 repertoire = false
             }
         }

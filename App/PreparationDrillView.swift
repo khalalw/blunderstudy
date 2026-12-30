@@ -133,7 +133,7 @@ struct PreparationDrillView: View {
                                     previous: canPlay ? turn.before : nil, lastMove: canPlay ? turn.reply : nil, play: action)
         return TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: physical) {
             ChessBoard(position: position, side: drill.side, highlight: before ? nil : (turn.played ?? turn.reply),
-                       replayPly: before ? 0 : turn.feedback == nil ? 1 : 2, immediateDrops: true, play: action)
+                       replayPly: before ? 0 : turn.feedback == nil ? 1 : 2, play: action)
         } inspector: {
             if turn.feedback == nil || drill.hasMore {
                 FinishSessionButton { confirming = true }.keyboardShortcut(.cancelAction)

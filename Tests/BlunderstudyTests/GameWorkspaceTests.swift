@@ -1020,6 +1020,56 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test(arguments: [ReplaySpeed.slow, .off])
+    func analyzeSteppingFromTheSidebarAndPuzzleFeedback(speed: ReplaySpeed) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(speed.rawValue, forKey: "replaySpeed")
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        func step(_ window: NSWindow, side: BoardPerspective) async throws {
+            let host = try #require(window.contentView)
+            for (back, square) in [(true, "e7, Black Pawn"), (false, "e5, Black Pawn")] {
+                let old = host.replaySurface
+                try #require(try await key(window, back ? "\u{f702}" : "\u{f703}", code: back ? 123 : 124))
+                try host.expectSlide(replacing: old, speed: speed)
+                #expect(whyNotControl(square, in: host) != nil)
+                try expectBottom(side, in: controls(window))
+            }
+        }
+
+        let analysis = try AnalysisSession(AnalysisBoard(game: game, ply: 0, continuation: ["f2f3", "e7e5"]))
+        try await mounted(AnalysisBoardView(session: analysis, library: library), library: library, storage: defaults) { window in
+            try await step(window, side: .white)
+            #expect(analysis.tree.notation == ["1.f3", "e5"])
+        }
+
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        let exercise = Exercise.game(item.id, 1)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 0, games: [item]) })
+        library.displayExercise(exercise, rate: 0)
+        try #require(library.edit { $0.submit(game.moves[1], library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let result = Assessment(best: "e7e5", bestLine: ["e7e5"], playedLine: ["e7e5"],
+                                verdict: "Best", detail: "", stable: true, grade: .sound)
+        try #require(library.edit { $0.record(result, for: id, library: [item]) })
+        let session = try #require(library.practice.active)
+        try await mounted(SessionView(library: library, session: session, close: {}), library: library, storage: defaults) { window in
+            let host = try #require(window.contentView)
+            try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
+            let link = try #require(whyNotControl("Analyze from here", in: host))
+            try #require(link.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+            try await step(window, side: .black)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl("Analyze from here", in: host) != nil)
+            #expect(library.practice.attempts.map(\.id) == [id])
+        }
+    }
+
     @Test func emptyLibraryCanExploreWithoutCreatingAGame() async throws {
         let library = Library()
         library.useTemporaryLibrary()
