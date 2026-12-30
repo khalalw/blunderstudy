@@ -146,6 +146,27 @@ struct MixedDecisionTests {
         return job
     }
 
+    @Test func heldBoardsStayQualifiedButRetiredBoardsDoNot() throws {
+        let first = try fixture(spanish), second = try fixture("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 1/2-1/2")
+        let games = [first, second]
+        let jobs = try [first.id: prepared(first), second.id: prepared(second)]
+        let exercise = Exercise.game(first.id, 4)
+        var practice = Practice()
+        func deck(excluding: [Exercise] = []) -> MixedDeck {
+            MixedDeck(games: games, analyses: jobs, practice: practice, now: now, excluding: excluding)
+        }
+
+        #expect(deck(excluding: [exercise]).items.isEmpty)
+        practice.reservations = [exercise: now.addingTimeInterval(1)]
+        let held = deck()
+        #expect(held.qualified == 2 && held.items.isEmpty)
+        practice.reservations = [exercise: now]
+        #expect(deck().items.count == 1)
+        practice.puzzleAlternatives = [exercise]
+        let retired = deck()
+        #expect(retired.checked == 2 && retired.qualified == 0 && retired.items.isEmpty)
+    }
+
     @Test func freshDeckRespectsTranspositionsAndExistingSchedules() throws {
         let first = try fixture(spanish), second = try fixture("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 1/2-1/2")
         let games = [first, second]

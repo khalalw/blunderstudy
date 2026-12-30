@@ -53,11 +53,7 @@ public struct PersonalPuzzles: Sendable {
         self.combinationsOnly = combinationsOnly
         let byID = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: byID) }
-        let schedule = practice.schedule
-        let retired = practice.ambiguousPuzzles.union(practice.familyHolds(at: now))
-        var blocked = practice.labProtectedBoards.union(excluding.compactMap(key))
-        blocked.formUnion(retired.compactMap(key))
-        let excludedGames = Set(excluding.compactMap(\.gameID))
+        let exclusions = DeckExclusions(practice, in: byID, at: now, excluding: excluding)
         // Don't reconstruct the history of every board for an empty deck.
         lazy var last: [String: Date] = {
             var dates = [String: Date]()
@@ -66,20 +62,17 @@ public struct PersonalPuzzles: Sendable {
             }
             return dates
         }()
-        for (exercise, reminder) in schedule where reminder.due > now {
-            if let key = key(exercise) { blocked.insert(key) }
-        }
 
         var candidates = [(exercise: Exercise, board: String, priority: Int, date: Date)]()
-        for item in games where !excludedGames.contains(item.id) {
+        for item in games where !exclusions.excludedGames.contains(item.id) {
             guard let job = analyses[item.id], let checks = job.puzzleChecks else { continue }
             for (ply, check) in checks where check.accepted {
                 if Task.isCancelled { break }
                 guard let reviewed = job.results[ply], reviewed.assessment.standalonePuzzleWitness != nil else { continue }
                 let exercise = Exercise.game(item.id, ply)
-                let reminder = schedule[exercise]
-                guard !retired.contains(exercise), item.automaticPractice || reminder?.manual == true,
-                      let board = key(exercise), !blocked.contains(board),
+                let reminder = exclusions.schedule[exercise]
+                guard item.automaticPractice || reminder?.manual == true,
+                      let board = key(exercise), !exclusions.blockedBoards.contains(board),
                       exercise.eligibleForStudy(in: byID, analyses: analyses),
                       Self.verified(exercise, item: item, job: job) else { continue }
                 if let skill {

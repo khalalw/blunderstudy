@@ -59,14 +59,9 @@ public struct PairDeck {
     public init(games: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                 mode: PairMode = .mixed, now: Date = .now) {
         self.mode = mode
-        let schedule = practice.schedule
-        let paused = practice.familyHolds(at: now)
         let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
         func key(_ exercise: Exercise) -> String? { exercise.practiceKey(in: index) }
-        var blocked = practice.labProtectedBoards.union(practice.ambiguousPuzzles.union(paused).compactMap(key))
-        for (exercise, reminder) in schedule where reminder.due > now {
-            if let position = key(exercise) { blocked.insert(position) }
-        }
+        let exclusions = DeckExclusions(practice, in: index, at: now)
         lazy var last = Dictionary(practice.attempts.lazy.map { ($0.exercise, $0.submitted) }, uniquingKeysWith: max)
         let seen = Set((practice.mixedViews ?? []).compactMap { key($0.exercise) })
         var checked = 0, verified = 0
@@ -76,14 +71,14 @@ public struct PairDeck {
             for (ply, record) in records where record.current && !job.disputed(ply) {
                 let source = Exercise.game(item.id, ply)
                 guard !practice.pairDisputed(source),
-                      item.automaticPractice || schedule[source]?.manual == true else { continue }
+                      item.automaticPractice || exclusions.schedule[source]?.manual == true else { continue }
                 checked += 1
                 guard let pair = record.episode, let before = key(pair.prevent), let after = key(pair.punish) else { continue }
                 verified += 1
-                if paused.contains(pair.prevent) || paused.contains(pair.punish) { continue }
-                let attack = pair.punishment.trainable && !blocked.contains(after) &&
+                if exclusions.familyHolds.contains(pair.prevent) || exclusions.familyHolds.contains(pair.punish) { continue }
+                let attack = pair.punishment.trainable && !exclusions.blockedBoards.contains(after) &&
                     pair.punish.eligibleForStudy(in: index, analyses: analyses)
-                let defense = pair.prevention.trainable && !blocked.contains(before) &&
+                let defense = pair.prevention.trainable && !exclusions.blockedBoards.contains(before) &&
                     pair.prevent.eligibleForStudy(in: index, analyses: analyses)
                 if mode.requiresBoth && !(attack && defense) { continue }
                 for exercise in [pair.punish, pair.prevent] {
@@ -92,7 +87,7 @@ public struct PairDeck {
                     } else {
                         guard defense, mode != .punish, mode != .attackFirst, mode != .later else { continue }
                     }
-                    let date = min(schedule[exercise]?.due ?? .distantFuture,
+                    let date = min(exclusions.schedule[exercise]?.due ?? .distantFuture,
                                    practice.reservations?[exercise] ?? .distantFuture)
                     let exposure = last[exercise] ?? (seen.contains(exercise.isPunishment ? after : before)
                         ? Date.distantPast.addingTimeInterval(1) : .distantPast)
