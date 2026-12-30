@@ -508,16 +508,14 @@ struct RecentBoard: View {
                     }
                 })
                 HStack(spacing: 3) {
-                    replayButton("Start", "backward.end.fill") { go(to: 0) }.disabled(index == 0)
+                    Button("Start", systemImage: "backward.end.fill") { go(to: 0) }.disabled(index == 0)
                     // SwiftUI can keep the shortcut action across renders. Read the live ply in each action.
-                    replayButton("Back", "chevron.left") { go(to: ply - 1) }
-                        .disabled(index == 0).keyboardShortcut(.leftArrow, modifiers: [])
+                    MoveStepButton(direction: .back) { go(to: ply - 1) }.disabled(index == 0)
                     Text(index > 0 ? "\(index) / \(count)   \(item.game.san[index - 1])" : "Start position")
                         .font(.body.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75).frame(width: 120)
-                    replayButton("Forward", "chevron.right") { go(to: ply + 1) }
-                        .disabled(index == count).keyboardShortcut(.rightArrow, modifiers: [])
-                    replayButton("End", "forward.end.fill") { go(to: count) }.disabled(index == count)
-                }.buttonStyle(.plain).labelStyle(.iconOnly).frame(height: 34).padding(.horizontal, 20)
+                    MoveStepButton(direction: .forward) { go(to: ply + 1) }.disabled(index == count)
+                    Button("End", systemImage: "forward.end.fill") { go(to: count) }.disabled(index == count)
+                }.buttonStyle(.plain).labelStyle(ReplayIcon()).frame(height: 34).padding(.horizontal, 20)
             } else {
                 ChessBoard(position: Position(), side: .white)
             }
@@ -540,9 +538,10 @@ struct RecentBoard: View {
         }
     }
 
-    private func replayButton(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol).frame(width: 24, height: 32).contentShape(Rectangle())
+    private struct ReplayIcon: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            Label(configuration).labelStyle(.iconOnly)
+                .frame(width: 24, height: 32).contentShape(Rectangle())
         }
     }
 }

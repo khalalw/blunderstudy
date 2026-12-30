@@ -64,6 +64,23 @@ extension ReplaySpeed {
     }
 }
 
+/// Pair each step icon with its unmodified arrow key. The surrounding
+/// replay controls own the hit targets, bounds and playback behavior.
+struct MoveStepButton: View {
+    enum Direction { case back, forward }
+
+    let direction: Direction
+    var title: LocalizedStringKey?
+    let action: () -> Void
+
+    var body: some View {
+        let back = direction == .back
+        let label: LocalizedStringKey = title ?? (back ? "Back" : "Forward")
+        Button(label, systemImage: back ? "chevron.left" : "chevron.right", action: action)
+            .keyboardShortcut(back ? .leftArrow : .rightArrow, modifiers: [])
+    }
+}
+
 /// A manual step always takes over. The task belongs to the visible replay,
 /// so closing it, changing the line or moving on cancels the sequence.
 struct ReplayControls: View {
@@ -76,12 +93,12 @@ struct ReplayControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button("Previous", systemImage: "chevron.left") { seek(by: -1) }
-                .disabled(replay.current == 0).keyboardShortcut(.leftArrow, modifiers: [])
+            MoveStepButton(direction: .back, title: "Previous") { seek(by: -1) }
+                .disabled(replay.current == 0)
             Text(replay.label).monospacedDigit()
                 .frame(maxWidth: .infinity)
-            Button("Next move", systemImage: "chevron.right") { seek(by: 1) }
-                .disabled(replay.current == replay.count).keyboardShortcut(.rightArrow, modifiers: [])
+            MoveStepButton(direction: .forward, title: "Next move") { seek(by: 1) }
+                .disabled(replay.current == replay.count)
             if let playback, replay.count > 1 || onReplaySolution != nil {
                 if playback.wrappedValue == nil {
                     Button(onReplaySolution == nil ? "Replay line" : "Replay solution", systemImage: "play.fill") {

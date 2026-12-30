@@ -411,11 +411,11 @@ struct ReferenceBrowser: View {
                     }
                 HStack {
                     Button("Reset") { tree.goBack(to: 0) }.disabled(path.isEmpty)
-                    Button("Back", systemImage: "chevron.left") { tree.goBack(to: tree.ply - 1) }
-                        .disabled(path.isEmpty).keyboardShortcut(.leftArrow, modifiers: [])
-                    Button("Forward", systemImage: "chevron.right") {
+                    MoveStepButton(direction: .back) { tree.goBack(to: tree.ply - 1) }
+                        .disabled(path.isEmpty)
+                    MoveStepButton(direction: .forward) {
                         if let move = tree.continuations.first { follow(move) }
-                    }.disabled(tree.continuations.isEmpty).keyboardShortcut(.rightArrow, modifiers: [])
+                    }.disabled(tree.continuations.isEmpty)
                     Spacer()
                     Text(tree.canPlay ? "\(position.turn.rawValue.capitalized) to move" : "End of line").font(.headline)
                 }
@@ -650,11 +650,11 @@ struct ReferenceBrowser: View {
                     }
                 }
                 HStack(spacing: 16) {
-                    Button("Previous", systemImage: "chevron.left") { ply = max(0, ply - 1) }
-                        .disabled(ply == 0).keyboardShortcut(.leftArrow, modifiers: [])
+                    MoveStepButton(direction: .back, title: "Previous") { ply = max(0, ply - 1) }
+                        .disabled(ply == 0)
                     Text("\(ply) / \(game.moves.count)").monospacedDigit()
-                    Button("Next", systemImage: "chevron.right") { ply = min(game.moves.count, ply + 1) }
-                        .disabled(ply == game.moves.count).keyboardShortcut(.rightArrow, modifiers: [])
+                    MoveStepButton(direction: .forward, title: "Next") { ply = min(game.moves.count, ply + 1) }
+                        .disabled(ply == game.moves.count)
                 }
             }
             VStack(alignment: .leading, spacing: 12) {

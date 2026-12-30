@@ -184,17 +184,15 @@ struct MoveNavigation: View {
         HStack(spacing: 2) {
             Button("Start", systemImage: "backward.end.fill") { go(0) }
                 .frame(width: 32).disabled(atStart).help("Start")
-            Button("Back", systemImage: "chevron.left", action: back)
-                .frame(width: 32).keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(atStart).help("Back  ←")
+            MoveStepButton(direction: .back, action: back)
+                .frame(width: 32).disabled(atStart).help("Back  ←")
             Group {
                 if let tree, tree.gameFork != nil { Text("Variation · \(tree.position.fullmoveNumber)") }
                 else { Text(label) }
             }
             .font(.callout.monospacedDigit()).frame(minWidth: 88)
-            Button("Forward", systemImage: "chevron.right", action: forward)
-                .frame(width: 32).keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(!canAdvance).help("Forward  →")
+            MoveStepButton(direction: .forward, action: forward)
+                .frame(width: 32).disabled(!canAdvance).help("Forward  →")
             Button("End", systemImage: "forward.end.fill") { go(count) }
                 .frame(width: 32).disabled(tree?.gameFork == nil && ply == count).help("End")
         }
