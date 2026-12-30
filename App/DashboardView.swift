@@ -183,20 +183,21 @@ struct DashboardView: View {
                         Text("vs. \(item.opponent)").font(.headline)
                         Text("\(item.date)  ·  \(item.timeControl)").foregroundStyle(.secondary)
                         Spacer()
-                        Text(focus == .coverage ? (library.analyses[item.id]?.progress(in: item) ?? "Not analyzed") : item.result)
+                        Text(focus == .coverage ? (library.analyses[item.id]?.materialProgress(in: item) ?? "Not analyzed") : item.result)
                         Image(systemName: "chevron.right")
                     }.padding(.vertical, 5).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }.listStyle(.inset)
         } else if decisions(data).isEmpty {
             let pending = data.awaitingAnalysis
+            let missing = data.items.filter { library.canQueuePlayerMoves(in: $0) }
             EmptyPane(pending ? "Analysis pending" : "No matching decisions", systemImage: pending ? "cpu" : "shield",
                 description: Text(pending ? "Manage the analysis queue in Games." :
                         "Choose another category or period to explore the moves checked so far.")) {
-                if pending {
-                    Button("Queue analysis for \(Desk.count(data.items.count, "game"))") {
-                        library.setAnalysis(.queued, for: data.items)
-                    }
+                if !missing.isEmpty {
+                    Button("Queue analysis for \(Desk.count(missing.count, "game"))") {
+                        library.queuePlayerMoves(for: missing)
+                    }.help("Check your remaining moves in these games")
                 }
             }
         } else {

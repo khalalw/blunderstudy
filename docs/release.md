@@ -137,14 +137,16 @@ cp -R "$p/Blunderstudy_TrainerCore.bundle" "$qa/"
 swiftc -parse-as-library -swift-version 6 -O -I "$p" -I Sources/CSQLite -I Sources/CBlunderstudy \
     -L ChessCore/target/release "$p/FSRS.o" "$p/TrainerCore.o" \
     Scripts/validation/AnalysisBenchmark.swift -o "$qa/bench"
-for mode in report queue; do
+for mode in report queue import50; do
     MEASURE_ANALYSIS="$mode" STOCKFISH_PATH="$(command -v stockfish)" CFFIXED_USER_HOME="$(mktemp -d)" "$qa/bench"
 done
 ```
 
 Each process uses a fresh library, up to four local workers and the Standard preset. Timing starts after import and connection. Report mode builds each game in turn. Queue mode runs background analysis without puzzle or lesson preparation. Compare the 34 report decisions and the 16 shared player decisions by game, ply, grade and recommended move. The old queue omits the 18 opponent moves. A severity label can change when the preceding reply becomes available.
 
-The probe prints seconds to the first game's verification phase in report mode, the first saved miss for either side, the first personal miss and completion. A value of `-1` means no observation. Compare like workloads and repeat before drawing conclusions. These four short synthetic games share openings and cannot establish accuracy or predict the timing of a full library.
+The `import50` mode measures time from a confirmed import to the last saved player comparison. The batch has 50 distinct six-ply games, five continuations for each of ten opening pairs, alternating White and Black. It stops as soon as all 150 player decisions are checked. Compare the `PLAYER` lines for agreement and the `BENCH` line for elapsed seconds and the number of opponent moves saved by then. As in queue mode, puzzle preparation and other background work are off. This measures when the source moves are available for puzzle verification. It excludes the remaining opponent checks and the time to verify puzzles.
+
+For the four-game batch the probe prints seconds to the first game's verification phase in report mode, the first saved miss for either side, the first personal miss and completion. A value of `-1` means no observation. Compare like workloads and repeat before drawing conclusions. These four short synthetic games share openings and cannot establish accuracy or predict the timing of a full library.
 
 ## Prepare a source snapshot
 

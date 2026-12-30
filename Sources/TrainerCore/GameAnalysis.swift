@@ -37,6 +37,9 @@ public struct GameAnalysis: Codable, Sendable {
     private var replies: [Int: ReviewedMove]?
     // Missing on older queues. A resume keeps the scope of the original request.
     private var requestedReplies: Bool?
+    // A completed game retains its place in this batch. Otherwise finishing
+    // one recent report would promote another old game into the first ten.
+    private(set) var queueBatch: UUID?
     public var analyzesBothSides: Bool { state == .idle || requestedReplies == true }
     private(set) var earlier: [Int: [ReviewedMove]]?
     private(set) var endings: [Int: [EndingReview]]?
@@ -229,6 +232,16 @@ public struct GameAnalysis: Codable, Sendable {
         }
     }
 
+    func needsPlayerMoves(in item: LibraryGame) -> Bool {
+        item.game.moves.indices.contains {
+            item.game.positions[$0].turn == item.side && !disputed($0) && results[$0]?.stale != false
+        }
+    }
+
+    func canPreparePuzzles(in item: LibraryGame) -> Bool {
+        state == .idle || (state == .queued && analyzesBothSides && !needsPlayerMoves(in: item))
+    }
+
     /// An idle game's next explicit request can fill earlier reports missing replies.
     public func pendingAnalysis(in item: LibraryGame) -> [Int] {
         item.game.moves.indices.filter { needsAnalysis(at: $0, in: item) }
@@ -245,11 +258,17 @@ public struct GameAnalysis: Codable, Sendable {
 
     // A completed older job opts into the new detector once. Explicit stops,
     // partially checked files, paused jobs and untouched imports stay untouched.
-    mutating func queueUpgrade(in item: LibraryGame) -> Bool {
+    mutating func queueUpgrade(in item: LibraryGame, batch: UUID? = nil) -> Bool {
         // Older releases could queue a disputed move. Leave the correction
         // in place and retire an empty queue without discarding its report.
         if state == .queued && pendingAnalysis(in: item).isEmpty {
             set(.idle)
+            return true
+        }
+        // Older queued jobs join this batch without changing scope.
+        // Leave paused records untouched until the player resumes them.
+        if state == .queued, queueBatch == nil, let batch {
+            queueBatch = batch
             return true
         }
         guard state == .idle, requestedDetector != MaterialReview.version || requestedComparisons != true ||
@@ -264,7 +283,7 @@ public struct GameAnalysis: Codable, Sendable {
               requestedDetector != MaterialReview.previousVersion || item.playerPlies.allSatisfy({
                   disputed($0) || results[$0]?.assessment.material?.supportedPrimary == true
               }) else { return false }
-        set(.queued, playerOnly: true)
+        set(.queued, playerOnly: true, batch: batch)
         return true
     }
 
@@ -272,8 +291,13 @@ public struct GameAnalysis: Codable, Sendable {
 
     init(_ item: LibraryGame) { gameID = item.id }
 
-    mutating func set(_ state: State, playerOnly: Bool = false) {
-        if self.state == .idle && state == .queued { requestedReplies = !playerOnly }
+    mutating func set(_ state: State, playerOnly: Bool = false, batch: UUID? = nil) {
+        if self.state == .idle && state == .queued {
+            requestedReplies = !playerOnly
+            queueBatch = batch
+        } else if state == .queued && queueBatch == nil {
+            queueBatch = batch
+        }
         requestedRules = ReviewedMove.rulesVersion
         requestedDetector = MaterialReview.version
         requestedComparisons = true

@@ -72,7 +72,7 @@ public final class AnalysisPool {
             let valid = switch work.kind {
             case .screen: library.validScreen(work.ticket, engine)
             case .witness: library.validWitnessCheck(work.ticket, engine)
-            default: library.validPreparation(work.ticket, engine)
+            default: library.validPreparation(work.ticket, engine, puzzle: work.kind == .puzzle)
             }
             if slot >= remoteSlots.upperBound || !enabled(work.kind) || !valid {
                 work.task.cancel()
@@ -154,14 +154,17 @@ struct AnalysisCandidates: Sendable {
         var choices = [(Int, Kind, AnalysisTicket, Int)]()
         // Only eligible screens can reserve a remote slot. AnalysisJobs rechecks
         // the live plan before sending anything, including after a route change.
-        let queued = allowed.contains(.screen) ? screeningQueue : []
-        if let worker {
-            // Both queues remain newest first. Drafts and replies always run locally.
-            let eligible = queued.filter(worker.permits)
+        // Choose a single stage before dividing work between engines. Even
+        // reserved player moves must finish before older replies can start.
+        let queue = allowed.contains(.screen) ? screeningQueue : ScreeningQueue(games: [])
+        var screening = Set(reserved.union(drawing).compactMap(\.gameID))
+        if let worker, queue.stage != .replies {
             for slot in remote {
-                guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: eligible, remote: true) else { break }
+                guard !Task.isCancelled, let ticket = screen(excluding: reserved, in: queue, worker: worker,
+                                                            remote: true, preparing: preparing) else { break }
                 choices.append((slot, .screen, ticket, start))
                 reserved.insert(.game(ticket.gameID, ticket.ply))
+                screening.insert(ticket.gameID)
             }
         }
         var remaining = allowed
@@ -172,9 +175,9 @@ struct AnalysisCandidates: Sendable {
             start = (start + 1) % kinds.count
             guard remaining.contains(kind) else { continue }
             let ticket = switch kind {
-            case .screen: screen(excluding: reserved, in: queued, worker: worker, drawing: drawing)
+            case .screen: screen(excluding: reserved, in: queue, worker: worker, drawing: drawing, preparing: preparing)
             case .episode: episode(skipping: preparing)
-            case .puzzle: puzzle(skipping: preparing)
+            case .puzzle: puzzle(skipping: preparing.union(screening))
             case .mixed: mixed(skipping: preparing)
             case .witness: witness(skipping: preparing)
             }
@@ -183,7 +186,9 @@ struct AnalysisCandidates: Sendable {
             choices.append((slot, kind, ticket, start))
             let key = Exercise.game(ticket.gameID, ticket.ply)
             if ticket.isDraft { drawing.insert(key) } else { reserved.insert(key) }
-            if kind != .screen { preparing.insert(ticket.gameID) }
+            // A puzzle checkpoint advances the game's generation. Never
+            // invalidate a simultaneous reply search in the same game.
+            if kind == .screen { screening.insert(ticket.gameID) } else { preparing.insert(ticket.gameID) }
         }
         return choices
     }
@@ -228,25 +233,53 @@ struct AnalysisCandidates: Sendable {
                                 now: now, excluding: waitingForTables)
     }
 
-    private var screeningQueue: [LibraryGame] {
-        games.filter { !reporting.contains($0.id) && analyses[$0.id]?.state == .queued }.sorted {
-            ($0.game.playedAt ?? $0.imported, $0.id) > ($1.game.playedAt ?? $1.imported, $1.id)
-        }
+    private struct ScreeningQueue {
+        enum Stage { case recent, players, replies }
+        let games: [LibraryGame]
+        var stage = Stage.recent
     }
 
-    func screen(excluding: Set<Exercise>, in queued: [LibraryGame]? = nil,
-                remote: Bool = false, worker: BatchPlan? = nil, drawing: Set<Exercise> = []) -> AnalysisTicket? {
+    private var screeningQueue: ScreeningQueue {
+        let batch = analyses.values.first { $0.state == .queued && $0.queueBatch != nil }?.queueBatch
+        let members = games.filter { item in
+            guard let job = analyses[item.id] else { return false }
+            return job.state == .queued || (batch != nil && job.queueBatch == batch)
+        }.sorted {
+            ($0.game.playedAt ?? $0.imported, $0.id) > ($1.game.playedAt ?? $1.imported, $1.id)
+        }
+        func waiting(_ item: LibraryGame) -> Bool {
+            analyses[item.id]?.state == .queued && !reporting.contains(item.id)
+        }
+        // Count completed members before filtering to keep the cutoff fixed
+        // through drains, pause/resume, and app restarts.
+        let recent = members.prefix(10).filter(waiting)
+        if !recent.isEmpty { return ScreeningQueue(games: recent) }
+        let older = members.dropFirst(10).filter(waiting)
+        // Stop at the first unfinished player. Scanning every position of
+        // the entire backlog for every worker completion is expensive.
+        if let first = older.firstIndex(where: { analyses[$0.id]?.needsPlayerMoves(in: $0) == true }) {
+            return ScreeningQueue(games: Array(older[first...]), stage: .players)
+        }
+        return ScreeningQueue(games: older, stage: .replies)
+    }
+
+    func screen(excluding: Set<Exercise>) -> AnalysisTicket? {
+        screen(excluding: excluding, in: screeningQueue, direct: true)
+    }
+
+    private func screen(excluding: Set<Exercise>, in queue: ScreeningQueue, worker: BatchPlan? = nil,
+                        remote: Bool = false, drawing: Set<Exercise> = [], preparing: Set<String> = [],
+                        direct: Bool = false) -> AnalysisTicket? {
         var upgrade: AnalysisTicket?
         var reply: AnalysisTicket?
-        for item in queued ?? screeningQueue {
+        for item in queue.games {
             guard !Task.isCancelled else { return nil }
-            guard let job = analyses[item.id] else { continue }
+            guard !preparing.contains(item.id), let job = analyses[item.id] else { continue }
+            let privateWorker = worker?.permits(item) == true
+            if remote && !privateWorker { continue }
             let draft = drafts[item.id].flatMap { $0.session == session ? $0 : nil }
-            let localPool = queued != nil && !remote
-            var moves = job.pendingAnalysis(in: item)
-            if remote {
-                moves.removeAll { item.game.positions[$0].turn != item.side }
-            } else if localPool, job.analyzesBothSides {
+            var moves = remote || queue.stage == .players ? job.pending(in: item) : job.pendingAnalysis(in: item)
+            if !direct, !remote, job.analyzesBothSides {
                 // Find only the next unreserved board. Never sort the full game
                 // for each free worker as the draft fills.
                 var waiting = false
@@ -262,15 +295,16 @@ struct AnalysisCandidates: Sendable {
                 }
                 if waiting { continue }
             }
-            if worker?.permits(item) == true {
+            if !remote && privateWorker {
                 moves.removeAll { item.game.positions[$0].turn == item.side }
             }
+            guard !moves.isEmpty else { continue }
             if let draft {
                 moves = DraftPass.order(moves, scores: draft.scores)
             }
             for ply in moves where !excluding.contains(.game(item.id, ply)) {
                 let ticket = AnalysisTicket(gameID: item.id, ply: ply, generation: job.generation, engineSession: session)
-                if queued == nil && item.game.positions[ply].turn != item.side {
+                if direct && item.game.positions[ply].turn != item.side {
                     // Direct callers finish player checks and upgrades before filling replies.
                     if reply == nil { reply = ticket }
                     continue

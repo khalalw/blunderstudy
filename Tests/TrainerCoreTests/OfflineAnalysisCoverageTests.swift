@@ -141,6 +141,77 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
+    @Test func newestTenThenEveryPlayerMoveBeforeOlderRepliesAcrossRestart() async throws {
+        try await withEngine { engine, folder in
+            let file = folder.appendingPathComponent("priority.sqlite")
+            let games = try (0..<13).map { index in
+                let raw = "[Event \"Synthetic \(index)\"]\n\n1.e4 e5 2.Nf3 1-0"
+                let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+                return LibraryGame(game: game, side: index.isMultiple(of: 2) ? .white : .black,
+                                   imported: Date(timeIntervalSince1970: Double(index)))
+            }
+            let recent = Set(games.suffix(10).map(\.id))
+            let older = games.prefix(3)
+            var library = Library()
+            await library.open(file: file)
+            library.confirmImport(games, analyze: true)
+            engine.workerCount = 1
+            let pool = AnalysisPool()
+            defer { pool.stop() }
+            var verified = 0
+            var drafted = Set<String>()
+            var resumed = false
+            for _ in 0..<120 where library.hasQueuedAnalysis {
+                await pool.update(library: library, engine: engine, hold: nil,
+                                  puzzles: false, mixed: false, episodes: false, recheckWitnesses: false)
+                let unit = try #require(pool.running[0])
+                let ticket = unit.ticket
+                let item = try #require(library.gamesByID[ticket.gameID])
+                if verified < 30 {
+                    #expect(recent.contains(item.id))
+                } else {
+                    #expect(!recent.contains(item.id))
+                    if !ticket.isDraft, older.contains(where: { library.analyses[$0.id]?.pending(in: $0).isEmpty == false }) {
+                        #expect(item.playerPlies.contains(ticket.ply))
+                    }
+                }
+                if ticket.isDraft { drafted.insert(item.id) } else { verified += 1 }
+                await unit.task.value
+                try #require(library.analysisProblem == nil)
+                if verified == 32 && !resumed {
+                    // The newest older game is missing only its opponent's move.
+                    // Resuming must not promote that reply above other players.
+                    let pending = Array(older)
+                    library.setAnalysis(.paused, for: pending)
+                    #expect(!library.hasQueuedAnalysis)
+                    library = Library()
+                    await library.open(file: file)
+                    library.setAnalysis(.queued, for: pending)
+                    resumed = true
+                    let jobs = library.candidates(session: ticket.engineSession, now: .now)
+                    let plan = BatchPlan(startedAt: .distantPast, stopAt: nil, hourlyUSDMills: 0,
+                                         budgetUSDCents: 0, allowCompletedGames: true, persistent: true)
+                    let work = await jobs.select(local: Array(0..<12), remote: Array(12..<24), worker: plan,
+                                                 allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+                    let remote = work.filter { $0.0 >= 12 }.map(\.2)
+                    #expect(remote.count == 3)
+                    for move in remote {
+                        #expect(!move.isDraft && library.gamesByID[move.gameID]?.playerPlies.contains(move.ply) == true)
+                    }
+                    #expect(work.allSatisfy { $0.0 >= 12 || $0.2.isDraft })
+                    #expect(work.allSatisfy { $0.2.gameID != games[2].id })
+                }
+            }
+            #expect(verified == 39 && drafted.count == 13 && resumed)
+            #expect(!library.hasQueuedAnalysis)
+            for item in games {
+                let job = try #require(library.analyses[item.id])
+                #expect(job.earlier == nil && job.pendingAnalysis(in: item).isEmpty)
+                #expect(Set(job.results.keys) == Set(item.playerPlies))
+            }
+        }
+    }
+
     @Test func draftsStayLocalAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
         try await withEngine { engine, folder in
             let item = try example(.white)
@@ -165,7 +236,9 @@ struct OfflineAnalysisCoverageTests {
             library.setAnalysis(.queued, for: [item])
             #expect(library.draftScores(for: item, using: engine).isEmpty)
             #expect(local.allSatisfy { !library.validScreen($0, engine) })
-            let next = try #require(library.candidates(session: session, now: .now).screen(excluding: [], in: [item]))
+            let resumed = await library.candidates(session: session, now: .now).select(
+                local: [0], remote: [], worker: nil, allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
+            let next = try #require(resumed.first?.2)
             await library.analyze(next, using: engine)
             engine.disconnect()
             #expect(library.draftScores(for: item, using: engine).isEmpty)
@@ -181,10 +254,10 @@ struct OfflineAnalysisCoverageTests {
             let games = try (0..<14).map { index in
                 let pgn = """
                 [Event "Synthetic \(index)"]
-                [OriginalLocalOnly "\(index == 0 ? "yes" : "no")"]
+                [OriginalLocalOnly "\(index == 13 ? "yes" : "no")"]
                 [Result "1-0"]
 
-                1.e4 e5 2.Nf3 1-0
+                1.e4 e5 2.Nf3 Nc6 3.Bb5 1-0
                 """
                 let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
                 return LibraryGame(game: game, side: .white, imported: Date(timeIntervalSince1970: Double(index)))
@@ -198,6 +271,16 @@ struct OfflineAnalysisCoverageTests {
             engine.useBatchWorker(worker, plan: plan)
             let pool = AnalysisPool()
             defer { pool.stop() }
+            // A private slot must wait for the local replies of the newest
+            // ten, even if every eligible player move is already in flight.
+            let recent = Set(games.suffix(10).map(\.id))
+            let reserved = Set(games.suffix(10).flatMap { item in
+                item.playerPlies.map { Exercise.game(item.id, $0) }
+            })
+            let candidates = library.candidates(session: try #require(engine.backgroundSession), now: .now)
+            let overflow = await candidates.select(local: [], remote: [1], worker: plan, allowed: [.screen],
+                                                   starting: 0, reserved: reserved, drawing: [], preparing: [])
+            #expect(overflow.isEmpty)
             // Inspect reservations on the main actor, then cancel before any search starts.
             for reduced in [true, false] {
                 await pool.update(library: library, engine: engine, hold: nil, reduced: reduced)
@@ -205,7 +288,8 @@ struct OfflineAnalysisCoverageTests {
                 pool.stop()
                 #expect(reservations[0]?.ticket.gameID == games.last?.id && reservations[0]?.ticket.isDraft == true)
                 #expect(reservations.count == (reduced ? 13 : 25))
-                #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[0].id })
+                #expect(reservations.values.allSatisfy { recent.contains($0.ticket.gameID) })
+                #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[13].id })
                 let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
                 #expect(remote.allSatisfy { !$0.isDraft && $0.ply.isMultiple(of: 2) })
                 let positions = remote.map { Exercise.game($0.gameID, $0.ply) }

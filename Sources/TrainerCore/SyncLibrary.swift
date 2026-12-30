@@ -98,6 +98,7 @@ extension Library {
         var added = [LibraryGame]()
         var updated = [String: LibraryGame]()
         var jobs = [GameAnalysis]()
+        let batch = analyze ? analysisBatch : nil
         var seen = [String: LibraryGame]()
         for item in incoming {
             if fromSync && state.deleted.contains(item.game.id) { continue }
@@ -157,7 +158,7 @@ extension Library {
                 // Attaching a second source must not backfill a completed player-only job.
                 let needsAnalysis = old == nil ? !game.moves.isEmpty : !job.pending(in: merged).isEmpty
                 if job.state == .idle && needsAnalysis {
-                    job.set(.queued)
+                    job.set(.queued, batch: batch)
                     jobs.append(job)
                 }
             }

@@ -106,12 +106,7 @@ public final class Library {
     /// Practice observers need not restart on every background analysis checkpoint.
     public private(set) var practiceChangeNumber = 0
     public internal(set) var analyses: [String: GameAnalysis] = [:] {
-        didSet {
-            analysisChangeNumber += 1
-            if !drafts.isEmpty {
-                drafts = drafts.filter { analyses[$0.key]?.generation == $0.value.generation }
-            }
-        }
+        didSet { analysisChangeNumber += 1 }
     }
     /// Ending scans depend on published analyses, independent of practice saves.
     public private(set) var analysisChangeNumber = 0
@@ -122,6 +117,7 @@ public final class Library {
 
     private func resetAnalysisVersions() {
         analysisRevisions.removeAll()
+        drafts.removeAll()
         // An older planner may still finish after a reload. Retire its cache too.
         dailyReportCache = DailyReports.Cache()
     }
@@ -214,8 +210,9 @@ public final class Library {
             store = storage
             memoryOnly = storage == nil
             ready = true
+            let batch = analysisBatch
             let upgrades = games.compactMap { item -> GameAnalysis? in
-                guard var job = analyses[item.id], job.queueUpgrade(in: item) else { return nil }
+                guard var job = analyses[item.id], job.queueUpgrade(in: item, batch: batch) else { return nil }
                 return job
             }
             await checkpoint { upgrades }
@@ -492,6 +489,7 @@ public final class Library {
             #endif
             if analyses[id] != nil { analyses[id] = nil }
             analysisRevisions[id] = nil
+            drafts[id] = nil
         }
         waitingForTables = waitingForTables.filter { !deleted.contains($0.gameID ?? "") }
         if !hasQueuedAnalysis { analysisProblem = nil }
@@ -679,21 +677,46 @@ public final class Library {
 extension Library {
     public var hasQueuedAnalysis: Bool { analyses.values.contains { $0.state == .queued } }
 
+    // Imports can arrive in pages. Add them to the active batch until it
+    // drains, including across a pause or restart.
+    var analysisBatch: UUID {
+        analyses.values.first { $0.state != .idle && $0.queueBatch != nil }?.queueBatch ?? UUID()
+    }
+
+    /// Progress reports count the player's decisions. Missing replies alone
+    /// never qualify, and a bulk request must not change a paused job's scope.
+    package func canQueuePlayerMoves(in item: LibraryGame) -> Bool {
+        guard let job = analyses[item.id] else { return !item.playerPlies.isEmpty }
+        return job.state == .idle && job.needsPlayerMoves(in: item)
+    }
+
+    package func queuePlayerMoves(for items: [LibraryGame]) {
+        setAnalysis(.queued, for: items, playerOnly: true)
+    }
+
     /// A manual check and a background check update the same record. Replacing its generation
     /// invalidates outstanding work, including after deletion and re-import of the same PGN.
     public func setAnalysis(_ state: GameAnalysis.State, for items: [LibraryGame]) {
+        setAnalysis(state, for: items, playerOnly: false)
+    }
+
+    private func setAnalysis(_ state: GameAnalysis.State, for items: [LibraryGame], playerOnly: Bool) {
         guard ready, busy == nil else { return }
         finishPendingWrite()
         let ids = Set(items.map(\.id))
+        let batch = state == .queued ? analysisBatch : nil
         let changes = games.compactMap { item -> GameAnalysis? in
             guard ids.contains(item.id) else { return nil }
             var job = analyses[item.id] ?? GameAnalysis(item)
             guard job.state != state, state != .paused || job.state == .queued else { return nil }
-            if job.pendingAnalysis(in: item).isEmpty {
+            if playerOnly {
+                guard canQueuePlayerMoves(in: item) else { return nil }
+                job.set(.queued, playerOnly: true, batch: batch)
+            } else if job.pendingAnalysis(in: item).isEmpty {
                 guard job.state == .paused else { return nil }
                 job.set(.idle)
             } else {
-                job.set(state)
+                job.set(state, batch: batch)
             }
             return job
         }
@@ -709,7 +732,9 @@ extension Library {
         if let item = gamesByID[gameID] {
             if job.state == .queued && job.pendingAnalysis(in: item).isEmpty { job.set(.idle) }
             if !job.disputed(ply), job.state == .idle, job.results[ply]?.stale == true,
-               item.playerPlies.allSatisfy({ job.results[$0] != nil }) { job.set(.queued, playerOnly: true) }
+               item.playerPlies.allSatisfy({ job.results[$0] != nil }) {
+                job.set(.queued, playerOnly: true, batch: analysisBatch)
+            }
         }
         checkpoint([job])
     }
@@ -721,22 +746,24 @@ extension Library {
 
     public func retryEpisodes() { episodeProblem = nil }
 
-    private func idleJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
+    private func preparationJob(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> GameAnalysis? {
         guard !Task.isCancelled, busy == nil, analysisProblem == nil, practice.active == nil, lab.current == nil,
               reportRequests[ticket.gameID] == nil, engine == nil || engine?.backgroundSession == ticket.engineSession,
-              let job = analyses[ticket.gameID], job.state == .idle, job.generation == ticket.generation,
+              let job = analyses[ticket.gameID], job.generation == ticket.generation,
               !job.disputed(ticket.ply) else { return nil }
         return job
     }
 
     func validWitnessCheck(_ ticket: AnalysisTicket, _ engine: LocalEngine) -> Bool {
-        ready && !temporary && practice.daily == nil && idleJob(ticket, engine)?.needsWitnessCheck(at: ticket.ply) == true &&
+        guard ready, !temporary, practice.daily == nil, let job = preparationJob(ticket, engine) else { return false }
+        return job.state == .idle && job.needsWitnessCheck(at: ticket.ply) &&
             !practice.needsReviewSource(ticket.gameID, ply: ticket.ply)
     }
 
-    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
-        guard idleJob(ticket, engine)?.results[ticket.ply] != nil,
-              let item = gamesByID[ticket.gameID] else { return false }
+    func validPreparation(_ ticket: AnalysisTicket, _ engine: LocalEngine?, puzzle: Bool = false) -> Bool {
+        guard let job = preparationJob(ticket, engine), job.results[ticket.ply] != nil,
+              let item = gamesByID[ticket.gameID],
+              puzzle ? job.canPreparePuzzles(in: item) : job.state == .idle else { return false }
         let key = Exercise.game(item.id, ticket.ply)
         return !waitingForTables.contains(key) &&
             (item.automaticPractice || practice.schedule[key]?.manual == true)
@@ -874,6 +901,11 @@ extension Library {
             }) == true { murphyInputs += 1 }
             updateMaia(job.gameID, replacing: analyses[job.gameID], with: job)
             #endif
+            // Older games can keep their drafts until all player moves
+            // finish. Invalidate only the changed game, including on bulk pause.
+            if let draft = drafts[job.gameID], draft.generation != job.generation {
+                drafts[job.gameID] = nil
+            }
             analyses[job.gameID] = job
             analysisRevisions[job.gameID] = revision
         }
