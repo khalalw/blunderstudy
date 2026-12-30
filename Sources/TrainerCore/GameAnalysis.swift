@@ -251,9 +251,34 @@ public struct GameAnalysis: Codable, Sendable {
         item.game.moves.indices.contains(ply) && !disputed(ply) && unchecked(ply, in: item)
     }
 
-    private func unchecked(_ ply: Int, in item: LibraryGame) -> Bool {
+    // Explicitly extending a running job keeps its player tickets and batch valid.
+    mutating func includeReplies() {
+        requestedReplies = true
+    }
+
+    package struct Missing: Sendable, Equatable {
+        package var player = 0
+        package var opponent = 0
+        package var total: Int { player + opponent }
+        package init() {}
+    }
+
+    /// Count both sides even when the current request only covers the player.
+    package func missing(in item: LibraryGame) -> Missing {
+        var counts = Missing()
+        for ply in item.game.moves.indices where !disputed(ply) && unchecked(ply, in: item, bothSides: true) {
+            if item.game.positions[ply].turn == item.side {
+                counts.player += 1
+            } else {
+                counts.opponent += 1
+            }
+        }
+        return counts
+    }
+
+    private func unchecked(_ ply: Int, in item: LibraryGame, bothSides: Bool? = nil) -> Bool {
         if item.game.positions[ply].turn == item.side { return results[ply]?.stale != false }
-        return analyzesBothSides && replies?[ply] == nil
+        return (bothSides ?? analyzesBothSides) && replies?[ply] == nil
     }
 
     // A completed older job opts into the new detector once. Explicit stops,
@@ -289,7 +314,7 @@ public struct GameAnalysis: Codable, Sendable {
 
     public private(set) var generation = UUID()
 
-    init(_ item: LibraryGame) { gameID = item.id }
+    package init(_ item: LibraryGame) { gameID = item.id }
 
     mutating func set(_ state: State, playerOnly: Bool = false, batch: UUID? = nil) {
         if self.state == .idle && state == .queued {

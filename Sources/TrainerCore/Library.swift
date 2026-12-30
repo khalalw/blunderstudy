@@ -683,6 +683,46 @@ extension Library {
         analyses.values.first { $0.state != .idle && $0.queueBatch != nil }?.queueBatch ?? UUID()
     }
 
+    /// The confirmation covers only new work. An ongoing player-only job can
+    /// gain replies without being interrupted. Paused jobs keep their scope.
+    package struct Backfill: Sendable {
+        fileprivate var imports = [String: Date]()
+        package var count: Int { imports.count }
+        package private(set) var moves = GameAnalysis.Missing()
+
+        package init() {}
+
+        package mutating func add(_ item: LibraryGame, job: GameAnalysis?, missing: GameAnalysis.Missing) {
+            guard job?.state != .paused, job?.state != .queued || job?.analyzesBothSides == false else { return }
+            let player = job?.state == .queued ? 0 : missing.player
+            guard player + missing.opponent > 0 else { return }
+            imports[item.id] = item.imported
+            moves.player += player
+            moves.opponent += missing.opponent
+        }
+    }
+
+    package func queueMissingMoves(_ request: Backfill) async {
+        await checkpoint {
+            guard ready, busy == nil else { return [] }
+            let batch = analysisBatch
+            return games.compactMap { item in
+                guard request.imports[item.id] == item.imported, reportRequests[item.id] == nil else { return nil }
+                var job = analyses[item.id] ?? GameAnalysis(item)
+                switch job.state {
+                case .idle:
+                    guard !job.pendingAnalysis(in: item).isEmpty else { return nil }
+                    job.set(.queued, batch: batch)
+                case .queued:
+                    guard !job.analyzesBothSides, job.missing(in: item).opponent > 0 else { return nil }
+                    job.includeReplies()
+                case .paused: return nil
+                }
+                return job
+            }
+        }
+    }
+
     /// Progress reports count the player's decisions. Missing replies alone
     /// never qualify, and a bulk request must not change a paused job's scope.
     package func canQueuePlayerMoves(in item: LibraryGame) -> Bool {

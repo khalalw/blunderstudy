@@ -3,13 +3,14 @@ import Combine
 import SwiftUI
 import TrainerCore
 
-private struct QueueSummary: Sendable {
+struct QueueSummary: Sendable {
     var queued = [LibraryGame]()
     var paused = [LibraryGame]()
+    var backfill = Library.Backfill()
 }
 
 extension EnvironmentValues {
-    @Entry fileprivate var queueSummary = QueueSummary()
+    @Entry var queueSummary = QueueSummary()
     @Entry var analysisHold: AnalysisHold? = .unknown
 }
 
@@ -96,6 +97,10 @@ struct BackgroundAnalysis: ViewModifier {
     @State private var summary = QueueSummary()
     @State private var pool = AnalysisPool()
     @State private var scannedRevision: EndingScan?
+    private struct SummaryRevision: Equatable {
+        let revision: Int
+        let reporting: Set<String>
+    }
     private struct Schedule: Equatable {
         let epoch: UUID?
         let revision, completions: Int
@@ -169,10 +174,21 @@ struct BackgroundAnalysis: ViewModifier {
             .modifier(PuzzleRefillHost(library: library, screening: !summary.queued.isEmpty))
             .environment(\.analysisHold, hold)
             .environment(\.queueSummary, summary)
-            .task(id: library.changeNumber) {
-                let worker = Task.detached(priority: .utility) { [games = library.games, analyses = library.analyses] in
-                    QueueSummary(queued: games.filter { analyses[$0.id]?.state == .queued },
-                                 paused: games.filter { analyses[$0.id]?.state == .paused })
+            .task(id: SummaryRevision(revision: schedule.revision, reporting: schedule.reporting)) {
+                let worker = Task.detached(priority: .utility) { [games = library.games, analyses = library.analyses, reporting = schedule.reporting] in
+                    var summary = QueueSummary()
+                    for item in games {
+                        let job = analyses[item.id]
+                        if job?.state == .paused { summary.paused.append(item); continue }
+                        if job?.state == .queued {
+                            summary.queued.append(item)
+                            if job?.analyzesBothSides == true { continue }
+                        }
+                        if !reporting.contains(item.id) {
+                            summary.backfill.add(item, job: job, missing: (job ?? GameAnalysis(item)).missing(in: item))
+                        }
+                    }
+                    return summary
                 }
                 let result = await worker.value
                 if !Task.isCancelled { summary = result }

@@ -33,6 +33,51 @@ struct GameAnalysisTests {
                           material: .init(targets, targets.isEmpty ? .clear : .uncertain, "Fixture"))
     }
 
+    private func backfill(_ library: Library) -> Library.Backfill {
+        var request = Library.Backfill()
+        for item in library.games {
+            let job = library.analyses[item.id]
+            request.add(item, job: job, missing: (job ?? GameAnalysis(item)).missing(in: item))
+        }
+        return request
+    }
+
+    @Test func libraryBackfillExtendsPlayerRequestsOnceAndKeepsReservationsAndPauses() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = try await open()
+        let current = try game(name: "Running"), paused = try game(name: "Paused")
+        let untouched = try game(.white, name: "Untouched"), covered = try game(name: "Both")
+        library.confirmImport([current, paused, untouched, covered])
+        library.queuePlayerMoves(for: [current, paused])
+        library.setAnalysis(.paused, for: [paused])
+        let ticket = try #require(library.nextAnalysis(session: session))
+        let batch = try #require(library.analyses[current.id]?.queueBatch)
+        library.setAnalysis(.queued, for: [covered])
+        let request = backfill(library)
+        #expect(request.count == 2 && request.moves.player == 2 && request.moves.opponent == 4)
+        let later = try game(name: "Imported after confirmation opened")
+        library.confirmImport([later])
+        await library.queueMissingMoves(request)
+        let revision = library.changeNumber
+        await library.queueMissingMoves(request)
+        #expect(revision == library.changeNumber && library.validScreen(ticket, nil))
+        #expect(library.analyses[current.id]?.queueBatch == batch)
+        #expect(library.analyses[untouched.id]?.queueBatch == batch)
+        #expect(library.analyses[later.id] == nil)
+        await library.analyze(ticket, engineName: "Fixture") { assessment($0) }
+        let reopened = try await open()
+        #expect(reopened.analyses[paused.id]?.state == .paused)
+        #expect(reopened.analyses[paused.id]?.analyzesBothSides == false)
+        #expect(reopened.analyses[current.id]?.pendingAnalysis(in: current).count == 3)
+        #expect(backfill(reopened).count == 1)
+        let preview = backfill(reopened)
+        reopened.setAnalysis(.queued, for: [later])
+        reopened.setAnalysis(.paused, for: [later])
+        await reopened.queueMissingMoves(preview)
+        #expect(reopened.analyses[later.id]?.state == .paused)
+        #expect(backfill(reopened).count == 0)
+    }
+
     @Test func durableQueueCanPauseAndResumeWithOnlyRepliesLeft() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let item = try game()

@@ -131,6 +131,8 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
+Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
+
 For large imports, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. As soon as your moves in a game are checked, Stockfish can start verifying your personal puzzles from it. Pausing and resuming keeps the same order.
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.

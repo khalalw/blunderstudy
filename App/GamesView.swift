@@ -194,6 +194,8 @@ struct AddGamesMenu: View {
 }
 
 struct GamesView: View {
+    @Environment(\.queueSummary) private var queue
+    @State private var backfill: Library.Backfill?
     @Environment(\.chessnutEnabled) private var chessnutEnabled
     let library: Library
     @Binding var sync: SyncRequests
@@ -252,6 +254,12 @@ struct GamesView: View {
                             Text("Games").font(.displayTitle)
                         }
                         Spacer()
+                        if queue.backfill.count > 0 {
+                            Button("Analyze all missing moves") { backfill = queue.backfill }
+                                .buttonStyle(DeskButton())
+                                .disabled(library.busy != nil)
+                                .help("Check both sides across the entire library, regardless of filters")
+                        }
                         AddGamesMenu(library: library, sync: $sync)
                     }.padding(.horizontal, 22).padding(.top, 20)
                     AnalysisBar(library: library).padding(.horizontal)
@@ -307,6 +315,22 @@ struct GamesView: View {
             }
         }
         .analysisHost("Back to games")
+        .alert("Analyze all missing moves?", isPresented: Binding(
+            get: { backfill != nil }, set: { if !$0 { backfill = nil } }
+        ), presenting: backfill) { request in
+            Button("Analyze") { Task { await library.queueMissingMoves(request) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text("""
+            Entire library  ·  \(Desk.count(request.count, "game"))
+
+            Your moves  ·  \(request.moves.player)
+            Opponent moves  ·  \(request.moves.opponent)
+            Total missing moves  ·  \(request.moves.total)
+
+            Completed checks are kept. Paused games stay paused.
+            """)
+        }
         .alert("Delete game?", isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
         ), presenting: deletion) { item in
