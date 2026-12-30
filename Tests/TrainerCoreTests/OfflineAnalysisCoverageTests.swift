@@ -36,6 +36,7 @@ struct OfflineAnalysisCoverageTests {
                 "go infinite") echo 'info depth 1' ;;
                 stop) echo 'bestmove e2e4' ;;
                 position*7k/8/6p1*) best=a1a2 ;;
+                position*" moves e2e4 e7e5 g1f3") best=b8c6 ;;
                 position*" moves e2e4 e7e5") best=g1f3 ;;
                 position*" moves e2e4") best=e7e5 ;;
                 position*) best=e2e4 ;;
@@ -84,7 +85,7 @@ struct OfflineAnalysisCoverageTests {
             #expect(library.analyses[item.id]?.reportMove(at: 0) == nil)
             var preview = [Int: Double]()
             try await library.buildReport(for: item, using: engine, onVerifying: {
-                #expect(preview == [0: 25, 1: 75, 2: 25])
+                #expect(preview == [0: 25, 1: 75, 2: 25, 3: 75])
             }) { ply, score in preview[ply] = score }
             let reopened = Library()
             await reopened.open(file: file)

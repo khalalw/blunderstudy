@@ -212,13 +212,15 @@ struct AnalysisJobs {
         }
 
         let missing = GameReport(item: item, analysis: library.analyses[item.id]).missing
+        var scores = [Int: Double]()
         if let draft {
             do {
-                try await reportPass(missing, limit: engine.workerCount) { ply in
-                    try await engine.draftScore(item.game, ply: ply)
-                } commit: { ply, score in
+                try await reportPass(DraftPass.boards(for: missing), limit: engine.workerCount) { index in
+                    try await engine.draftScore(item, board: index)
+                } commit: { index, score in
                     try checkCurrent()
-                    draft(ply, item.game.positions[ply].turn == item.side ? score : 100 - score)
+                    scores[index] = score
+                    draft(index, score)
                 }
             } catch EngineProbe.Failure.invalidResponse {
                 // The preview is optional. Continue with the full comparisons.
@@ -227,7 +229,7 @@ struct AnalysisJobs {
         try checkCurrent()
         onVerifying()
         try checkCurrent()
-        try await reportPass(missing, limit: engine.workerCount) { ply in
+        try await reportPass(DraftPass.order(missing, scores: scores), limit: engine.workerCount) { ply in
             try await engine.reportMove(item, ply: ply)
         } commit: { ply, result in
             let committed = try await library.checkpoint {

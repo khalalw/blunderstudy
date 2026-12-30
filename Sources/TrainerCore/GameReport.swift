@@ -89,19 +89,51 @@ public struct ReportPreview: Sendable {
     public let provisional: Set<Int>
     public let possibleTurns: [Int]
 
-    public init(report: GameReport, draft: [Int: Double]) {
+    /// Draft keys index boards, including zero for the starting position.
+    public init(report: GameReport, boardScores: [Int: Double]) {
         var values = report.points
         var provisional = Set<Int>()
         for ply in report.missing {
-            guard let score = draft[ply], (0...100).contains(score) else { continue }
-            values[ply + 1] = score
-            provisional.insert(ply + 1)
+            let index = ply + 1
+            guard let score = boardScores[index], (0...100).contains(score) else { continue }
+            values[index] = score
+            provisional.insert(index)
+        }
+        if report.missing.first == 0, let initial = boardScores[0], (0...100).contains(initial) {
+            values[0] = initial
+            provisional.insert(0)
         }
         points = values
         self.provisional = provisional
         possibleTurns = provisional.sorted().compactMap { i in
-            guard let before = values[i - 1], let after = values[i], abs(before - after) > 10 else { return nil }
+            guard i > 0, let before = values[i - 1], let after = values[i], abs(before - after) > 10 else { return nil }
             return i - 1
+        }
+    }
+}
+
+/// Draft swings affect search order only. Keep both sides of a possible
+/// missed opportunity close together and never discard quieter moves.
+enum DraftPass {
+    static func boards(for moves: [Int]) -> [Int] {
+        Set(moves.flatMap { [$0, $0 + 1] }).sorted()
+    }
+
+    static func order(_ moves: [Int], scores: [Int: Double]) -> [Int] {
+        var weights = [Int: Double]()
+        for ply in moves {
+            guard let before = scores[ply], let after = scores[ply + 1] else { continue }
+            let swing = abs(before - after)
+            weights[ply] = max(weights[ply, default: 0], swing)
+            if swing > 10 {
+                for neighbor in [ply - 1, ply + 1] {
+                    weights[neighbor] = max(weights[neighbor, default: 0], min(10, swing / 2))
+                }
+            }
+        }
+        return moves.sorted {
+            let a = weights[$0, default: 0], b = weights[$1, default: 0]
+            return a == b ? $0 < $1 : a > b
         }
     }
 }

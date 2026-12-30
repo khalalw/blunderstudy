@@ -676,18 +676,32 @@ public final class LocalEngine {
         return check
     }
 
-    /// One restricted root per missing ply, in the mover's perspective.
-    func draftScore(_ game: Game, ply: Int) async throws -> Double {
-        guard game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
-        let root = game.positions[ply], move = game.moves[ply].uci
-        return try await pooled(.requested) { executable, worker in
-            let key = try EngineAnalysis.request(executable, game.positions[0].fen,
-                                                 game.moves.prefix(ply).map(\.uci), move)
-            let score = try await worker.run(key, timeout: .seconds(30), profile: .init(.standard)) { session in
-                try await session.search(key.position, nodes: 150_000, only: move).checked(in: root).expected
+    /// One unrestricted discovery per board, including the start. A resignation
+    /// or flag does not determine the value of the final position.
+    func draftScore(_ item: LibraryGame, board index: Int,
+                    priority: AnalysisWorkers.Priority = .requested) async throws -> Double {
+        let game = item.game
+        guard game.positions.indices.contains(index) else { throw EngineProbe.Failure.invalidRequest }
+        try Task.checkCancellation()
+        let board = game.positions[index]
+        let score: Double
+        if index == game.moves.count,
+           let terminal = try LabLine(start: game.positions[0], moves: game.moves).ended {
+            score = switch terminal { case .win: 100; case .loss: 0; case .draw: 50 }
+        } else {
+            guard let legal = board.legalMoves.first else { throw EngineProbe.Failure.invalidRequest }
+            let profile = AnalysisProfile(.standard)
+            score = try await pooled(priority) { [reviewCache] executable, worker in
+                let key = try EngineAnalysis.request(executable, game.positions[0].fen,
+                                                     game.moves.prefix(index).map(\.uci), legal.uci)
+                return try await worker.run(key, timeout: .seconds(30), profile: profile) { session in
+                    let query = ReviewSearch(session: session, position: key.position, board: board,
+                                             profile: profile, cache: reviewCache)
+                    return Double(try await query.search(nodes: profile.preset.nodes / 10).expected) / 20
+                }
             }
-            return Double(score) / 20
         }
+        return board.turn == item.side ? score : 100 - score
     }
 
     func reportMove(_ item: LibraryGame, ply: Int, priority: AnalysisWorkers.Priority = .requested) async throws -> Assessment {

@@ -177,13 +177,26 @@ struct GameReportTests {
         #expect(loss.puzzleFeedback == .winToDraw)
     }
 
+    @Test func draftIncludesTheFirstSwingAndPrioritizesNeighborsWithoutSkippingQuietMoves() throws {
+        let item = try example(side: .white)
+        let report = GameReport(item: item, analysis: nil)
+        let scores = [0: 50.0, 1: 21, 2: 21, 3: 19, 4: 0]
+        let preview = ReportPreview(report: report, boardScores: scores)
+        #expect(preview.possibleTurns == [0, 3])
+        #expect(preview.provisional == Set(0...4))
+        #expect(report.turningPoints.isEmpty && report.moves.isEmpty)
+        #expect(DraftPass.boards(for: [0, 1, 3]) == [0, 1, 2, 3, 4])
+        #expect(DraftPass.order([0, 1, 2, 3, 4], scores: scores) == [0, 3, 1, 2, 4])
+        #expect(DraftPass.order([0, 2], scores: [:]) == [0, 2])
+    }
+
     @Test func draftOnlyFillsPendingPoints() throws {
         let item = try example(side: .white)
         var job = GameAnalysis(item)
         try job.record(move(played: "f2f3", best: "e2e4", before: 1100, after: 800), at: 0, in: item)
         try job.recordReply(move(played: "d8h4", best: "d8h4", before: 1900, after: 1900, agreed: false), at: 3, in: item)
         let report = GameReport(item: item, analysis: job)
-        let preview = ReportPreview(report: report, draft: [0: 99, 1: 60, 2: 55, 3: 0])
+        let preview = ReportPreview(report: report, boardScores: [0: 0, 1: 99, 2: 60, 3: 55, 4: 0])
         #expect(preview.points == [55, 40, 60, 55, nil])
         #expect(preview.provisional == [2, 3])
         #expect(preview.possibleTurns == [1])
@@ -231,8 +244,8 @@ struct GameReportTests {
             draft[ply] = score
             #expect(lib.analyses[item.id]?.reportMove(at: ply) == nil)
         }
-        #expect(draft.count == 4 && draft.values.allSatisfy { (0...100).contains($0) })
-        #expect((draft[3] ?? 100) < 10)
+        #expect(draft.count == 5 && draft.values.allSatisfy { (0...100).contains($0) })
+        #expect((draft[4] ?? 100) < 10)
         #expect(lib.practice.attempts.isEmpty)
         engine.disconnect()
         let reopened = Library()

@@ -147,7 +147,7 @@ struct GameReportView: View {
     }
 
     @ViewBuilder private func moves(_ report: GameReport) -> some View {
-        let graph = ReportPreview(report: report, draft: draft)
+        let graph = ReportPreview(report: report, boardScores: draft)
         let mistakes = report.mistakes(in: item)
         VStack(alignment: .leading, spacing: 10) {
             if request != nil {
