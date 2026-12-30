@@ -68,7 +68,9 @@ A pause mark beside **Today** means you can **Resume practice**. A pause mark be
 
 Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
-Today starts with due reviews. When available, roughly seven of ten new positions come from your games. Most revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
+In automatic practice, Today checks for due reviews at the start and every time you choose **Next**. Eligible reviews come first, oldest due first. If you resume tomorrow, you keep your current position. A position you answered earlier in the same session can return when its next review is due. A graded review leaves the due count even if you miss it.
+
+Once reviews are clear, roughly seven of ten new positions come from your games when available. Most revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
 The Today and Dock badges count reviews eligible for automatic practice. Click **reviews due** on Today to practice one group. Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.
 

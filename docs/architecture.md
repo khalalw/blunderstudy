@@ -88,7 +88,7 @@ Selection cannot display a position, grade a move, change a schedule or spend an
 
 ## How Today chooses positions
 
-[DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. Resolve collisions with related positions, unavailable proofs, disputes and session history. Omit automatic reviews created solely by a game miss that no longer qualifies. Keep dates, history, manual reviews and cards with independent practice misses. Reserve time for about one third new positions when possible. Unlimited practice uses rolling thirds. The estimates are planning aids.
+[DailyPlanner](../Sources/TrainerCore/DailyPlanner.swift) builds a preview, then checks eligibility again between positions. A due card does not interrupt an active answer. In timed and Unlimited sessions, take eligible reviews oldest first before drawing new positions. A long session can span multiple review dates. For a due review, check for conflicting turns selected since that due date. For fresh positions, keep the entire session history. Resolve collisions with related positions, unavailable proofs and disputes. Omit automatic reviews created solely by a game miss that no longer qualifies. Keep dates, history, manual reviews and cards with independent practice misses. The estimates are planning aids.
 
 Full Endgame Lab runs and their review dates belong to Play. A paused run reserves its starting and current positions so Today can continue without giving away the solution. A saved daily turn of type `.ending` still owns its Lab run until that turn ends. Only that turn may account for its time, finish a pending check or include its result in the daily recap.
 

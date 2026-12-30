@@ -123,6 +123,48 @@ struct ReferencePuzzleTests {
         }
     }
 
+    @MainActor @Test func unlimitedTodayRevisitsAReferenceWhenItComesDueAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("practice.sqlite")
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles.sqlite"))
+        let (candidate, puzzle) = try fixture()
+        try await store.finish(candidate, puzzle: puzzle)
+        let fresh = try #require(try await store.load().puzzles.first)
+        let start = Date(timeIntervalSince1970: 1_740_000_000)
+        let scheduled = try await store.answer(fresh, move: nil, result: nil, blind: true, now: start)
+        let due = try #require(scheduled.due)
+
+        func next(_ library: Library, at date: Date) async throws -> DailySession {
+            let boundary = try #require(library.practice.daily)
+            try #require(try await library.nextToday(boundary, linked: [digest], range: 1000...1600, store: store, now: date))
+            let turn = try #require(library.practice.daily)
+            try #require(turn.current == .reference(turn.nextID) && turn.isScheduledReview)
+            return turn
+        }
+
+        let library = Library()
+        await library.open(file: file)
+        let plan = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
+                                                       linked: [digest], range: 1000...1600, store: store, now: due))
+        try #require(await library.beginMixedToday(plan, preview: #require(plan.daily), now: due))
+        let first = try await next(library, at: due)
+        let missed = try await store.answer(scheduled, move: nil, result: nil, blind: false, now: due, turnID: first.nextID)
+        try #require(library.advanceToday(first, seconds: 10, now: due))
+
+        let resumed = Library()
+        await resumed.open(file: file)
+        let later = try #require(missed.due)
+        #expect(try await store.dueReviews(linked: [digest], now: later).map(\.id) == [missed.id])
+        let second = try await next(resumed, at: later)
+        #expect(second.id == first.id && second.nextID != first.nextID)
+        let move = try #require(missed.solution)
+        try await store.submitDailyReference(second.nextID, move: move)
+        let solved = try await store.answer(missed, move: move, result: nil, blind: false, now: later, turnID: second.nextID)
+        #expect(solved.latest?.grade == .sound && (solved.due ?? later) > later)
+        #expect(try await store.dueReviews(linked: [digest], now: later).isEmpty)
+    }
+
     @Test func dailyRetryResumesTheCommittedAlternativeInsteadOfTheEarlierMiss() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

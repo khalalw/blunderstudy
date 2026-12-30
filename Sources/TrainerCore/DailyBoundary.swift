@@ -83,6 +83,7 @@ extension Library {
         var draft = practice
         var daily = session
         daily.slot = choice.slot
+        daily.slot?.use.selectedAt = now
         switch choice.slot.kind {
         case .study:
             guard let id = choice.slot.study?.cardID,
