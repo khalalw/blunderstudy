@@ -85,6 +85,7 @@ public final class LocalEngine {
     private var plan: BatchPlan?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     public private(set) var workerNotice: String?
+    public private(set) var localRunning = 0
     public private(set) var workerRunning = 0
     public private(set) var workerReturned = 0
     public private(set) var workerVerified = 0
@@ -95,6 +96,9 @@ public final class LocalEngine {
     private var batchID = UUID()
     @ObservationIgnored var workerStopped: ((Bool) -> Void)?
     var workerAsleep: Bool { hold == .sleeping }
+    var localCapacity: Int { workers.capacity }
+    var remoteCapacity: Int { batchPool?.capacity ?? 0 }
+    var remoteAvailable: Int { batchPool?.available ?? 0 }
 
     var screeningWorker: (plan: BatchPlan, slots: Int)? {
         guard let plan, let batch = batchPool?.batch else { return nil }
@@ -114,9 +118,11 @@ public final class LocalEngine {
     func acceptedRemoteMove() { workerVerified += 1 }
 
     @ObservationIgnored private(set) var reviewCache = ReviewSearchCache()
+    @ObservationIgnored private(set) var remoteReviewCache = ReviewSearchCache(remote: true)
 
     private func resetPools() {
         reviewCache = ReviewSearchCache()
+        remoteReviewCache = ReviewSearchCache(remote: true)
         workers.reset(limit: limit)
         if let batch = batchPool?.batch { batchPool?.reset(limit: batch.limit) }
         queueEpoch = UUID()
@@ -679,7 +685,8 @@ public final class LocalEngine {
     /// One unrestricted discovery per board, including the start. A resignation
     /// or flag does not determine the value of the final position.
     func draftScore(_ item: LibraryGame, board index: Int,
-                    priority: AnalysisWorkers.Priority = .requested) async throws -> Double {
+                    priority: AnalysisWorkers.Priority = .requested, remote: Bool = false,
+                    current: @escaping @MainActor @Sendable () -> Bool = { true }) async throws -> Double {
         let game = item.game
         guard game.positions.indices.contains(index) else { throw EngineProbe.Failure.invalidRequest }
         try Task.checkCancellation()
@@ -691,34 +698,17 @@ public final class LocalEngine {
         } else {
             guard let legal = board.legalMoves.first else { throw EngineProbe.Failure.invalidRequest }
             let profile = AnalysisProfile(.standard)
-            score = try await pooled(priority) { [reviewCache] executable, worker in
+            score = try await gameSearch(item, priority: priority, remote: remote, current: current) { executable, worker, cache in
                 let key = try EngineAnalysis.request(executable, game.positions[0].fen,
                                                      game.moves.prefix(index).map(\.uci), legal.uci)
                 return try await worker.run(key, timeout: .seconds(30), profile: profile) { session in
                     let query = ReviewSearch(session: session, position: key.position, board: board,
-                                             profile: profile, cache: reviewCache)
+                                             profile: profile, cache: cache)
                     return Double(try await query.search(nodes: profile.preset.nodes / 10).expected) / 20
                 }
             }
         }
         return board.turn == item.side ? score : 100 - score
-    }
-
-    func reportMove(_ item: LibraryGame, ply: Int, priority: AnalysisWorkers.Priority = .requested) async throws -> Assessment {
-        let game = item.game
-        guard game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
-        return try await pooled(priority) { [self] _, worker in
-            if game.positions[ply].turn == item.side {
-                guard let decision = Decision(.game(item.id, ply), library: [item]) else {
-                    throw EngineProbe.Failure.invalidRequest
-                }
-                return try await reviewGame(decision, worker: worker, cache: reviewCache)
-            }
-            let move = game.moves[ply]
-            return try await run(position: game.positions[ply], move: move) { executable in
-                try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply, worker: worker, cache: reviewCache)
-            }
-        }
     }
 
     public func explore(game: Game, ply: Int) async throws -> [CandidateLine] {
@@ -755,23 +745,6 @@ public final class LocalEngine {
         return try await operation()
     }
 
-    /// Explicit opponent checks use the same foreground worker as the player's
-    /// checks. Rerun both searches even if a report already has this position.
-    func checkReply(_ game: Game, ply: Int) async throws -> Assessment {
-        guard game.moves.indices.contains(ply) else { throw EngineProbe.Failure.invalidRequest }
-        return try await foreground {
-            try await run(position: game.positions[ply], move: game.moves[ply]) { executable in
-                try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply, worker: worker)
-            }
-        }
-    }
-
-    func review(_ decision: Decision, recheck: Bool = false) async throws -> Assessment {
-        try await foreground {
-            try await reviewGame(decision, worker: worker, attackCheck: recheck ? .recheck : .automatic)
-        }
-    }
-
     private func reviewGame(_ decision: Decision, worker: EngineWorker, profile: AnalysisProfile = .init(.standard),
                             attackCheck: AttackCheck = .automatic, cache: ReviewSearchCache? = nil) async throws -> Assessment {
         let started = session
@@ -801,48 +774,105 @@ public final class LocalEngine {
         return validate
     }
 
-    /// Only Library's queued player-move screen supplies a completed game.
-    func evaluateInBackground(_ decision: Decision, completedGame item: LibraryGame? = nil,
-                              current: @escaping @MainActor @Sendable () -> Bool = { true }) async throws -> Assessment {
-        let profile = automatic
-        guard let item, let remote = batchPool else {
-            return try await pooled(.routine) { [self] _, worker in
-                let result = try await reviewGame(decision, worker: worker, profile: profile, cache: reviewCache)
-                if result.requiresMissConfirmation, profile != AnalysisProfile(.standard) {
-                    return try await reviewGame(decision, worker: worker, cache: reviewCache)
-                }
-                return result
-            }
+    /// The caller reserves a route. Recheck that reservation on admission and
+    /// before each worker request, even when a report spans many checkpoints.
+    private func gameSearch<T: Sendable>(_ item: LibraryGame, priority: AnalysisWorkers.Priority,
+        remote: Bool, current: @escaping @MainActor @Sendable () -> Bool,
+        _ search: @escaping @MainActor (URL, EngineWorker, ReviewSearchCache) async throws -> T) async throws -> T {
+        guard ["1-0", "0-1", "1/2-1/2"].contains(item.game.tags["Result"] ?? "") else {
+            throw EngineProbe.Failure.invalidRequest
         }
-        guard case let .game(gameID, ply) = decision.exercise, gameID == item.id,
-              plan?.permits(item) == true, item.game.moves.indices.contains(ply),
-              item.game.moves[ply] == decision.example, item.game.positions[ply] == decision.position,
-              decision.position.turn == item.side, item.game.positions[0].fen == decision.initialFEN,
-              item.game.moves.prefix(ply).map(\.uci) == decision.prefix
-        else { throw EngineProbe.Failure.invalidRequest }
+        guard current() else { throw CancellationError() }
+        if !remote {
+            let local: @MainActor (URL, EngineWorker) async throws -> T = { [self] executable, worker in
+                guard current() else { throw CancellationError() }
+                localRunning += 1
+                defer { localRunning -= 1 }
+                return try await search(executable, worker, reviewCache)
+            }
+            if priority == .manual { return try await local(verify(session), worker) }
+            return try await pooled(priority, local)
+        }
 
+        guard let pool = batchPool, plan?.permits(item) == true else { throw EngineProbe.Failure.invalidRequest }
         let id = batchID
-        let result = try await pooled(.routine, pool: remote) { [self] _, worker in
-            let validate = try batchTicket(remote, current: current)
+        return try await pooled(priority, pool: pool) { [self] executable, worker in
+            let validate = try batchTicket(pool, current: current)
             workerRunning += 1
             defer { if id == batchID { workerRunning -= 1 } }
-            return try await BatchWorker.$validateTicket.withValue(validate) {
-                try await reviewGame(decision, worker: worker, profile: profile)
+            let value = try await BatchWorker.$validateTicket.withValue(validate) {
+                try await search(executable, worker, remoteReviewCache)
+            }
+            try validate()
+            return value
+        }
+    }
+
+    enum GameReview: Equatable, Sendable {
+        case screen, report, witness, manual(recheck: Bool)
+
+        var priority: AnalysisWorkers.Priority {
+            switch self {
+            case .screen, .witness: .routine
+            case .report: .requested
+            case .manual: .manual
             }
         }
-        workerReturned += 1
-        guard decision.validate(result, for: decision.example), result.material?.current == true else {
-            throw EngineProbe.Failure.invalidResponse
-        }
-        // A disagreement invalidates the worker. The queue will retry locally
-        // with local attribution before a miss can seed an exercise.
-        if result.requiresMissConfirmation {
-            let local = try await pooled(.routine) { [self] _, worker in
-                try await reviewGame(decision, worker: worker)
+    }
+
+    func reviewMove(_ item: LibraryGame, ply: Int, kind: GameReview, remote: Bool,
+                    onConfirmation: @escaping @MainActor @Sendable () -> Void = {},
+                    current: @escaping @MainActor @Sendable () -> Bool) async throws -> ReviewedMove {
+        let game = item.game
+        guard game.moves.indices.contains(ply), let name else { throw EngineProbe.Failure.invalidRequest }
+        guard current(), let epoch = backgroundSession else { throw CancellationError() }
+        guard var source = remote ? remoteName(for: item) : name else { throw EngineProbe.Failure.invalidRequest }
+        let decision = Decision(.game(item.id, ply), library: [item])
+        let profile = kind == .screen ? automatic : AnalysisProfile(.standard)
+        if kind.priority == .manual { foregroundChecks += 1 }
+        defer { if kind.priority == .manual { foregroundChecks -= 1 } }
+
+        // Turn affects the evidence we collect, never which pool runs it.
+        func compare(remote: Bool, reuse: Bool) async throws -> Assessment {
+            try await gameSearch(item, priority: kind.priority, remote: remote, current: current) { [self] _, worker, lines in
+                let cache = reuse ? lines : nil
+                if let decision {
+                    let attack: AttackCheck = kind == .manual(recheck: true) ? .recheck : .automatic
+                    let result = try await reviewGame(decision, worker: worker, profile: profile,
+                                                      attackCheck: attack, cache: cache)
+                    if result.requiresMissConfirmation, profile != AnalysisProfile(.standard) {
+                        return try await reviewGame(decision, worker: worker, cache: cache)
+                    }
+                    return result
+                }
+                return try await run(position: game.positions[ply], move: game.moves[ply]) { executable in
+                    try await EngineAnalysis.reviewReply(executable: executable, game: game, at: ply,
+                                                         worker: worker, cache: cache)
+                }
             }
-            guard local == result else { throw EngineProbe.Failure.invalidResponse }
         }
-        return result
+
+        let result = try await compare(remote: remote, reuse: kind == .screen || kind == .report)
+        if remote {
+            guard current(), epoch == backgroundSession else { throw CancellationError() }
+            workerReturned += 1
+            if let decision {
+                guard decision.validate(result, for: decision.example), result.material?.current == true else {
+                    throw EngineProbe.Failure.invalidResponse
+                }
+            }
+            // Never let a cache hit stand in for an independent local check.
+            // The reservation remains pending but the SSH slot can now be reused.
+            if result.requiresMissConfirmation {
+                onConfirmation()
+                let local = try await compare(remote: false, reuse: false)
+                guard local == result else { throw EngineProbe.Failure.invalidResponse }
+                source += " · verified locally"
+            }
+        }
+        try Task.checkCancellation()
+        guard current(), epoch == backgroundSession else { throw CancellationError() }
+        return ReviewedMove(assessment: result, engine: source, checked: .now)
     }
 
     @discardableResult

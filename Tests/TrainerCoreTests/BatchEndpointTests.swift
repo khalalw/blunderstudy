@@ -538,6 +538,31 @@ struct BatchEndpointTests {
     }
 
     @MainActor @Test
+    func previousScreeningConsentKeepsTheDestinationButRequiresRenewal() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        _ = try await enroll(defaults)
+        let key = "trustedCompletedGameWorkerV1"
+        let bytes = try #require(defaults.data(forKey: key))
+        var choice = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        choice.removeValue(forKey: "bothSides")
+        defaults.set(try JSONSerialization.data(withJSONObject: choice), forKey: key)
+        let reopened = EngineConnection(preferences: defaults)
+        await reopened.restore()
+        #expect(reopened.availableWorker != nil && reopened.workerConfigurationError != nil)
+        #expect(reopened.workerNeedsPermission)
+        #expect(!reopened.workerRemembered && !reopened.engine.remoteScreening)
+        await reopened.usePersistentWorker()
+        #expect(reopened.engine.remoteScreening && reopened.workerConfigurationError == nil)
+        #expect(!reopened.workerNeedsPermission)
+        #expect(EngineConnection(preferences: defaults).workerRemembered)
+    }
+
+    @MainActor @Test
     func persistentWorkerResumesAfterRestartAndSleepUntilLocalIsChosen() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

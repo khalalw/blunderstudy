@@ -613,6 +613,38 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func bulkControlAndCountsAreIndependentOfSearchAndRespectPlayerOnlyScope() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let first = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first), side: .black, imported: .now)
+        let other = LibraryGame(game: try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first),
+                                side: .white, imported: .now)
+        library.confirmImport([first, other])
+        library.queuePlayerMoves(for: [first])
+        func update(_ prior: QueueSummary) -> QueueSummary {
+            prior.refreshed(games: library.games, analyses: library.analyses, revisions: library.analysisRevisions,
+                            reporting: library.reportingGames)
+        }
+        let summary = update(QueueSummary())
+        #expect(summary.backfill.count == 2 && summary.backfill.moves.player == 2 && summary.backfill.moves.opponent == 3)
+        #expect(summary.remaining.player == 2 && summary.remaining.opponent == 0)
+        let page = GamesView(library: library, sync: .constant(SyncRequests())).environment(\.queueSummary, summary)
+        try await mounted(page, library: library) { window in
+            try await enter("no such game", in: window)
+            #expect(controls(window)["Analyze all missing moves"] != nil)
+            #expect(controls(window)["Pause all"] != nil)
+            try await press(window, "Pause all")
+        }
+        await library.queueMissingMoves(summary.backfill)
+        let updated = update(summary)
+        #expect(updated.queued.map(\.id) == [other.id] && updated.paused.map(\.id) == [first.id])
+        #expect(updated.remaining.player == 4 && updated.remaining.opponent == 1)
+        #expect(updated.backfill.count == 0 && updated.phase == .recent)
+        try await mounted(GamesView(library: library, sync: .constant(SyncRequests())).environment(\.queueSummary, updated), library: library) { window in
+            #expect(controls(window)["Analyze all missing moves"] == nil)
+        }
+    }
+
     @Test func filteredLibraryRestoresTheSearchAndQueuesOnlyTheSelectedGame() async throws {
         let library = Library()
         library.useTemporaryLibrary()

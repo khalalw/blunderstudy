@@ -112,7 +112,7 @@ public final class Library {
     public private(set) var analysisChangeNumber = 0
     // A job generation can span several screening results and opponent replies.
     // Track publication separately so unrelated checkpoints leave review alone.
-    private var analysisRevisions = [String: Int]()
+    package private(set) var analysisRevisions = [String: Int]()
     @ObservationIgnored private(set) var dailyReportCache = DailyReports.Cache()
 
     private func resetAnalysisVersions() {
@@ -138,7 +138,27 @@ public final class Library {
         return draft.scores
     }
 
-    private var reportRequests = [String: UUID]()
+    enum ReviewInProgress: LocalizedError {
+        case report, move
+
+        var errorDescription: String? {
+            switch self {
+            case .report: "A report is running for this game. Wait for it to finish or cancel it first."
+            case .move: "A move is already being checked in this game."
+            }
+        }
+    }
+
+    @MainActor private final class ReviewRequest {
+        let kind: ReviewInProgress
+        // Cancellation is synchronous, even when the engine is still draining.
+        nonisolated let stopping = Mutex(false)
+        var waiters = [CheckedContinuation<Bool, Never>]()
+
+        init(_ kind: ReviewInProgress) { self.kind = kind }
+    }
+
+    private var reportRequests = [String: ReviewRequest]()
     public var reportingGames: Set<String> { Set(reportRequests.keys) }
     private var waitingForTables: Set<Exercise> = []
     public private(set) var ready = false
@@ -683,6 +703,46 @@ extension Library {
         analyses.values.first { $0.state != .idle && $0.queueBatch != nil }?.queueBatch ?? UUID()
     }
 
+    /// The confirmation covers only new work. An ongoing player-only job can
+    /// gain replies without being interrupted. Paused jobs keep their scope.
+    package struct Backfill: Sendable {
+        fileprivate var imports = [String: Date]()
+        package var count: Int { imports.count }
+        package private(set) var moves = GameAnalysis.Missing()
+
+        package init() {}
+
+        package mutating func add(_ item: LibraryGame, job: GameAnalysis?, missing: GameAnalysis.Missing) {
+            guard job?.state != .paused, job?.state != .queued || job?.analyzesBothSides == false else { return }
+            let player = job?.state == .queued ? 0 : missing.player
+            guard player + missing.opponent > 0 else { return }
+            imports[item.id] = item.imported
+            moves.player += player
+            moves.opponent += missing.opponent
+        }
+    }
+
+    package func queueMissingMoves(_ request: Backfill) async {
+        await checkpoint {
+            guard ready, busy == nil else { return [] }
+            let batch = analysisBatch
+            return games.compactMap { item in
+                guard request.imports[item.id] == item.imported, reportRequests[item.id] == nil else { return nil }
+                var job = analyses[item.id] ?? GameAnalysis(item)
+                switch job.state {
+                case .idle:
+                    guard !job.pendingAnalysis(in: item).isEmpty else { return nil }
+                    job.set(.queued, batch: batch)
+                case .queued:
+                    guard !job.analyzesBothSides, job.missing(in: item).opponent > 0 else { return nil }
+                    job.includeReplies()
+                case .paused: return nil
+                }
+                return job
+            }
+        }
+    }
+
     /// Progress reports count the player's decisions. Missing replies alone
     /// never qualify, and a bulk request must not change a paused job's scope.
     package func canQueuePlayerMoves(in item: LibraryGame) -> Bool {
@@ -942,7 +1002,9 @@ extension Library {
     }
 
     public func analyze(_ ticket: AnalysisTicket, using engine: LocalEngine) async {
-        await analysisJobs.analyze(ticket, using: engine)
+        guard let item = gamesByID[ticket.gameID] else { return }
+        let remote = !temporary && engine.remoteName(for: item) != nil
+        await analysisJobs.analyze(ticket, using: engine, remote: remote)
     }
 
     func validScreen(_ ticket: AnalysisTicket, _ engine: LocalEngine?) -> Bool {
@@ -969,23 +1031,45 @@ extension Library {
     public func buildReport(for item: LibraryGame, using engine: LocalEngine,
                             onVerifying: () -> Void = {},
                             draft: ((Int, Double) -> Void)? = nil) async throws {
-        try Task.checkCancellation()
-        guard let name = engine.name, let epoch = engine.backgroundSession else { throw EngineProbe.Failure.invalidRequest }
-        guard reportRequests[item.id] == nil, gamesByID[item.id]?.imported == item.imported else {
-            throw CancellationError()
+        try await withReview(.report, item, using: engine) { current, ownsReservation in
+            try await analysisJobs.buildReport(for: current, using: engine, ownsReservation: ownsReservation,
+                                               onVerifying: onVerifying, draft: draft)
         }
-        let request = UUID()
-        reportRequests[item.id] = request
-        defer {
-            if reportRequests[item.id] == request { reportRequests[item.id] = nil }
-        }
-
-        try await analysisJobs.buildReport(for: item, using: engine, name: name, epoch: epoch,
-                                           ownsReservation: { reportRequests[item.id] == request },
-                                           onVerifying: onVerifying, draft: draft)
     }
 
     public func checkMove(_ ply: Int, in item: LibraryGame, using engine: LocalEngine) async throws {
-        try await analysisJobs.checkMove(ply, in: item, using: engine)
+        try await withReview(.move, item, using: engine) { current, ownsReservation in
+            try await analysisJobs.checkMove(ply, in: current, using: engine, ownsReservation: ownsReservation)
+        }
+    }
+
+    private func withReview(_ kind: ReviewInProgress, _ item: LibraryGame, using engine: LocalEngine,
+                            run: (LibraryGame, @escaping @MainActor @Sendable () -> Bool) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        while let prior = reportRequests[item.id] {
+            guard prior.stopping.withLock({ $0 }) else { throw prior.kind }
+            // Keep the old reservation until its searches and writes have drained.
+            let released = await withCheckedContinuation { prior.waiters.append($0) }
+            guard released else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
+        guard engine.backgroundSession != nil else { throw EngineProbe.Failure.invalidRequest }
+        finishPendingWrite()
+        guard let current = gamesByID[item.id], current.imported == item.imported else { throw CancellationError() }
+        let request = ReviewRequest(kind)
+        reportRequests[item.id] = request
+        defer {
+            // A deletion invalidates this reservation and any checks waiting on it.
+            let owned = reportRequests[item.id] === request
+            if owned { reportRequests[item.id] = nil }
+            for waiter in request.waiters { waiter.resume(returning: owned) }
+        }
+        try await withTaskCancellationHandler {
+            try await run(current) { [self] in
+                reportRequests[item.id] === request && !request.stopping.withLock { $0 }
+            }
+        } onCancel: {
+            request.stopping.withLock { $0 = true }
+        }
     }
 }

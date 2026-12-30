@@ -6,7 +6,7 @@ import Foundation
 /// checks may be interrupted when a higher-priority job arrives.
 @MainActor
 final class AnalysisWorkers {
-    enum Priority { case routine, requested, opportunistic }
+    enum Priority { case routine, requested, manual, opportunistic }
 
     private struct Request {
         let id: UUID
@@ -31,6 +31,8 @@ final class AnalysisWorkers {
     private var paused = false
 
     var waitingCount: Int { pending.count }
+    var capacity: Int { reduced ? max(1, limit / 2) : limit }
+    var available: Int { paused ? 0 : max(0, capacity - active.count - pending.count) }
 
     let batch: BatchWorker?
 
@@ -44,6 +46,9 @@ final class AnalysisWorkers {
         self.reduced = reduced
         paused = hold != nil
         if paused {
+            // Reports can wait. An explicit move check has a foreground
+            // process on the Mac, so release its caller even before admission.
+            rejectPending(.manual)
             for (id, work) in active where !work.task.isCancelled {
                 active[id]?.retry = work.request.priority == .requested
                 work.task.cancel()
@@ -69,9 +74,13 @@ final class AnalysisWorkers {
 
     /// Revoke puzzle use of the worker without interrupting game analysis.
     func cancelOpportunistic() {
-        for request in pending where request.priority == .opportunistic { request.reject() }
-        pending.removeAll { $0.priority == .opportunistic }
+        rejectPending(.opportunistic)
         preemptOpportunistic()
+    }
+
+    private func rejectPending(_ priority: Priority) {
+        for request in pending where request.priority == priority { request.reject() }
+        pending.removeAll { $0.priority == priority }
     }
 
     private func preemptOpportunistic() {
@@ -87,6 +96,7 @@ final class AnalysisWorkers {
         let result: T = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
+                guard !paused || priority != .manual else { return continuation.resume(throwing: CancellationError()) }
                 let request = Request(id: id, priority: priority, start: { worker in
                     Task(priority: .utility) {
                         let answer: Result<T, Error>
@@ -95,9 +105,9 @@ final class AnalysisWorkers {
                             let value = try await search(worker)
                             try Task.checkCancellation()
                             answer = .success(value)
-                        } catch where priority == .opportunistic && Task.isCancelled {
-                            // A disconnected response racing preemption must
-                            // not disable the worker for the arriving game.
+                        } catch where Task.isCancelled && (priority == .opportunistic || priority == .manual) {
+                            // A disconnect racing preemption or a power hold
+                            // must not disable the worker.
                             answer = .failure(CancellationError())
                         } catch { answer = .failure(error) }
                         if self.finish(id, worker: worker) { continuation.resume(with: answer) }
@@ -116,9 +126,8 @@ final class AnalysisWorkers {
 
     private func admit() {
         guard !paused else { return }
-        let capacity = reduced ? max(1, limit / 2) : limit
         while active.count < capacity, !pending.isEmpty {
-            let index = pending.firstIndex { $0.priority == .requested }
+            let index = pending.firstIndex { $0.priority == .requested || $0.priority == .manual }
                 ?? pending.firstIndex { $0.priority == .routine } ?? 0
             // At most one opportunistic job, only on an otherwise idle pool.
             guard pending[index].priority != .opportunistic || active.isEmpty else { return }

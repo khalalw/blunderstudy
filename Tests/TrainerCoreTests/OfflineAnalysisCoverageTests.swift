@@ -11,7 +11,7 @@ struct OfflineAnalysisCoverageTests {
 
     // Synthetic UCI scores exercise legal replay and publication rules.
     // These scores provide no evidence of actual move quality.
-    private func withEngine(_ test: (LocalEngine, URL) async throws -> Void) async throws {
+    func withEngine(_ test: (LocalEngine, URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let domain = "OfflineAnalysis-" + UUID().uuidString
@@ -41,6 +41,7 @@ struct OfflineAnalysisCoverageTests {
                 position*" moves e2e4") best=e7e5 ;;
                 position*) best=e2e4 ;;
                 go*)
+                    if [ -f "$0.hold" ]; then continue; fi
                     root=$best
                     case "$line" in
                         *searchmoves*" a1a4"*) root=a1a4 ;;
@@ -62,6 +63,49 @@ struct OfflineAnalysisCoverageTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         try await engine.connect(file)
         try await test(engine, folder)
+    }
+
+    @Test(arguments: [false, true])
+    func immediateRecheckWaitsForCancelledMoveOrReport(report: Bool) async throws {
+        try await withEngine { engine, folder in
+            let library = Library()
+            await library.open(file: folder.appendingPathComponent("test.sqlite"))
+            let item = try example(.white)
+            library.confirmImport([item])
+            try await library.checkMove(0, in: item, using: engine)
+            let original = try #require(library.analyses[item.id]?.results[0])
+            let hold = folder.appendingPathComponent("simulator.hold")
+            try Data().write(to: hold)
+            let first = Task {
+                if report {
+                    try await library.buildReport(for: item, using: engine)
+                } else {
+                    try await library.checkMove(0, in: item, using: engine)
+                }
+            }
+            defer { first.cancel() }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while engine.localRunning == 0 && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(engine.localRunning > 0 && library.reportingGames.contains(item.id))
+            if report {
+                do {
+                    try await library.checkMove(0, in: item, using: engine)
+                    Issue.record("A running report lost its reservation")
+                } catch Library.ReviewInProgress.report {
+                    #expect(Library.ReviewInProgress.report.localizedDescription.contains("report is running"))
+                }
+            }
+            first.cancel()
+            try FileManager.default.removeItem(at: hold)
+            // Intentionally start the next check before awaiting the old task.
+            try #require(library.reportingGames.contains(item.id))
+            try await library.checkMove(0, in: item, using: engine)
+            await #expect(throws: CancellationError.self) { try await first.value }
+            let saved = try #require(library.analyses[item.id])
+            #expect(saved.earlier?[0]?.count == 1 && saved.earlier?[0]?.first?.checked == original.checked)
+            #expect(saved.results[0]?.checked != original.checked && library.reportingGames.isEmpty)
+            #expect(saved.reportMove(at: 1) == nil && saved.reportMove(at: 2) == nil)
+        }
     }
 
     @Test func cancelledDraftReleasesItsReservationAndReopenedReportNeedsNoSearch() async throws {
@@ -167,13 +211,15 @@ struct OfflineAnalysisCoverageTests {
                 let unit = try #require(pool.running[0])
                 let ticket = unit.ticket
                 let item = try #require(library.gamesByID[ticket.gameID])
+                let phase = AnalysisPhase.current(games: games, analyses: library.analyses, reporting: [])
                 if verified < 30 {
+                    #expect(phase == .recent)
                     #expect(recent.contains(item.id))
                 } else {
                     #expect(!recent.contains(item.id))
-                    if !ticket.isDraft, older.contains(where: { library.analyses[$0.id]?.pending(in: $0).isEmpty == false }) {
-                        #expect(item.playerPlies.contains(ticket.ply))
-                    }
+                    let playerPending = older.contains { library.analyses[$0.id]?.pending(in: $0).isEmpty == false }
+                    #expect(phase == (playerPending ? .players : .replies))
+                    if !ticket.isDraft { #expect(item.playerPlies.contains(ticket.ply) == playerPending) }
                 }
                 if ticket.isDraft { drafted.insert(item.id) } else { verified += 1 }
                 await unit.task.value
@@ -194,11 +240,10 @@ struct OfflineAnalysisCoverageTests {
                     let work = await jobs.select(local: Array(0..<12), remote: Array(12..<24), worker: plan,
                                                  allowed: [.screen], starting: 0, reserved: [], drawing: [], preparing: [])
                     let remote = work.filter { $0.0 >= 12 }.map(\.2)
-                    #expect(remote.count == 3)
-                    for move in remote {
-                        #expect(!move.isDraft && library.gamesByID[move.gameID]?.playerPlies.contains(move.ply) == true)
+                    #expect(!remote.isEmpty)
+                    for move in remote where !move.isDraft {
+                        #expect(library.gamesByID[move.gameID]?.playerPlies.contains(move.ply) == true)
                     }
-                    #expect(work.allSatisfy { $0.0 >= 12 || $0.2.isDraft })
                     #expect(work.allSatisfy { $0.2.gameID != games[2].id })
                 }
             }
@@ -212,7 +257,7 @@ struct OfflineAnalysisCoverageTests {
         }
     }
 
-    @Test func draftsStayLocalAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
+    @Test func draftsShareBothPoolsAndCannotBeReusedAfterPauseOrAnEngineChange() async throws {
         try await withEngine { engine, folder in
             let item = try example(.white)
             let library = Library()
@@ -226,9 +271,10 @@ struct OfflineAnalysisCoverageTests {
                                          starting: 0, reserved: [], drawing: [], preparing: [])
             let local = work.filter { $0.0 < 4 }.map(\.2)
             let remote = work.filter { $0.0 >= 4 }.map(\.2)
-            #expect(remote.map(\.ply) == [0, 2] && !remote.contains(where: \.isDraft))
-            #expect(local.map(\.ply) == [0, 1, 2, 3] && local.allSatisfy(\.isDraft))
-            let first = try #require(local.first)
+            #expect(remote.count == 2 && local.count == 2)
+            let boards = remote + local
+            #expect(boards.map(\.ply).sorted() == [0, 1, 2, 3] && boards.allSatisfy(\.isDraft))
+            let first = try #require(boards.first { $0.ply == 0 })
             await library.analyze(first, using: engine)
             #expect(library.draftScores(for: item, using: engine) == [0: 75])
             #expect(!library.validScreen(first, engine))
@@ -271,15 +317,15 @@ struct OfflineAnalysisCoverageTests {
             engine.useBatchWorker(worker, plan: plan)
             let pool = AnalysisPool()
             defer { pool.stop() }
-            // A private slot must wait for the local replies of the newest
-            // ten, even if every eligible player move is already in flight.
+            // A private slot must wait for the newest ten even if every
+            // eligible board is already in flight.
             let recent = Set(games.suffix(10).map(\.id))
             let reserved = Set(games.suffix(10).flatMap { item in
-                item.playerPlies.map { Exercise.game(item.id, $0) }
+                item.game.positions.indices.map { Exercise.game(item.id, $0) }
             })
             let candidates = library.candidates(session: try #require(engine.backgroundSession), now: .now)
             let overflow = await candidates.select(local: [], remote: [1], worker: plan, allowed: [.screen],
-                                                   starting: 0, reserved: reserved, drawing: [], preparing: [])
+                                                   starting: 0, reserved: [], drawing: reserved, preparing: [])
             #expect(overflow.isEmpty)
             // Inspect reservations on the main actor, then cancel before any search starts.
             for reduced in [true, false] {
@@ -291,9 +337,28 @@ struct OfflineAnalysisCoverageTests {
                 #expect(reservations.values.allSatisfy { recent.contains($0.ticket.gameID) })
                 #expect(reservations.allSatisfy { $0.key == 0 || $0.value.ticket.gameID != games[13].id })
                 let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
-                #expect(remote.allSatisfy { !$0.isDraft && $0.ply.isMultiple(of: 2) })
+                #expect(remote.allSatisfy { $0.isDraft })
                 let positions = remote.map { Exercise.game($0.gameID, $0.ply) }
                 #expect(Set(positions).count == positions.count)
+            }
+            // Once drafts finish, all 24 slots can take either color.
+            let epoch = try #require(engine.backgroundSession)
+            for item in games {
+                let generation = try #require(library.analyses[item.id]?.generation)
+                var draft = BackgroundDraft(generation: generation, session: epoch)
+                draft.unavailable = Set(item.game.positions.indices)
+                library.drafts[item.id] = draft
+            }
+            for reduced in [true, false] {
+                await pool.update(library: library, engine: engine, hold: nil, reduced: reduced)
+                let reservations = pool.running
+                pool.stop()
+                let remote = reservations.filter { $0.key > 0 }.values.map(\.ticket)
+                #expect(remote.count == (reduced ? 12 : 24))
+                #expect(remote.contains { $0.ply.isMultiple(of: 2) } && remote.contains { !$0.ply.isMultiple(of: 2) })
+                #expect(Set(remote).count == remote.count)
+                #expect(remote.allSatisfy { !$0.isDraft && recent.contains($0.gameID) && $0.gameID != games[13].id })
+                #expect(reservations[0]?.ticket.gameID == games[13].id)
             }
             engine.useLocalAnalysis()
             await pool.update(library: library, engine: engine, hold: nil)

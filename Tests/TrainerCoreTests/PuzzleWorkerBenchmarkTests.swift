@@ -96,13 +96,12 @@ struct PuzzleWorkerBenchmarkTests {
         """.utf8)
         guard let game = PGN.parse(sample).games.first else { throw Failure.settings }
         let item = LibraryGame(game: game, side: .white, imported: .now)
-        guard let decision = Decision(.game(item.id, 0), library: [item]) else { throw Failure.settings }
         let puzzle = Task { try await engine.referencePuzzle(inputs[2], publicScan: true) }
         defer { puzzle.cancel() }
         for _ in 0..<1000 where !engine.workerPuzzleRunning { try await Task.sleep(for: .milliseconds(10)) }
         guard engine.workerPuzzleRunning else { throw Failure.interrupted }
         let arrival = ContinuousClock.now
-        async let screen = engine.evaluateInBackground(decision, completedGame: item)
+        async let screen = engine.reviewMove(item, ply: 0, kind: .screen, remote: true) { true }
         do {
             _ = try await puzzle.value
             throw Failure.interrupted

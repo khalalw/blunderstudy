@@ -1,6 +1,6 @@
 import Foundation
 
-/// One cache per local engine connection. Store individual validated searches,
+/// One cache per engine pool. Store individual validated searches,
 /// never a game's interpretation of the result, the next move or a practice grade.
 actor ReviewSearchCache {
     struct Key: Hashable, Sendable {
@@ -14,11 +14,15 @@ actor ReviewSearchCache {
     private var order = [Key]()
     private var next = 0
     private let capacity: Int
+    nonisolated let remote: Bool
     private var pending = [Key: [UUID: CheckedContinuation<Void, Never>]]()
     private(set) var hits = 0
     private(set) var searches = 0
 
-    init(capacity: Int = 4096) { self.capacity = max(1, capacity) }
+    init(capacity: Int = 4096, remote: Bool = false) {
+        self.capacity = max(1, capacity)
+        self.remote = remote
+    }
 
     func line(for key: Key, on board: Position,
               run: @Sendable () async throws -> SearchLine) async throws -> SearchLine {
@@ -67,8 +71,8 @@ actor ReviewSearchCache {
     }
 }
 
-/// Optional reuse is confined to automatic local game analysis and reports.
-/// Manual checks, puzzle verification, practice and private workers pass no cache.
+/// Only drafts, automatic game analysis and reports may reuse searches.
+/// A local confirmation must never read a line returned by a private worker.
 struct ReviewSearch: Sendable {
     let session: UCISession
     let position: String
@@ -77,7 +81,7 @@ struct ReviewSearch: Sendable {
     let cache: ReviewSearchCache?
 
     func search(nodes: Int, only move: String? = nil, among moves: [String] = []) async throws -> SearchLine {
-        guard let cache, let board, session.batch == nil else {
+        guard let cache, let board, cache.remote == (session.batch != nil) else {
             return try await session.search(position, nodes: nodes, only: move, among: moves)
         }
         let key = ReviewSearchCache.Key(position: position, profile: profile, nodes: nodes,

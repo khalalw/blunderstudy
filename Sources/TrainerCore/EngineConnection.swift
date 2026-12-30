@@ -58,6 +58,8 @@ public final class EngineConnection {
         var enabled: Bool
         // Old choices authorize only completed-game screening.
         var publicPuzzles: Bool?
+        // Earlier disclosures promised local drafts, opponent checks and reports.
+        var bothSides: Bool?
 
         init(_ endpoint: BatchEndpoint, plan: BatchPlan, enabled: Bool, publicPuzzles: Bool = false) {
             path = endpoint.configPath
@@ -65,6 +67,7 @@ public final class EngineConnection {
             hostKeySHA256 = endpoint.hostKeySHA256
             self.plan = plan
             self.enabled = enabled
+            bothSides = enabled ? true : nil
             self.publicPuzzles = enabled && publicPuzzles ? true : nil
         }
     }
@@ -75,6 +78,7 @@ public final class EngineConnection {
     private var retrySeconds = 30
     private var selectionID = UUID()
     public private(set) var workerRemembered = false
+    package private(set) var workerNeedsPermission = false
     public private(set) var publicPuzzles = false
     public var persistentPlan: Bool { batch?.plan.persistent == true }
     public var availableWorker: String? { batch?.endpoint.engineName }
@@ -103,11 +107,18 @@ public final class EngineConnection {
             let selected = try BatchEndpoint.selected(arguments: arguments)
             if let endpoint = try selected ?? saved.map({ try BatchEndpoint(file: $0.path) }) {
                 let plan = try BatchPlan.read(for: endpoint)
-                let matches = saved == WorkerChoice(endpoint, plan: plan, enabled: saved?.enabled == true,
-                                                   publicPuzzles: saved?.publicPuzzles == true)
+                var expected = WorkerChoice(endpoint, plan: plan, enabled: saved?.enabled == true,
+                                            publicPuzzles: saved?.publicPuzzles == true)
+                expected.bothSides = saved?.bothSides
+                let matches = saved == expected
                 guard selected != nil || matches else { throw BatchWorker.Failure.unavailable }
                 batch = (endpoint, plan)
-                workerRemembered = matches && saved?.enabled == true && plan.persistent == true && remembered
+                workerRemembered = matches && saved?.enabled == true && saved?.bothSides == true &&
+                    plan.persistent == true && remembered
+                if matches, saved?.enabled == true, saved?.bothSides != true {
+                    workerNeedsPermission = true
+                    workerConfigurationError = "Review your worker to allow checks for both sides, drafts, reports and rechecks."
+                }
                 publicPuzzles = workerRemembered && saved?.publicPuzzles == true
             } else {
                 batch = nil
@@ -133,6 +144,7 @@ public final class EngineConnection {
     /// Switch to local first so an active connection can never change underneath a job.
     public func selectWorker(configuration url: URL) {
         guard !checking, !engine.remoteScreening, !workerRemembered else { return }
+        workerNeedsPermission = false
         do {
             guard url.isFileURL else { throw BatchWorker.Failure.unavailable }
             let endpoint = try BatchEndpoint(file: url.path)
@@ -179,6 +191,10 @@ public final class EngineConnection {
         retry = nil
         retrySeconds = 30
         workerRemembered = false
+        if workerNeedsPermission {
+            workerNeedsPermission = false
+            workerConfigurationError = nil
+        }
         publicPuzzles = false
         guard let (endpoint, plan) = batch, plan.persistent == true else {
             preferences.removeObject(forKey: workerKey)
@@ -252,6 +268,7 @@ public final class EngineConnection {
                 workerRemembered = true
             }
             retry = nil
+            workerNeedsPermission = false
             workerConfigurationError = nil
             engine.useBatchWorker(BatchWorker(endpoint), plan: plan, publicPuzzles: publicPuzzles)
         } catch is CancellationError {

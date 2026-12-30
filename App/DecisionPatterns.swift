@@ -270,17 +270,20 @@ private struct PatternReview: View {
         .workspaceDestination(isPresented: $game) { MomentReview(library: library, moment: moment, title: "Decision patterns") }
         .task(id: request) {
             guard let id = request else { return }
+            status = nil
             do {
                 try await library.checkMove(moment.ply, in: item, using: engine)
                 guard !Task.isCancelled, id == request else { return }
                 status = "Move rechecked. Disputes and notes are preserved."
                 alternative = false
                 step = 1
+            } catch is CancellationError {
+                // A superseded check has no result to show.
             } catch {
-                if Task.isCancelled || id != request { return }
+                guard !Task.isCancelled, id == request else { return }
                 status = error.localizedDescription
             }
-            request = nil
+            if id == request { request = nil }
         }
     }
 }

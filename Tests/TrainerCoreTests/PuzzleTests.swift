@@ -142,6 +142,11 @@ struct PuzzleTests {
         #expect(ticket.ply == 2 && job.pendingAnalysis(in: item) == [1])
         #expect(library.validPreparation(ticket, nil, puzzle: true))
         #expect(!library.validPreparation(ticket, nil))
+        // When the next turn belongs to a puzzle, let an earlier board
+        // search drain without reserving any more of this game's boards.
+        let draining = await candidates.select(local: [0, 1], remote: [], worker: nil,
+            allowed: [.screen, .puzzle], starting: 2, reserved: [], drawing: [.game(item.id, 1)], preparing: [])
+        #expect(draining.isEmpty)
         // Whichever worker gets there first must keep its reservation.
         for start in [0, 2] {
             let work = await candidates.select(local: [0, 1], remote: [], worker: nil, allowed: [.screen, .puzzle],

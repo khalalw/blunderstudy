@@ -131,7 +131,9 @@ Disconnecting keeps your games. **Remove account and games…** deletes games un
 
 In **Games**, search by player, date, result, time control or [opening name or ECO code](architecture.md#opening-names). Use ← and → to replay. **Analyze game** queues both players’ moves. For a previously analyzed game, **Analyze missing moves** fills the gaps. Older paused games finish the checks originally requested when you resume them. Pause one game or the whole queue. Removing a game from the queue keeps completed checks.
 
-For large imports, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. As soon as your moves in a game are checked, Stockfish can start verifying your personal puzzles from it. Pausing and resuming keeps the same order.
+Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
+
+The Games analysis bar shows the current phase and remaining games and moves, including paused work. Active counts show which computers are working on game checks. For large queues, Stockfish checks both sides of the ten newest queued games first. It then checks your moves in the remaining games before returning to your opponents’ moves. As soon as your moves in a game are checked, Stockfish can start verifying your personal puzzles from it. Pausing and resuming keeps the same order.
 
 Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
@@ -157,13 +159,15 @@ On a successful move, a comment can show how a fork pays off, what a sacrifice m
 
 For a mistake, the app explains the tactic or trade when the saved lines agree. An even trade alone doesn’t explain a mistake. A net material cost requires a settled trade in both saved lines. If the cause is unclear, you may see a reply both searches found and the better move. The reply is a possibility, even when your opponent played something else. A move can have a comment even when its score is missing from the graph. Disputed moves have no commentary. In endgames, notes can show opposition, a blockade, the promotion square or whether a king can catch a pawn advancing straight ahead. The tablebase result takes precedence. When the table confirms a change of result, Game report can show which move would have kept the win or draw. The original report stays hidden during practice.
 
-Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once on this Mac, including moves first checked by a private worker. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
+Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once, using the same worker permissions as for new games. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
 
-Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides locally. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, Explore and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
-**Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Recheck a move with the circular arrow. Add your own explanation under **What happened?**
+**Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Add your own explanation under **What happened?**
+
+Use the circular arrow to recheck a move. If a report is running for that game, finish or cancel it first. You can start a new check immediately after cancelling a check or report. It starts once the previous work stops. If Low Power Mode pauses worker analysis during a manual check, the Mac finishes that check. Reports wait for analysis to resume.
 
 ### Free analysis
 
@@ -277,7 +281,7 @@ For a source build, install Stockfish with `brew install stockfish`. Open **Sett
 
 Check the executable path before approving it. **Run once** clears any saved choice. **Trust and reconnect** remembers this copy. Approve upgrades separately.
 
-Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) receives positions and moves from eligible completed games. These can identify a game. Public game collection scans require separate approval. Puzzle CSVs stay on your Mac. Select **Use this Mac** to return pending work to local analysis.
+Keep the app open for queued work. Sleep, Low Power Mode and high temperatures can pause it. The optional [private worker](worker-setup.md) can share checks of both sides, drafts, reports and rechecks for eligible completed games. The positions and move histories it receives can identify a game. If you enabled a worker in an earlier version, review its expanded scope in Settings to reconnect. Public game collection scans require separate approval. Puzzle CSVs stay on your Mac. Select **Use this Mac** to return pending work to local analysis.
 
 ### Maia
 
