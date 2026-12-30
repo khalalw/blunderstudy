@@ -243,7 +243,7 @@ In Today, play up to five of your moves in a row. After a correct move, Blunders
 
 Each position counts separately and keeps its own review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) leaves that position due.
 
-To extend a chapter, open **Lines → Short branches** below the line map. It lists unfinished positions with fewer than three of your moves since the last split, shortest first. Choose a line to jump to its end and play the follow-up on the board. Use **Train this line → Whole chapter → Schedule reviews** to include the new moves. Unchanged replies keep their dates.
+To extend a chapter, open **Lines → Short branches** below the line map. It lists unfinished positions with fewer than three of your moves since the last split, shortest first. If another move order in the same chapter already continues from that position, the list skips it. Choose a line to jump to its end and play the follow-up on the board. Use **Train this line → Whole chapter → Schedule reviews** to include the new moves. Unchanged replies keep their dates.
 
 In **Library → Repertoire**, click the trash button beside a chapter. Choose **Remove from Repertoire** to keep the study, notes and scheduled line reviews. To add the saved study back, open it in **Studies** and choose **White** or **Black** under **Lines → Repertoire**. **Delete Study** deletes the chapter from both lists along with its notes and scheduled line reviews.
 

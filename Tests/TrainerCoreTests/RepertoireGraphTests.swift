@@ -112,6 +112,25 @@ struct RepertoireGraphTests {
         #expect(try StudyLineGraph(study: mate, item: nil).shortBranches.isEmpty)
     }
 
+    @Test(arguments: BoardPerspective.allCases)
+    func shortBranchesSkipAnEndingWhenAnotherMoveOrderContinues(_ side: BoardPerspective) throws {
+        // The traversal visits the unfinished main line before the continuation.
+        let study = try chapter("1.d4 (1.c4 Nf6 2.d4 e6) Nf6 2.c4 *", side: side)
+        let graph = try StudyLineGraph(study: study, item: nil)
+        let other = ["c2c4", "g8f6", "d2d4"]
+        #expect(graph.otherPaths(to: study.mainLine) == [other])
+        #expect(graph.shortBranches.map(\.id) == [other + ["e7e6"]])
+    }
+
+    @Test(arguments: BoardPerspective.allCases)
+    func shortBranchesKeepBothMoveOrdersWhenNeitherContinues(_ side: BoardPerspective) throws {
+        let study = try chapter("1.d4 (1.c4 Nf6 2.d4) Nf6 2.c4 *", side: side)
+        let graph = try StudyLineGraph(study: study, item: nil)
+        let other = ["c2c4", "g8f6", "d2d4"]
+        #expect(graph.otherPaths(to: study.mainLine) == [other])
+        #expect(graph.shortBranches.map(\.id) == [study.mainLine, other])
+    }
+
     @Test func cancellationStopsGraphTraversal() async throws {
         let study = try chapter("1.e4 e5 *")
         let task = Task {

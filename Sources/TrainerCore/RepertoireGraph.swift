@@ -66,8 +66,12 @@ public struct StudyLineGraph: Sendable {
             }
         }
         try visit([], root, label: "Start", main: true, moves: 0)
-        shortBranches.sort { $0.moves < $1.moves }
         guard nodes.count == study.nodes.count else { throw LabError.invalid }
+        // A later move order may already cover an earlier leaf.
+        shortBranches = shortBranches.filter { branch in
+            otherPaths(to: branch.id).allSatisfy { branches[$0] == nil }
+        }
+        shortBranches.sort { $0.moves < $1.moves }
     }
 
     public func otherPaths(to path: [String]) -> [[String]] {
