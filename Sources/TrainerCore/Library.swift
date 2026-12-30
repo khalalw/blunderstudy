@@ -593,9 +593,24 @@ public final class Library {
         await !Self.select(practice, games: games, analyses: analyses, personal: true, minutes: 10, recommend: false).isEmpty
     }
 
+    /// Revalidate a paused set at resume so opening a library or restoring
+    /// a backup never edits practice history. Close removed observations normally.
+    package func resumePractice() -> Bool {
+        finishPendingWrite()
+        var next = practice
+        next.recheckDecisionAnswers(in: gamesByID, analyses: analyses)
+        guard next.active?.items != practice.active?.items else { return true }
+        guard edit({ $0 = next }) else { return false }
+        if !next.hasSavedSession {
+            problem = "No verified answers remain in this session. Your saved review dates are unchanged."
+        }
+        return next.hasSavedSession
+    }
+
     public func beginToday(_ plan: TodayPlan) async -> Bool {
         guard ready, busy == nil, !practice.hasSavedSession, !Task.isCancelled, plan.library == ObjectIdentifier(self)
         else { return false }
+        finishPendingWrite()
         if let preview = plan.daily { return await beginMixedToday(plan, preview: preview) }
         var current = plan
         let now = Date.now
@@ -613,7 +628,7 @@ public final class Library {
             problem = "The available positions changed. Check Today and start again."
             return false
         }
-        return edit { $0.active = set }
+        return installDecisions(set)
     }
 
     public func beginPuzzles(count: Int, now: Date = .now, combinationsOnly: Bool = false, skill: ExampleSkill? = nil) async -> Bool {
@@ -635,7 +650,27 @@ public final class Library {
             problem = "No eligible decisions right now. Marked positions return when due. Practice needs a choice of legal moves."
             return false
         }
-        return edit { $0.start(items: items, minutes: minutes, games: games, analyses: analyses) }
+        return beginDecisions(items, minutes: minutes)
+    }
+
+    /// Direct starts (saved cards, studies and reports) share the same check as
+    /// automatic selection. Re-read after pending analysis writes have landed.
+    package func beginDecisions(_ items: [Exercise], minutes: Int) -> Bool {
+        finishPendingWrite()
+        guard !practice.hasSavedSession, (0...180).contains(minutes) else { return false }
+        var draft = practice
+        draft.start(items: items, minutes: minutes, games: games, analyses: analyses)
+        guard let set = draft.active else { return false }
+        return installDecisions(set)
+    }
+
+    private func installDecisions(_ set: PracticeSet) -> Bool {
+        finishPendingWrite()
+        var draft = practice
+        draft.active = set
+        draft.recheckDecisionAnswers(in: gamesByID, analyses: analyses)
+        guard let checked = draft.active, checked.current != nil else { return false }
+        return edit { $0.active = checked }
     }
 
     public func personalPickReason(showingSolution: Bool = false) -> String? {
@@ -701,7 +736,7 @@ public final class Library {
             }
             return edit { $0.finishUnlimited() }
         }
-        return edit { $0.active = set }
+        return installDecisions(set)
     }
 
     nonisolated static func select(_ practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],

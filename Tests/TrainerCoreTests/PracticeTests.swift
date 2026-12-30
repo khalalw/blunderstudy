@@ -14,6 +14,36 @@ struct PracticeTests {
     1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 1-0
     """.utf8)
 
+    @MainActor @Test func directStartsAndResumeCheckTheExactPlyAndLeaveCalculationAlone() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(bytes).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: now)
+        library.confirmImport([item], analyze: false)
+        let checked = Exercise.game(item.id, 2), waiting = Exercise.game(item.id, 4)
+        try #require(library.edit {
+            $0.startThinking(mode: .calculation, clock: .untimed, games: [item], analyses: [:])
+        })
+        let calculation = try #require(library.practice.active)
+        #expect(library.resumePractice() && library.practice.active == calculation)
+        try #require(library.edit { $0.finish() })
+
+        library.checkpoint([try confirmedPracticeAnalysis(item)])
+        #expect(!library.beginDecisions([waiting], minutes: 0))
+        #expect(library.practice.active == nil)
+        try #require(library.beginDecisions([waiting, checked], minutes: 0))
+        #expect(library.practice.active?.items == [checked])
+        try #require(library.edit {
+            $0.finish()
+            // Simulate an unchecked standalone set saved by an older version.
+            $0.scheduleReview(waiting, days: 1, now: now)
+            $0.start(items: [waiting], minutes: 5)
+        })
+        #expect(!library.resumePractice())
+        #expect(library.practice.active == nil && library.practice.attempts.isEmpty)
+        #expect(library.practice.dueDate(waiting) == now.addingTimeInterval(86_400))
+    }
+
     @Test func samplesAndLegalAlternatives() throws {
         #expect(Sample.all.count >= 10)
         #expect(Set(Sample.all.map(\.id)).count == Sample.all.count)
@@ -48,13 +78,15 @@ struct PracticeTests {
         #expect(sample.initialFEN == sample.position.fen && sample.prefix.isEmpty)
     }
 
-    @Test func personalQueueAvailableOnImportWithOriginalOrientation() throws {
+    @Test func personalQueueWaitsForAnalysisAndKeepsOriginalOrientation() throws {
         let report = PGN.parse(bytes)
         let game = try #require(report.games.first)
         let entry = LibraryGame(game: game, side: .white, imported: now)
         #expect(game.finishedAt == nil && !entry.transferEligible)
-        let queue = Practice().queue(personal: true, library: [entry], minutes: 10, now: now)
-        #expect(queue.count == 1)
+        #expect(Practice().queue(personal: true, library: [entry], minutes: 10, now: now).isEmpty)
+        let analyses = [entry.id: try confirmedPracticeAnalysis(entry, at: 6)]
+        let queue = Practice().queue(personal: true, library: [entry], minutes: 10, now: now, analyses: analyses)
+        try #require(queue == [.game(entry.id, 6)])
         let decision = try #require(Decision(queue[0], library: [entry]))
         #expect(decision.position.turn == .white)
         #expect(decision.position.newlyAttacked(after: try #require(decision.previous)))
@@ -78,6 +110,7 @@ struct PracticeTests {
         let imported = try #require(library.pending?.games.first)
         let item = LibraryGame(game: imported, side: .black, imported: .now)
         library.confirmImport([item])
+        library.checkpoint([try confirmedPracticeAnalysis(item, at: 3)])
         let started = await library.begin(personal: true, minutes: 15)
         #expect(started)
         let exercise = try #require(library.practice.active?.current)

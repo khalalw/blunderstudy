@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
-import TrainerCore
+@testable import TrainerCore
 @testable import Blunderstudy
 
 @MainActor @Suite(.serialized)

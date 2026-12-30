@@ -48,9 +48,10 @@ struct DailyTests {
         let due = Exercise.game(games[3].id, 2)
         practice.scheduleReview(due, days: 1, now: now.addingTimeInterval(-86400))
         practice.scheduleReview(.game(games[0].id, 2), days: 1, now: now)
+        let analyses = try confirmedPracticeAnalyses(games)
         func make(_ minutes: Int) -> [Exercise] {
             var seed = Seed()
-            return practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: [:], using: &seed)
+            return practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses, using: &seed)
         }
         #expect(make(1) == [due])
         let set = make(5)
@@ -94,6 +95,12 @@ extension DailyTests {
         let exercise = Exercise.game(entry.id, 2)
         library.edit { $0.scheduleReview(exercise, days: 1, now: Date.now.addingTimeInterval(-100_000)) }
         let due = library.practice.dueDate(exercise)
+        for unlimited in [false, true] {
+            let waiting = try #require(await library.todayPlan(minutes: 10, unlimited: unlimited, samples: false))
+            #expect(!waiting.personal && waiting.due == 0)
+            #expect(library.practice.dueDate(exercise) == due)
+        }
+        library.checkpoint([try confirmedPracticeAnalysis(entry)])
         let revision = library.changeNumber
         let samples = try #require(await library.todayPlan(minutes: 5, unlimited: false, samples: true))
         #expect(!samples.personal && samples.count == 3 && samples.due == 0)
@@ -118,7 +125,9 @@ extension DailyTests {
         let game = try #require(PGN.parse(PracticeTests().bytes).games.first)
         let entry = LibraryGame(game: game, side: .white, imported: .distantPast)
         library.confirmImport([entry])
+        library.checkpoint([try confirmedPracticeAnalysis(entry, at: 6)])
         let original = try #require(await library.todayPlan(minutes: 5, unlimited: false, samples: false))
+        #expect(original.personal && original.due == 0)
         let due = Exercise.game(entry.id, 6)
         library.edit { $0.scheduleReview(due, days: 1, now: Date.now.addingTimeInterval(-100_000)) }
         #expect(await library.beginToday(original))

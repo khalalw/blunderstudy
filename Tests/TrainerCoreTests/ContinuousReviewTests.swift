@@ -21,6 +21,48 @@ struct ContinuousReviewTests {
         return exercise
     }
 
+    private func blackAnalysis(_ item: LibraryGame) throws -> GameAnalysis {
+        var job = try confirmedPracticeAnalysis(item, at: 3)
+        let move = item.game.moves[5].uci
+        try job.record(GameReportTests().move(played: move, best: move, before: 1100, after: 1100), at: 5, in: item)
+        return job
+    }
+
+    @Test(arguments: [ReviewPool.personal, ReviewPool.saved, nil])
+    func firstHintUsesTheConfirmedPieceInTimedAndUnlimitedPractice(_ pool: ReviewPool?) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = try game("1.e4 e5 2.Nf3 Nc6 3.Bb5")
+        let exercise = Exercise.game(item.id, 2)
+        let now = Date.now
+        library.confirmImport([item])
+        if pool == .saved {
+            library.edit { $0.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-172800)) }
+        }
+        func start() async -> Bool {
+            if let pool { return await library.beginUnlimited(pool) }
+            return await library.begin(personal: true, minutes: 5)
+        }
+        let schedule = library.practice.schedule
+        #expect(await !start())
+        #expect(library.practice.active == nil && library.practice.schedule == schedule)
+        var job = GameAnalysis(item)
+        let review = GameReportTests().move(played: "g1f3", best: "b1c3", before: 1100, after: 1050)
+        try job.record(review, at: 2, in: item)
+        library.checkpoint([job])
+        try #require(await start())
+        try #require(library.practice.active?.current == exercise)
+        #expect(library.practice.attempts.isEmpty && library.practice.schedule == schedule)
+        try #require(library.edit {
+            $0.requestHint(for: exercise, expectedPly: 0, library: library.games, analyses: library.analyses, now: now)
+        })
+        let board = item.game.positions[2]
+        let best = try #require(board.parse("b1c3"))
+        #expect(library.practice.active?.retry?.hintSquare(from: board) == best.from)
+        #expect(library.practice.answer?.hint == best.uci && library.practice.answer?.score == .miss)
+        #expect(library.practice.attempts.count == 1 && library.practice.dueDate(exercise) == now.addingTimeInterval(86400))
+    }
+
     @Test func samplesContinueWithoutChangingTimedPaceOrFirstAnswers() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -113,6 +155,7 @@ struct ContinuousReviewTests {
         let first = try game(line, side: .black)
         let copy = try game(line, name: "Transposition", side: .black, imported: .now)
         library.confirmImport([first, copy])
+        library.checkpoint(try [first, copy].map(blackAnalysis))
         let early = Exercise.game(first.id, 3)
         library.edit { $0.scheduleReview(early, days: 7) }
         #expect(await library.beginUnlimited(.personal))
@@ -133,7 +176,9 @@ struct ContinuousReviewTests {
     @Test func oneGameAvoidsImmediateRepeatsAndGradesOnlyTheFirstPass() async throws {
         let library = Library()
         library.useTemporaryLibrary()
-        library.confirmImport([try game("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6", side: .black)])
+        let item = try game("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6", side: .black)
+        library.confirmImport([item])
+        library.checkpoint([try blackAnalysis(item)])
         #expect(await library.beginUnlimited(.personal))
         var last: Exercise?
         for i in 0..<10 {
@@ -158,6 +203,7 @@ struct ContinuousReviewTests {
         }
         games.append(try game("1.a3 a6 2.Nf3", name: "Transposition"))
         library.confirmImport(games)
+        library.checkpoint(try games.map { try confirmedPracticeAnalysis($0) })
         library.edit { practice in
             for item in games {
                 practice.scheduleReview(.game(item.id, 2), days: 1, now: .now.addingTimeInterval(-100_000))
@@ -174,7 +220,7 @@ struct ContinuousReviewTests {
             #expect(library.practice.active?.unscored == false)
             if i == 0 {
                 library.displayExercise(exercise)
-                library.edit { $0.replaceRemembered(library: games, analyses: [:]) }
+                library.edit { $0.replaceRemembered(library: games, analyses: library.analyses) }
             } else {
                 _ = try submit(library)
                 library.edit { $0.advance() }
@@ -194,9 +240,15 @@ struct ContinuousReviewTests {
         let exercise = Exercise.game(fresh.id, 2)
         library.edit { $0.scheduleReview(exercise, days: 1) }
         let due = try #require(library.practice.dueDate(exercise))
+        #expect(await !library.beginUnlimited(.saved))
+        library.checkpoint([try confirmedPracticeAnalysis(fresh)])
         #expect(await library.beginUnlimited(.saved))
         #expect(library.practice.active?.current == exercise)
         #expect(library.practice.active?.unscored == true)
+        library.edit {
+            $0.requestHint(for: exercise, expectedPly: 0, library: library.games, analyses: library.analyses)
+        }
+        #expect(library.practice.answer?.hint == fresh.game.moves[2].uci && library.practice.attempts.isEmpty)
         library.edit { $0.finish() }
         #expect(library.practice.dueDate(exercise) == due)
         #expect(await !library.beginUnlimited(.personal))

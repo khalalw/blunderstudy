@@ -117,6 +117,33 @@ struct CalibrationTests {
         #expect(library.practice.dueDate(item) == due)
     }
 
+    @MainActor @Test func confidentGameMissWaitsForAConfirmedAnswerBeforeReplay() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let item = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 Nc6 1-0")
+        let exercise = Exercise.game(item.id, 2)
+        library.confirmImport([item])
+        try #require(library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) })
+        library.displayExercise(exercise, rate: 100)
+        let move = try #require(item.game.positions[2].parse("f3"))
+        try #require(library.edit { _ = $0.submit(move, library: [item]) })
+        let prompt = try #require(library.practice.confidencePrompt)
+        try #require(library.respondToConfidence(prompt.id, probability: 90))
+        let answer = try #require(library.practice.answer)
+        let miss = Assessment(best: "g1f3", bestLine: ["g1f3"], playedLine: [move.uci], verdict: "", detail: "",
+                              stable: true, grade: .miss, firstMove: .init(.matched, .miss))
+        try #require(library.edit {
+            $0.record(miss, for: answer.id, library: [item])
+            $0.finish()
+        })
+        let practice = library.practice
+        let due = try #require(practice.dueDate(exercise))
+        #expect(practice.forecasts(analyses: [:]).first?.surprise == true)
+        #expect(practice.confidentMisses(games: [item], analyses: [:], now: due).isEmpty)
+        let confirmed = try confirmedPracticeAnalyses([item])
+        #expect(practice.confidentMisses(games: [item], analyses: confirmed, now: due) == [exercise])
+    }
+
     @MainActor @Test func onlyVerifiedMissBreaksDueTieAndSecondReviewStaysSeparate() throws {
         let library = Library()
         library.useTemporaryLibrary()

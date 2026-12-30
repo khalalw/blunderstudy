@@ -1,6 +1,13 @@
 import Foundation
 
 extension Decision {
+    /// The answer for a single decision. Only samples have an authored solution.
+    func practiceAnswer(in analyses: [String: GameAnalysis]) -> Move? {
+        if case .sample = exercise { return example }
+        guard let saved = savedReview(in: analyses) else { return nil }
+        return position.parse(saved.best)
+    }
+
     /// Review works on any undisputed player decision with saved evidence,
     /// including positions deliberately excluded from single-solution drills.
     public func savedReview(in analyses: [String: GameAnalysis]) -> Assessment? {

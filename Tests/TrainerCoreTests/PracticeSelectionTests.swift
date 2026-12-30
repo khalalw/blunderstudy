@@ -44,6 +44,23 @@ struct PracticeSelectionTests {
         return expected.state
     }
 
+    @Test func rememberedPositionWaitsForACheckedReplacement() throws {
+        let first = try fixture.game("1.d4 d5 2.c4", id: 1)
+        let next = try fixture.game("1.e4 e5 2.Nf3", id: 2)
+        let games = [first, next]
+        var jobs = [first.id: try confirmedPracticeAnalysis(first)]
+        var practice = Practice()
+        let current = Exercise.game(first.id, 2)
+        practice.start(items: [current], minutes: 5, games: games, analyses: jobs)
+        #expect(practice.replaceRemembered(library: games, analyses: jobs) == false)
+        #expect(practice.active?.current == current && practice.attempts.isEmpty)
+        jobs[next.id] = try miss(next)
+        try #require(practice.replaceRemembered(library: games, analyses: jobs) == true)
+        let replacement = Exercise.game(next.id, 2)
+        try #require(practice.requestHint(for: replacement, expectedPly: 0, library: games, analyses: jobs) == true)
+        #expect(practice.answer?.hint == "b1c3")
+    }
+
     @Test func personalQueuePreservesPicksAndFollowingDraws() throws {
         let due = try fixture.game("1.d4 d5 2.c4", id: 1)
         let pair = try fixture.game("1.e4 e5 2.Nf3", id: 2)
@@ -55,7 +72,9 @@ struct PracticeSelectionTests {
         let duplicate = try fixture.game("1.e4 e5 2.Nc3", id: 8)
         let games = [due, pair, exposed, defended, first, second, filler, duplicate]
         let jobs = try [pair.id: miss(pair, paired: true), first.id: miss(first), second.id: miss(second),
-                        exposed.id: attack(exposed, exposed: true), defended.id: attack(defended, exposed: false)]
+                        exposed.id: attack(exposed, exposed: true), defended.id: attack(defended, exposed: false),
+                        due.id: confirmedPracticeAnalysis(due), filler.id: confirmedPracticeAnalysis(filler),
+                        duplicate.id: confirmedPracticeAnalysis(duplicate)]
         var practice = Practice()
         practice.scheduleReview(.game(due.id, 2), days: 1, now: due.imported)
         func check(_ minutes: Int, recommend: Bool = true, _ expected: [Exercise], draws: Int, reports: Int) {

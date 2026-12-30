@@ -34,6 +34,7 @@ struct StudySelectionTests {
             let started = shortcut.startDueReviews(minutes: minutes, games: [game], analyses: analyses, now: now)
             #expect(started == !due.isEmpty)
             #expect((shortcut.active?.items ?? []) == due)
+            #expect(shortcut.schedule == practice.schedule && shortcut.attempts == practice.attempts)
 
             let session = DailySession(minutes: minutes, count: 1, samples: false, seed: 1)
             let planner = DailyPlanner(practice: practice, games: [game], analyses: analyses,
@@ -96,11 +97,35 @@ struct StudySelectionTests {
         #expect(practice.active?.current == exercise && practice.attempts.isEmpty && practice.dueDate(exercise) == due)
     }
 
+    @Test func unconfirmedReviewsKeepTheirDueDatesUntilPracticeCanOfferAHint() async throws {
+        let game = try item(.white)
+        let exercise = Exercise.game(game.id, 2)
+        var practice = Practice()
+        practice.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-86_400))
+        await checkToday(practice, game: game, analyses: [:], due: [], excluded: exercise)
+
+        let confirmed = try confirmedPracticeAnalyses([game])
+        var result = try #require(confirmed[game.id]?.results[2]?.assessment)
+        result.witness = nil
+        var unconfirmed = GameAnalysis(game)
+        try unconfirmed.record(.init(assessment: result, engine: "Fixture", checked: now), at: 2, in: game)
+        let jobs = [game.id: unconfirmed]
+        await checkToday(practice, game: game, analyses: jobs, due: [], excluded: exercise)
+        #expect(practice.availableReviews(in: [game], analyses: jobs, now: now).isEmpty)
+        #expect(await practice.reviewBatch(.saved, games: [game], analyses: jobs, now: now) == nil)
+        #expect(await practice.reviewBatch(.personal, games: [game], analyses: jobs, now: now) == nil)
+        #expect(practice.queue(personal: true, library: [game], minutes: 5, now: now, analyses: jobs).isEmpty)
+        #expect(practice.dueDate(exercise) == now && practice.reviewList == [exercise])
+
+        await checkToday(practice, game: game, analyses: confirmed, due: [exercise])
+        #expect(practice.availableReviews(in: [game], analyses: confirmed, now: now, dueOnly: true) == [exercise])
+    }
+
     @Test func todayStartsThePlayableReviewWhileTrainKeepsTheOlderLoss() async throws {
         let game = try item(.white, moves: "1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.d3 d6 1-0")
         let lost = Exercise.game(game.id, 2)
         let playable = Exercise.game(game.id, 4)
-        var job = GameAnalysis(game)
+        var job = try confirmedPracticeAnalysis(game, at: 4)
         let loss = assessment(best: "g1f3", played: "g1f3", score: 0)
         try job.record(.init(assessment: loss, engine: "Fixture", checked: now), at: 2, in: game)
         let jobs = [game.id: job]
@@ -135,11 +160,12 @@ struct StudySelectionTests {
             await checkToday(practice, game: game, analyses: [:], due: [], excluded: exercise)
         }
         #expect(practice.dueDate(exercise) == now)
-        #expect(await practice.reviewBatch(.saved, games: [game], analyses: [:], now: now)?.current == exercise)
+        #expect(await practice.reviewBatch(.saved, games: [game], analyses: [:], now: now) == nil)
         var job = GameAnalysis(game)
         let saved = assessment(best: "g1f3", played: "g1f3", score: 1000)
         try job.record(.init(assessment: saved, engine: "Fixture", checked: now), at: 2, in: game)
         await checkToday(practice, game: game, analyses: [game.id: job], due: [exercise])
+        #expect(await practice.reviewBatch(.saved, games: [game], analyses: [game.id: job], now: now)?.current == exercise)
         #expect(practice.queue(personal: true, library: [game], minutes: 5, now: now,
                                analyses: [game.id: job]) == [exercise])
         practice.start(items: [exercise], minutes: 5, games: [game], now: now)
@@ -167,12 +193,14 @@ struct StudySelectionTests {
         var practice = Practice()
         practice.scheduleReview(exercise, days: 1, now: now.addingTimeInterval(-86_400))
         await checkToday(practice, game: game, analyses: [:], due: [], excluded: exercise)
-        #expect(practice.availableReviews(in: [game], analyses: [:], now: now, dueOnly: true) == [exercise])
+        #expect(practice.availableReviews(in: [game], analyses: [:], now: now, dueOnly: true).isEmpty)
+        #expect(practice.dueDate(exercise) == now)
         var job = GameAnalysis(game)
         for (score, expected) in [(899, false), (900, true)] {
             let result = assessment(best: move, played: move, score: score)
             try job.record(.init(assessment: result, engine: "Fixture", checked: now), at: ply, in: game)
             #expect(exercise.eligibleForStudy(in: [game], analyses: [game.id: job]) == expected)
+            #expect(practice.availableReviews(in: [game], analyses: [game.id: job], now: now) == [exercise])
             await checkToday(practice, game: game, analyses: [game.id: job],
                              due: expected ? [exercise] : [], excluded: expected ? nil : exercise)
         }

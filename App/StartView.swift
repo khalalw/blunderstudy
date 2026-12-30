@@ -222,10 +222,7 @@ struct StartView: View {
             }
             .task(id: "\(library.changeNumber)-\(now.timeIntervalSince1970)") {
                 let found = await library.hasPersonalPractice()
-                if !Task.isCancelled {
-                    available = found || library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
-                        .contains { $0.gameID != nil }
-                }
+                if !Task.isCancelled { available = found }
             }
             Divider()
             choice("Punish my mistakes", "arrow.left.arrow.right", "Find the reply or prevent the mistake.") { focus = .punish }
@@ -367,13 +364,13 @@ struct StartView: View {
     }
 
     private var savedPanel: some View {
-        let reviews = library.practice.availableReviews(in: library.games, analyses: library.analyses)
-        let due = library.practice.availableReviews(in: library.games, analyses: library.analyses, dueOnly: true)
+        let reviews = library.practice.availableReviews(in: library.games, analyses: library.analyses, now: now)
+        let due = reviews.prefix { (library.practice.dueDate($0) ?? .distantFuture) <= now }
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Saved reviews", systemImage: "bookmark").font(.trainingTitle)
                 if reviews.isEmpty {
-                    Text("Bookmark a decision to review it later. Verified misses return on their schedule.").foregroundStyle(.secondary)
+                    Text("Bookmark a decision to review it later. Saved decisions appear once analysis confirms an answer.").foregroundStyle(.secondary)
                 } else {
                     Text("\(due.count) due now  ·  \(reviews.count) saved").foregroundStyle(.secondary)
                 }
@@ -386,8 +383,7 @@ struct StartView: View {
                         Task { if await library.beginUnlimited(.saved) { training = true } }
                     } else {
                         let count = library.practice.capacity(minutes: minutes, personal: true)
-                        if library.edit({ $0.start(items: Array(reviews.prefix(count)), minutes: minutes,
-                                                   games: library.games, analyses: library.analyses) }) {
+                        if library.beginDecisions(Array(reviews.prefix(count)), minutes: minutes) {
                             training = true
                         }
                     }

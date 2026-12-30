@@ -109,7 +109,9 @@ struct ArchiveTests {
         #expect(item.game.clocks.first == "0:09:59")
         #expect(item.game.startedAt == Date(timeIntervalSince1970: 1735689600))
         #expect(item.game.finishedAt == Date(timeIntervalSince1970: 1735689660))
-        #expect(next.practice.queue(personal: true, library: next.games, minutes: 10, now: item.imported) == [.game(item.id, 3)])
+        let analyses = [item.id: try confirmedPracticeAnalysis(item, at: 3)]
+        #expect(next.practice.queue(personal: true, library: next.games, minutes: 10,
+                                    now: item.imported, analyses: analyses) == [.game(item.id, 3)])
         #expect(MaterialPool(item).rated == "Rated tag")
         #expect(MaterialPool(item).control == "600+5")
         #expect(next.hasQueuedAnalysis)

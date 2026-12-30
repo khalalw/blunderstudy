@@ -22,7 +22,9 @@ struct MaterialTests {
     func search(_ played: [String], loss: Bool, stable: Bool = true) -> MaterialSearch {
         let best = ["h5e5", "f8e7", "e5f4", "b8c6", "g1f3", "d7d5"]
         let score = Assessment(best: best[0], bestLine: best, playedLine: played,
-                               verdict: "Fixture", detail: "", stable: stable)
+                               verdict: "Fixture", detail: "", stable: stable,
+                               grade: stable ? (loss ? .miss : .sound) : nil,
+                               witness: stable ? .init(discovery: best[0], best: best, played: played) : nil)
         return MaterialSearch(assessment: score, earlierBest: best, earlierPlayed: played,
                               decisiveLoss: loss, sound: !loss)
     }
@@ -142,6 +144,7 @@ extension MaterialTests {
         #expect(history.complete == 0)
         #expect(history.total == 17)
         #expect(!history.repeatedExposure)
+        for item in fillers { jobs[item.id] = try confirmedPracticeAnalysis(item) }
         let practice = Practice()
         let mixed = practice.queue(personal: true, library: entries, minutes: 10, now: time, analyses: jobs)
         #expect(mixed.count == 6)
@@ -160,7 +163,9 @@ extension MaterialTests {
             for black in ["a6", "a5", "b6", "b5", "h6"] {
                 let answer = games.count < 3 ? "Nc3" : "Qxe5+"
                 let entry = try item(answer, opening: "1.\(white) \(black) 2.e4 e5 3.Qh5 Nf6")
-                let analysis = try job(entry)
+                var analysis = try job(entry)
+                let sound = GameReportTests().move(played: "e2e4", best: "e2e4", before: 1100, after: 1100)
+                try analysis.record(sound, at: 2, in: entry)
                 games.append(entry)
                 jobs[entry.id] = analysis
                 let history = MaterialHistory(items: games, analyses: jobs)

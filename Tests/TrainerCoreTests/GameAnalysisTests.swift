@@ -219,7 +219,7 @@ struct GameAnalysisTests {
         }
         await second.analyze(next, engineName: "Fixture") { decision in
             #expect(decision.prefix == ["f2f3", "e7e5", "g2g4"])
-            return assessment(decision)
+            return try backfillReview(next.ply, in: item).assessment
         }
         let remaining = try await open()
         let pending = try #require(remaining.analyses[item.id])
@@ -251,7 +251,7 @@ struct GameAnalysisTests {
         #expect(Set(job.results.keys) == [1, 3])
         #expect(job.results[3]?.assessment.playedLine == ["d8h4"])
         #expect(done.practice.attempts.isEmpty)
-        #expect(done.practice.queue(personal: true, library: done.games, minutes: 10) == [.game(item.id, 3)])
+        #expect(done.practice.queue(personal: true, library: done.games, minutes: 10, analyses: done.analyses) == [.game(item.id, 3)])
     }
 
     @Test func earlierPausedQueuesFinishBeforeAnExplicitBackfill() async throws {

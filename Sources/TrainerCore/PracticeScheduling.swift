@@ -99,7 +99,14 @@ extension Practice {
 
     public func availableReviews(in games: [LibraryGame], analyses: [String: GameAnalysis],
                                  now: Date = .now, dueOnly: Bool = false) -> [Exercise] {
-        let index = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let index = games.indexed
+        return scheduledReviews(in: index, analyses: analyses, now: now, dueOnly: dueOnly).filter {
+            hasDecisionAnswer($0, in: index, analyses: analyses)
+        }
+    }
+
+    private func scheduledReviews(in index: [String: LibraryGame], analyses: [String: GameAnalysis],
+                                  now: Date, dueOnly: Bool) -> [Exercise] {
         let holds = familyHolds(at: now)
         let scheduled = schedule
         let protected = labProtectedBoards
@@ -159,17 +166,25 @@ extension Practice {
         return GameMoment(item: item, ply: ply).grade(in: analyses) != .miss
     }
 
-    /// Today, its badge and its review shortcut share the automatic study filter.
-    /// Train's explicit Saved reviews can still open a withheld card.
-    func todayDecisions(in games: [LibraryGame], analyses: [String: GameAnalysis], now: Date,
-                        prior: StudyAttempts? = nil) -> [Exercise] {
+    /// The mixed planner also draws from decks with their own verified answers.
+    func studyReviews(in games: [LibraryGame], analyses: [String: GameAnalysis], now: Date,
+                      prior: StudyAttempts? = nil) -> [Exercise] {
         guard schedule.values.contains(where: { $0.due <= now }) else { return [] }
-        let due = availableReviews(in: games, analyses: analyses, now: now, dueOnly: true)
         let index = games.indexed
+        let due = scheduledReviews(in: index, analyses: analyses, now: now, dueOnly: true)
         let assessed = prior ?? StudyAttempts(attempts)
         return due.filter {
             !droppedGameReview($0, in: index, analyses: analyses, prior: assessed) &&
                 $0.eligibleForStudy(in: index, analyses: analyses, prior: assessed[$0])
+        }
+    }
+
+    /// The badge and review shortcut only offer cards that a decision set can play.
+    func todayDecisions(in games: [LibraryGame], analyses: [String: GameAnalysis], now: Date,
+                        prior: StudyAttempts? = nil) -> [Exercise] {
+        let index = games.indexed
+        return studyReviews(in: games, analyses: analyses, now: now, prior: prior).filter {
+            hasDecisionAnswer($0, in: index, analyses: analyses)
         }
     }
 

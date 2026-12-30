@@ -215,7 +215,10 @@ struct LabSession: View {
     let close: () -> Void
     @Environment(LocalEngine.self) private var engine
     @Environment(\.trainingBoard) private var trainingBoard
-    @State private var hinting = false
+    @Environment(OnlinePlay.self) private var online: OnlinePlay?
+    @Environment(\.analysisHold) private var hold
+    @Environment(\.isEnabled) private var enabled
+    @State private var preparedHint: (request: HintRequest, move: Move)?
     @Environment(\.linkedAnalysis) private var destination
     @State private var rewind = PuzzleRewind()
     @State private var intro = PuzzleLeadIn()
@@ -272,9 +275,47 @@ struct LabSession: View {
             run.hintSquare == nil && run.selection != .retry
     }
 
+    private var opening: Bool { dailyPrompt && index > 0 && library.practice.awaitingLabDisplay }
+    private var leading: Bool { intro.active && opening }
+    private var answering: Bool { ready && run.canMove && !leading && !rewind.locked && !ending }
+
+    private struct HintRequest: Equatable {
+        let token: UUID
+        let position: Position
+        let connection: UUID?
+        let tables: Int?
+    }
+
+    private var hintRequest: HintRequest? {
+        guard answering, enabled, online?.locked != true, run.hintSquare == nil,
+              library.lab.current?.token == run.token else { return nil }
+        let board = run.line.board
+        let exact = board.smallEnding
+        guard exact || engine.interactiveSession != nil else { return nil }
+        return HintRequest(token: run.token, position: board, connection: exact ? nil : engine.interactiveSession,
+                           tables: exact ? EndgameTables.shared.installationGeneration : nil)
+    }
+
+    private var hintAction: (() -> Void)? {
+        guard let preparedHint, preparedHint.request == hintRequest else { return nil }
+        return {
+            // The shortcut can outlive the displayed turn. Only an explicit,
+            // still-current request may reveal a square or schedule a miss.
+            guard preparedHint.request == hintRequest else { return }
+            do {
+                try checkLabSource(run.seed)
+                if !library.revealLabHint(preparedHint.move, token: run.token, context: trainingBoard?.interaction) {
+                    notice = "Couldn’t save this hint."
+                }
+            } catch {
+                ready = false
+                notice = error.localizedDescription
+            }
+        }
+    }
+
     private var session: some View {
-        let opening = dailyPrompt && index > 0 && library.practice.awaitingLabDisplay
-        let leading = intro.active && opening
+        let request = phase == .active && (hold == nil || hold == .unknown) ? hintRequest : nil
         let before = intro.showsPrevious(enabled: opening, speed: speed, reduceMotion: reduceMotion)
         let preview = comparing ? lesson?.alternative : nil
         let tree = reviewing && destination?.wrappedValue == nil
@@ -283,7 +324,6 @@ struct LabSession: View {
         let submitted = run.pending.flatMap(board.parse)
         let previous = before || dailyPrompt && rewind.previous && index > 0
         let visible = previous ? run.line.boards[index - 1] : preview?.position ?? submitted.map(board.playing) ?? board
-        let answering = ready && run.canMove && !hinting && !leading && !rewind.locked && !ending
         let answer: ((Move) -> Void)? = answering ? { play($0) } : nil
         let action: ((Move) -> Void)? = answering ? answer :
             tree?.canPlay == true ? { explore($0, from: visible, tree: tree) } : nil
@@ -310,10 +350,10 @@ struct LabSession: View {
                 }
                 if reviewing { review }
                 else if let stop = run.stop { coaching(stop) }
-                else if let dailyNext, dailyPrompt, !hinting {
+                else if let dailyNext, dailyPrompt {
                     if leading || rewind.locked { Text("Opponent’s move").font(.headline) }
                     else {
-                        MixPrompt(turn: run.side, hint: { hinting = true }, skip: dailyNext, scored: !run.assisted)
+                        MixPrompt(turn: run.side, hint: hintAction, skip: dailyNext, scored: !run.assisted)
                             .disabled(!ready)
                         claims
                     }
@@ -341,7 +381,7 @@ struct LabSession: View {
                         FinishSessionButton(endgame: true) { ending = true }
                     }
                 }
-                if dailyNext != nil, !reviewing, !leading, !run.needsWork, run.waiting == nil, !hinting {
+                if dailyNext != nil, !reviewing, !leading, !run.needsWork, run.waiting == nil {
                     PreviousPuzzleButton(position: run.seed.line.board, current: run.line.board)
                 }
             }
@@ -388,17 +428,15 @@ struct LabSession: View {
         .onChange(of: reviewing) { _, done in
             if done { library.labFeedback(run.token) }
         }
-        .task(id: hinting) {
-            guard hinting else { return }
-            defer { hinting = false }
+        .task(id: request, priority: .utility) {
+            guard let request, preparedHint?.request != request, !Task.isCancelled,
+                  let move = try? await engine.labHint(run), !Task.isCancelled, request == hintRequest else { return }
             do {
-                let context = trainingBoard?.interaction
-                let solution = try await engine.labHint(run)
-                try Task.checkCancellation()
                 try checkLabSource(run.seed)
-                if !library.revealLabHint(solution, token: run.token, context: context) { notice = "Couldn’t save this hint." }
+                preparedHint = (request, move)
             } catch {
-                if !Task.isCancelled { notice = "No verified hint is available. Your score is unchanged." }
+                ready = false
+                notice = error.localizedDescription
             }
         }
     }
@@ -422,11 +460,8 @@ struct LabSession: View {
         if run.canMove && ready {
             if run.hintSquare != nil {
                 Text("The highlighted piece has a sound move.").foregroundStyle(Desk.accent)
-            } else if hinting {
-                Button("Cancel hint", systemImage: "xmark") { hinting = false }
-                    .buttonStyle(DeskButton(wide: true))
             } else {
-                HintButton(scored: run.selection != .retry && !run.assisted) { hinting = true }
+                HintButton(scored: run.selection != .retry && !run.assisted, action: hintAction)
                     .buttonStyle(DeskButton(wide: true))
             }
             claims
@@ -560,7 +595,7 @@ struct LabSession: View {
     }
 
     private func play(_ move: Move) {
-        guard !ending, !hinting, !rewind.locked, run.token == library.lab.current?.token,
+        guard !ending, !rewind.locked, run.token == library.lab.current?.token,
               dailyCheckpoint?() != false else { return }
         if library.playLab(move, token: run.token, seconds: elapsed, context: trainingBoard?.interaction) { notice = nil }
     }

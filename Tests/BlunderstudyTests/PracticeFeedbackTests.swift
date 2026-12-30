@@ -131,6 +131,20 @@ struct PracticeFeedbackTests {
         }
     }
 
+    private func startDecisions(_ plies: [Int], in item: LibraryGame, library: Library) throws {
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        for ply in plies {
+            let played = [item.game.moves[ply].uci]
+            let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: played,
+                                    verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                    witness: .init(discovery: "e2e4", best: ["e2e4"], played: played))
+            try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: ply, in: item)
+        }
+        library.checkpoint([job])
+        try #require(library.beginDecisions(plies.map { .game(item.id, $0) }, minutes: 5))
+    }
+
     @Test func finalCheckStaysOnTheAcceptedMoveUntilAdvance() async throws {
         _ = NSApplication.shared
         let library = Library()
@@ -139,8 +153,7 @@ struct PracticeFeedbackTests {
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let exercise = Exercise.game(item.id, 0)
         let next = Exercise.game(item.id, 2)
-        library.confirmImport([item])
-        try #require(library.edit { $0.start(items: [exercise, next], minutes: 5, games: [item]) })
+        try startDecisions([0, 2], in: item, library: library)
         library.displayExercise(exercise, rate: 0)
         let host = NSHostingView(rootView: Session(library: library)
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
@@ -188,8 +201,7 @@ struct PracticeFeedbackTests {
         let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)
         let exercise = Exercise.game(item.id, 2)
-        library.confirmImport([item])
-        try #require(library.edit { $0.start(items: [exercise], minutes: 5, games: [item]) })
+        try startDecisions([2], in: item, library: library)
         library.displayExercise(exercise, rate: 0)
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

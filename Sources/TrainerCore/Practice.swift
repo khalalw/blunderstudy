@@ -227,8 +227,8 @@ public struct Practice: Codable, Sendable, Equatable {
         reminders?[exercise] = next
     }
 
-    public mutating func start(items: [Exercise], minutes: Int, games: [LibraryGame] = [],
-                               analyses: [String: GameAnalysis] = [:], now: Date = .now) {
+    mutating func start(items: [Exercise], minutes: Int, games: [LibraryGame] = [],
+                        analyses: [String: GameAnalysis] = [:], now: Date = .now) {
         guard active == nil, !items.isEmpty else { return }
         var pairs = [Exercise: PairAssignment]()
         let index = games.indexed
@@ -252,6 +252,28 @@ public struct Practice: Codable, Sendable, Equatable {
     public mutating func startMixed(_ deck: MixedDeck, count: Int) {
         guard active == nil, !deck.items.isEmpty, (1...10).contains(count) else { return }
         active = PracticeSet(items: Array(deck.items.prefix(count)).shuffled(), minutes: 0, mixed: UUID(), decisionMode: deck.mode)
+    }
+
+    /// Recheck after a background save or reopening an older session. Redraw
+    /// only unanswered decisions, preserving moves, retries and reminders.
+    mutating func recheckDecisionAnswers(in games: [String: LibraryGame], analyses: [String: GameAnalysis]) {
+        guard var set = active, set.thinking == nil, set.mixed == nil, set.puzzleSet == nil,
+              set.current != nil else { return }
+        let committed = set.submitted != nil || set.run != nil || set.retry != nil || confidencePrompt != nil
+        let first = set.cursor + (committed ? 1 : 0)
+        for i in (first..<set.items.count).reversed() {
+            let exercise = set.items[i]
+            guard set.pairs?[exercise] == nil,
+                  Decision(exercise, library: games)?.practiceAnswer(in: analyses) == nil else { continue }
+            set.items.remove(at: i)
+            if i == set.cursor { set.currentSeconds = nil }
+        }
+        if set.items.isEmpty && (daily != nil || !set.needsMore) {
+            active = nil
+            daily?.clearSlot()
+        } else {
+            active = set
+        }
     }
 
     public mutating func skipUnavailableMixed(_ exercise: Exercise) {
@@ -345,13 +367,12 @@ public struct Practice: Codable, Sendable, Equatable {
             guard !set.items.contains($0), let next = Decision($0, library: available) else { return false }
             return !keys.contains(next.position.practiceKey)
         }) else { return false }
-        if replacement.isPunishment {
-            var exposure: Set<String>?
-            guard let task = assignment(replacement, mode: .mixed, fromDaily: true, guided: false, delay: nil,
-                                        games: byID, analyses: analyses, exposure: &exposure, now: now) else { return false }
+        var exposure: Set<String>?
+        if set.puzzleSet == nil, let task = assignment(replacement, mode: .mixed, fromDaily: true, guided: false, delay: nil,
+                                                       games: byID, analyses: analyses, exposure: &exposure, now: now) {
             if set.pairs == nil { set.pairs = [:] }
             set.pairs?[replacement] = task
-        }
+        } else if replacement.isPunishment { return false }
         set.items[set.cursor] = replacement
         active = set
         return true
@@ -676,17 +697,14 @@ public extension Practice {
 
     /// For ordinary decisions, never use the actual game move as a fallback.
     /// Samples have an authored example. Imported games require saved evidence.
-    func decisionHint(for exercise: Exercise, library: some GameLookup, analyses: [String: GameAnalysis]) -> Move? {
-        guard let decision = Decision(exercise, library: library) else { return nil }
-        guard !exercise.isPunishment else { return nil }
-        guard case let .game(id, ply) = exercise else { return decision.example }
-        if active?.mixed != nil {
+    package func decisionHint(for decision: Decision, analyses: [String: GameAnalysis]) -> Move? {
+        let exercise = decision.exercise
+        if active?.mixed != nil, case let .game(id, ply) = exercise {
             guard let job = analyses[id], !job.disputed(ply), let proof = job.mixed?[ply]?.qualified,
                   proof.uniqueness != nil || active?.decisionMode == .practical, !ambiguousPuzzles.contains(exercise) else { return nil }
             return decision.position.parse(proof.best)
         }
-        guard let result = decision.savedReview(in: analyses) else { return nil }
-        return decision.position.parse(result.best)
+        return decision.practiceAnswer(in: analyses)
     }
 
     @discardableResult
@@ -707,7 +725,7 @@ public extension Practice {
             puzzle = PuzzleResult(run: current, plan: plan, root: decision.position, retry: set.retryOf != nil)
             run = current
         } else {
-            guard set.pair == nil, set.puzzleSet == nil, set.run == nil, expectedPly == 0, let move = decisionHint(for: exercise, library: library, analyses: analyses)
+            guard set.pair == nil, set.puzzleSet == nil, set.run == nil, expectedPly == 0, let move = decisionHint(for: decision, analyses: analyses)
             else { return false }
             run = PuzzleRun(line: [move.uci])
         }

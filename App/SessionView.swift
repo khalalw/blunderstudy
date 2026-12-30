@@ -455,12 +455,13 @@ struct DecisionView: View {
                     Text("Opponent’s move").font(.headline)
                 } else if rewind.locked {
                     Text("Opponent’s move").font(.headline)
-                } else if blindMix {
-                    MixPrompt(turn: position.turn, hint: requestHint, skip: next, scored: !unscored)
-                    if hintUnavailable { Text("Couldn’t save the hint. Try again.") }
                 } else {
-                    DecisionPrompt(library: library, decision: decision, unscored: unscored,
-                                   hint: requestHint)
+                    let hint = library.practice.decisionHint(for: decision, analyses: library.analyses) == nil ? nil : requestHint
+                    if blindMix {
+                        MixPrompt(turn: position.turn, hint: hint, skip: next, scored: !unscored)
+                    } else {
+                        DecisionPrompt(library: library, decision: decision, unscored: unscored, hint: hint)
+                    }
                     if hintUnavailable {
                         Text("No verified hint is saved here. Your score is unchanged.").foregroundStyle(.secondary)
                     }

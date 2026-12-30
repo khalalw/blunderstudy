@@ -46,17 +46,18 @@ struct SchedulingTests {
     @Test func dueCountUsesSavedDatesEvenForRecentGames() async throws {
         let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 1-0".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: start)
+        let analyses = try confirmedPracticeAnalyses([item])
         var practice = Practice()
         practice.scheduleReview(.game(item.id, 2), days: 1, now: start)
         practice.scheduleReview(key, days: 1, now: start)
         func reviews(_ now: Date) async -> DueReviews {
-            await practice.dueReviews(games: [item], analyses: [:], linked: [], now: now)
+            await practice.dueReviews(games: [item], analyses: analyses, linked: [], now: now)
         }
         #expect(await reviews(start.addingTimeInterval(86399)).count == 0)
         let tomorrow = start.addingTimeInterval(86400)
         let due = await reviews(tomorrow)
         #expect(Set(due.decisions) == [key, .game(item.id, 2)])
-        #expect(due.decisions == practice.availableReviews(in: [item], analyses: [:], now: tomorrow, dueOnly: true))
+        #expect(due.decisions == practice.availableReviews(in: [item], analyses: analyses, now: tomorrow, dueOnly: true))
         practice.scheduleReview(key, days: 3, now: tomorrow)
         #expect(await reviews(tomorrow).decisions == [.game(item.id, 2)])
         practice.scheduleReview(.game(item.id, 2), days: nil)
@@ -110,7 +111,8 @@ struct SchedulingTests {
             practice.scheduleReview(exercise, days: index + 1, now: start)
         }
         let now = start.addingTimeInterval(5 * 86400)
-        try #require(practice.startDueReviews(minutes: 0, games: games, analyses: [:], now: now) == true)
+        let analyses = try confirmedPracticeAnalyses(games)
+        try #require(practice.startDueReviews(minutes: 0, games: games, analyses: analyses, now: now) == true)
         #expect(practice.active?.items == [first, key, removed])
         practice.scheduleReview(key, days: 1, now: now)
         practice.scheduleReview(removed, days: nil, now: now)
@@ -197,12 +199,14 @@ extension SchedulingTests {
             let game = try #require(PGN.parse(data).games.first)
             lib.confirmImport([LibraryGame(game: game, side: .white, imported: name == "One" ? .distantPast : .now)])
         }
+        lib.checkpoint(try lib.games.map { try confirmedPracticeAnalysis($0) })
+        #expect(await lib.hasPersonalPractice())
         let exercise = Exercise.game(try #require(lib.games.first).id, 2)
         lib.edit { $0.scheduleReview(exercise, days: 1) }
         let available = await lib.hasPersonalPractice()
         #expect(!available)
         #expect(lib.practice.queue(personal: true, library: lib.games, minutes: 10,
-                                   now: .now.addingTimeInterval(86401)) == [exercise])
+                                   now: .now.addingTimeInterval(86401), analyses: lib.analyses) == [exercise])
     }
 }
 

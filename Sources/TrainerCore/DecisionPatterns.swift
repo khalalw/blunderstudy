@@ -278,7 +278,7 @@ public struct DecisionPattern: Sendable, Identifiable {
                   item.automaticPractice || schedule[row.id]?.manual == true,
                   row.id.eligibleForStudy(in: index, analyses: analyses),
                   !reserved.contains(row.moment.position.practiceKey), !practice.usesPuzzle(row.id),
-                  let decision = Decision(row.id, library: [item]), decision.savedReview(in: analyses) != nil
+                  practice.hasDecisionAnswer(row.id, in: index, analyses: analyses)
             else { return false }
             return true
         }.sorted {

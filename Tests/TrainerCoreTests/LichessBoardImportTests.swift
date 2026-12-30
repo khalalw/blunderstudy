@@ -63,7 +63,9 @@ struct LichessBoardImportTests {
             return reply
         }
         #expect(item.id == "lichess-\(id)" && item.side == .black && item.automaticPractice)
-        #expect(lib.practice.queue(personal: true, library: [item], minutes: 10, now: now) == [.game(item.id, 3)])
+        let analyses = [item.id: try confirmedPracticeAnalysis(item, at: 3)]
+        #expect(lib.practice.queue(personal: true, library: [item], minutes: 10, now: now,
+                                   analyses: analyses) == [.game(item.id, 3)])
         try await add(lib, input: nil) { _ in reply }
         let restored = await open()
         #expect(restored.games.count == 1 && restored.analyses.count == 1)

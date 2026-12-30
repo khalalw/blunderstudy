@@ -86,7 +86,8 @@ struct LichessTests {
         #expect(item.game.replayClocks[2] == "0:02:37.91")
         #expect(item.game.playedAt == Date(timeIntervalSince1970: 1_735_689_645.123))
         #expect(item.game.finishedAt == nil && !item.transferEligible)
-        let queue = restored.practice.queue(personal: true, library: restored.games, minutes: 10, now: now)
+        let analyses = try Dictionary(uniqueKeysWithValues: restored.games.map { ($0.id, try confirmedPracticeAnalysis($0, at: 3)) })
+        let queue = restored.practice.queue(personal: true, library: restored.games, minutes: 10, now: now, analyses: analyses)
         // Two distinct games offer exactly the same position for Black.
         #expect(queue.count == 1 && queue.first?.sourcePly == 3 && queue.first?.gameID != "lichess-Casual01")
         await restored.refreshLichess(now: now) { _ in Issue.record("Unexpected automatic request"); return reply }

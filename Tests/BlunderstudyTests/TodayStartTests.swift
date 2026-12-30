@@ -6,6 +6,18 @@ import Testing
 
 @MainActor
 struct TodayStartTests {
+    private func confirmSecondMove(_ item: LibraryGame, in library: Library) throws {
+        let move = item.game.moves[2].uci
+        let result = Assessment(best: move, bestLine: [move], playedLine: [move], verdict: "", detail: "",
+                                stable: true, grade: .sound,
+                                witness: SearchWitness(discovery: move, best: [move], played: [move]),
+                                scores: MatchedScores(earlyBest: 1100, earlyPlayed: 1100, best: 1100,
+                                                      played: 1100, agreed: true))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+    }
+
     /// Dispatch Return through the real SwiftUI shortcut before yielding to its preview task.
     private func pressReturn(_ view: some View) throws -> NSWindow {
         _ = NSApplication.shared
@@ -120,6 +132,7 @@ struct TodayStartTests {
         gate = nil
         try await waitFor { calls == 2 && gate != nil }
         let due = Exercise.game(library.games[1].id, 2)
+        try confirmSecondMove(library.games[1], in: library)
         try #require(library.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
         gate?.resume()
         gate = nil
@@ -262,6 +275,7 @@ struct TodayStartTests {
             let library = Library()
             library.useTemporaryLibrary()
             library.confirmImport([item])
+            try confirmSecondMove(item, in: library)
             var started = false
             let options = TodayOptions(minutes: 7, unlimited: samples, samples: samples)
             let session = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,

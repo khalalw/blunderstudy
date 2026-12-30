@@ -7,6 +7,7 @@ struct DailyPaceTests {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let games = try [InsightsTests().game("1.e4 e5 2.Nf3", id: 11),
                          InsightsTests().game("1.d4 d5 2.Nf3", id: 12)]
+        let analyses = try confirmedPracticeAnalyses(games)
         let personal = games.map { Exercise.game($0.id, 2) }
         let samples = Sample.all.prefix(2).map { Exercise.sample($0.id) }
         var practice = Practice()
@@ -19,7 +20,7 @@ struct DailyPaceTests {
         session.referencesUnavailable = true
         practice.dailyCosts = [.sample: [50, 60, 70]]
         for expected in [100.0, 80.0] {
-            let planner = DailyPlanner(practice: practice, games: games, analyses: [:], resources: resources,
+            let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
                                        now: now, session: session)
             let choices = await planner.choices()
             let due = choices.filter(\.slot.due)

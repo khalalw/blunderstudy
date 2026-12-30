@@ -59,6 +59,7 @@ struct TodayPlanReuseTests {
     func reviewBecomesEligibleWhenFamilyHoldEnds(reserved: Bool) async throws {
         let game = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 Nc6 1-0")
         library.games = [game]
+        library.checkpoint([try confirmedPracticeAnalysis(game)])
         let item = Exercise.game(game.id, 2)
         let boundary = now.addingTimeInterval(10)
         try #require(library.edit {
@@ -105,13 +106,20 @@ struct TodayPlanReuseTests {
 
     @Test func newAnalysisAndDisputeChangeTheGradingPathForTheSameReview() async throws {
         let fixture = MixedDecisionTests()
-        let game = try fixture.fixture(fixture.spanish)
+        let game = try fixture.fixture("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 1-0")
         library.games = [game]
         let item = Exercise.game(game.id, 4)
         try #require(library.edit { $0.scheduleReview(item, days: 1, now: .distantPast) })
-        let decision = try await plan()
+        let waiting = try await plan()
+        #expect(waiting.due == 0 && waiting.daily?.first.slot.kind == .sample)
+        #expect(library.practice.dueDate(item) != nil)
+        var job = try confirmedPracticeAnalysis(game, at: 4)
+        library.checkpoint([job])
+        let decision = try await plan(waiting)
         #expect(decision.daily?.first.slot.kind == .decision)
-        library.checkpoint([try fixture.prepared(game)])
+        let mixed = try #require(try fixture.prepared(game).mixed?[4])
+        try job.recordMixed(mixed, at: 4, in: game)
+        library.checkpoint([job])
         let practical = try await plan(decision)
         #expect(practical.daily?.first.slot.kind == .practical)
         try #require(library.edit { $0.mixedDisputes = [item: now] })
