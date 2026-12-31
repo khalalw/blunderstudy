@@ -57,8 +57,8 @@ private struct TacticalBreakdown: View {
                 }
                 Text("\(current.full) fully punished · \(current.partial) partly punished · \(current.missed) unpunished")
                     .font(.headline)
-                if current.unknown + current.absent + current.forced > 0 {
-                    Text("Excluded from rates · \(current.unknown) unclear · \(current.forced) forced · \(current.absent) without a reply")
+                if current.noChance + current.unknown + current.absent + current.forced > 0 {
+                    Text("Excluded from rates · No real chance (\(current.noChance)) · \(current.unknown) unclear · \(current.forced) forced · \(current.absent) without a reply")
                         .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 if missedOnly && current.missed == 0 {
@@ -80,7 +80,7 @@ private struct TacticalBreakdown: View {
         let theirs = report.theirReplies
         let escaped = theirs.missedRate.map { " (\(percent($0)))" } ?? ""
         let cost = report.yourReplies.averageLoss.map {
-            $0.formatted(.number.precision(.fractionLength(1))) + " percentage points of expected score per reply"
+            $0.formatted(.number.precision(.fractionLength(1))) + " percentage points of win chance per reply"
         } ?? "Too few measured replies or too many unclear replies"
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 12) {
@@ -148,13 +148,13 @@ private struct TacticalBreakdown: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(example.effect.rawValue).fontWeight(.medium)
+                    Text(example.outcome.label).fontWeight(.medium)
                     if let loss { Text(loss).font(.callout).foregroundStyle(Desk.muted) }
                 }
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Desk.muted)
             }.padding(.vertical, 8).padding(.horizontal, 6).contentShape(Rectangle())
         }.buttonStyle(.plain)
-        .accessibilityLabel("Review \(moves) as \(item.side.rawValue) against \(item.opponent), \(item.date), \(example.phase.rawValue), \(time), \(example.effect.rawValue), \(loss ?? "")")
+        .accessibilityLabel("Review \(moves) as \(item.side.rawValue) against \(item.opponent), \(item.date), \(example.phase.rawValue), \(time), \(example.outcome.label), \(loss ?? "")")
     }
 
     private func move(_ moment: GameMoment) -> String {
