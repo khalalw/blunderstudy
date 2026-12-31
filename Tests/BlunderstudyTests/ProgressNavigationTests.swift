@@ -257,6 +257,11 @@ struct ProgressNavigationTests {
             func explore() -> AnyObject? {
                 host.visibleControls { $0.hasPrefix("Explore ") && $0.contains("as White") }.first
             }
+            #expect(explore() == nil)
+            let family = try #require(host.visibleControls {
+                $0.contains("as White, 1 game, score") && !$0.hasPrefix("All openings")
+            }.first)
+            try #require(family.accessibilityPerformPress?() == true)
             try await host.waitForUI { explore() != nil }
             try #require(explore()?.accessibilityPerformPress?() == true)
             _ = try await require("Your openings")
@@ -273,6 +278,7 @@ struct ProgressNavigationTests {
                 let opening = """
                 [White "Alpha"]
                 [Black "\(opponent)"]
+                \(insightFinish(daysAgo: 5))
                 [Result "1-0"]
 
                 1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.\(reply) 1-0
@@ -289,14 +295,14 @@ struct ProgressNavigationTests {
             window.setContentSize(NSSize(width: 760, height: 1000))
             func summary() -> AnyObject? {
                 host.visibleControls {
-                    $0.contains("3 evaluated after the opening, 1 better, 1 equal, 1 worse") &&
+                    !$0.hasPrefix("All openings") && $0.contains("3 evaluated after the opening, 1 better, 1 equal, 1 worse") &&
                         $0.contains("missed 3 of 3 graded opening choices")
                 }.first
             }
             try await host.waitForUI { summary() != nil }
             try #require(summary()?.accessibilityPerformPress?() == true)
-            _ = try await require("Review Delta, Undated, After 4. e5, Equal, Win")
-            _ = try await require("Review Epsilon, Undated, After 4. e5, Worse, Win")
+            _ = try await require("Review Delta, \(games[1].date), After 4. e5, Equal, Win")
+            _ = try await require("Review Epsilon, \(games[2].date), After 4. e5, Worse, Win")
 
             // Once the details are below the fold, pressing the same row must reveal them again.
             window.setContentSize(NSSize(width: 760, height: 510))
@@ -305,7 +311,7 @@ struct ProgressNavigationTests {
             try #require(summary()?.accessibilityPerformPress?() == true)
             try await host.waitForUI { !host.visibleControls(named: recurring).isEmpty }
             window.setContentSize(NSSize(width: 760, height: 1000))
-            try await press("Review Gamma, Undated, After 4. e5, Better, Win")
+            try await press("Review Gamma, \(games[0].date), After 4. e5, Better, Win")
             _ = try await require("e5, White Pawn")
             _ = try await require("b8, Black Knight")
             try await press("Back to Insights")

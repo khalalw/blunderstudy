@@ -75,7 +75,7 @@ private struct FlowBreakdown: View {
                 } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(opening.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                            Text(opening.name).fontWeight(opening.isAll ? .bold : .medium).fixedSize(horizontal: false, vertical: true)
                             Text("As \(opening.side.rawValue.capitalized)").font(.caption).foregroundStyle(Desk.muted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Text("\(opening.games)").frame(width: 50, alignment: .trailing)

@@ -6,8 +6,8 @@ struct CompareInsightsView: View {
     let pool: MaterialPool
     @State private var flow = false
     @State private var metric = CompareInsights.Metric.misses
-    @State private var a = CompareInsights.Filter(phase: .opening)
-    @State private var b = CompareInsights.Filter(phase: .middle)
+    @State private var a = CompareInsights.Filter(period: .month)
+    @State private var b = CompareInsights.Filter(period: .priorMonth)
     @State private var side: BoardPerspective?
     @State private var days = 0
 
@@ -130,6 +130,7 @@ private struct SampleResults: View {
                     Text(explanation).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     summary(report.a, second: false)
                     summary(report.b, second: true)
+                    difference
                     Text("\(Desk.count(report.sharedGames, "game")) in both samples before move filters. Prior periods come directly before the corresponding recent period.")
                         .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 }.monospacedDigit().deskPanel(14)
@@ -162,6 +163,46 @@ private struct SampleResults: View {
         .workspaceDestination(item: $selected) {
             MomentReview(library: library, moment: $0, title: "Insights", beforeMove: metric == .conversion || metric == .tactics)
         }
+    }
+
+    @ViewBuilder private var difference: some View {
+        if report.sameSamples {
+            Text("A and B use the same games and filters.").fontWeight(.medium)
+        } else if let gap = report.gap {
+            let assessment = switch gap.assessment {
+            case .tooFew: "Too few games to tell."
+            case .chance: "Could be chance."
+            case .likely: "Likely a real difference."
+            }
+            let range = if let lower = gap.lower, let upper = gap.upper {
+                "95% range  \(points(lower)) to \(points(upper)) pp"
+            } else { "" }
+            let change = "Gap (B − A)  \(points(gap.value)) pp"
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) {
+                    Text(change).fontWeight(.semibold)
+                    if !range.isEmpty { Text(range).foregroundStyle(Desk.muted) }
+                    Spacer()
+                    Text(assessment).fontWeight(.medium)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(change).fontWeight(.semibold)
+                    if !range.isEmpty { Text(range).foregroundStyle(Desk.muted) }
+                    Text(assessment).fontWeight(.medium)
+                }
+            }
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("B minus A, \(points(gap.value)) percentage points. \(range) \(assessment)")
+            .help("The 95% range uses 2,000 samples of whole games. Each side needs 20 contributing games and a value between 0% and 100%.")
+        }
+    }
+
+    private func points(_ value: Double) -> String {
+        // Keep small nonzero endpoints distinguishable from a range that includes zero.
+        let precision: NumberFormatStyleConfiguration.Precision =
+            value != 0 && abs(value) < 0.01 ? .significantDigits(1...2) : .fractionLength(2)
+        return value.formatted(.number.sign(strategy: .always(includingZero: false)).precision(precision))
     }
 
     private func summary(_ sample: CompareInsights.Sample, second: Bool) -> some View {
