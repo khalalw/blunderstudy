@@ -157,6 +157,10 @@ struct ProgressNavigationTests {
         }
         try await press("Insights")
         _ = try await require(withGames ? "No clock readings" : "No completed games")
+        if withGames {
+            try await select("Conversion")
+            _ = try await require("No confirmed positions")
+        }
         try await press("Practice history")
         try await select("Endgames")
         try await select("Includes estimates")
@@ -241,9 +245,19 @@ struct ProgressNavigationTests {
             _ = try await require("g4, White Pawn")
             try await press("Back to Insights")
             try await host.waitForUI { example() != nil }
+            try await select("Conversion")
+            _ = try await require("First losing positions")
+            func position() -> AnyObject? {
+                host.visibleControls { $0.contains("Review before 2. g4") && $0.contains("4:55 left") }.first
+            }
+            try await host.waitForUI { position() != nil }
+            try #require(position()?.accessibilityPerformPress?() == true)
+            _ = try await require("g2, White Pawn")
+            try await press("Back to Insights")
+            try await host.waitForUI { position() != nil }
             try #require(library.edit { $0.start(items: [.game(item.id, 2)], minutes: 0) })
             _ = try await require("Insights hidden")
-            #expect(example() == nil)
+            #expect(position() == nil && example() == nil)
         }
     }
 
@@ -261,7 +275,8 @@ struct ProgressNavigationTests {
         library.confirmImport([item])
         var job = GameAnalysis(item)
         let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4"],
-                                verdict: "", detail: "", stable: true, grade: .miss)
+                                verdict: "", detail: "", stable: true, grade: .miss,
+                                scores: MatchedScores(earlyBest: 80, earlyPlayed: 0, best: 80, played: 0, agreed: true))
         try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 2, in: item)
         library.checkpoint([job])
         return item

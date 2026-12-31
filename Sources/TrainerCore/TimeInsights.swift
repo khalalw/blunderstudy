@@ -1,5 +1,15 @@
 import Foundation
 
+extension MaterialPool {
+    func insightGames(in items: [LibraryGame], days: Int?, side: BoardPerspective?, now: Date) -> [LibraryGame] {
+        var seen = Set<String>()
+        return items.filter {
+            (side == nil || $0.side == side) && MaterialPool($0) == self &&
+                $0.game.played(inLast: days, now: now) && seen.insert($0.game.id).inserted
+        }.sorted { ($0.game.playedAt ?? .distantPast, $0.id) > ($1.game.playedAt ?? .distantPast, $1.id) }
+    }
+}
+
 /// Descriptive counts for one pool and period. Each played choice counts once,
 /// including repeated positions, even when it belongs to multiple skill themes.
 public struct TimeInsights: Sendable {
@@ -7,7 +17,7 @@ public struct TimeInsights: Sendable {
         case remaining = "Time left"
         case spent = "Time spent"
 
-        fileprivate func bands(for pool: MaterialPool) -> [(label: String, centiseconds: Range<Int>)] {
+        func bands(for pool: MaterialPool) -> [(label: String, centiseconds: Range<Int>)] {
             switch self {
             case .remaining:
                 let longer = (TimeUse.controlSeconds(pool.control)?.base ?? 0) > 300
@@ -55,11 +65,7 @@ public struct TimeInsights: Sendable {
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                 pool: MaterialPool, days: Int? = nil, side: BoardPerspective? = nil, phase: Skill? = nil,
                 metric: Metric, now: Date = .now) {
-        var seen = Set<String>()
-        let distinct = items.filter {
-            (side == nil || $0.side == side) && MaterialPool($0) == pool &&
-                $0.game.played(inLast: days, now: now) && seen.insert($0.game.id).inserted
-        }.sorted { ($0.game.playedAt ?? .distantPast, $0.id) > ($1.game.playedAt ?? .distantPast, $1.id) }
+        let distinct = pool.insightGames(in: items, days: days, side: side, now: now)
         games = distinct.count
         let bands = metric.bands(for: pool)
         var rows = Array(repeating: [Example](), count: bands.count)
