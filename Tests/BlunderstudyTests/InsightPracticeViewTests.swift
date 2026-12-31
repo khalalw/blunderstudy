@@ -6,7 +6,8 @@ import Testing
 
 @MainActor
 struct InsightPracticeViewTests {
-    @Test func compareStartsOnlyTheSelectedSamplesPlayerTurnAndHidesInsights() async throws {
+    @Test(arguments: [false, true])
+    func compareStartsPracticeOnlyFromTheSelectedSampleOrPeriod(trends: Bool) async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -58,8 +59,18 @@ struct InsightPracticeViewTests {
         try await host.waitForUI { host.segments(containing: "Compare") != nil }
         try host.pressSegment("Compare")
         try await host.waitForUI { !host.visibleControls { $0.hasPrefix("Review 5. g5 against Gamma") }.isEmpty }
-        try await press("Sample B")
+        if trends {
+            try host.pressSegment("Trends")
+            try await host.waitForUI { host.segments(containing: "Weekly") != nil }
+            try host.pressSegment("Weekly")
+            let date = try #require(item.game.playedAt)
+            let start = ReportPeriod.week.interval(containing: date).start
+            try await press("Week of " + start.formatted(.dateTime.month().day().year()))
+        } else {
+            try await press("Sample B")
+        }
         try await host.waitForUI { !host.visibleControls { $0.hasPrefix("Review 4. e5 against Beta") }.isEmpty }
+        #expect(host.visibleControls { $0.hasPrefix("Review 5. g5 against Gamma") }.isEmpty)
         try await press("Practice 1 position")
         try await host.waitForUI { opened && host.segments(containing: "Compare") == nil }
         #expect(library.practice.active?.items == [.game(item.id, 6)])

@@ -8,6 +8,12 @@ public struct CompareInsights: Sendable {
         case conversion = "Conversion"
         case tactics = "Fully punished replies"
         case score = "Game score"
+
+        fileprivate var pointScale: Double { self == .loss ? 1 : 100 }
+
+        fileprivate func supportsRange(_ value: Double, contributors: Int) -> Bool {
+            contributors >= 20 && value > 0 && value * pointScale < 100
+        }
     }
 
     public enum Period: String, CaseIterable, Sendable {
@@ -39,10 +45,14 @@ public struct CompareInsights: Sendable {
         public var opening: String?
         public var phase: Skill?
         public var clock: ConversionInsights.Clock?
+        public var material: Material?
+        public var opponent: Opponent?
 
-        public init(phase: Skill? = nil, period: Period = .all) {
+        public init(phase: Skill? = nil, period: Period = .all, material: Material? = nil, opponent: Opponent? = nil) {
             self.phase = phase
             self.period = period
+            self.material = material
+            self.opponent = opponent
         }
     }
 
@@ -98,25 +108,30 @@ public struct CompareInsights: Sendable {
         }
     }
 
-    /// ReportSnapshot runs this off the main thread. A draw includes all of a game's
-    /// qualifying moves in both samples, preserving both their weight and their overlap.
     private static func compare(_ a: Sample, _ b: Sample, metric: Metric, games: Set<String>,
                                 left: [String: Tally], right: [String: Tally]) -> Gap? {
         guard !Task.isCancelled, let x = a.value, let y = b.value else { return nil }
-        let scale = metric == .loss ? 1.0 : 100.0
-        let value = y * scale - x * scale
-        guard left.count >= 20, right.count >= 20,
-              x > 0, y > 0, x * scale < 100, y * scale < 100 else {
+        let value = y * metric.pointScale - x * metric.pointScale
+        guard metric.supportsRange(x, contributors: left.count), metric.supportsRange(y, contributors: right.count) else {
             return Gap(value: value, lower: nil, upper: nil)
         }
+        guard let range = bootstrap(games, right, relativeTo: left, scale: metric.pointScale) else { return nil }
+        return Gap(value: value, lower: range.lower, upper: range.upper)
+    }
 
+    /// Each draw adds one whole game. Trends estimate one sample in its original units.
+    /// A comparison subtracts the same draws in the other sample and reports the gap in points.
+    private static func bootstrap(_ games: Set<String>, _ right: [String: Tally],
+                                  relativeTo left: [String: Tally]? = nil, scale: Double = 1)
+        -> (lower: Double, upper: Double)? {
+        guard !Task.isCancelled else { return nil }
         // Keep games with no qualifying observations in the sampling frame.
-        let pairs = games.sorted().map { (left[$0] ?? Tally(), right[$0] ?? Tally()) }
+        let pairs = games.sorted().map { (left?[$0] ?? Tally(), right[$0] ?? Tally()) }
         var generator = TransferInterval.Generator()
         let rounds = 2_000
-        var deltas = [Double]()
-        deltas.reserveCapacity(rounds)
-        while deltas.count < rounds {
+        var estimates = [Double]()
+        estimates.reserveCapacity(rounds)
+        while estimates.count < rounds {
             guard !Task.isCancelled else { return nil }
             var first = Tally(), second = Tally()
             for _ in pairs.indices {
@@ -127,13 +142,14 @@ public struct CompareInsights: Sendable {
                 second.count += r.count
             }
             // Redraw the entire round if a sample happened to get no observations.
-            guard first.count > 0, second.count > 0 else { continue }
-            deltas.append((second.sum / Double(second.count) - first.sum / Double(first.count)) * scale)
+            guard second.count > 0, left == nil || first.count > 0 else { continue }
+            let baseline = first.count == 0 ? 0 : first.sum / Double(first.count)
+            estimates.append((second.sum / Double(second.count) - baseline) * scale)
         }
         guard !Task.isCancelled else { return nil }
         // Match TransferInterval's nearest-rank 2.5th and 97.5th percentiles.
-        deltas.sort()
-        return Gap(value: value, lower: deltas[49], upper: deltas[1_949])
+        estimates.sort()
+        return (estimates[49], estimates[1_949])
     }
 
     public static func families(in items: [LibraryGame], pool: MaterialPool) -> [String] {
@@ -145,14 +161,30 @@ public struct CompareInsights: Sendable {
         return names.sorted()
     }
 
-    public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
-                pool: MaterialPool, metric: Metric, a: Filter, b: Filter, now: Date = .now) async {
-        let games = pool.insightGames(in: items, days: nil, side: nil, now: now)
-            .filter { ConversionInsights.Result($0) != nil }
+    private struct Population {
+        let games: [LibraryGame]
+        let analyses: [String: GameAnalysis]
+        let practice: Practice
+        let pool: MaterialPool
+        let metric: Metric
+        let now: Date
+
+        init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
+             pool: MaterialPool, metric: Metric, now: Date) {
+            games = pool.insightGames(in: items, days: nil, side: nil, now: now)
+                .filter { ConversionInsights.Result($0) != nil }
+            self.analyses = analyses
+            self.practice = practice
+            self.pool = pool
+            self.metric = metric
+            self.now = now
+        }
+
         func filtered(_ filter: Filter) -> [LibraryGame] {
             games.filter { item in
                 guard !Task.isCancelled, filter.side == nil || filter.side == item.side,
-                      filter.period.includes(item.game, now: now) else { return false }
+                      filter.period.includes(item.game, now: now),
+                      filter.opponent?.includes(item) != false else { return false }
                 guard let family = filter.opening else { return true }
                 return item.game.positions.first == Position() && OpeningInsights.opening(item.game).0 == family
             }
@@ -178,7 +210,7 @@ public struct CompareInsights: Sendable {
                               coverage: "\(count) results · \(count - examples.count) without moves")
             case .conversion:
                 let report = await ConversionInsights(items: items, analyses: analyses, practice: practice, pool: pool,
-                                                      phase: filter.phase, clock: filter.clock, now: now)
+                                                      phase: filter.phase, clock: filter.clock, material: filter.material, now: now)
                 guard let row = report.rows.first(where: { $0.id == .conversion }) else {
                     return Sample(games: count, examples: [], value: nil, counts: "No winning positions", coverage: "")
                 }
@@ -191,7 +223,7 @@ public struct CompareInsights: Sendable {
                               coverage: "\(report.evaluated) games with evaluations")
             case .tactics:
                 let report = await TacticalInsights(items: items, analyses: analyses, practice: practice, pool: pool,
-                                                    phase: filter.phase, clock: filter.clock, now: now)
+                                                    phase: filter.phase, clock: filter.clock, material: filter.material, now: now)
                 let row = report.yourReplies
                 let examples = row.examples.compactMap { example -> Example? in
                     guard let reply = example.reply, example.effect?.classified == true else { return nil }
@@ -213,8 +245,9 @@ public struct CompareInsights: Sendable {
                         let phase = item.game.phases.at(ply)
                         guard filter.phase == nil || filter.phase == phase,
                               filter.clock?.includes(reading.before) != false else { continue }
-                        total += 1
                         let moment = GameMoment(item: item, ply: ply)
+                        guard filter.material?.includes(moment) != false else { continue }
+                        total += 1
                         guard let job, job.gameID == item.id, let move = job.results[ply] else { continue }
                         guard !job.disputed(ply), !practice.contested(.skill(phase), at: moment.id) else {
                             disputed += 1
@@ -244,16 +277,72 @@ public struct CompareInsights: Sendable {
                               coverage: "\(tallies.count) games used · \(total - n - disputed) ungraded or unmeasured · \(disputed) disputed")
             }
         }
+    }
 
-        // Score ignores phase and clock even if another measure left them selected.
-        sameSamples = a == b || (metric == .score && a.period == b.period && a.side == b.side && a.opening == b.opening)
-        let first = filtered(a), second = sameSamples ? first : filtered(b)
-        let firstIDs = Set(first.map(\.id)), secondIDs = Set(second.map(\.id))
+    public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
+                pool: MaterialPool, metric: Metric, a: Filter, b: Filter, now: Date = .now) async {
+        let population = Population(items: items, analyses: analyses, practice: practice, pool: pool, metric: metric, now: now)
+        // Score ignores turn filters even if another measure left them selected.
+        let sameGames = a.period == b.period && a.side == b.side && a.opening == b.opening && a.opponent == b.opponent
+        sameSamples = a == b || (metric == .score && sameGames)
+        let first = population.filtered(a), second = sameGames ? first : population.filtered(b)
+        let firstIDs = Set(first.map(\.id)), secondIDs = sameGames ? firstIDs : Set(second.map(\.id))
         sharedGames = firstIDs.intersection(secondIDs).count
         var left = [String: Tally](), right = [String: Tally]()
-        self.a = await summarize(first, a, &left)
-        self.b = sameSamples ? self.a : await summarize(second, b, &right)
+        self.a = await population.summarize(first, a, &left)
+        self.b = sameSamples ? self.a : await population.summarize(second, b, &right)
         gap = sameSamples ? nil : Self.compare(self.a, self.b, metric: metric, games: firstIDs.union(secondIDs),
                                                left: left, right: right)
+    }
+
+    package struct Trends: Sendable {
+        package struct Point: Identifiable, Sendable {
+            package let interval: DateInterval
+            package let sample: Sample
+            package let contributors: Int
+            package let lower, upper: Double?
+            package var id: Date { interval.start }
+        }
+
+        package let points: [Point]
+        package let undated: Int
+
+        package init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
+                     pool: MaterialPool, metric: Metric, filter: Filter, period: ReportPeriod,
+                     now: Date = .now, calendar: Calendar = .current) async {
+            let population = Population(items: items, analyses: analyses, practice: practice,
+                                        pool: pool, metric: metric, now: now)
+            var filter = filter
+            filter.period = .all
+            let games = population.filtered(filter)
+            undated = games.count { $0.game.playedAt == nil }
+
+            // The population is newest first, excludes future games and puts undated games last.
+            // Consume each dated game once, keeping the calendar boundaries half-open.
+            var remaining = games[...]
+            var cursor = now
+            var series = [Point]()
+            for _ in 0..<(period == .week ? 12 : 6) {
+                if Task.isCancelled { break }
+                let interval = period.interval(containing: cursor, calendar: calendar)
+                let group = remaining.prefix { item in
+                    guard let date = item.game.playedAt else { return false }
+                    return interval.start <= date && date < interval.end
+                }
+                remaining = remaining.dropFirst(group.count)
+                cursor = interval.start.addingTimeInterval(-1)
+                var tallies = [String: Tally]()
+                let sample = await population.summarize(Array(group), filter, &tallies)
+                let range: (lower: Double, upper: Double)?
+                if let value = sample.value, metric.supportsRange(value, contributors: tallies.count) {
+                    range = CompareInsights.bootstrap(Set(group.map(\.id)), tallies)
+                } else {
+                    range = nil
+                }
+                series.append(Point(interval: interval, sample: sample, contributors: tallies.count,
+                                    lower: range?.lower, upper: range?.upper))
+            }
+            points = Task.isCancelled ? [] : Array(series.reversed())
+        }
     }
 }
