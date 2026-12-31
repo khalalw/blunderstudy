@@ -76,10 +76,12 @@ struct ExampleVisit: Codable, Sendable {
         let puzzle = example.puzzle
         let proof = puzzle.proof?.choices.first
         let detector = proof == nil ? nil : (skill == .defense ? example.attack?.detector : MaterialReview.version)
+        // A collection puzzle can teach several skills. Only the invited endgame uses its phase rule.
+        let method = skill == .endgame && !example.fromCSV ? example.phaseMethod ?? SkillBaseline.method : SkillBaseline.method
         let event = ExampleFeedback(id: id, exampleID: example.id, board: puzzle.board.practiceKey,
                                     skill: skill, submitted: attempt.date, feedback: date,
                                     grade: attempt.grade, hint: attempt.hint, fromCSV: example.fromCSV,
-                                    method: SkillBaseline.method, detector: detector,
+                                    method: method, detector: detector,
                                     rules: ReviewedMove.rulesVersion, engine: puzzle.engine,
                                     profile: proof?.searchProfile, budgets: proof?.comparisonBudgets,
                                     exact: puzzle.proof?.exact == true, interactions: attempt.interactions)

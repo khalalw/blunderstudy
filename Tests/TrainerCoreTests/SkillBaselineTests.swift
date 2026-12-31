@@ -270,6 +270,45 @@ struct SkillBaselineTests {
         #expect(practice.registrations == nil && practice.attempts.isEmpty)
     }
 
+    @Test func collectionEndgameFeedbackKeepsSeparateLegacyAndReplayBaselines() throws {
+        let board = try Position(fen: "3r2k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1")
+        let origin = ReferenceOrigin(digest: String(repeating: "a", count: 64), row: 1, ply: 0, label: "Synthetic")
+        let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
+        let choices = ["d1d8", "g1f1"].map { move in
+            Assessment(best: "d1d8", bestLine: ["d1d8"], playedLine: [move], verdict: "Fixture", detail: "",
+                       stable: true, grade: move == "d1d8" ? .sound : .miss,
+                       witness: SearchWitness(discovery: "d1d8", best: ["d1d8"], played: [move]),
+                       comparisonBudgets: MixedSearch.budgets)
+        }
+        let proof = MixedProof(kind: .tactic, choices: choices, exact: false, uniqueness: .engine(gap: 300, runner: ["g1f1"]))
+        let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture"))
+        func event(_ skill: ExampleSkill, method: Int?, delay: Double) throws -> ExampleFeedback {
+            let example = UnfamiliarExample(puzzle: puzzle, skills: [.mate, .endgame], attack: nil, rating: nil,
+                                            game: nil, phaseMethod: method)
+            try #require(example.valid)
+            var visit = ExampleVisit(ExampleInvitation(id: UUID(), example: example, skill: skill))
+            _ = try visit.answerCollection(example, move: puzzle.solution, result: nil, retry: false, now: now, context: nil)
+            let displayed = visit.recordFeedback(for: example, at: now.addingTimeInterval(delay))
+            return try #require(displayed)
+        }
+        let legacy = try event(.endgame, method: nil, delay: 4)
+        let current = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 3)
+        let earlier = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 2)
+        let mate = try event(.mate, method: SkillBaseline.phaseMethod, delay: 1)
+        #expect(legacy.method == 1 && current.method == 3 && mate.method == 1)
+        let games = [try game(7)]
+        var practice = Practice()
+        practice.sawExampleFeedback(legacy, games: games, analyses: [:])
+        practice.sawExampleFeedback(current, games: games, analyses: [:])
+        practice.sawExampleFeedback(earlier, games: games, analyses: [:], recovered: true)
+        practice.sawExampleFeedback(current, games: games, analyses: [:])
+        let rows = try #require(practice.skillBaselines)
+        #expect(rows.map(\.policy) == [1, 3])
+        #expect(rows.map(\.source) == [.unfamiliar(legacy.id), .unfamiliar(earlier.id)])
+        #expect(rows.allSatisfy { $0.skills == [.skill(.end)] })
+        #expect(rows.last?.analyzed == nil)
+    }
+
     @MainActor @Test func interruptedHandoffReopensOnceAndRemovingSyncClearsPools() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

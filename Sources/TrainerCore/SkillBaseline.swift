@@ -49,7 +49,7 @@ extension Practice {
                                    analyses: [String: GameAnalysis], engine: String,
                                    profile: AnalysisProfile?, budgets: [Int]?, recovered: Bool = false) {
         var pending = Dictionary(grouping: skills) { skill in
-            if source.unfamiliar { return SkillBaseline.method }
+            if source.unfamiliar { return method }
             if method == SkillBaseline.phaseMethod && skill.isPhase { return SkillBaseline.phaseMethod }
             if SkillBaseline.materialTactics.contains(skill) { return SkillBaseline.personalMethod }
             return SkillBaseline.method
@@ -74,7 +74,7 @@ extension Practice {
             // Each unfamiliar visit targets one skill. Its write can arrive
             // after a later display of that skill, even on a different launch.
             skillBaselines?.removeAll {
-                $0.pool == pool && $0.policy == SkillBaseline.method && $0.detector == MaterialReview.version &&
+                $0.pool == pool && $0.policy == method && $0.detector == MaterialReview.version &&
                 $0.rules == ReviewedMove.rulesVersion && $0.source.unfamiliar && $0.skills == skills && $0.feedback > date
             }
         }
@@ -143,7 +143,8 @@ extension Practice {
     /// result to a player's game history or to the original defense comparison.
     mutating func sawExampleFeedback(_ event: ExampleFeedback, games: [LibraryGame],
                                      analyses: [String: GameAnalysis], recovered: Bool = false) {
-        guard event.qualifies, event.method == SkillBaseline.method, event.detector == MaterialReview.version,
+        let collectionEnding = !event.fromCSV && event.skill == .endgame && event.method == SkillBaseline.phaseMethod
+        guard event.qualifies, event.method == SkillBaseline.method || collectionEnding, event.detector == MaterialReview.version,
               event.rules == ReviewedMove.rulesVersion, event.submitted <= event.feedback else { return }
         // Capturing a hanging piece does not establish a defensive baseline.
         guard event.skill != .hanging else { return }
