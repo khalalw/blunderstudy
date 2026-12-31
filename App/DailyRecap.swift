@@ -152,6 +152,9 @@ extension DailyHighlight {
         switch outcome {
         case .hint: return "First try counted as a miss"
         case .revealed: return "Review your saved replies"
+        case .different:
+            guard let move = played.first.flatMap(root.board.parse) else { return "Review your move" }
+            return "First try · \(root.board.numberedSAN(move))"
         case .ending, .lostGoal:
             guard let move = played.first.flatMap(root.board.parse) else { return "Replay the ending" }
             return "You played \(root.board.san(move))"

@@ -100,6 +100,30 @@ struct StudyContinuationBoardTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func assistedFeedbackCollapsesEarlierNotes(hinted: Bool) async throws {
+        try await mount(physical: false) { library, _, host, _ in
+            if !hinted { try #require(library.edit { $0.daily?.studiesOnly = true }) }
+            try await host.pressSquare("e7", dragTo: "e5")
+            try await host.waitForUI { whyNotControl("f3, White Knight", in: host) != nil }
+            let label = hinted ? "Hint · counts as a miss" : "Reveal · counts as a miss"
+            let button = try #require(whyNotControl(label, in: host))
+            try #require(button.accessibilityPerformPress?() == true)
+            if hinted {
+                try await host.waitForUI { whyNotControl("Show answer", in: host) != nil }
+                let show = try #require(whyNotControl("Show answer", in: host))
+                try #require(show.accessibilityPerformPress?() == true)
+            }
+            try await host.waitForUI { whyNotControl("Earlier moves", in: host) != nil }
+            let text = accessiblePracticeText(host)
+            #expect(text.contains("1 of 2 moves recalled") && text.contains("2…Nc6"))
+            #expect(!text.contains("Claim the center") && !text.contains("You played"))
+            let earlier = try #require(whyNotControl("Earlier moves", in: host))
+            try #require(earlier.accessibilityPerformPress?() == true)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Claim the center") }
+        }
+    }
+
     @Test(arguments: [ColorScheme.light, .dark])
     func mixedReviewHidesTheLineUntilFeedbackAndRetryKeepsTheMiss(_ scheme: ColorScheme) async throws {
         try await mount(physical: false, scheme: scheme) { library, _, host, window in
@@ -122,20 +146,31 @@ struct StudyContinuationBoardTests {
             #expect(blind.contains("Hint") && !blind.contains("King pawn replies"))
             #expect(!blind.contains("Claim the center") && !blind.contains("Question the bishop"))
             #expect(!blind.contains("Saved") && !blind.contains("Open study"))
+            #expect(!blind.contains("1.e4 e5") && !blind.contains("3…a6"))
             #expect(try !press("n", code: 45))
             try await host.pressSquare("d7", dragTo: "d6")
             try await host.waitForUI { accessiblePracticeText(host).contains("Retry") }
             let feedback = accessiblePracticeText(host)
-            #expect(feedback.contains("Claim the center") && feedback.contains("Question the bishop"))
-            #expect(feedback.contains("You played d6") && feedback.contains("Saved · a6"))
+            #expect(feedback.contains("Off the saved line at move 3") && feedback.contains("King pawn replies"))
+            #expect(feedback.contains("1.e4 e5 2.Nf3 Nc6 3.Bb5"))
+            #expect(feedback.contains("You played") && feedback.contains("3…d6"))
+            #expect(feedback.contains("Saved") && feedback.contains("3…a6"))
             #expect(feedback.contains("2 of 3 moves recalled"))
+            #expect(!feedback.contains("Claim the center") && feedback.contains("Question the bishop"))
+            let earlier = try #require(whyNotControl("Earlier moves", in: host))
+            try #require(earlier.accessibilityPerformPress?() == true)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Claim the center") }
             let saved = try #require(library.practice.studyCards)
             #expect(saved.map(\.lastMiss) == [false, false, true])
             try #require(try press("r", code: 15))
             try await host.waitForUI { whyNotControl("d7, Black Pawn", in: host) != nil }
-            #expect(!accessiblePracticeText(host).contains("Question the bishop"))
+            let retry = accessiblePracticeText(host)
+            #expect(!retry.contains("Question the bishop") && !retry.contains("King pawn replies"))
+            #expect(!retry.contains("1.e4 e5") && !retry.contains("3…a6"))
             try await host.pressSquare("a7", dragTo: "a6")
             try await host.waitForUI { whyNotControl("a6, Black Pawn", in: host) != nil }
+            let retried = accessiblePracticeText(host)
+            #expect(retried.contains("3…d6") && retried.contains("Retry matched") && retried.contains("3…a6"))
             #expect(library.practice.daily?.studyAnswer == "d7d6")
             try #require(try press("n", code: 45))
             #expect(library.practice.daily?.completed == 3)

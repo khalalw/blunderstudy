@@ -93,24 +93,29 @@ struct StudyReviewBoard: View {
     }
 
     @ViewBuilder private var feedback: some View {
+        let study = library.practice.studies.first { $0.id == prompt.studyID && library.canBrowse($0) }
+        let first = self.first
         let recalled = first.map { prompt.answers.contains($0) } ?? false
-        Text(recalled ? "Line recalled" : hinted ? "Hint used" : first == nil ? "Line revealed" : "Different move")
-            .font(.trainingTitle).accessibilityAddTraits(.isHeader)
-        if !prompt.history.isEmpty {
-            let count = prompt.history.count
-            Text("\(count + (recalled ? 1 : 0)) of \(count + 1) moves recalled").font(.headline)
+        if let first, recalled {
+            Text("Line recalled")
+                .font(.trainingTitle).accessibilityAddTraits(.isHeader)
+            if !prompt.history.isEmpty {
+                let count = prompt.history.count + 1
+                Text("\(count) of \(count) moves recalled").font(.headline)
+            }
+            Text("You played \(prompt.position.san(first))")
+            if let retry {
+                let result = prompt.answers.contains(retry) ? "Retry matched" : "Retry missed"
+                Text("\(result) · \(prompt.position.san(retry))")
+            }
+            Text("Saved · " + prompt.answers.map { prompt.position.san($0) }.joined(separator: " or "))
+                .foregroundStyle(Desk.accent)
+            Text(retry != nil ? "Your first result and review date stand." : "Each move has its own review date.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        } else {
+            StudyMiss(prompt: prompt, study: study, item: prompt.gameID.flatMap { library.gamesByID[$0] },
+                      first: first, hinted: hinted, retry: retry)
         }
-        if let first { Text("You played \(prompt.position.san(first))") }
-        if let retry {
-            let result = prompt.answers.contains(retry) ? "Retry matched" : "Retry missed"
-            Text("\(result) · \(prompt.position.san(retry))")
-        }
-        Text("Saved · " + prompt.answers.map { prompt.position.san($0) }.joined(separator: " or "))
-            .foregroundStyle(Desk.accent)
-        Text(retry != nil ? "Your first result and review date stand." :
-                recalled ? "Each move has its own review date." :
-                "This position is due tomorrow. A different move can still be good chess.")
-            .font(.callout).foregroundStyle(Desk.muted)
         HStack {
             Button("Retry", action: startRetry)
                 .buttonStyle(DeskButton(wide: true))
@@ -120,23 +125,34 @@ struct StudyReviewBoard: View {
                 .practiceKey("n", action: next).help("Next (N)")
         }
         ThreatControls()
-        if let study = library.practice.studies.first(where: { $0.id == prompt.studyID }) {
+        if let study {
             let saved = played.flatMap { prompt.answers.contains($0) ? $0 : nil } ?? prompt.answers.first
             let note = study.recallNote(at: prompt.path, answer: saved)
             if !note.isEmpty { Text(note) }
             if !prompt.history.isEmpty {
-                Divider()
-                Text("Earlier moves").font(.headline).accessibilityAddTraits(.isHeader)
-                ForEach(prompt.history.indices, id: \.self) { i in
-                    let step = prompt.history[i]
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("You played \(step.san) · Opponent played \(step.replySAN)").font(.callout.bold())
-                        if !step.note.isEmpty { Text(step.note) }
+                if recalled {
+                    Divider()
+                    Text("Earlier moves").font(.headline).accessibilityAddTraits(.isHeader)
+                    earlierMoves
+                } else {
+                    DisclosureGroup("Earlier moves") {
+                        VStack(alignment: .leading, spacing: 10) { earlierMoves }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }
                 }
             }
             StudyLink(library: library, seed: study, side: prompt.position.turn,
                       resumePath: prompt.path, label: "Open study")
+        }
+    }
+
+    private var earlierMoves: some View {
+        ForEach(prompt.history.indices, id: \.self) { i in
+            let step = prompt.history[i]
+            VStack(alignment: .leading, spacing: 5) {
+                Text("You played \(step.san) · Opponent played \(step.replySAN)").font(.callout.bold())
+                if !step.note.isEmpty { Text(step.note) }
+            }
         }
     }
 
@@ -158,6 +174,85 @@ struct StudyReviewBoard: View {
     }
 
     private func reveal() { failed = !answer(nil) }
+}
+
+extension Position {
+    func numberedSAN(_ move: Move) -> String {
+        String(fullmoveNumber) + (turn == .white ? "." : "…") + san(move)
+    }
+}
+
+/// A review can start well into a chapter, with no earlier answers in this session.
+private struct StudyMiss: View {
+    let prompt: StudyPrompt
+    let study: Study?
+    let item: LibraryGame?
+    let first: Move?
+    let hinted: Bool
+    let retry: Move?
+
+    private var heading: String {
+        if first != nil { return "Off the saved line at move \(prompt.position.fullmoveNumber)" }
+        return hinted ? "Hint used" : "Line revealed"
+    }
+
+    var body: some View {
+        let board = prompt.position
+        let saved = prompt.answers.map(board.numberedSAN)
+        Text(heading).font(.trainingTitle).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 9) {
+            if let study, !study.title.isEmpty {
+                Text(study.title).font(.headline).lineLimit(1).help(study.title)
+            }
+            if let study, let line = try? study.legalLine(in: item, at: prompt.path),
+               line.board == board, !line.moves.isEmpty {
+                Text(leadIn(line)).monospacedDigit().foregroundStyle(Desk.muted)
+                    .lineLimit(1).truncationMode(.head)
+                Divider()
+            }
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                if let first { row("You played", board.numberedSAN(first)) }
+                row("Saved", saved.prefix(2).joined(separator: " or "), color: Desk.segmentText)
+                if let retry {
+                    row(prompt.answers.contains(retry) ? "Retry matched" : "Retry missed", board.numberedSAN(retry))
+                }
+            }
+            if saved.count > 2 {
+                DisclosureGroup(Desk.count(saved.count - 2, "more reply", plural: "more replies")) {
+                    Text(saved.dropFirst(2).joined(separator: " or ")).foregroundStyle(Desk.segmentText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12).background(Desk.inset, in: RoundedRectangle(cornerRadius: 8))
+        Text(result).font(.callout).foregroundStyle(Desk.muted)
+    }
+
+    private var result: String {
+        let due = Calendar.current.isDateInTomorrow(prompt.due) ? "Due tomorrow" :
+            "Due " + prompt.due.formatted(date: .abbreviated, time: .omitted)
+        if retry != nil { return "First result kept · \(due)" }
+        let count = prompt.history.count
+        if count > 0 { return "\(count) of \(count + 1) moves recalled · \(due)" }
+        return first == nil ? due : "A different move can still be good chess.\n\(due)"
+    }
+
+    private func row(_ label: String, _ moves: String, color: Color = .primary) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(Desk.muted).fixedSize()
+            Text(moves).font(.headline).foregroundStyle(color)
+        }
+    }
+
+    private func leadIn(_ line: LabLine) -> String {
+        // Start on White's move when possible and keep the last three move numbers.
+        let recent = line.moves.indices.suffix(line.board.turn == .white ? 6 : 5)
+        return recent.map { i in
+            let before = line.boards[i]
+            return before.turn == .white || i == recent.first ? before.numberedSAN(line.moves[i]) : line.notation(i)
+        }.joined(separator: " ")
+    }
 }
 
 struct StudyLineOptions: View {

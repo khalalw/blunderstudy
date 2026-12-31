@@ -179,8 +179,8 @@ struct PreviousPuzzleReview: View {
                     Text(idea).fixedSize(horizontal: false, vertical: true)
                 }
                 if let reply {
-                    Text(played.map { "You played \(root.san($0))" } ?? "Line revealed")
-                    Text("Saved · " + puzzle.savedReplies.map { root.san($0) }.joined(separator: " or "))
+                    Text(played.map { "You played \(root.numberedSAN($0))" } ?? "Line revealed")
+                    Text("Saved · " + puzzle.savedReplies.map(root.numberedSAN).joined(separator: " or "))
                         .foregroundStyle(Desk.accent)
                     let choices = (played.map { [$0] } ?? []) + puzzle.savedReplies.filter { $0 != played }
                     if choices.count > 1 {
