@@ -77,10 +77,11 @@ extension Library {
 }
 
 public extension Library {
+    /// When only the first position is needed, count and due describe that draw alone.
     func todayPlan(minutes: Int, unlimited: Bool, samples: Bool, linked: Set<String>,
                    range: ClosedRange<Int>, store: ReferencePuzzleStore = .shared,
                    now: Date = .now, includeStudies: Bool = false,
-                   previous: TodayPlan? = nil) async -> TodayPlan? {
+                   firstOnly: Bool = false, previous: TodayPlan? = nil) async -> TodayPlan? {
         guard !Task.isCancelled, (1...180).contains(minutes) else { return nil }
         var referencesMatch = samples
         if !samples, let prior = previous?.starterLinks {
@@ -96,11 +97,13 @@ public extension Library {
            plan.library == ObjectIdentifier(self), plan.revision == revision, plan.evidence == evidence,
            plan.prepared <= now, now < plan.nextChange, plan.minutes == minutes,
            plan.unlimited == unlimited, plan.samples == samples, prior.store === store,
-           prior.linked == linked, prior.range == range, prior.includeStudies == includeStudies {
+           prior.linked == linked, prior.range == range, prior.includeStudies == includeStudies,
+           prior.firstOnly == firstOnly {
             plan.prepared = now
             return plan
         }
-        let resources = DailyResources(linked: linked, range: range, store: store, includeStudies: includeStudies)
+        let resources = DailyResources(linked: linked, range: range, store: store, includeStudies: includeStudies,
+                                       firstOnly: firstOnly)
         let session = DailySession(minutes: unlimited ? 0 : minutes, count: 1, samples: samples, seed: .random(in: .min ... .max))
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
                                    now: now, session: session, maia: evidence.scores, reports: DailyReports(self))

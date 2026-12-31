@@ -104,6 +104,36 @@ struct TodayPlanReuseTests {
         #expect(off.due == 0 && off.daily?.first.slot.kind != .study)
     }
 
+    @Test func unlimitedFirstDrawSurvivesRefreshAndDoesNotLimitNext() async throws {
+        let study = try Study.importing("1.e4 e5 2.Nf3 *", metadata: LabMetadata(title: "Line"))
+        let drill = try StudyDrill(study: study, item: nil, side: .white, start: [], lines: [study.mainLine])
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill, now: now))
+        let review = Exercise.sample(Sample.all[0].id)
+        let due = now.addingTimeInterval(10)
+        try #require(library.edit { $0.scheduleReview(review, days: 1, now: due.addingTimeInterval(-86400)) })
+
+        func preview(firstOnly: Bool, previous: TodayPlan? = nil) async throws -> TodayPlan {
+            try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false, linked: [],
+                range: 1000...1600, store: store, now: now, includeStudies: true, firstOnly: firstOnly, previous: previous))
+        }
+        let first = try await preview(firstOnly: true)
+        let full = try await preview(firstOnly: false, previous: first)
+        let start = try await preview(firstOnly: true, previous: full)
+        #expect(first.count == 1 && full.count == 2 && start.count == 1)
+        #expect(start.daily?.first.slot.kind == .study && start.expires == due)
+
+        // A review matures between pressing Return and installing the first position.
+        try #require(await library.beginMixedToday(start, preview: #require(start.daily), now: due))
+        let session = try #require(library.practice.daily)
+        #expect(session.count == 1 && session.isScheduledReview && library.practice.active?.current == review)
+        try #require(library.advanceToday(session, seconds: 1, completed: false, now: due))
+        let next = try #require(library.practice.daily)
+        try #require(try await library.nextToday(next, linked: [], range: 1000...1600, store: store,
+                                                now: due, includeStudies: true))
+        #expect(library.studyPrompt?.path == [] && library.practice.daily?.finished == false)
+    }
+
     @Test func newAnalysisAndDisputeChangeTheGradingPathForTheSameReview() async throws {
         let fixture = MixedDecisionTests()
         let game = try fixture.fixture("1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 1-0")
