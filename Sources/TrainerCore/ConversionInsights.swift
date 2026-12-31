@@ -53,7 +53,7 @@ public struct ConversionInsights: Sendable {
         public let unknown: Int
         public var resolved: Int { examples.count - unknown }
         public var rate: Double? {
-            guard resolved >= 10 else { return nil }
+            guard resolved >= 10, id != .recovery || unknown * 5 <= examples.count else { return nil }
             return Double(successes) / Double(resolved)
         }
     }
@@ -84,20 +84,24 @@ public struct ConversionInsights: Sendable {
                 let moment = GameMoment(item: item, ply: ply)
                 let balance = ConversionBalance.decision(in: item, analysis: job, ply: ply,
                                                           verified: verified.contains(moment.id))
-                guard let before = balance.before,
-                      !practice.contested(.skill(TacticalProbe.phase(moment.position, ply: ply)), at: moment.id),
-                      !(before == .winning && practice.contested(.conversion, at: moment.id)) else {
-                    if slip != nil { gap = true }
-                    continue
+                let phaseDisputed = practice.contested(.skill(TacticalProbe.phase(moment.position, ply: ply)), at: moment.id)
+                let conversionDisputed = practice.contested(.conversion, at: moment.id)
+                if let before = balance.before, !phaseDisputed, !(before == .winning && conversionDisputed) {
+                    assessed = true
+                    if before == .losing, losing == nil { losing = reading }
+                    if before == .winning, winning == nil { winning = reading }
                 }
-                assessed = true
-                if before == .losing, losing == nil { losing = reading }
-                guard before == .winning else { continue }
-                if winning == nil { winning = reading }
+
                 if slip != nil {
-                    if regained == nil { regained = moment }
-                } else if !reading.forced, let after = balance.after,
-                          after == .equal || after == .worse || after == .losing {
+                    if phaseDisputed || conversionDisputed || balance.winningForRecovery == nil {
+                        gap = true
+                    } else if balance.winningForRecovery == true, regained == nil {
+                        regained = moment
+                    }
+                } else if winning != nil, !reading.forced, !phaseDisputed, !conversionDisputed,
+                          balance.before == .winning || balance.before == .edge,
+                          let after = balance.after, after == .equal || after == .worse || after == .losing {
+                    // A win can shrink to a smaller edge before the move that gives it up.
                     slip = reading
                 }
                 if regained != nil && losing != nil { break }

@@ -60,7 +60,7 @@ private extension ConversionInsights.Question {
         switch self {
         case .conversion: "Open your first confirmed winning position. The result shows how the game ended."
         case .resilience: "Open your first confirmed losing position. A draw or a win counts as a save."
-        case .recovery: "After your move left you equal or worse, did you reach another winning position on a later turn? A gap in analysis can leave this unknown."
+        case .recovery: "After a winning advantage slipped to equal or worse, did you reach another winning position? Open the move that gave up the last of your edge."
         }
     }
 }
@@ -95,7 +95,7 @@ private struct ConversionBreakdown: View {
                     Divider().padding(.vertical, 5)
                     Text("\(report.evaluated) of \(Desk.count(report.games, "game")) with at least one evaluated position")
                         .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Rates need 10 games with a known outcome. Unknown recoveries are excluded.")
+                    Text("Rates need 10 known outcomes. Recovery also needs at most 20% unknown.")
                         .font(.callout).foregroundStyle(Desk.muted).frame(maxWidth: .infinity, alignment: .leading)
                 }.monospacedDigit().deskPanel(12)
                 if let current {

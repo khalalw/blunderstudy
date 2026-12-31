@@ -82,6 +82,74 @@ struct ConversionInsightsTests {
         #expect(excluded.examples.isEmpty)
     }
 
+    private func centipawns(_ item: LibraryGame, _ scores: [(early: Int, late: Int, played: Int)]) throws -> GameAnalysis {
+        var job = GameAnalysis(item)
+        for (ply, score) in zip(item.playerPlies, scores) {
+            let played = item.game.moves[ply]
+            let other = try #require(item.game.positions[ply].legalMoves.first { $0 != played })
+            func check(_ cp: Int) throws -> ReviewStanding {
+                let top = try #require(SearchLine("info depth 18 score cp \(cp) wdl 950 50 0 pv \(other.uci)"))
+                let actual = try #require(SearchLine("info depth 18 score cp \(score.played) wdl 0 900 100 pv \(played.uci)"))
+                return ReviewStanding(Comparison(best: top, played: actual, practiceTolerance: false))
+            }
+            var result = GameReportTests().move(played: played.uci, best: other.uci, before: 1950, after: 900).assessment
+            result.reviewEvidence = try ReviewEvidence(early: check(score.early), late: check(score.late), playedWasBest: false)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: ply, in: item)
+        }
+        return job
+    }
+
+    @Test func laterChecksNeedOnlyRuleOutAWin() async throws {
+        let item = try InsightsTests().game("1.e4 e5 2.Nf3 Nc6", id: 1, result: "0-1")
+        for (early, late, unknown) in [(40, 60, 0), (-290, -310, 0), (290, 310, 1), (310, 290, 1)] {
+            let job = try centipawns(item, [(350, 350, 0), (early, late, -320)])
+            let report = await ConversionInsights(items: [item], analyses: [item.id: job], practice: Practice(),
+                                                  pool: MaterialPool(item))
+            #expect(report.rows.map(\.resolved) == [1, 0, 1 - unknown])
+            #expect(report.rows.map(\.unknown) == [0, 0, unknown])
+            #expect(report.rows.map(\.successes) == [0, 0, 0])
+        }
+    }
+
+    @Test func gradualSlipUsesTheMoveThatGaveUpTheRemainingEdge() async throws {
+        let item = try InsightsTests().game("""
+        1.e4 {[%clk 0:04:50]} e5 2.Nf3 {[%clk 0:00:50]} Nc6 3.Bc4 Bc5
+        """, id: 1, clock: "600+0", result: "0-1")
+        let job = try centipawns(item, [(350, 350, 200), (200, 200, 0), (300, 310, 0)])
+        let pool = MaterialPool(item)
+        func rows(_ clock: ConversionInsights.Clock? = nil) async -> [ConversionInsights.Row] {
+            let report = await ConversionInsights(items: [item], analyses: [item.id: job], practice: Practice(),
+                                                  pool: pool, clock: clock)
+            return report.rows
+        }
+        let all = await rows()
+        #expect(all.map { $0.examples.first?.moment.ply } == [0, nil, 2])
+        #expect(all.map(\.successes) == [0, 0, 1])
+        #expect(all.last?.examples.first?.regained?.ply == 4)
+        let filtered = await rows(ConversionInsights.Clock.options(for: pool)[1])
+        #expect(filtered.map(\.successes) == [0, 0, 1])
+    }
+
+    @Test func recoveryRateAllowsExactlyOneFifthUnknown() async throws {
+        let items = try (0..<16).map { try InsightsTests().game("1.e4 e5 2.Nf3 Nc6 3.Bc4", id: 100 + $0) }
+        var jobs = [String: GameAnalysis]()
+        for (index, item) in items.enumerated() {
+            let last: (Int, Int)? = index >= 12 ? nil : (index < 3 ? (1900, 1900) : (1000, 1000))
+            jobs[item.id] = try checked(item, [(1900, 1000), (80, 80), last])
+        }
+        func rows(_ count: Int) async -> [ConversionInsights.Row] {
+            let report = await ConversionInsights(items: Array(items.prefix(count)), analyses: jobs, practice: Practice(),
+                                                  pool: MaterialPool(items[0]))
+            return report.rows
+        }
+        let atLimit = await rows(15)
+        #expect(atLimit.map(\.rate) == [1, 1, 0.25])
+        #expect(atLimit.last?.unknown == 3)
+        let above = await rows(16)
+        #expect(above.map(\.rate) == [1, 1, nil])
+        #expect(above.last?.unknown == 4 && above.last?.resolved == 12 && above.last?.successes == 3)
+    }
+
     @Test func filtersScopeGamesAndKeepTheFirstPhase() async throws {
         let now = Date(timeIntervalSince1970: 1_795_000_000)
         let fixture = InsightsTests()

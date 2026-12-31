@@ -4,7 +4,7 @@ import Testing
 
 struct ConversionBalanceTests {
     private func decision(_ early: (String, String), _ late: (String, String),
-                          scores: MatchedScores? = nil) throws -> (before: ConversionBalance?, after: ConversionBalance?) {
+                          scores: MatchedScores? = nil) throws -> ConversionBalance.Decision {
         let item = try GameReportTests().example(side: .black)
         func check(_ pair: (String, String)) throws -> ReviewStanding {
             let best = try #require(SearchLine("info depth 18 score \(pair.0) wdl 950 50 0 pv c7c5"))
@@ -44,7 +44,7 @@ struct ConversionBalanceTests {
         let fixture = MaterialTests()
         let item = try fixture.item("Nc3 Nxh5")
         var job = GameAnalysis(item)
-        func balance() -> (before: ConversionBalance?, after: ConversionBalance?) {
+        func balance() -> ConversionBalance.Decision {
             ConversionBalance.decision(in: item, analysis: job, ply: 4, verified: false)
         }
         #expect(balance().before == nil)
@@ -63,12 +63,27 @@ struct ConversionBalanceTests {
         #expect(balance().before == nil && balance().after == nil)
     }
 
+    @Test func aVerifiedPlayedCaptureDoesNotRequireAnExactRootBand() throws {
+        let pgn = "[SetUp \"1\"]\n[FEN \"k7/8/8/8/8/2n5/6n1/1N4NK w - - 0 1\"]\n\n1.Kxg2 1/2-1/2"
+        let item = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first), side: .white, imported: .now)
+        var move = GameReportTests().move(played: "h1g2", best: "b1a3", before: 1100, after: 900).assessment
+        move.scores = MatchedScores(earlyBest: 1100, earlyPlayed: 900, best: 1200, played: 900, agreed: true)
+        let review = ReviewedMove(assessment: move, engine: "Fixture", checked: .now)
+        var job = GameAnalysis(item)
+        try job.record(review, at: 0, in: item)
+        job.add(.init(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: review.checked,
+                      checked: .now, before: nil, best: nil, played: .draw), at: 0)
+        let checked = ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: true)
+        #expect(checked.before == nil && checked.winningForRecovery == false)
+        #expect(ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: false).winningForRecovery == nil)
+    }
+
     @Test func verifiedTablesSupersedeEstimatesAndFlipOnlyThePlayedBoard() throws {
         let pgn = "[SetUp \"1\"]\n[FEN \"k7/8/1K6/8/8/8/8/7R w - - 0 1\"]\n\n1.Rh8# 1-0"
         let item = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first), side: .white, imported: .now)
         var review = GameReportTests().move(played: "h1h8", best: "h1h8", before: 1000, after: 1000)
         func balance(_ root: EndgameOutcome?, _ child: EndgameOutcome?,
-                     verified: Bool) throws -> (before: ConversionBalance?, after: ConversionBalance?) {
+                     verified: Bool) throws -> ConversionBalance.Decision {
             var job = GameAnalysis(item)
             try job.record(review, at: 0, in: item)
             job.add(.init(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: review.checked,
@@ -76,15 +91,15 @@ struct ConversionBalanceTests {
             return ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: verified)
         }
         let exact = try balance(.win, .loss, verified: true)
-        #expect(exact.before == .winning && exact.after == .winning)
+        #expect(exact.before == .winning && exact.after == .winning && exact.winningForRecovery == true)
         let cached = try balance(.win, .loss, verified: false)
-        #expect(cached.before == nil && cached.after == nil)
+        #expect(cached.before == nil && cached.after == nil && cached.winningForRecovery == nil)
         let partial = try balance(.win, nil, verified: true)
         #expect(partial.before == .winning && partial.after == nil)
         let capture = try balance(nil, .loss, verified: true)
         #expect(capture.before == nil && capture.after == .winning)
         review = GameReportTests().move(played: "h1h8", best: "h1h8", before: 1990, after: 1990)
         let contradicted = try balance(nil, .draw, verified: true)
-        #expect(contradicted.before == nil && contradicted.after == .equal)
+        #expect(contradicted.before == nil && contradicted.after == .equal && contradicted.winningForRecovery == nil)
     }
 }
