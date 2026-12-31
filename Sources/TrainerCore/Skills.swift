@@ -8,9 +8,9 @@ public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .opening: "Early decisions before development, exchanges or contact between the two sides end the opening."
-        case .middle: "Begins when one side has fewer than four pieces on its back rank, the mixedness score exceeds 150, or ten or fewer queens, rooks, bishops and knights remain in total."
-        case .end: "Begins when both sides together have six or fewer queens, rooks, bishops and knights."
+        case .opening: "Early moves, before pieces are developed, traded or in close contact."
+        case .middle: "Starts once either side has developed most of its pieces, several have been traded, or the two sides are in close contact."
+        case .end: "Starts when six or fewer queens, rooks, bishops and knights are left in total."
         case .check: "You had a choice of moves to get out of check."
         case .fork: "One piece threatens two non-pawn targets and wins material in both searches."
         case .pin: "A piece shields its king or a more valuable piece. Both searches show a gain from the pin."
