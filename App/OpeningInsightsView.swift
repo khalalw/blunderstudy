@@ -56,7 +56,7 @@ private struct OpeningBreakdown: View {
     private var breakdown: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Compare your game score with your position after Black’s 15th move. Early misses cover your choices through move 15.")
+                Text("Better shows how often you had a clear edge in the first position after the opening. Misses include mistakes on the move that ended the opening.")
                     .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 if let current = rows.first(where: { $0.id == selection }) ?? rows.first {
                     VStack(spacing: 3) {
@@ -64,8 +64,8 @@ private struct OpeningBreakdown: View {
                             Text("Opening").frame(maxWidth: .infinity, alignment: .leading)
                             Text("Games").frame(width: 55, alignment: .trailing)
                             Text("Score").frame(width: 75, alignment: .trailing)
-                            Text("Better at 15").frame(width: 90, alignment: .trailing)
-                            Text("Early misses").frame(width: 95, alignment: .trailing)
+                            Text("Better").frame(width: 90, alignment: .trailing)
+                            Text("Misses").frame(width: 95, alignment: .trailing)
                             Spacer().frame(width: 12)
                         }
                         .font(.callout.weight(.medium)).foregroundStyle(Desk.muted)
@@ -109,7 +109,7 @@ private struct OpeningBreakdown: View {
             .modifier(DeskSelection(selected: active))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(row.name) as \(color), \(Desk.count(row.games, "game")), score \(score), better after move 15 in \(better) games \(rate(row.betterRate) ?? ""), missed \(miss) choices \(rate(row.missRate) ?? "")")
+        .accessibilityLabel("\(row.name) as \(color), \(Desk.count(row.games, "game")), score \(score), better after the opening in \(better) evaluated games \(rate(row.betterRate) ?? ""), missed \(miss) graded opening choices \(rate(row.missRate) ?? "")")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -142,21 +142,20 @@ private struct OpeningBreakdown: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("\(Desk.count(row.wins, "win")) · \(Desk.count(row.draws, "draw")) · \(Desk.count(row.games - row.wins - row.draws, "loss", plural: "losses"))")
                 .font(.headline)
-            Text("\(row.short) ended early · \(row.games - row.short - row.evaluated) without a confirmed evaluation · \(row.graded) of \(row.choices) choices graded")
+            Text("\(row.short) ended in the opening · \(row.games - row.short - row.evaluated) without a confirmed evaluation · \(row.graded) of \(row.choices) opening choices graded")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
         }
         if !row.recurring.isEmpty {
             Text("Recurring misses").font(.headline).accessibilityAddTraits(.isHeader)
             ForEach(row.recurring) { miss in
                 let moment = miss.example
-                let move = "\(moment.position.fullmoveNumber)\(row.side == .white ? "." : "…") \(moment.san)"
-                Button("Review before \(move) · same position in \(miss.games) games") {
+                Button("Review before \(moveLabel(moment)) · same position in \(miss.games) games") {
                     beforeMove = true
                     selected = moment
                 }.buttonStyle(.link)
             }
         }
-        Text("After move 15").font(.headline).accessibilityAddTraits(.isHeader)
+        Text("End of the opening").font(.headline).accessibilityAddTraits(.isHeader)
         LazyVStack(spacing: 0) {
             ForEach(row.examples) { example in
                 game(example)
@@ -165,24 +164,35 @@ private struct OpeningBreakdown: View {
         }
     }
 
+    private func moveLabel(_ moment: GameMoment) -> String {
+        "\(moment.position.fullmoveNumber)\(moment.position.turn == .white ? "." : "…") \(moment.san)"
+    }
+
     private func game(_ example: OpeningInsights.Example) -> some View {
         let item = example.item
-        let status = example.better.map { $0 ? "Better" : "Equal or worse" } ??
-            (example.endedEarly ? "Ended early" : "Unconfirmed")
+        let status = example.better.map { $0 ? "Better" : "No clear edge" } ??
+            (example.endedEarly ? "Ended in opening" : "Unconfirmed")
+        let review = example.review
+        let after = review.map { "After " + moveLabel($0) }
         return Button {
             beforeMove = false
-            selected = example.review
+            selected = review
         } label: {
             HStack(spacing: 12) {
-                Text(item.opponent).fontWeight(.medium).lineLimit(1)
-                Text(item.date).foregroundStyle(Desk.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.opponent).fontWeight(.medium).lineLimit(1)
+                    Text(item.date).font(.caption).foregroundStyle(Desk.muted)
+                }
                 Spacer()
-                Text(status)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(status)
+                    if let after { Text(after).font(.caption).foregroundStyle(Desk.muted) }
+                }
                 Text(example.result.rawValue).frame(width: 54, alignment: .trailing)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Desk.muted)
             }.padding(.vertical, 9).padding(.horizontal, 6).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(item.game.moves.isEmpty)
-        .accessibilityLabel("Review \(item.opponent), \(item.date), \(status), \(example.result.rawValue)")
+        .buttonStyle(.plain).disabled(review == nil)
+        .accessibilityLabel("Review \(item.opponent), \(item.date), \(after ?? "No moves"), \(status), \(example.result.rawValue)")
     }
 }

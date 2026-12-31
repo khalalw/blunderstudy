@@ -4,6 +4,8 @@
 public struct GamePhases: Sendable, Equatable {
     public let middlegameStart: Int?
     public let endgameStart: Int?
+    /// The first board outside the opening. Nil if the game ended during the opening.
+    package var openingEnd: Int? { middlegameStart ?? endgameStart }
 
     init(_ positions: [Position]) {
         var middle: Int?

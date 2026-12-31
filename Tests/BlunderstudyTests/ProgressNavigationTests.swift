@@ -250,8 +250,24 @@ struct ProgressNavigationTests {
             try await host.waitForUI { chance() != nil }
             #expect(workspace.isEmpty)
 
+            let opening = """
+            [White "Alpha"]
+            [Black "Gamma"]
+            [Result "1-0"]
+
+            1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.g5 1-0
+            """
+            let replay = try #require(PGN.parse(Data(opening.utf8)).games.first)
+            let item = LibraryGame(game: replay, side: .white, imported: .distantPast)
+            library.confirmImport([item])
+            var openingJob = GameAnalysis(item)
+            // White missed a stronger move but kept an edge on leaving the opening.
+            try openingJob.record(miss("e4e5", best: "g4f5", from: 1900, to: 1200), at: 6, in: item)
+            library.checkpoint([openingJob])
+            window.setContentSize(NSSize(width: 760, height: 840))
             try await select("Opening stats")
             _ = try await require("Opening performance")
+            _ = try await require("Review Beta, Undated, After 2… Qh4#, Ended in opening, Loss")
             func explore() -> AnyObject? {
                 host.visibleControls { $0.hasPrefix("Explore ") && $0.contains("as White") }.first
             }
@@ -265,6 +281,15 @@ struct ProgressNavigationTests {
             try await host.waitForUI { explore() != nil }
             #expect(workspace.isEmpty)
 
+            let summary = try #require(host.visibleControls {
+                $0.contains("better after the opening in 1 of 1") && $0.contains("missed 1 of 1 graded opening choices")
+            }.first)
+            try #require(summary.accessibilityPerformPress?() == true)
+            try await press("Review Gamma, Undated, After 4. e5, Better, Win")
+            _ = try await require("e5, White Pawn")
+            _ = try await require("b8, Black Knight")
+            try await press("Back to Insights")
+            try await host.waitForUI { explore() != nil }
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")

@@ -1,9 +1,12 @@
 import Foundation
 
-/// Compare completed games at the same board boundary, just after Black's 15th move.
-public struct OpeningInsights: Sendable {
-    private static let checkpoint = 30
+private extension Game {
+    // Include the decision that ends the opening, even if it was the last move played.
+    var openingMoves: Range<Int> { 0..<(phases.openingEnd ?? moves.count) }
+}
 
+/// Compare each player's position when the game first leaves the opening.
+public struct OpeningInsights: Sendable {
     public struct RepeatedMiss: Identifiable, Sendable {
         public let example: GameMoment
         public let games: Int
@@ -15,9 +18,9 @@ public struct OpeningInsights: Sendable {
         public let result: ConversionInsights.Result
         public let better: Bool?
         public var id: String { item.id }
-        public var endedEarly: Bool { item.game.moves.count < OpeningInsights.checkpoint }
+        public var endedEarly: Bool { item.game.phases.openingEnd == nil }
         public var review: GameMoment? {
-            item.game.moves.indices.prefix(OpeningInsights.checkpoint).last.map { GameMoment(item: item, ply: $0) }
+            item.game.openingMoves.last.map { GameMoment(item: item, ply: $0) }
         }
     }
 
@@ -56,7 +59,7 @@ public struct OpeningInsights: Sendable {
             $0.game.positions.first == Position() && ConversionInsights.Result($0) != nil
         }
         let verified = await EndgameTables.shared.confirmedChoices(
-            items: games, analyses: analyses, includeContinuations: true, bothSides: true, beforePly: Self.checkpoint)
+            items: games, analyses: analyses, includeContinuations: true, bothSides: true, openingOnly: true)
         var groups = [String: Row]()
         var repeats = [String: [Miss: RepeatedMiss]]()
         for item in games {
@@ -103,7 +106,7 @@ public struct OpeningInsights: Sendable {
 
         var seen = Set<Miss>()
         let previous = row.graded
-        for ply in game.moves.indices.prefix(checkpoint) where game.positions[ply].turn == item.side {
+        for ply in game.openingMoves where game.positions[ply].turn == item.side {
             let board = game.positions[ply]
             guard board.legalMoves.count > 1 else { continue }
             row.choices += 1
@@ -123,7 +126,7 @@ public struct OpeningInsights: Sendable {
 
     private static func opening(_ game: Game) -> (String, [Move]) {
         // Full-game tags and cached names may describe a variation reached much later.
-        for ply in game.positions.indices.prefix(checkpoint + 1).reversed() {
+        for ply in (0...game.openingMoves.upperBound).reversed() {
             guard let label = OpeningNames.byPosition[game.positions[ply].referenceKey] else { continue }
             let name = label.components(separatedBy: " · ").last ?? label
             let family = String(name.prefix { $0 != ":" })
@@ -137,7 +140,7 @@ public struct OpeningInsights: Sendable {
         let ply = moment.ply
         guard !job.disputed(ply) else { return false }
         if moment.ours {
-            let stage = TacticalProbe.phase(moment.position, ply: ply)
+            let stage = moment.item.game.phases.at(ply)
             if practice.contested(.skill(stage), at: moment.id) { return false }
             if let root = job.ending(at: ply)?.before?.labOutcome, root != .loss,
                practice.contested(root == .win ? .conversion : .holding, at: moment.id) { return false }
@@ -147,17 +150,17 @@ public struct OpeningInsights: Sendable {
 
     private static func better(_ item: LibraryGame, _ job: GameAnalysis, _ practice: Practice,
                                _ verified: Set<Exercise>) -> Bool? {
-        let ply = checkpoint - 1
-        guard item.game.moves.indices.contains(ply), let move = job.reportMove(at: ply) else { return nil }
+        guard item.game.phases.openingEnd != nil, let ply = item.game.openingMoves.last,
+              let move = job.reportMove(at: ply) else { return nil }
         let moment = GameMoment(item: item, ply: ply)
         let result = move.assessment
         guard result.playedLine.first == item.game.moves[ply].uci,
               accepted(moment, job, practice, verified) else { return nil }
         if let ending = job.ending(at: ply) {
-            // The table child is from the new side to move (White).
+            // The table child is from the new side to move.
             return ending.played.map { (moment.ours ? $0.labOutcome.opposite : $0.labOutcome) == .win }
         }
-        // Both searches are rooted on Black's turn, even for White's games.
+        // Both searches are from the perspective of the player who ended the opening.
         guard result.exactReview != true, let scores = result.scores, scores.valid,
               abs(scores.earlyPlayed - scores.played) <= 300 else { return nil }
         if let evidence = result.reviewEvidence {
