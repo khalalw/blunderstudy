@@ -7,16 +7,19 @@ public struct TimeInsights: Sendable {
         case remaining = "Time left"
         case spent = "Time spent"
 
-        fileprivate var bands: [(label: String, centiseconds: Range<Int>)] {
+        fileprivate func bands(for pool: MaterialPool) -> [(label: String, centiseconds: Range<Int>)] {
             switch self {
             case .remaining:
-                [("2 min or more", 12_000..<Int.max), ("1 to under 2 min", 6_000..<12_000),
-                 ("30 to under 60 s", 3_000..<6_000), ("10 to under 30 s", 1_000..<3_000),
-                 ("Under 10 s", 0..<1_000)]
+                let longer = (TimeUse.controlSeconds(pool.control)?.base ?? 0) > 300
+                let upper = longer
+                    ? [("5 min or more", 30_000..<Int.max), ("2 to under 5 min", 12_000..<30_000)]
+                    : [("2 min or more", 12_000..<Int.max)]
+                return upper + [("1 to under 2 min", 6_000..<12_000), ("30 to under 60 s", 3_000..<6_000),
+                                ("10 to under 30 s", 1_000..<3_000), ("Under 10 s", 0..<1_000)]
             case .spent:
-                [("Under 1 s", 0..<100), ("1 to under 3 s", 100..<300),
-                 ("3 to under 10 s", 300..<1_000), ("10 to under 30 s", 1_000..<3_000),
-                 ("30 s or more", 3_000..<Int.max)]
+                return [("Under 1 s", 0..<100), ("1 to under 3 s", 100..<300),
+                        ("3 to under 10 s", 300..<1_000), ("10 to under 30 s", 1_000..<3_000),
+                        ("30 s or more", 3_000..<Int.max)]
             }
         }
     }
@@ -58,7 +61,7 @@ public struct TimeInsights: Sendable {
                 $0.game.played(inLast: days, now: now) && seen.insert($0.game.id).inserted
         }.sorted { ($0.game.playedAt ?? .distantPast, $0.id) > ($1.game.playedAt ?? .distantPast, $1.id) }
         games = distinct.count
-        let bands = metric.bands
+        let bands = metric.bands(for: pool)
         var rows = Array(repeating: [Example](), count: bands.count)
         for item in distinct {
             if Task.isCancelled { break }

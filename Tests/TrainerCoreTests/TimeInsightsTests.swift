@@ -58,6 +58,43 @@ struct TimeInsightsTests {
         #expect(report.buckets.allSatisfy { $0.rate == nil })
     }
 
+    @Test func tenMinuteClockSplitsAtFiveAndTwoMinutes() throws {
+        let item = try InsightsTests().game("""
+        1.e4 {[%clk 0:05:00]} e5 2.Nf3 {[%clk 0:04:59.99]} Nc6
+        3.Bb5 {[%clk 0:02:00]} a6 4.Ba4 {[%clk 0:01:59.99]} Nf6 5.O-O
+        """, id: 1, clock: "600+0")
+        let pool = MaterialPool(item)
+        let empty = TimeInsights(items: [], analyses: [:], practice: Practice(), pool: pool, metric: .remaining)
+        let report = TimeInsights(items: [item], analyses: [item.id: try checked(item)], practice: Practice(),
+                                  pool: pool, metric: .remaining)
+        #expect(report.buckets.map(\.label) == ["5 min or more", "2 to under 5 min", "1 to under 2 min",
+                                                "30 to under 60 s", "10 to under 30 s", "Under 10 s"])
+        #expect(empty.buckets.map(\.label) == report.buckets.map(\.label))
+        #expect(report.buckets.map { $0.examples.map(\.time) } == [[30000], [12000, 29999], [11999], [], [], []])
+        let spent = TimeInsights(items: [item], analyses: [:], practice: Practice(), pool: pool, metric: .spent)
+        #expect(spent.buckets.map(\.label) == ["Under 1 s", "1 to under 3 s", "3 to under 10 s",
+                                               "10 to under 30 s", "30 s or more"])
+    }
+
+    @Test(arguments: ["300+0", "180+2", "300+30", "600+bad", "?", "-"])
+    func shortOrUnreadableClocksKeepFiveRanges(clock: String) throws {
+        let item = try InsightsTests().game("1.e4 e5", id: 1, clock: clock)
+        let report = TimeInsights(items: [item], analyses: [:], practice: Practice(),
+                                  pool: MaterialPool(item), metric: .remaining)
+        #expect(report.buckets.map(\.label) == ["2 min or more", "1 to under 2 min", "30 to under 60 s",
+                                                "10 to under 30 s", "Under 10 s"])
+    }
+
+    @Test func groupBaseAloneDeterminesTheNumberOfRanges() throws {
+        let missing = try GameReportTests().example(side: .white)
+        let longer = try InsightsTests().game("1.e4 e5", id: 1, clock: "301+2")
+        for (group, count) in [(missing, 5), (longer, 6)] {
+            let report = TimeInsights(items: [], analyses: [:], practice: Practice(),
+                                      pool: MaterialPool(group), metric: .remaining)
+            #expect(report.buckets.count == count)
+        }
+    }
+
     @Test func clockChargesIncludeZeroAndKeepExactBoundaries() throws {
         let item = try InsightsTests().game("""
         1.e4 {[%clk 0:03:00]} c5 2.Nf3 {[%clk 0:03:00]} d6

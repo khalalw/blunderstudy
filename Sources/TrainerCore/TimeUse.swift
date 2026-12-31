@@ -77,6 +77,10 @@ public struct TimeUse: Sendable {
 
     static func controlSeconds(_ game: Game) -> (base: Int, increment: Int)? {
         guard let raw = game.tags["TimeControl"] else { return nil }
+        return controlSeconds(raw)
+    }
+
+    static func controlSeconds(_ raw: String) -> (base: Int, increment: Int)? {
         let parts = raw.split(separator: "+", omittingEmptySubsequences: false)
         guard (1...2).contains(parts.count), let base = number(parts[0]), (1...86400).contains(base),
               let increment = parts.count == 2 ? number(parts[1]) : 0, increment <= 3600 else { return nil }
