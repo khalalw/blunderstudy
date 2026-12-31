@@ -133,7 +133,7 @@ struct ProgressNavigationTests {
             host.layoutSubtreeIfNeeded()
         }
 
-        #expect(ProgressTab.allCases.map(\.rawValue) == ["Dashboard", "Openings", "Skills", "Practice history", "Reports"])
+        #expect(ProgressTab.allCases.map(\.rawValue) == ["Dashboard", "Openings", "Skills", "Insights", "Practice history", "Reports"])
         if withGames {
             let item = try #require(library.games.first)
             try await press("Queue analysis for 1 game")
@@ -146,7 +146,6 @@ struct ProgressNavigationTests {
             try await press("Coverage")
             try await press("Findings")
             try await press("Back to Dashboard")
-            try await press("Practice history")
         } else {
             // A new library starts on the empty Decisions page.
             _ = try await require("No moves recorded yet")
@@ -155,8 +154,10 @@ struct ProgressNavigationTests {
             _ = try await require("Import games…")
             try await press("Openings")
             _ = try await require("No completed games")
-            try await press("Practice history")
         }
+        try await press("Insights")
+        _ = try await require(withGames ? "No clock readings" : "No completed games")
+        try await press("Practice history")
         try await select("Endgames")
         try await select("Includes estimates")
         try await select("Decisions")
@@ -223,7 +224,47 @@ struct ProgressNavigationTests {
             try await press("Explore decisions")
             _ = try await require("Decision patterns")
             _ = try await require("Not enough analyzed games yet.")
+        } else {
+            // Import into the previously empty library and follow the only graded choice.
+            let item = try importTimedGame(into: library)
+            window.setContentSize(NSSize(width: 1140, height: 760))
+            try await press("Insights")
+            _ = try await require("Time management")
+            func example(_ time: String = "4:55 left") -> AnyObject? {
+                host.visibleControls { $0.contains("Review") && $0.contains("g4") && $0.contains(time) }.first
+            }
+            try await select("Time spent")
+            try await host.waitForUI { example("8 s spent") != nil }
+            try await select("Time left")
+            try await host.waitForUI { example() != nil }
+            try #require(example()?.accessibilityPerformPress?() == true)
+            _ = try await require("g4, White Pawn")
+            try await press("Back to Insights")
+            try await host.waitForUI { example() != nil }
+            try #require(library.edit { $0.start(items: [.game(item.id, 2)], minutes: 0) })
+            _ = try await require("Insights hidden")
+            #expect(example() == nil)
         }
+    }
+
+    private func importTimedGame(into library: Library) throws -> LibraryGame {
+        let pgn = """
+        [White "Alpha"]
+        [Black "Beta"]
+        [TimeControl "300+0"]
+        [Result "0-1"]
+
+        1.f3 {[%clk 0:04:55]} e5 {[%clk 0:04:51]} 2.g4 {[%clk 0:04:47]} Qh4# {[%clk 0:04:45]} 0-1
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item])
+        var job = GameAnalysis(item)
+        let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4"],
+                                verdict: "", detail: "", stable: true, grade: .miss)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        return item
     }
 
     private struct MissingElement: Error { let label: String }

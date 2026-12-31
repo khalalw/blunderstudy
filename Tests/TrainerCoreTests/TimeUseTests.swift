@@ -26,7 +26,22 @@ struct TimeUseTests {
         #expect(try report("300", side: .black).readings.map(\.charged) == [nil, 600, 200])
     }
 
+    @Test func missingReadingsCannotResetTheClock() throws {
+        let text = """
+        [TimeControl "300+2"]
+
+        1.e4 {[%clk 0:04:00]} e5 2.Nf3 Nc6 3.Bb5 {[%clk 0:04:05]} a6
+        4.Ba4 {[%clk 0:04:06]} Nf6 5.O-O {[%clk 0:04:05]} Be7 1-0
+        """
+        let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+        let times = TimeUse(LibraryGame(game: game, side: .white, imported: .now))
+        #expect(times.readings.map(\.before) == [nil, 24000, nil, nil, 24600])
+        #expect(times.readings.map(\.charged) == [nil, nil, nil, nil, 300])
+    }
+
     @Test func uncertainChargesStayUnknown() throws {
+        let impossible = try report("300+2", second: "0:00:01.99")
+        #expect(impossible.readings[2].before == nil)
         for invalid in ["", "0:00:00", "0:04:60", "0:05:03.51", "25:00:00", "0:1:2", "0:04:58.200"] {
             #expect(try report("300+2", second: invalid).measured.isEmpty)
         }

@@ -5,6 +5,7 @@ enum ProgressTab: String, CaseIterable {
     case dashboard = "Dashboard"
     case openings = "Openings"
     case skills = "Skills"
+    case insights = "Insights"
     case practiceHistory = "Practice history"
     case reports = "Reports"
 }
@@ -40,6 +41,13 @@ struct ProgressPage: View {
                 ReportsView(library: library, section: .openings)
             case .skills:
                 ReportsView(library: library, section: .skills)
+            case .insights:
+                if library.showsOpeningNames {
+                    ReportsView(library: library, section: .insights)
+                } else {
+                    EmptyPane("Insights hidden", systemImage: "eye.slash",
+                        description: Text("Finish practice to see your moves and their grades."))
+                }
             case .practiceHistory:
                 switch history {
                 case .decisions: HistoryView(library: library)

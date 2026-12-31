@@ -1,5 +1,12 @@
 import Foundation
 
+extension Game {
+    func played(inLast days: Int?, now: Date) -> Bool {
+        guard let end = playedAt else { return days == nil }
+        return end <= now && (days.map { now.timeIntervalSince(end) <= Double($0) * 86400 } ?? true)
+    }
+}
+
 /// A description of completed games. Practice attempts never enter these totals.
 public struct GameDashboard: Sendable {
     /// Descriptive totals only. Skills and Transfer still use exact MaterialPool keys.
@@ -63,12 +70,9 @@ public struct GameDashboard: Sendable {
     }
 
     private init(group: [LibraryGame], analyses: [String: GameAnalysis], days: Int?, now: Date) {
-        let start = now.addingTimeInterval(-Double(days ?? 0) * 86400)
         undated = group.filter { $0.game.playedAt == nil }.count
-        items = group.filter { item in
-            guard let end = item.game.playedAt else { return days == nil }
-            return end <= now && (days == nil || end >= start)
-        }.sorted { ($0.game.playedAt ?? .distantPast) > ($1.game.playedAt ?? .distantPast) }
+        items = group.filter { $0.game.played(inLast: days, now: now) }
+            .sorted { ($0.game.playedAt ?? .distantPast) > ($1.game.playedAt ?? .distantPast) }
         wins = items.filter { $0.game.tags["Result"] == ($0.side == .white ? "1-0" : "0-1") }.count
         losses = items.filter { $0.game.tags["Result"] == ($0.side == .white ? "0-1" : "1-0") }.count
         draws = items.filter { $0.game.tags["Result"] == "1/2-1/2" }.count

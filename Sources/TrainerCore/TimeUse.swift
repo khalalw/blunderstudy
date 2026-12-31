@@ -38,8 +38,9 @@ public struct TimeUse: Sendable {
         let control = Self.control(game)
         let clocks = game.replayClocks
         var prior: Int?
+        var maximum = control?.base ?? 0
         var samples = [ClockReading]()
-        for (index, ply) in item.playerPlies.enumerated() {
+        for ply in item.playerPlies {
             let forced = game.positions[ply].legalMoves.count <= 1
             let before = prior
             prior = nil
@@ -47,13 +48,14 @@ public struct TimeUse: Sendable {
             var early = false
             if let control {
                 early = ply < 20 && (before ?? 0) * 4 >= control.base * 3
-                if let time = clocks[ply].flatMap(Self.parse), time > 0,
-                   time <= control.base + (index + 1) * control.increment,
-                   before.map({ time <= $0 + control.increment }) ?? true {
+                // A gap breaks the charge calculation but the last valid clock
+                // still limits how much time the player could have gained.
+                maximum += control.increment
+                if let time = clocks[ply].flatMap(Self.parse), time > 0, time >= control.increment, time <= maximum {
+                    maximum = time
                     prior = time
                     // First moves can be free. Some providers omit the last increment.
-                    if let before, includeForced || !forced, control.increment == 0 || ply + 1 < game.moves.count,
-                       time >= control.increment {
+                    if let before, includeForced || !forced, control.increment == 0 || ply + 1 < game.moves.count {
                         charge = before + control.increment - time
                     }
                 }
