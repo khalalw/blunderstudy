@@ -12,7 +12,11 @@ extension ClockReading {
 }
 
 struct InsightsView: View {
-    enum Topic { case time, conversion }
+    enum Topic: String {
+        case time = "Time management"
+        case conversion = "Conversion & resilience"
+        case tactics = "Tactical awareness"
+    }
 
     let library: Library
     let scope: ReportScope
@@ -21,6 +25,19 @@ struct InsightsView: View {
     @State private var metric = TimeInsights.Metric.remaining
     @State private var side: BoardPerspective?
     @State private var phase: Skill?
+
+    struct PositionFilter: Hashable {
+        let scope: ReportScope
+        let side: BoardPerspective?
+        let phase: Skill?
+        let clock: ConversionInsights.Clock?
+        let tables: Int
+    }
+
+    private var positions: PositionFilter {
+        PositionFilter(scope: scope, side: side, phase: phase, clock: clock,
+                       tables: EndgameTables.shared.installationGeneration)
+    }
 
     private struct Filter: Hashable {
         let scope: ReportScope
@@ -32,7 +49,7 @@ struct InsightsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text(topic == .time ? "Time management" : "Conversion & resilience")
+                Text(topic.rawValue)
                     .font(.displayTitle).lineLimit(1).minimumScaleFactor(0.72)
                 Spacer()
                 if topic == .time {
@@ -61,7 +78,9 @@ struct InsightsView: View {
             case .time:
                 timeManagement
             case .conversion:
-                ConversionInsightsView(library: library, scope: scope, side: side, phase: phase, clock: clock)
+                ConversionInsightsView(library: library, filter: positions)
+            case .tactics:
+                TacticalInsightsView(library: library, filter: positions)
             }
         }
         .onChange(of: scope.pool.control) { clock = nil }
