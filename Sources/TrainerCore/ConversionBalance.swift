@@ -29,7 +29,11 @@ enum ConversionBalance: Equatable, Sendable {
                 let best = move.assessment.best == item.game.moves[ply].uci ? ending.played : ending.best
                 if let best, !verified || Self(best.labOutcome.opposite) != estimate.before {
                     estimate.before = nil
-                    estimate.winningForRecovery = nil
+                    // A checked draw can disagree with the exact band while
+                    // still agreeing that neither search found a win.
+                    if best.labOutcome == .loss || estimate.winningForRecovery == true {
+                        estimate.winningForRecovery = nil
+                    }
                 }
                 if let played = ending.played, verified, estimate.before == .losing,
                    played.labOutcome.opposite != .loss { estimate.before = nil }

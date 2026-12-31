@@ -66,16 +66,19 @@ struct ConversionBalanceTests {
     @Test func aVerifiedPlayedCaptureDoesNotRequireAnExactRootBand() throws {
         let pgn = "[SetUp \"1\"]\n[FEN \"k7/8/8/8/8/2n5/6n1/1N4NK w - - 0 1\"]\n\n1.Kxg2 1/2-1/2"
         let item = LibraryGame(game: try #require(PGN.parse(Data(pgn.utf8)).games.first), side: .white, imported: .now)
-        var move = GameReportTests().move(played: "h1g2", best: "b1a3", before: 1100, after: 900).assessment
+        var move = GameReportTests().move(played: "h1g2", best: "b1c3", before: 1100, after: 900).assessment
         move.scores = MatchedScores(earlyBest: 1100, earlyPlayed: 900, best: 1200, played: 900, agreed: true)
         let review = ReviewedMove(assessment: move, engine: "Fixture", checked: .now)
-        var job = GameAnalysis(item)
-        try job.record(review, at: 0, in: item)
-        job.add(.init(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: review.checked,
-                      checked: .now, before: nil, best: nil, played: .draw), at: 0)
-        let checked = ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: true)
-        #expect(checked.before == nil && checked.winningForRecovery == false)
-        #expect(ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: false).winningForRecovery == nil)
+        for best in [nil, EndgameOutcome.draw, .loss] {
+            var job = GameAnalysis(item)
+            try job.record(review, at: 0, in: item)
+            job.add(.init(rules: EndingReview.version, catalog: EndgameTables.catalog, reviewed: review.checked,
+                          checked: .now, before: nil, best: best, played: .draw), at: 0)
+            let checked = ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: true)
+            #expect(checked.before == nil)
+            #expect(checked.winningForRecovery == (best == .loss ? nil : false))
+            #expect(ConversionBalance.decision(in: item, analysis: job, ply: 0, verified: false).winningForRecovery == nil)
+        }
     }
 
     @Test func verifiedTablesSupersedeEstimatesAndFlipOnlyThePlayedBoard() throws {
