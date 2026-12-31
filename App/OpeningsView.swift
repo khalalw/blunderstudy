@@ -33,7 +33,8 @@ struct ReportsView: View {
                 HStack {
                     if section == .insights {
                         SegmentedChoice(title: "Insight", selection: $insight,
-                                        options: [("Time", .time), ("Conversion", .conversion), ("Tactics", .tactics)]).fixedSize()
+                                        options: [("Time", .time), ("Conversion", .conversion), ("Tactics", .tactics),
+                                                  ("Opening stats", .openings)]).fixedSize()
                     }
                     Picker("Games", selection: Binding(get: { current }, set: { selection = $0 })) {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
@@ -89,6 +90,13 @@ struct OpeningsView: View {
     @State private var message: String?
     @State private var expanded: Move?
     @State private var repertoire = false
+
+    init(library: Library, scope: ReportScope, side: BoardPerspective = .white, path: [Move] = []) {
+        self.library = library
+        self.scope = scope
+        _side = State(initialValue: side)
+        _path = State(initialValue: path)
+    }
 
     private struct Selection: Equatable {
         let scope: ReportScope

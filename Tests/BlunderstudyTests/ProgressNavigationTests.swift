@@ -250,6 +250,21 @@ struct ProgressNavigationTests {
             try await host.waitForUI { chance() != nil }
             #expect(workspace.isEmpty)
 
+            try await select("Opening stats")
+            _ = try await require("Opening performance")
+            func explore() -> AnyObject? {
+                host.visibleControls { $0.hasPrefix("Explore ") && $0.contains("as White") }.first
+            }
+            try await host.waitForUI { explore() != nil }
+            try #require(explore()?.accessibilityPerformPress?() == true)
+            _ = try await require("Your openings")
+            // The last known position in this short game is Fool's Mate itself.
+            _ = try await require("h4, Black Queen")
+            _ = try await require("1 game here")
+            try #require(window.performKeyEquivalent(with: escape))
+            try await host.waitForUI { explore() != nil }
+            #expect(workspace.isEmpty)
+
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")
@@ -284,6 +299,7 @@ struct ProgressNavigationTests {
             try #require(library.edit { $0.start(items: [.game(item.id, 2)], minutes: 0) })
             _ = try await require("Insights hidden")
             #expect(position() == nil && example() == nil)
+            #expect(host.segments(containing: "Opening stats") == nil)
         }
     }
 
