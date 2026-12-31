@@ -73,25 +73,34 @@ struct InsightPracticeViewTests {
         library.useTemporaryLibrary()
         var games = [LibraryGame]()
         var jobs = [GameAnalysis]()
-        for (peer, result) in [("Maple", "1-0"), ("Oak", "0-1"), ("Pine", "1/2-1/2")] {
+        for (peer, reply, result) in [("Maple", "c6", "1-0"), ("Oak", "Nc6", "0-1"),
+                                      ("Pine", "d6", "1/2-1/2"), ("Cedar", "Na6", "1/2-1/2")] {
             let pgn = """
             [White "Student"]
             [Black "\(peer)"]
 
-            1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.g5 \(result)
+            1.e4 b5 2.d3 h5 3.g4 f5 4.e5 \(reply) 5.g5 \(result)
             """
             let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
             let item = LibraryGame(game: game, side: .white, imported: .distantPast)
             var job = GameAnalysis(item)
-            // The opening closes after 4.e5. Only Oak has a confirmed lost edge in a non-win.
+            // The opening closes after 4.e5. Oak missed, Cedar crossed the edge
+            // threshold on a sound move, Pine lacks a review and Maple won.
             for ply in [6, 8] where ply == 6 || peer != "Pine" {
                 let played = game.moves[ply].uci
                 let best = ply == 6 ? played : "g4f5"
-                let after = ply == 6 ? 1300 : 700
-                let assessment = Assessment(best: best, bestLine: [best], playedLine: [played],
-                    verdict: "", detail: "", stable: true, grade: ply == 6 ? .sound : .miss,
+                let small = ply == 8 && peer == "Cedar"
+                let after = ply == 6 ? 1300 : small ? 1290 : 700
+                var assessment = Assessment(best: best, bestLine: [best], playedLine: [played],
+                    verdict: "", detail: "", stable: true, grade: ply == 6 || small ? .sound : .miss,
                     witness: SearchWitness(discovery: best, best: [best], played: [played]),
                     scores: MatchedScores(earlyBest: 1300, earlyPlayed: after, best: 1300, played: after, agreed: true))
+                if small {
+                    let top = try #require(SearchLine("info depth 18 score cp 51 wdl 300 700 0 pv \(best)"))
+                    let actual = try #require(SearchLine("info depth 18 score cp 49 wdl 290 710 0 pv \(played)"))
+                    let pair = ReviewStanding(Comparison(best: top, played: actual, practiceTolerance: false))
+                    assessment.reviewEvidence = ReviewEvidence(early: pair, late: pair, playedWasBest: false)
+                }
                 try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: ply, in: item)
             }
             games.append(item)
@@ -112,13 +121,18 @@ struct InsightPracticeViewTests {
             try host.pressSegment(label)
         }
         let practice = "Practice 1 position"
-        try await select("Better, no win (2)")
+        try await select("Better, no win (3)")
         try await select("Unknown 1")
         try await host.waitForUI { !host.visibleControls { $0.contains("Pine") && $0.contains("Unknown") }.isEmpty }
-        #expect(host.visibleControls(named: practice).isEmpty)
-        try await select("Middlegame 1")
+        #expect(host.visibleControls { $0.hasPrefix("Practice ") }.isEmpty)
+        try await select("Middlegame 2")
+        try await host.waitForUI { !host.visibleControls(named: "Practice 2 positions").isEmpty }
+        #expect(!host.visibleControls { $0.contains("against Cedar") && $0.hasSuffix("Sound") }.isEmpty)
+        try #require(host.visibleControls(named: "Misses only").first?.accessibilityPerformPress?() == true)
         try await host.waitForUI { !host.visibleControls(named: practice).isEmpty }
-        #expect(!host.visibleControls { $0.hasPrefix("Review before 5. g5 against Oak") }.isEmpty)
+        #expect(host.segments(containing: "Middlegame 2") != nil)
+        #expect(host.visibleControls { $0.contains("against Cedar") }.isEmpty)
+        #expect(!host.visibleControls { $0.hasPrefix("Review before 5. g5 against Oak") && $0.hasSuffix("Miss") }.isEmpty)
         try #require(host.visibleControls(named: practice).first?.accessibilityPerformPress?() == true)
         try await host.waitForUI { opened }
         #expect(library.practice.active?.items == [.game(games[1].id, 8)])

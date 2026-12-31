@@ -6,14 +6,20 @@ struct GameFlowInsightsView: View {
     let scope: ReportScope
     let side: BoardPerspective?
 
+    @State private var tableChanges = 0
+
     private struct Filter: Hashable {
         let scope: ReportScope
         let side: BoardPerspective?
+        let tables: Int
+        let tableChanges: Int
     }
 
     var body: some View {
-        let filter = Filter(scope: scope, side: side)
-        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Following game phases…") {
+        let filter = Filter(scope: scope, side: side, tables: EndgameTables.shared.installationGeneration,
+                            tableChanges: tableChanges)
+        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Following game phases…",
+                       keepPreviousWhileLoading: true) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             let scope = filter.scope
             return await GameFlowInsights(items: games, analyses: analyses, practice: practice, pool: scope.pool,
@@ -23,7 +29,12 @@ struct GameFlowInsightsView: View {
                 EmptyPane("No matching games", systemImage: "magnifyingglass",
                           description: Text("Try another color or period with completed games from the standard start."))
             } else {
-                FlowBreakdown(library: library, rows: report.rows).id(filter)
+                FlowBreakdown(library: library, rows: report.rows).id(scope).id(side)
+            }
+        }
+        .task(id: filter.tables) {
+            while !Task.isCancelled, await EndgameTables.shared.waitForFileChange() {
+                tableChanges += 1
             }
         }
     }
@@ -236,6 +247,7 @@ private struct OpeningEdgeOutcomes: View {
     let library: Library
     let games: [GameFlowInsights.Example]
     @State private var filter = Filter.all
+    @State private var missesOnly = false
     @State private var selected: GameMoment?
     @State private var beforeMove = false
 
@@ -256,13 +268,21 @@ private struct OpeningEdgeOutcomes: View {
         if games.isEmpty {
             Text("No draws or losses from a confirmed opening edge.").foregroundStyle(Desk.muted)
         } else {
-            let visible = games.filter(filter.includes)
+            let visible = games.filter { game in
+                guard filter.includes(game) else { return false }
+                if case let .lost(loss) = game.unconverted { return !missesOnly || loss.grade == .miss }
+                return !missesOnly
+            }
             let moments = visible.compactMap { game -> GameMoment? in
                 if case let .lost(loss) = game.unconverted { return loss.moment }
                 return nil
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Where did the opening edge go?").font(.headline).accessibilityAddTraits(.isHeader)
+                HStack {
+                    Text("Where did the opening edge go?").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Toggle("Misses only", isOn: $missesOnly).toggleStyle(.checkbox)
+                }
                 HStack {
                     SegmentedChoice(title: "Opening edge", selection: $filter, options: Filter.allCases.map { choice in
                         ("\(choice.rawValue) \(games.count(where: choice.includes))", choice)
@@ -272,7 +292,7 @@ private struct OpeningEdgeOutcomes: View {
                 }
                 Text(explanation).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 if visible.isEmpty {
-                    Text("No games in this group.").foregroundStyle(Desk.muted)
+                    Text(missesOnly ? "No confirmed misses in this group." : "No games in this group.").foregroundStyle(Desk.muted)
                 }
                 LazyVStack(spacing: 0) {
                     ForEach(visible) { game in

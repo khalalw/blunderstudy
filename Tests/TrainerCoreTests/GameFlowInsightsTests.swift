@@ -248,10 +248,105 @@ struct GameFlowInsightsTests {
         }
     }
 
-    @Test func aTableVerdictCannotBeCombinedWithAnOlderEngineEdge() async throws {
-        let item = try InsightsTests().game(exchanges, id: 1, result: "0-1")
+    private var sixPieces: String {
+        """
+        \(exchanges) Bxf3+ 16.gxf3 Rxd3 17.Kxd3 f5 18.Re7 Kd8 19.Rxf7 h6 20.Rxf5 c5 21.Rxc5 Rf8
+        22.Rxc7 Rxf3+ 23.Kc4 Rxf2 24.Rxb7 Rxh2 25.Ra7 Rxc2+ 26.Kd4 Rxb2 27.Rxa6 Rxa2
+        """
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
+    func openingTraceRechecksBothCapturesIntoFivePieces() async throws {
+        // R1xa2 wins. Rxh6 draws. The root has six pieces, outside the local tables.
+        let item = try InsightsTests().game("\(sixPieces) 28.Rxh6", id: 1, result: "1/2-1/2")
+        let ply = try #require(item.playerPlies.last)
         var job = try heldEdge(item)
-        let end = try #require(item.game.phases.endgameStart)
+        let move = GameReportTests().move(played: "a6h6", best: "a1a2", before: 1150, after: 1100)
+        try job.record(move, at: ply, in: item)
+        job.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog,
+                             reviewed: move.checked, checked: .now, before: nil, best: .loss, played: .draw), at: ply)
+        let report = try await row(item, job)
+        guard case let .lost(loss)? = report.examples.first?.unconverted else {
+            Issue.record("The winning capture should establish the lost edge")
+            return
+        }
+        #expect(loss.moment.ply == ply && loss.evaluation == "Win → Draw" && loss.grade == .miss)
+    }
+
+    @Test(arguments: [BoardPerspective.white, .black], [false, true])
+    func exactEdgesUseOnlyTheVerifiedRootOrContinuations(side: BoardPerspective, entering: Bool) async throws {
+        let capture = side == .white ? "28.Rxh6" : "28.Ra3 Rxa1"
+        let covered = side == .white ? "28.Ra3 Rxa1 29.Rxa1" : "28.Rxh6 Rxa1"
+        let item = try InsightsTests().game("\(sixPieces) \(entering ? capture : covered)", id: 1,
+                                           side: side, result: "1/2-1/2")
+        let ply = try #require(item.playerPlies.last)
+        let board = item.game.positions[ply]
+        try #require(board.smallEnding != entering && item.game.positions[ply + 1].smallEnding)
+        var job = try heldEdge(item)
+        if entering {
+            let best = side == .white ? "a1a2" : "a2a3"
+            let alternate = try #require(board.parse(best))
+            try #require(board.playing(alternate).smallEnding)
+            // A winning continuation overrides even a sound grade on the earlier search.
+            let engine = GameReportTests().move(played: item.game.moves[ply].uci, best: best, before: 1150, after: 1100)
+            try job.record(engine, at: ply, in: item)
+            #expect(job.grade(at: ply) == .sound)
+        }
+        let flow = try await row(item, job)
+        let opening = try #require(flow.examples.first?.opening)
+        let original = try #require(job.results[ply])
+        // Simulate the set returned by the local recheck. Child results are for the opponent.
+        func outcome(_ before: EndgameOutcome?, _ best: EndgameOutcome?, _ played: EndgameOutcome?,
+                     verified: Bool = true) -> GameFlowInsights.Outcome? {
+            var saved = job
+            saved.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog,
+                                   reviewed: original.checked, checked: .now, before: before, best: best, played: played),
+                      at: ply)
+            return GameFlowInsights.Row.inspect(opening, job: saved, practice: Practice(),
+                                                verified: verified ? [.game(item.id, ply)] : [])?.game.unconverted
+        }
+        let before: EndgameOutcome? = entering ? nil : .win
+        let best: EndgameOutcome? = entering ? .loss : nil
+        guard case .held? = outcome(before, nil, .loss) else { Issue.record("The played move still wins"); return }
+        for played in [EndgameOutcome.draw, .win] {
+            guard case let .lost(loss)? = outcome(before, best, played) else {
+                Issue.record("A win was available in the tables")
+                return
+            }
+            #expect(loss.moment.ply == ply && loss.phase == .end && loss.grade == .miss)
+            #expect(loss.after == (played == .draw ? .equal : .worse))
+            #expect(loss.evaluation == (played == .draw ? "Win → Draw" : "Win → Loss"))
+        }
+        for result in [outcome(before, best, .loss, verified: false), outcome(before, best, .draw, verified: false),
+                       outcome(before, best, nil),
+                       outcome(nil, nil, .draw), outcome(nil, .win, .draw)] {
+            guard case .unknown? = result else { Issue.record("Cannot fill a table gap with an engine score"); return }
+        }
+    }
+
+    @Test(arguments: [BoardPerspective.white, .black])
+    func forcedTableTurnsCannotExplainAnEdgeLoss(side: BoardPerspective) async throws {
+        let line = side == .white ? "28.Ra3 Rxa1 29.Kc3 Rxa3+ 30.Kb2 Rc3 31.Ka1 Rb3 32.Ka2"
+                                  : "28.Rxh6 Ra7 29.Rxa7 Kc8 30.Rb6 Kd8"
+        let item = try InsightsTests().game("\(sixPieces) \(line)", id: 1, side: side, result: "1/2-1/2")
+        let ply = try #require(item.playerPlies.last)
+        try #require(item.game.positions[ply].smallEnding && item.game.positions[ply].legalMoves.count == 1)
+        var job = try heldEdge(item)
+        let flow = try await row(item, job)
+        let opening = try #require(flow.examples.first?.opening)
+        let move = try #require(job.results[ply])
+        job.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog,
+                             reviewed: move.checked, checked: .now, before: .win, best: nil, played: .draw), at: ply)
+        let sample = GameFlowInsights.Row.inspect(opening, job: job, practice: Practice(), verified: [.game(item.id, ply)])
+        guard case .unknown? = sample?.game.unconverted else { Issue.record("The player had no choice"); return }
+    }
+
+    @Test(arguments: [BoardPerspective.white, .black])
+    func cachedTableVerdictsCannotBypassTheLocalRecheck(side: BoardPerspective) async throws {
+        let item = try InsightsTests().game("\(exchanges) Rhe8+", id: 1, side: side, result: "1/2-1/2")
+        var job = try heldEdge(item)
+        let end = try #require(item.playerPlies.last)
+        try #require(item.game.phases.at(end) == .end && !item.game.positions[end].smallEnding)
         let move = try #require(job.results[end])
         job.add(EndingReview(rules: EndingReview.version, catalog: EndgameTables.catalog,
                              reviewed: move.checked, checked: .now, before: .win, best: nil, played: .draw), at: end)

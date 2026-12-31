@@ -33,11 +33,23 @@ public struct GameFlowInsights: Sendable {
         indirect case lost(Slip)
 
         fileprivate static func edge(at moment: GameMoment, reading: ClockReading, job: GameAnalysis?,
-                                     grade: Assessment.Grade?) -> Self {
-            // Both sides of a change must come from this choice's own review.
-            // An exact verdict can supersede the grade on a saved engine review.
-            // It cannot establish both sides of the same half-pawn comparison.
-            guard let job, !job.hasEnding(at: moment.ply), job.mixed?[moment.ply]?.qualified?.exact != true,
+                                     grade: Assessment.Grade?, verified: Set<Exercise>) -> Self {
+            guard let job else { return .unknown }
+            if let ending = job.ending(at: moment.ply) {
+                // The two children have the opponent to move. A capture can be
+                // the first covered board, so the root may have no table result.
+                guard verified.contains(moment.id), let played = ending.played?.labOutcome.opposite else {
+                    return .unknown
+                }
+                if played == .win { return .held }
+                guard !reading.forced, ending.before?.labOutcome == .win || ending.best?.labOutcome.opposite == .win
+                else { return .unknown }
+                return .lost(Slip(moment: moment, time: reading.before, after: played == .draw ? .equal : .worse,
+                                  grade: .miss, evaluation: "Win → \(played.rawValue)"))
+            }
+
+            // Both engine estimates must come from this choice's own review.
+            guard job.mixed?[moment.ply]?.qualified?.exact != true,
                   job.episode(at: moment.ply)?.exact != true,
                   OpeningInsights.estimate(moment, job, best: true) == .better,
                   let after = OpeningInsights.estimate(moment, job, best: false) else { return .unknown }
@@ -94,7 +106,8 @@ public struct GameFlowInsights: Sendable {
             graded += example.decisions.count
         }
 
-        fileprivate static func inspect(_ example: OpeningInsights.Example, job: GameAnalysis?, practice: Practice)
+        static func inspect(_ example: OpeningInsights.Example, job: GameAnalysis?, practice: Practice,
+                            verified: Set<Exercise>)
             -> (game: Example, choices: Int, misses: Int)? {
             let item = example.item
             let phases = item.game.phases
@@ -130,7 +143,7 @@ public struct GameFlowInsights: Sendable {
                     // A gap ends the trace of the opening edge. The broader list
                     // can still show the first observed loss of a later advantage.
                     guard following || slip == nil else { continue }
-                    let edge = Outcome.edge(at: moment, reading: reading, job: review, grade: grade)
+                    let edge = Outcome.edge(at: moment, reading: reading, job: review, grade: grade, verified: verified)
                     if following {
                         unconverted = edge
                         if case .held = edge { continue }
@@ -151,14 +164,23 @@ public struct GameFlowInsights: Sendable {
                 pool: MaterialPool, days: Int? = nil, side: BoardPerspective? = nil, now: Date = .now) async {
         let openings = await OpeningInsights(items: items, analyses: analyses, practice: practice,
                                              pool: pool, days: days, side: side, now: now)
+        // Recheck once per game, including branches that enter the tables by capture.
+        let totals = openings.rows.filter(\.isAll)
+        let traced = totals.flatMap { row in
+            row.examples.compactMap { $0.balance == .better && $0.result != .win ? $0.item : nil }
+        }
+        let verified = await EndgameTables.shared.confirmedChoices(items: traced, analyses: analyses, includeContinuations: true)
         var result = Dictionary(uniqueKeysWithValues: openings.rows.map { ($0.id, Row(opening: $0)) })
         // Each game appears in just one color total. Share its analysis with
         // the matching family, preserving newest-first order in both rows.
-        for opening in openings.rows where opening.isAll {
+        for opening in totals {
             for example in opening.examples {
                 if Task.isCancelled { rows = []; return }
                 let job = analyses[example.id].flatMap { $0.gameID == example.id ? $0 : nil }
-                guard let sample = Row.inspect(example, job: job, practice: practice) else { rows = []; return }
+                guard let sample = Row.inspect(example, job: job, practice: practice, verified: verified) else {
+                    rows = []
+                    return
+                }
                 for id in [opening.id, example.familyID] {
                     result[id]?.add(sample.game, choices: sample.choices, misses: sample.misses)
                 }
