@@ -130,6 +130,9 @@ public struct PracticeSet: Codable, Sendable, Equatable {
     var continuous: ContinuousReview?
     var dueOnly: Bool?
     public var reviewsOnly: Bool { dueOnly == true }
+    // Older sets may still draw a replacement from the entire library.
+    var fromInsights: Bool?
+    package var skipOnly: Bool { reviewsOnly || fromInsights == true }
 
     public var unlimited: Bool { continuous != nil }
     public var unscored: Bool { continuous?.repeating == true }
@@ -327,8 +330,8 @@ public struct Practice: Codable, Sendable, Equatable {
             active?.cursor += 1
             return true
         }
-        if set.unlimited || set.reviewsOnly {
-            // A due-only set ends when exhausted. Only continuous sets refill.
+        if set.unlimited || set.skipOnly {
+            // Fixed sets must never draw a replacement from outside their selection.
             set.items.remove(at: set.cursor)
             set.pairs?[current] = nil
             active = set

@@ -113,8 +113,16 @@ private struct FlowBreakdown: View {
             Text("After opening   \(opening.better) better · \(opening.equal) equal · \(opening.worse) worse · \(opening.games - opening.evaluated - opening.short) unconfirmed · \(opening.short) ended early")
             Text("Into endgame   \(row.endBetter) better · \(row.endEqual) equal · \(row.endWorse) worse · \(row.endgames - row.endEvaluated) unconfirmed · \(opening.games - row.endgames) never reached it")
         }.foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-        SegmentedChoice(title: "Inspect", selection: $section,
-                        options: [("Games", .games), ("Lost edges", .slips), ("Middlegame choices", .decisions)]).fixedSize()
+        HStack {
+            SegmentedChoice(title: "Inspect", selection: $section,
+                            options: [("Games", .games), ("Lost edges", .slips), ("Middlegame choices", .decisions)]).fixedSize()
+            Spacer()
+            if section == .slips {
+                InsightPracticeButton(library: library, moments: row.examples.compactMap { $0.slip?.moment })
+            } else if section == .decisions {
+                InsightPracticeButton(library: library, moments: row.examples.flatMap { $0.decisions.map(\.moment) })
+            }
+        }
         switch section {
         case .games:
             Text("Select a move to review the position after that phase transition.").font(.callout).foregroundStyle(Desk.muted)

@@ -273,25 +273,10 @@ public struct DecisionPattern: Sendable, Identifiable {
 
     public func reviewItems(practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],
                             now: Date = .now) -> [Exercise] {
-        let index = Dictionary(uniqueKeysWithValues: games.map { ($0.id, $0) })
-        let schedule = practice.schedule
-        let holds = practice.familyHolds(at: now)
-        let pending = schedule.filter { $0.value.due > now }.keys
-        let reserved = practice.labProtectedBoards.union((Array(pending) + Array(holds)).compactMap { $0.practiceKey(in: index) })
-        let used = Set(practice.attempts.map(\.exercise))
+        let review = ReportPractice(practice, games: games, analyses: analyses, now: now)
         let pool = examples.filter { row in
-            guard row.grade != nil, !row.disputed, !practice.contested(id, at: row.id),
-                  let item = index[row.moment.item.id],
-                  item.automaticPractice || schedule[row.id]?.manual == true,
-                  row.id.eligibleForStudy(in: index, analyses: analyses),
-                  !reserved.contains(row.moment.position.practiceKey), !practice.usesPuzzle(row.id),
-                  practice.hasDecisionAnswer(row.id, in: index, analyses: analyses)
-            else { return false }
-            return true
-        }.sorted {
-            (schedule[$0.id]?.due ?? .distantFuture, used.contains($0.id) ? 1 : 0)
-            < (schedule[$1.id]?.due ?? .distantFuture, used.contains($1.id) ? 1 : 0)
-        }
+            row.grade != nil && !row.disputed && !practice.contested(id, at: row.id) && review.allows(row.moment)
+        }.sorted { review.priority($0.id) < review.priority($1.id) }
         var gamesUsed = Set<String>(), result = [Exercise]()
         for i in 0..<5 {
             let grade: Assessment.Grade = i.isMultiple(of: 2) ? .miss : .sound
@@ -301,5 +286,97 @@ public struct DecisionPattern: Sendable, Identifiable {
             result.append(row.id)
         }
         return result
+    }
+}
+
+/// Patterns and Insights share the same schedule and saved-answer requirements.
+private struct ReportPractice {
+    let practice: Practice
+    let index: [String: LibraryGame]
+    let analyses: [String: GameAnalysis]
+    let schedule: [Exercise: Practice.Reminder]
+    let reserved: Set<String>
+    let used: Set<Exercise>
+
+    init(_ practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis], now: Date) {
+        self.practice = practice
+        self.analyses = analyses
+        let index = games.indexed
+        self.index = index
+        schedule = practice.schedule
+        let holds = practice.familyHolds(at: now)
+        let pending = schedule.filter { $0.value.due > now }.keys
+        reserved = practice.labProtectedBoards.union(holds.union(pending).compactMap { $0.practiceKey(in: index) })
+        used = Set(practice.attempts.map(\.exercise))
+    }
+
+    func priority(_ id: Exercise) -> (Date, Int) {
+        (schedule[id]?.due ?? .distantFuture, used.contains(id) ? 1 : 0)
+    }
+
+    func allows(_ moment: GameMoment) -> Bool {
+        let id = moment.id
+        guard let item = index[moment.item.id], item.automaticPractice || schedule[id]?.manual == true,
+              id.eligibleForStudy(in: index, analyses: analyses), !reserved.contains(moment.position.practiceKey),
+              !practice.usesPuzzle(id) else { return false }
+        return practice.hasDecisionAnswer(id, in: index, analyses: analyses)
+    }
+}
+
+extension Practice {
+    /// An insight can link to an opponent's turn or an ungraded board. Draw
+    /// only from player choices in the selected sample with a current answer.
+    package func insightItems(_ moments: [GameMoment], games: [LibraryGame], analyses: [String: GameAnalysis],
+                              now: Date = .now) -> [Exercise] {
+        guard !Task.isCancelled, !hasSavedSession, let first = moments.first else { return [] }
+        let pool = MaterialPool(first.item)
+        let review = ReportPractice(self, games: games, analyses: analyses, now: now)
+        var checked = Set<String>()
+        var choices = [Assessment.Grade: [Exercise]]()
+        for moment in moments {
+            if Task.isCancelled { return [] }
+            guard let item = review.index[moment.item.id], item.side == moment.item.side else { continue }
+            // A re-import can have the same provider ID but a different move list.
+            if checked.insert(item.id).inserted {
+                guard item.game.raw == moment.item.game.raw, MaterialPool(item) == pool else { return [] }
+            }
+            let id = moment.id
+            guard item.game.moves.indices.contains(moment.ply), item.game.positions[moment.ply].turn == item.side,
+                  let grade = moment.grade(in: analyses), !pairDisputed(id), !mixedDisputed(id),
+                  patternEdits?[id]?.contains(where: { contested($0.context, at: id) }) != true else { continue }
+            choices[grade, default: []].append(id)
+        }
+
+        // A sample can contain many thousands of turns. Verify saved lines
+        // only until we have a short, mixed set of independent decisions.
+        var candidates = choices.mapValues { ids in
+            if review.used.isEmpty && review.schedule.isEmpty { return ids.makeIterator() }
+            return ids.sorted { review.priority($0) < review.priority($1) }.makeIterator()
+        }
+        let prior = StudyAttempts(attempts)
+        var gamesUsed = Set<String>(), boards = Set<String>()
+        func next(_ grade: Assessment.Grade) -> Exercise? {
+            while let id = candidates[grade]?.next() {
+                if Task.isCancelled { return nil }
+                guard case let .game(game, ply) = id, !gamesUsed.contains(game),
+                      let item = review.index[game] else { continue }
+                let moment = GameMoment(item: item, ply: ply)
+                let key = moment.position.practiceKey
+                guard !boards.contains(key), moment.position.legalMoves.count > 1,
+                      !droppedGameReview(id, in: review.index, analyses: analyses, prior: prior),
+                      review.allows(moment) else { continue }
+                gamesUsed.insert(game)
+                boards.insert(key)
+                return id
+            }
+            return nil
+        }
+        var result = [Exercise]()
+        for slot in 0..<5 {
+            let miss = slot.isMultiple(of: 2)
+            guard let choice = next(miss ? .miss : .sound) ?? next(miss ? .sound : .miss) else { break }
+            result.append(choice)
+        }
+        return Task.isCancelled ? [] : result
     }
 }

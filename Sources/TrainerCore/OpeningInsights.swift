@@ -43,7 +43,9 @@ public struct OpeningInsights: Sendable {
         public fileprivate(set) var examples = [Example]()
         public fileprivate(set) var wins = 0, draws = 0
         public fileprivate(set) var better = 0, equal = 0, worse = 0, short = 0
-        public fileprivate(set) var choices = 0, graded = 0, misses = 0
+        public fileprivate(set) var choices = 0, misses = 0
+        package fileprivate(set) var decisions = [GameMoment]()
+        public var graded: Int { decisions.count }
         public fileprivate(set) var recurring = [RepeatedMiss]()
         fileprivate var gradedGames = 0
 
@@ -146,7 +148,7 @@ public struct OpeningInsights: Sendable {
             let moment = GameMoment(item: item, ply: ply)
             guard let job, job.results[ply] != nil, let grade = job.grade(at: ply),
                   accepted(moment, job, practice) else { continue }
-            row.graded += 1
+            row.decisions.append(moment)
             guard grade == .miss else { continue }
             row.misses += 1
             let miss = Miss(side: item.side, position: board.practiceKey, move: game.moves[ply])

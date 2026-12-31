@@ -131,7 +131,7 @@ private extension ReferencePuzzleStore {
 extension Practice {
     // A family hold may expire without moving a reminder or changing the
     // library revision. Both Today and personal previews use this boundary.
-    func nextReviewChange(after now: Date) -> Date {
+    package func nextReviewChange(after now: Date) -> Date {
         var next = Date.distantFuture
         func consider(_ date: Date) {
             if date > now { next = min(next, date) }

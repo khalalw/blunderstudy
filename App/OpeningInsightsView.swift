@@ -144,6 +144,7 @@ private struct OpeningBreakdown: View {
         HStack {
             Text("\(row.name) · \(color)").font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
+            InsightPracticeButton(library: library, moments: row.decisions)
             Button("Explore line", systemImage: "arrow.triangle.branch") { exploring = row }
                 .buttonStyle(DeskButton())
                 .accessibilityLabel("Explore \(row.name) as \(color) in your openings")

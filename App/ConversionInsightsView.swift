@@ -86,8 +86,14 @@ private struct ConversionBreakdown: View {
                         .font(.callout).foregroundStyle(Desk.muted).frame(maxWidth: .infinity, alignment: .leading)
                 }.monospacedDigit().deskPanel(12)
                 if let current {
-                    Text(current.id.heading).font(.system(size: 18, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text(current.id.heading).font(.system(size: 18, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        InsightPracticeButton(library: library, moments: current.examples.compactMap {
+                            $0.success == nil ? nil : $0.moment
+                        })
+                    }
                     Text(current.id.explanation).foregroundStyle(Desk.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     LazyVStack(spacing: 0) {
