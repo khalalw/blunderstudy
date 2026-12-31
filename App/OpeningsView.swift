@@ -7,7 +7,7 @@ struct ReportScope: Hashable {
 }
 
 struct ReportsView: View {
-    enum Section { case openings, skills, reports }
+    enum Section { case openings, skills, insights, reports }
 
     let library: Library
     let section: Section
@@ -49,11 +49,16 @@ struct ReportsView: View {
                         OpeningsView(library: library, scope: scope)
                     case .skills:
                         ReportBody(library: library, scope: scope)
+                    case .insights:
+                        TimeInsightsView(library: library, scope: scope)
                     }
-                }.id(scope).id(section)
+                }.id(section == .insights ? nil : scope).id(section)
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if section == .skills {
             ExampleResults(standalone: true).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if section == .insights {
+            EmptyPane("No completed games", systemImage: "clock",
+                description: Text("Import or sync completed games with clocks to explore your time management."))
         } else {
             EmptyPane("No completed games", systemImage: section == .reports ? "doc.text" : "arrow.triangle.branch",
                 description: Text(section == .reports ? "Import or sync your games to see weekly and monthly reports." : "Import or sync your games to explore the openings you play.")) {

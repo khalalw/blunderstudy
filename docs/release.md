@@ -94,7 +94,7 @@ Quit the app before testing. These checks use synthetic data. The 100 cancellati
 
 ```sh
 ENGINE_STRESS=1 swift test -c release --no-parallel --filter cancelAndRestart
-MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNotebookCheckpoints|syntheticYearPerformance|syntheticReplayPerformance'
+MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNotebookCheckpoints|syntheticYearPerformance|syntheticReplayPerformance|syntheticTimeInsightsPerformance'
 MEASURE_REMINDERS=1 swift test -c release --disable-automatic-resolution --no-parallel --filter syntheticReminderPerformance
 swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Chessnut|MoveSoundTests'
 ```
