@@ -58,10 +58,10 @@ struct StudyBoardTests {
         return library
     }
 
-    @Test func standaloneReviewUsesTheChapterPathAndOffersEverySavedReply() async throws {
+    private func midLineReview() throws -> Library {
         let library = Library()
         library.useTemporaryLibrary()
-        var study = try Study.importing("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 (3...Nf6) (3...Bc5) *",
+        var study = try Study.importing("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 {Question the bishop.} (3...Nf6) (3...Bc5) *",
                                         metadata: .init(title: "Ruy Lopez"))
         study.repertoireSide = .black
         let start = Array(study.mainLine.dropLast())
@@ -76,6 +76,11 @@ struct StudyBoardTests {
         try #require(library.advanceToday(initial, seconds: 1, finish: true, now: past))
         try #require(library.endToday(try #require(library.practice.daily)))
         try #require(library.beginStudyReviews(minutes: 5, group: .due))
+        return library
+    }
+
+    @Test func standaloneReviewUsesTheChapterPathAndOffersEverySavedReply() async throws {
+        let library = try midLineReview()
         let session = try #require(library.practice.daily)
         let prompt = try #require(library.studyPrompt)
         #expect(prompt.history.isEmpty && session.isScheduledReview)
@@ -87,11 +92,67 @@ struct StudyBoardTests {
             let feedback = accessiblePracticeText(host)
             #expect(feedback.contains("Off the saved line at move 3") && feedback.contains("Ruy Lopez"))
             #expect(feedback.contains("1.e4 e5 2.Nf3 Nc6 3.Bb5") && feedback.contains("3…d6"))
-            #expect(feedback.contains("3…a6 or 3…Nf6") && feedback.contains("Recall only · Due"))
+            #expect(feedback.contains("3…a6 or 3…Nf6") && feedback.contains("Due "))
+            #expect(feedback.contains("A different move can still be good chess.") && !feedback.contains("Recall only"))
             #expect(!feedback.contains("Earlier moves") && !feedback.contains("3…Bc5"))
             let more = try #require(whyNotControl("1 more reply", in: host))
             try #require(more.accessibilityPerformPress?() == true)
             try await host.waitForUI { accessiblePracticeText(host).contains("3…Bc5") }
+        }
+    }
+
+    enum Assistance { case reveal, showAfterHint, moveAfterHint }
+
+    @Test(arguments: [Assistance.reveal, .showAfterHint, .moveAfterHint])
+    func midLineReviewKeepsTheChapterHiddenUntilTheAnswer(_ action: Assistance) async throws {
+        let library = try midLineReview()
+        let hinted = action != .reveal
+        if hinted { try #require(library.edit { $0.daily?.studiesOnly = false }) }
+        let prompt = try #require(library.studyPrompt)
+        try #require(prompt.history.isEmpty && library.practice.daily?.isScheduledReview == true)
+        try await mounted(Today(library: library)) { board, window in
+            board.select(false)
+            let host = try #require(window.contentView)
+            @MainActor func checkHidden() {
+                let text = accessiblePracticeText(host)
+                for spoiler in ["Ruy Lopez", "1.e4", "3.Bb5", "Saved", "3…", "more reply",
+                                "Question the bishop", "Open study", "Earlier moves"] {
+                    #expect(!text.contains(spoiler))
+                }
+            }
+            let label = hinted ? "Hint · counts as a miss" : "Reveal · counts as a miss"
+            try await host.waitForUI { whyNotControl(label, in: host) != nil }
+            checkHidden()
+            let button = try #require(whyNotControl(label, in: host))
+            try #require(button.accessibilityPerformPress?() == true)
+            try await host.waitForUI { library.practice.daily?.studyAnswered == true }
+            let graded = try #require(library.practice.studyCards)
+            #expect(graded.first?.lastMiss == true && graded.first?.card?.reps == 2)
+            if hinted {
+                try await host.waitForUI { whyNotControl("Show answer", in: host) != nil }
+                checkHidden()
+                if action == .moveAfterHint {
+                    try await drag(try #require(prompt.position.parse("d6")), side: .black, in: window)
+                } else {
+                    let show = try #require(whyNotControl("Show answer", in: host))
+                    try #require(show.accessibilityPerformPress?() == true)
+                }
+            }
+            try await host.waitForUI { accessiblePracticeText(host).contains("3…a6") }
+            let text = accessiblePracticeText(host)
+            #expect(text.contains(hinted ? "Hint used" : "Line revealed"))
+            #expect(text.contains("Ruy Lopez") && text.contains("1.e4 e5 2.Nf3 Nc6 3.Bb5"))
+            #expect(text.contains("3…a6 or 3…Nf6") && text.contains("1 more reply"))
+            #expect(!text.contains("You played") && !text.contains("Off the saved line"))
+            #expect(!text.contains("A different move") && !text.contains("Earlier moves"))
+            #expect(text.contains("Due ") && text.contains("Question the bishop"))
+            if action == .moveAfterHint {
+                #expect(text.contains("Retry missed") && text.contains("3…d6") && text.contains("First result kept"))
+            } else {
+                #expect(!text.contains("Retry missed") && !text.contains("Retry matched"))
+            }
+            #expect(library.practice.daily?.studyAnswer == nil)
+            #expect(library.practice.studyCards == graded)
         }
     }
 
@@ -132,7 +193,10 @@ struct StudyBoardTests {
             #expect(board.status == .ready && !board.focused)
             board.receive(try reading(prompt.position.playing(move)))
             await board.waitForSettlement()
-            window.contentView?.layoutSubtreeIfNeeded()
+            let host = try #require(window.contentView)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Retry matched") }
+            let feedback = accessiblePracticeText(host)
+            #expect(feedback.contains("Hint used") && feedback.contains("1…e5") && !feedback.contains("You played"))
             #expect(library.practice.daily?.studyAnswer == nil)
             #expect(library.practice.studyCards?.first?.card?.reps == 1)
             #expect(library.practice.studyCards?.first?.due == due)

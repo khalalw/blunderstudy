@@ -252,7 +252,7 @@ When starting a new line, Today gives each eligible chapter an equal chance and 
 
 In Today, play up to five of your moves in a row. After a correct move, Blunderstudy can play an opponent reply from your saved branches if time remains. The reply can vary each time. In **Start practice**, a new move can lead to another new move or a due review. After a review, the line continues only if the next position is also due. Otherwise the line ends and **Next** checks for waiting reviews before introducing any new moves.
 
-If you leave the saved line, feedback shows the move number, chapter and recent moves, even when the review started mid-line. Compare **You played** with **Saved**. Expand **Earlier moves** for notes from this run, or choose **Open study** to return to the position just before your move.
+If you leave the saved line or reveal the answer, feedback shows the chapter, recent moves and numbered **Saved** replies, even when the review started mid-line. A hint highlights only the piece to move. Play a move or choose **Show answer** to see the line. A move after a hint appears as a retry. Expand **Earlier moves** for notes from this run, or choose **Open study** to return to the position.
 
 Each position counts separately. It stays new until your first graded attempt sets its review date. A miss, hint or reveal ends the line and brings that position back tomorrow. Earlier correct answers keep their credit. **Retry** (R) lets you try the last position again without changing the result. **Skip position** (S) keeps a new position new and a due review due.
 

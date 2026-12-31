@@ -96,28 +96,25 @@ struct StudyReviewBoard: View {
         let study = library.practice.studies.first { $0.id == prompt.studyID && library.canBrowse($0) }
         let first = self.first
         let recalled = first.map { prompt.answers.contains($0) } ?? false
-        let missed = first != nil && !recalled
-        if let first, missed {
-            StudyMiss(prompt: prompt, study: study, item: prompt.gameID.flatMap { library.gamesByID[$0] },
-                      first: first, retry: retry)
-        } else {
-            Text(recalled ? "Line recalled" : hinted ? "Hint used" : "Line revealed")
+        if let first, recalled {
+            Text("Line recalled")
                 .font(.trainingTitle).accessibilityAddTraits(.isHeader)
             if !prompt.history.isEmpty {
-                let count = prompt.history.count
-                Text("\(count + (recalled ? 1 : 0)) of \(count + 1) moves recalled").font(.headline)
+                let count = prompt.history.count + 1
+                Text("\(count) of \(count) moves recalled").font(.headline)
             }
-            if let first { Text("You played \(prompt.position.san(first))") }
+            Text("You played \(prompt.position.san(first))")
             if let retry {
                 let result = prompt.answers.contains(retry) ? "Retry matched" : "Retry missed"
                 Text("\(result) · \(prompt.position.san(retry))")
             }
             Text("Saved · " + prompt.answers.map { prompt.position.san($0) }.joined(separator: " or "))
                 .foregroundStyle(Desk.accent)
-            Text(retry != nil ? "Your first result and review date stand." :
-                    recalled ? "Each move has its own review date." :
-                    "This position is due tomorrow. A different move can still be good chess.")
+            Text(retry != nil ? "Your first result and review date stand." : "Each move has its own review date.")
                 .font(.callout).foregroundStyle(Desk.muted)
+        } else {
+            StudyMiss(prompt: prompt, study: study, item: prompt.gameID.flatMap { library.gamesByID[$0] },
+                      first: first, hinted: hinted, retry: retry)
         }
         HStack {
             Button("Retry", action: startRetry)
@@ -133,15 +130,15 @@ struct StudyReviewBoard: View {
             let note = study.recallNote(at: prompt.path, answer: saved)
             if !note.isEmpty { Text(note) }
             if !prompt.history.isEmpty {
-                if missed {
+                if recalled {
+                    Divider()
+                    Text("Earlier moves").font(.headline).accessibilityAddTraits(.isHeader)
+                    earlierMoves
+                } else {
                     DisclosureGroup("Earlier moves") {
                         VStack(alignment: .leading, spacing: 10) { earlierMoves }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }
-                } else {
-                    Divider()
-                    Text("Earlier moves").font(.headline).accessibilityAddTraits(.isHeader)
-                    earlierMoves
                 }
             }
             StudyLink(library: library, seed: study, side: prompt.position.turn,
@@ -190,20 +187,23 @@ private struct StudyMiss: View {
     let prompt: StudyPrompt
     let study: Study?
     let item: LibraryGame?
-    let first: Move
+    let first: Move?
+    let hinted: Bool
     let retry: Move?
+
+    private var heading: String {
+        if first != nil { return "Off the saved line at move \(prompt.position.fullmoveNumber)" }
+        return hinted ? "Hint used" : "Line revealed"
+    }
 
     var body: some View {
         let board = prompt.position
         let saved = prompt.answers.map(board.numberedSAN)
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Off the saved line at move \(String(board.fullmoveNumber))")
-                .font(.trainingTitle).accessibilityAddTraits(.isHeader)
-            if let study, !study.title.isEmpty {
-                Text(study.title).foregroundStyle(Desk.muted).lineLimit(1).help(study.title)
-            }
-        }
+        Text(heading).font(.trainingTitle).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 9) {
+            if let study, !study.title.isEmpty {
+                Text(study.title).font(.headline).lineLimit(1).help(study.title)
+            }
             if let study, let line = try? study.legalLine(in: item, at: prompt.path),
                line.board == board, !line.moves.isEmpty {
                 Text(leadIn(line)).monospacedDigit().foregroundStyle(Desk.muted)
@@ -211,7 +211,7 @@ private struct StudyMiss: View {
                 Divider()
             }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                row("You played", board.numberedSAN(first))
+                if let first { row("You played", board.numberedSAN(first)) }
                 row("Saved", saved.prefix(2).joined(separator: " or "), color: Desk.segmentText)
                 if let retry {
                     row(prompt.answers.contains(retry) ? "Retry matched" : "Retry missed", board.numberedSAN(retry))
@@ -226,17 +226,16 @@ private struct StudyMiss: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12).background(Desk.inset, in: RoundedRectangle(cornerRadius: 8))
-        let due = Calendar.current.isDateInTomorrow(prompt.due) ? "tomorrow" :
-            prompt.due.formatted(date: .abbreviated, time: .omitted)
-        Text("\(result) · Due \(due)")
-            .font(.callout).foregroundStyle(Desk.muted)
-            .help("A different move can still be good chess.")
+        Text(result).font(.callout).foregroundStyle(Desk.muted)
     }
 
     private var result: String {
-        if retry != nil { return "First result kept" }
+        let due = Calendar.current.isDateInTomorrow(prompt.due) ? "Due tomorrow" :
+            "Due " + prompt.due.formatted(date: .abbreviated, time: .omitted)
+        if retry != nil { return "First result kept · \(due)" }
         let count = prompt.history.count
-        return count == 0 ? "Recall only" : "\(count) of \(count + 1) moves recalled"
+        if count > 0 { return "\(count) of \(count + 1) moves recalled · \(due)" }
+        return first == nil ? due : "A different move can still be good chess.\n\(due)"
     }
 
     private func row(_ label: String, _ moves: String, color: Color = .primary) -> some View {
