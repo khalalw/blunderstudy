@@ -223,7 +223,33 @@ struct ProgressNavigationTests {
             let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["f2f3"],
                                     verdict: "", detail: "", stable: true, grade: .miss)
             try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 0, in: game)
+
+            // Synthetic scores give White a chance after 1…e5 and a missed reply on 2.g4.
+            func miss(_ played: String, best: String, from: Int, to: Int) -> ReviewedMove {
+                let scores = MatchedScores(earlyBest: from, earlyPlayed: to, best: from, played: to, agreed: true)
+                let result = Assessment(best: best, bestLine: [best], playedLine: [played],
+                                        verdict: "", detail: "", stable: true, grade: .miss,
+                                        witness: SearchWitness(discovery: best, best: [best], played: [played]),
+                                        scores: scores)
+                return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+            }
+            try job.recordReply(miss("e7e5", best: "d7d5", from: 1000, to: 300), at: 1, in: game)
+            try job.record(miss("g2g4", best: "e2e4", from: 1700, to: 0), at: 2, in: game)
             library.checkpoint([job])
+            try await press("Insights")
+            try await select("Tactics")
+            _ = try await require("Tactical awareness")
+            func chance() -> AnyObject? {
+                host.visibleControls { $0.contains("Review") && $0.contains("g4") }.first
+            }
+            try await host.waitForUI { chance() != nil }
+            try #require(chance()?.accessibilityPerformPress?() == true)
+            _ = try await require("e5, Black Pawn")
+            _ = try await require("g2, White Pawn")
+            try #require(window.performKeyEquivalent(with: escape))
+            try await host.waitForUI { chance() != nil }
+            #expect(workspace.isEmpty)
+
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")

@@ -2,6 +2,7 @@
 /// before accepting its provenance or requesting a fresh local comparison.
 @MainActor
 struct WorkerReview {
+    nonisolated static let verification = " · verified locally"
     let assessment: Assessment
     let source: String
 
@@ -16,7 +17,7 @@ struct WorkerReview {
         onConfirmation()
         let local = try await confirm(current: current, compareLocally: compareLocally)
         guard local == assessment else { throw EngineProbe.Failure.invalidResponse }
-        return source + " · verified locally"
+        return source + Self.verification
     }
 
     private func confirm(current: () -> Bool, compareLocally: () async throws -> Assessment) async throws -> Assessment {

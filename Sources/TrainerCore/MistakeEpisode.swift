@@ -211,10 +211,13 @@ enum EpisodeDetector {
             LabEstimate.consensus([actual.early, actual.late]) == .win { return .full }
         guard actual.assessment(against: best).grade == .miss else { return .unknown }
         // Compare both sides from the opponent's viewpoint at the same budgets.
-        let gains = [actual.early.expected + prior.early.expected - 2000,
-                     actual.late.expected + prior.late.expected - 2000]
-        if gains.allSatisfy({ $0 > 200 }) { return .partial }
-        if gains.allSatisfy({ $0 <= 60 }) { return .missed }
+        return classify(earlyGain: actual.early.expected + prior.early.expected - 2000,
+                        lateGain: actual.late.expected + prior.late.expected - 2000)
+    }
+
+    static func classify(earlyGain: Int, lateGain: Int) -> ReplyEffect {
+        if min(earlyGain, lateGain) > 200 { return .partial }
+        if max(earlyGain, lateGain) <= 60 { return .missed }
         return .unknown
     }
 

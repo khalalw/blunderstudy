@@ -3,24 +3,11 @@ import TrainerCore
 
 struct ConversionInsightsView: View {
     let library: Library
-    let scope: ReportScope
-    let side: BoardPerspective?
-    let phase: Skill?
-    let clock: ConversionInsights.Clock?
-
-    private struct Filter: Hashable {
-        let scope: ReportScope
-        let side: BoardPerspective?
-        let phase: Skill?
-        let clock: ConversionInsights.Clock?
-        let tables: Int
-    }
+    let filter: InsightsView.PositionFilter
 
     var body: some View {
-        let filter = Filter(scope: scope, side: side, phase: phase, clock: clock,
-                            tables: EndgameTables.shared.installationGeneration)
         ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking positions…") {
-            [games = library.games, analyses = library.analyses, practice = library.practice] in
+            [games = library.games, analyses = library.analyses, practice = library.practice, filter] in
             let scope = filter.scope
             return await ConversionInsights(items: games, analyses: analyses, practice: practice, pool: scope.pool,
                                             days: scope.days == 0 ? nil : scope.days, side: filter.side,

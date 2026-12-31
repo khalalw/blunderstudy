@@ -33,7 +33,7 @@ struct ReportsView: View {
                 HStack {
                     if section == .insights {
                         SegmentedChoice(title: "Insight", selection: $insight,
-                                        options: [("Time", .time), ("Conversion", .conversion)]).fixedSize()
+                                        options: [("Time", .time), ("Conversion", .conversion), ("Tactics", .tactics)]).fixedSize()
                     }
                     Picker("Games", selection: Binding(get: { current }, set: { selection = $0 })) {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
