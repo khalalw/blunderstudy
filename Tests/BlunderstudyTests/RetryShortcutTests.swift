@@ -17,10 +17,10 @@ func accessiblePracticeText(_ host: NSView) -> String {
     host.layoutSubtreeIfNeeded()
     for child in host.accessibilityChildren() ?? [] { collect(child as AnyObject) }
     // SwiftUI omits scroll contents from the root's accessibility children.
-    // Hit-test the leading text and both columns of actions in the inspector.
+    // Hit-test leading text, the inset move comparison and both columns of actions.
     if let window = host.window, host.bounds.width >= 860 {
         let left = host.bounds.maxX - 24 - TrainingInspector.practice
-        for x in [left + 10, left + 84, left + 220] {
+        for x in [left + 10, left + 36, left + 84, left + 120, left + 220] {
             for y in stride(from: CGFloat(4), to: host.bounds.height, by: 10) {
                 let point = window.convertPoint(toScreen: host.convert(CGPoint(x: x, y: y), to: nil))
                 if let hit = host.accessibilityHitTest(point) { collect(hit as AnyObject) }

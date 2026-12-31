@@ -25,7 +25,7 @@ struct StudyBoardTests {
         let board = TrainingBoard(defaults: defaults, delay: .zero, connect: { _ in }, now: { 0 })
         board.select(true)
         let host = BoardEventHost(rootView: view.environment(\.trainingBoard, board)
-            .environment(\.scenePhase, .active).defaultAppStorage(defaults))
+            .environment(\.scenePhase, .active).environment(\.accessibilityEnabled, true).defaultAppStorage(defaults))
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 900, height: 600),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
@@ -56,6 +56,66 @@ struct StudyBoardTests {
         try #require(library.enrollStudy(drill))
         try #require(library.beginStudyReviews(minutes: 5))
         return library
+    }
+
+    @Test func standaloneReviewUsesTheChapterPathAndOffersEverySavedReply() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        var study = try Study.importing("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 (3...Nf6) (3...Bc5) *",
+                                        metadata: .init(title: "Ruy Lopez"))
+        study.repertoireSide = .black
+        let start = Array(study.mainLine.dropLast())
+        let drill = try StudyDrill(study: study, item: nil, side: .black, start: start,
+                                   lines: study.children(of: start).map(\.id))
+        let past = Date.now.addingTimeInterval(-90000)
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill, now: past))
+        try #require(library.beginStudyReviews(minutes: 5, now: past))
+        let initial = try #require(library.practice.daily)
+        try #require(library.answerStudy(try #require(library.studyPrompt), move: nil, session: initial, now: past))
+        try #require(library.advanceToday(initial, seconds: 1, finish: true, now: past))
+        try #require(library.endToday(try #require(library.practice.daily)))
+        try #require(library.beginStudyReviews(minutes: 5, group: .due))
+        let session = try #require(library.practice.daily)
+        let prompt = try #require(library.studyPrompt)
+        #expect(prompt.history.isEmpty && session.isScheduledReview)
+        let miss = try #require(prompt.position.parse("d6"))
+        try #require(library.answerStudy(prompt, move: miss, session: session))
+        try await mounted(Today(library: library)) { _, window in
+            let host = try #require(window.contentView)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Retry") }
+            let feedback = accessiblePracticeText(host)
+            #expect(feedback.contains("Off the saved line at move 3") && feedback.contains("Ruy Lopez"))
+            #expect(feedback.contains("1.e4 e5 2.Nf3 Nc6 3.Bb5") && feedback.contains("3…d6"))
+            #expect(feedback.contains("3…a6 or 3…Nf6") && feedback.contains("Recall only · Due"))
+            #expect(!feedback.contains("Earlier moves") && !feedback.contains("3…Bc5"))
+            let more = try #require(whyNotControl("1 more reply", in: host))
+            try #require(more.accessibilityPerformPress?() == true)
+            try await host.waitForUI { accessiblePracticeText(host).contains("3…Bc5") }
+        }
+    }
+
+    @Test func whiteMissFromDiagramUsesItsMoveCounterWithoutInventingEarlierMoves() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let position = try Position(fen: "2q2rk1/pp3ppp/2p5/3N4/8/2P5/PP3PPP/3R2K1 w - - 0 26")
+        var study = try Study(position: position, metadata: .init(title: "Knight study"))
+        try study.add(try #require(position.parse("Ne7+")), in: nil)
+        let drill = try StudyDrill(study: study, item: nil, side: .white, start: [], lines: [study.path])
+        try #require(library.saveStudy(study))
+        try #require(library.enrollStudy(drill))
+        try #require(library.beginStudyReviews(minutes: 5))
+        let prompt = try #require(library.studyPrompt)
+        let session = try #require(library.practice.daily)
+        let move = try #require(position.parse("Nb4"))
+        try #require(library.answerStudy(prompt, move: move, session: session))
+        try await mounted(Today(library: library)) { _, window in
+            let host = try #require(window.contentView)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Retry") }
+            let text = accessiblePracticeText(host)
+            #expect(text.contains("Off the saved line at move 26") && text.contains("26.Nb4"))
+            #expect(text.contains("26.Ne7+") && !text.contains("Earlier moves"))
+        }
     }
 
     @Test func mixedHintOffersAnUngradedMoveWithoutRevealingTheLine() async throws {
