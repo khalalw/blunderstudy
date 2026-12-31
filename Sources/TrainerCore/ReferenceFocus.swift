@@ -198,13 +198,13 @@ struct ReferenceFocus: Sendable {
         }
     }
 
-    private func actions(_ board: Position, ply: Int) -> [Target] {
-        let context = board.inCheck ? .check : TacticalProbe.phase(board, ply: ply)
+    private func actions(_ board: Position, phase: Skill) -> [Target] {
+        let context = board.inCheck ? .check : phase
         return targets.filter { $0.context == context }
     }
 
-    func possible(_ board: Position, ply: Int) -> Bool {
-        let matches = actions(board, ply: ply)
+    func possible(_ board: Position, phase: Skill) -> Bool {
+        let matches = actions(board, phase: phase)
         guard !matches.isEmpty else { return false }
         return board.legalMoves.contains { move in
             let action = Action(board: board, move: move)
@@ -215,7 +215,8 @@ struct ReferenceFocus: Sendable {
     func match(_ puzzle: ReferencePuzzle) -> Target? {
         guard let best = puzzle.solution else { return nil }
         let action = Action(board: puzzle.board, move: best)
-        return actions(puzzle.board, ply: puzzle.line.moves.count).first { $0.action == action }
+        let phase = GamePhases(puzzle.line.boards).at(puzzle.line.moves.count)
+        return actions(puzzle.board, phase: phase).first { $0.action == action }
     }
 }
 
@@ -228,8 +229,8 @@ extension ReferenceDeck {
     }
 
     func matches(_ focus: ReferenceFocus, excluding history: ReferenceExposure) -> [ReferencePuzzle] {
-        Self.round(puzzles.filter { puzzle in
-            isFresh(puzzle, excluding: history) && focus.match(puzzle) != nil
+        Self.round(puzzles.lazy.filter { puzzle in
+            self.isFresh(puzzle, excluding: history) && focus.match(puzzle) != nil
         }, limit: 3, sources: links.sources)
     }
 }

@@ -45,13 +45,17 @@ public enum DecisionContext: Hashable, Codable, Sendable {
 
     public var exact: Bool { self == .conversion || self == .holding }
 
-    // A check or phase follows from the board. No new inferred motif is
+    var isPhase: Bool {
+        switch self {
+        case .skill(.opening), .skill(.middle), .skill(.end): true
+        default: false
+        }
+    }
+
+    // A check or phase follows from the legal history. No new inferred motif is
     // promoted to automatic targeting without independent adjudication.
     public var provisional: Bool {
-        switch self {
-        case .skill(.check), .skill(.end), .skill(.opening), .skill(.middle), .conversion, .holding: false
-        default: true
-        }
+        !isPhase && self != .skill(.check) && !exact
     }
 }
 
@@ -74,7 +78,10 @@ public extension Practice {
     }
 
     func contested(_ context: DecisionContext, at exercise: Exercise) -> Bool {
-        patternEdits?[exercise]?.last { $0.context == context }?.disputed == true
+        // A decision has one phase. Preserve its correction even if a new rule changes the label.
+        patternEdits?[exercise]?.last {
+            $0.context == context || (context.isPhase && $0.context.isPhase)
+        }?.disputed == true
     }
 
     mutating func toggleFinding(_ context: DecisionContext, at exercise: Exercise, now: Date = .now) {
@@ -203,7 +210,7 @@ public struct DecisionPattern: Sendable, Identifiable {
                 let moment = row.moment, ply = moment.ply
                 append(.skill(skill), moment, row.grade)
                 // Every real choice belongs to exactly one phase.
-                guard [.opening, .middle, .end].contains(skill), let job = analyses[moment.item.id],
+                guard DecisionContext.skill(skill).isPhase, let job = analyses[moment.item.id],
                       let assessment = job.results[ply]?.assessment else { continue }
                 if let material = assessment.material, material.current, !material.targets.isEmpty {
                     append(.material, moment, assessment.defenseGrade(for: row.grade))

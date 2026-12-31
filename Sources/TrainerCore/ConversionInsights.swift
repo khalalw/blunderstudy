@@ -84,7 +84,7 @@ public struct ConversionInsights: Sendable {
                 let moment = GameMoment(item: item, ply: ply)
                 let balance = ConversionBalance.decision(in: item, analysis: job, ply: ply,
                                                           verified: verified.contains(moment.id))
-                let phaseDisputed = practice.contested(.skill(TacticalProbe.phase(moment.position, ply: ply)), at: moment.id)
+                let phaseDisputed = practice.contested(.skill(item.game.phases.at(ply)), at: moment.id)
                 let conversionDisputed = practice.contested(.conversion, at: moment.id)
                 if let before = balance.before, !phaseDisputed, !(before == .winning && conversionDisputed) {
                     assessed = true
@@ -113,7 +113,7 @@ public struct ConversionInsights: Sendable {
             func add(_ question: Question, _ reading: ClockReading?, _ success: Bool?, recovery: GameMoment? = nil) {
                 guard let reading, clock?.includes(reading.before) != false else { return }
                 let moment = GameMoment(item: item, ply: reading.id)
-                let stage = TacticalProbe.phase(moment.position, ply: reading.id)
+                let stage = item.game.phases.at(reading.id)
                 guard phase == nil || phase == stage else { return }
                 examples[question, default: []].append(Example(moment: moment, phase: stage, time: reading.before,
                                                               result: result, success: success, regained: recovery))

@@ -166,6 +166,27 @@ struct ExampleFocusTests {
         #expect(focus().ranked.isEmpty)
     }
 
+    @Test func sixHeavyPiecesCountForPersonalEndgamesWithoutChangingPuzzleProofs() throws {
+        let raw = """
+        [Date "2026.01.01"]
+        [SetUp "1"]
+        [FEN "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQkq - 0 1"]
+
+        1.e4 e5 1-0
+        """
+        let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        var job = GameAnalysis(item)
+        try job.record(GameReportTests().move(played: "e2e4", best: "d2d4", before: 1100, after: 500), at: 0, in: item)
+        let jobs = [item.id: job]
+        let focus = ExampleFocus(games: [item], analyses: jobs, practice: Practice())
+        #expect(focus.misses[.endgame] == 1 && focus.ranked.isEmpty)
+        #expect(TacticalProbe(game.positions[0], ply: 0).options[.end] == nil)
+        var practice = Practice()
+        practice.toggleFinding(.skill(.opening), at: .game(item.id, 0))
+        #expect(ExampleFocus(games: [item], analyses: jobs, practice: practice).chances[.endgame] == nil)
+    }
+
     @Test func disputedAttackStopsCounting() throws {
         let raw = "[Date \"2026.01.01\"]\n\n1.e4 e5 2.Qh5 Nf6 3.Nc3 1-0"
         let game = try #require(PGN.parse(Data(raw.utf8)).games.first)

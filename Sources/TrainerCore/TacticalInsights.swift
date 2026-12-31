@@ -110,7 +110,7 @@ public struct TacticalInsights: Sendable {
                 // Filters always describe the player's turn, even when Black made the first move.
                 let ours = mistake.ours ? ply : ply + 1
                 let time = times[ours]?.before
-                let stage = TacticalProbe.phase(game.positions[ours], ply: ours)
+                let stage = game.phases.at(ours)
                 guard phase == nil || phase == stage, clock?.includes(time) != false else { continue }
                 let reply = game.moves.indices.contains(ply + 1) ? GameMoment(item: item, ply: ply + 1) : nil
                 let outcome: Outcome
@@ -145,7 +145,7 @@ public struct TacticalInsights: Sendable {
             let ply = moment.ply
             let result = review.assessment
             guard !job.disputed(ply), result.playedLine.first == moment.item.game.moves[ply].uci else { return nil }
-            if moment.ours, practice.contested(.skill(TacticalProbe.phase(moment.position, ply: ply)), at: moment.id) {
+            if moment.ours, practice.contested(.skill(moment.item.game.phases.at(ply)), at: moment.id) {
                 return nil
             }
             if let ending = job.ending(at: ply) {

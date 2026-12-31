@@ -182,12 +182,12 @@ public struct MomentReport: Sendable {
 
     public func comparison(at ply: Int) -> String? {
         guard let row = readings.first(where: { $0.id == ply }), let time = row.charged, let left = row.before else { return nil }
-        let phase = MixedSample.phase(game.positions[ply], ply: ply)
+        let phase = game.phases.at(ply)
         let controls = readings.compactMap { other -> Int? in
             let index = other.id
             guard index != ply, let start = other.before, abs(start - left) * 100 <= left * 15,
                   other.earlyWithTime == row.earlyWithTime, !centers.contains(index),
-                  MixedSample.phase(game.positions[index], ply: index) == phase,
+                  game.phases.at(index) == phase,
                   let study = studies[index], study.finding == .flexible,
                   study.forcingDepth(on: game.positions[index]) == 0, !game.positions[index].inCheck else { return nil }
             return other.charged

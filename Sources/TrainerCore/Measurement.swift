@@ -168,7 +168,7 @@ struct ObservationLog: Codable, Sendable, Equatable {
         records.append(TrainingObservation(id: UUID(), session: session, origin: origin, mode: mode,
             board: position.practiceKey, family: family, pool: pool, guided: guided, retry: retry,
             policy: mode == .lab ? 2 : 1, detector: MaterialReview.version, rules: ReviewedMove.rulesVersion,
-            skillMethod: mode == .lab ? SkillBaseline.method : SkillBaseline.personalMethod))
+            skillMethod: mode == .lab ? SkillBaseline.method : SkillBaseline.phaseMethod))
         mark(records.count - 1, .selected, at: now)
     }
 

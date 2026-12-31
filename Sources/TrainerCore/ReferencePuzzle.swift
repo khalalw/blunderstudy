@@ -252,14 +252,15 @@ public struct ReferenceDeck: Sendable {
         Self.round(ready, limit: 5, sources: links.sources)
     }
 
-    static func round(_ ready: [ReferencePuzzle], limit: Int, sources: [String: Set<String>]) -> [ReferencePuzzle] {
+    static func round(_ ready: some Sequence<ReferencePuzzle>, limit: Int, sources: [String: Set<String>]) -> [ReferencePuzzle] {
+        guard limit > 0 else { return [] }
         var games = Set<String>()
         var result = [ReferencePuzzle]()
         for puzzle in ready where puzzle.eligibleForStudy {
-            guard result.count < limit else { break }
             let links = sources[puzzle.id] ?? puzzle.gameKeys
             guard games.isDisjoint(with: links) else { continue }
             result.append(puzzle)
+            if result.count == limit { break }
             games.formUnion(links)
         }
         return result
@@ -692,12 +693,14 @@ public extension ReferencePuzzleStore {
             }
             let leads: [ReferenceCandidate]
             do {
-                leads = try ReferenceCandidate.scan(ReferenceGame(row), digest: source.id,
+                let game = try ReferenceGame(row)
+                let phases = matching.map { _ in GamePhases(game.positions) }
+                leads = try ReferenceCandidate.scan(game, digest: source.id,
                                                     summary: row.summary, skipping: previous.checked) { board, ply in
-                    guard let matching else { return true }
+                    guard let matching, let phases else { return true }
                     let key = board.referenceKey.base64EncodedString()
                     return !previous.seen.contains(key) && excluding?.contains(board) != true
-                        && matching.possible(board, ply: ply)
+                        && matching.possible(board, phase: phases.at(ply))
                 }
             } catch {
                 try Task.checkCancellation()

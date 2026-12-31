@@ -4,9 +4,10 @@ import Foundation
 /// games. A position can teach several skills. They can share the same snapshot.
 struct SkillBaseline: Codable, Sendable, Equatable {
     static let method = 1
-    // Only these personal skills changed from geometry to a demonstrated gain.
-    // Other skills and pending reference feedback keep their original anchors.
+    // Personal tactics changed from geometry to a demonstrated gain in method 2.
     static let personalMethod = 2
+    // Only the three phase labels need new anchors when switching to replay history.
+    static let phaseMethod = 3
     static let materialTactics: Set<DecisionContext> = [.skill(.fork), .skill(.pin), .skill(.skewer)]
 
     enum Source: Codable, Sendable, Equatable {
@@ -43,22 +44,22 @@ struct SkillBaseline: Codable, Sendable, Equatable {
 }
 
 extension Practice {
-    private mutating func register(_ skills: Set<DecisionContext>, source: SkillBaseline.Source,
+    private mutating func register(_ skills: Set<DecisionContext>, method: Int, source: SkillBaseline.Source,
                                    at date: Date, pool: MaterialPool, games: [LibraryGame],
                                    analyses: [String: GameAnalysis], engine: String,
                                    profile: AnalysisProfile?, budgets: [Int]?, recovered: Bool = false) {
-        var tactics: Set<DecisionContext> = source.unfamiliar ? [] : skills.intersection(SkillBaseline.materialTactics)
-        var new = skills.subtracting(tactics)
+        var pending = Dictionary(grouping: skills) { skill in
+            if source.unfamiliar { return SkillBaseline.method }
+            if method == SkillBaseline.phaseMethod && skill.isPhase { return SkillBaseline.phaseMethod }
+            if SkillBaseline.materialTactics.contains(skill) { return SkillBaseline.personalMethod }
+            return SkillBaseline.method
+        }.mapValues(Set.init)
         for prior in skillBaselines ?? [] where prior.pool == pool &&
             prior.detector == MaterialReview.version && prior.rules == ReviewedMove.rulesVersion &&
-            prior.source.unfamiliar == source.unfamiliar {
-            if prior.policy == SkillBaseline.method, !source.unfamiliar || prior.feedback <= date {
-                new.subtract(prior.skills)
-            } else if prior.policy == SkillBaseline.personalMethod {
-                tactics.subtract(prior.skills)
-            }
+            prior.source.unfamiliar == source.unfamiliar && (!source.unfamiliar || prior.feedback <= date) {
+            pending[prior.policy]?.subtract(prior.skills)
         }
-        guard !new.isEmpty || !tactics.isEmpty else { return }
+        guard pending.values.contains(where: { !$0.isEmpty }) else { return }
         let eligible = games.filter { MaterialPool($0) == pool && SkillBaseline.eligible($0, at: date) }
         guard !eligible.isEmpty else { return }
         let complete: Set<String>? = recovered ? nil : Set(eligible.compactMap { item in
@@ -74,11 +75,11 @@ extension Practice {
             // after a later display of that skill, even on a different launch.
             skillBaselines?.removeAll {
                 $0.pool == pool && $0.policy == SkillBaseline.method && $0.detector == MaterialReview.version &&
-                $0.rules == ReviewedMove.rulesVersion && $0.source.unfamiliar && $0.skills == new && $0.feedback > date
+                $0.rules == ReviewedMove.rulesVersion && $0.source.unfamiliar && $0.skills == skills && $0.feedback > date
             }
         }
         let ids = Set(eligible.map(\.id))
-        for (policy, group) in [(SkillBaseline.method, new), (SkillBaseline.personalMethod, tactics)] where !group.isEmpty {
+        for (policy, group) in pending.sorted(by: { $0.key < $1.key }) where !group.isEmpty {
             skillBaselines?.append(SkillBaseline(pool: pool, skills: group, source: source, feedback: date,
                 policy: policy, detector: MaterialReview.version, rules: ReviewedMove.rulesVersion,
                 engine: engine, profile: profile, budgets: budgets, games: ids, analyzed: complete))
@@ -90,7 +91,7 @@ extension Practice {
     mutating func sawSkillFeedback(_ id: UUID, games: [LibraryGame], analyses: [String: GameAnalysis],
                                    now: Date = .now) {
         guard let i = currentObservation, let record = measurements?.records[i],
-              let method = record.skillMethod, method == SkillBaseline.method || method == SkillBaseline.personalMethod,
+              let method = record.skillMethod, (SkillBaseline.method...SkillBaseline.phaseMethod).contains(method),
               record.detector == MaterialReview.version,
               record.rules == ReviewedMove.rulesVersion, record.gradedFeedback == nil,
               record.answer == id, record.has(.displayed), record.has(.committed),
@@ -113,7 +114,8 @@ extension Practice {
         } else { return }
         guard result?.stable == true, result?.grade != nil else { return }
 
-        let evidence = SkillReport.examples(item: item, ply: ply, analyses: analyses)
+        let evidence = SkillReport.examples(item: item, ply: ply, analyses: analyses,
+                                            legacyPhase: method != SkillBaseline.phaseMethod)
         var skills = Set<DecisionContext>()
         for (skill, example) in evidence where example.grade != nil && (example.option == nil || example.engineChoice) {
             skills.insert(.skill(skill))
@@ -131,7 +133,7 @@ extension Practice {
         measurements?.records[i].gradedFeedback = now
         measurements?.records[i].skills = skills
         guard item.transferEligible, item.imported <= now, let end = item.game.finishedAt, end <= now else { return }
-        register(skills, source: .personal(exercise, id), at: now, pool: MaterialPool(item),
+        register(skills, method: method, source: .personal(exercise, id), at: now, pool: MaterialPool(item),
                  games: games, analyses: analyses, engine: row.engine, profile: row.assessment.searchProfile,
                  budgets: row.assessment.comparisonBudgets)
     }
@@ -148,7 +150,7 @@ extension Practice {
         let skill = event.skill.motif.map(DecisionContext.skill) ?? .material
         let pools = Dictionary(grouping: games.filter(\.synced), by: MaterialPool.init)
         for (pool, items) in pools {
-            register([skill], source: .unfamiliar(event.id), at: event.feedback, pool: pool,
+            register([skill], method: event.method, source: .unfamiliar(event.id), at: event.feedback, pool: pool,
                      games: items, analyses: analyses, engine: event.engine, profile: event.profile,
                      budgets: event.budgets, recovered: recovered)
         }

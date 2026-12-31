@@ -89,8 +89,9 @@ public extension Practice {
             case .imported where study.document != nil: break
             default: continue
             }
-            let phase: StudyPhase? = details.phase ?? (board.labEnding ? .endgame :
-                (item != nil ? (study.ply < 20 ? .opening : .middlegame) : nil))
+            // Only a linked study has a game history leading to its root.
+            let phase = details.phase ?? item.flatMap { StudyPhase(rawValue: $0.game.phases.at(study.ply).rawValue) }
+                ?? (board.labEnding ? .endgame : nil)
             guard query.phase == nil || query.phase == phase, query.objective == nil || query.objective == details.objective else { continue }
             let material = board.labMaterial
             let materialName = material.name.replacingOccurrences(of: " endgames", with: "")

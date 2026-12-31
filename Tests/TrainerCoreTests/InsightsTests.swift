@@ -6,6 +6,7 @@ extension GameAnalysis {
     // Three distinct comparison positions per opening keep the three-game minimum testable.
     mutating func recordSoundMiddlegame(in item: LibraryGame) throws {
         for ply in [20, 22, 24] {
+            try #require(item.game.phases.at(ply) == .middle)
             let move = item.game.moves[ply].uci
             let review = GameReportTests().move(played: move, best: move, before: 1100, after: 1100)
             try record(review, at: ply, in: item)
@@ -16,7 +17,8 @@ extension GameAnalysis {
 struct InsightsTests {
     private let time = Date(timeIntervalSince1970: 1_795_000_000)
 
-    static let intoMiddlegame = " d6 3.a3 Nf6 4.b3 Nc6 5.Bb2 Bd7 6.h3 Qc8 7.Nc3 Rb8 8.Rb1 Nd8 9.Ra1 Ng8 10.h4 Ra8" +
+    // 10.Ra2 leaves three white pieces on the back rank before the comparison positions.
+    static let intoMiddlegame = " d6 3.a3 Nf6 4.b3 Nc6 5.Bb2 Bd7 6.c3 Qc8 7.Qc2 Rb8 8.a4 Nd8 9.Na3 Ng8 10.Ra2 Ra8" +
         " 11.g3 Nf6 12.Bg2 Bc6 13.O-O"
 
     static func middlegameMove(missed: Bool = false) -> ReviewedMove {

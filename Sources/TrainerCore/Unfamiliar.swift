@@ -46,7 +46,7 @@ extension ReferencePuzzle {
         guard first == nil, !retired, valid, let proof else { return nil }
         let board = line.board
         guard line.supportsEstimate, !line.claimable, board.legalMoves.count > 1 else { return nil }
-        let geometry = TacticalProbe(board, ply: line.moves.count)
+        let geometry = TacticalProbe(board, phase: GamePhases(line.boards).at(line.moves.count))
         let mates = geometry.options[.mate] ?? []
         guard mates.count < 2 else { return nil }
         var attack: MaterialReview?
@@ -72,7 +72,8 @@ extension ReferencePuzzle {
             return TacticalOpportunity.confirmed(motif, history: line, assessment: answer) != nil
         }
         guard !skills.isEmpty else { return nil }
-        let example = UnfamiliarExample(puzzle: self, skills: skills, attack: attack, rating: nil, game: nil)
+        let example = UnfamiliarExample(puzzle: self, skills: skills, attack: attack, rating: nil, game: nil,
+                                        phaseMethod: skills.contains(.endgame) ? SkillBaseline.phaseMethod : nil)
         return example.valid ? example : nil
     }
 }
@@ -86,6 +87,8 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
     // A published puzzle ends on a solver turn. Older records can also
     // carry an independent search line of a different length.
     public internal(set) var solution: [String]? = nil
+    // A saved collection endgame must still pass the rule used when it was nominated.
+    var phaseMethod: Int? = nil
     public var id: String { puzzle.id }
     public var fromCSV: Bool { rating != nil }
 
@@ -143,7 +146,15 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
         // The published tags describe a line, possibly a later turn.
         // They are filters, never independently verified skill evidence.
         if puzzle.proof == nil { return true }
-        let probe = TacticalProbe(puzzle.board, ply: puzzle.line.moves.count, candidate: puzzle.best)
+        let ply = puzzle.line.moves.count
+        let phase: Skill
+        if let phaseMethod {
+            guard phaseMethod == SkillBaseline.phaseMethod, skills.contains(.endgame) else { return false }
+            phase = GamePhases(puzzle.line.boards).at(ply)
+        } else {
+            phase = TacticalProbe.phase(puzzle.board, ply: ply)
+        }
+        let probe = TacticalProbe(puzzle.board, phase: phase, candidate: puzzle.best)
         return (probe.options[.mate]?.count ?? 0) < 2 && skills.allSatisfy { Self.matches($0, puzzle, probe, attack) }
     }
 }
