@@ -11,6 +11,13 @@ struct MixedDecisionTests {
         return LibraryGame(game: game, side: side, imported: now)
     }
 
+    @Test func mixedSampleUsesThePhaseBeforeTheMove() throws {
+        let item = try fixture("1.e4 b5 2.d3 h5 3.g4 f5 4.e5 h4 5.g5 1-0")
+        let selected = MixedSample.plies(item, manual: [.game(item.id, 6)])
+        // The pawn push is the last opening decision. White next acts in the middlegame.
+        #expect(selected.sorted() == [6, 8])
+    }
+
     func line(_ moves: String = "", fen: String? = nil) throws -> LabLine {
         var result = try LabLine(start: fen.map { try Position(fen: $0) } ?? Position())
         for token in moves.split(separator: " ") {

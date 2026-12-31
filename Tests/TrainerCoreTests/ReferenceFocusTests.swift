@@ -12,7 +12,7 @@ struct ReferenceFocusTests {
         for reply in ["a5","a6","b6","b5","g6","c5","e6","e5","f6","h6","h5","g5","Nf6","Nh6"] {
             let i = games.count
             let moves = "1.e4 d5 2.Nf3 \(reply) 3.h3 Qd6 4.a3 Qd8 5.b3 Qd6 6.Bb2 Qd8 7.Nc3 Qd6 8.Ra2 Qd8" +
-                " 9.Ra1 Qd6 10.d3 Qd8 11.g3 Qd6 12.Bg2 Qd8 13.O-O"
+                " 9.d3 Qd6 10.Qd2 Qd8 11.g3 Qd6 12.Bg2 Qd8 13.O-O"
             let item = try InsightsTests().game(moves, id: i,
                 clock: split && i == 12 ? "180" : "600+5", end: date.addingTimeInterval(Double(i)))
             let missed = [0,1,2,12].contains(i)
@@ -94,9 +94,16 @@ struct ReferenceFocusTests {
         let target = matches.targets[0]
         #expect(target.context == .opening && target.action == .check)
         #expect(target.earlierGames == 3 && target.laterGames == 1)
-        #expect(!matches.possible(Position(), ply: 0))
-        #expect(matches.possible(games[0].game.positions[4], ply: 4))
-        #expect(!matches.possible(games[0].game.positions[4], ply: 36))
+        #expect(!matches.possible(Position(), phase: .opening))
+        let game = games[0].game
+        #expect(matches.possible(game.positions[4], phase: game.phases.at(4)))
+        #expect(!matches.possible(game.positions[4], phase: .middle))
+        let line = try MixedDecisionTests().line("Na3 h6 Nb1", fen: "rnbqkbnr/pppp1ppp/4p3/8/8/4B3/PPP1PPPP/RN2K2R w KQkq - 0 1")
+        let origin = ReferenceOrigin(digest: String(repeating: "a", count: 64), row: 1, ply: 3, label: "Synthetic")
+        let returned = ReferencePuzzle(published: "f8b4", line: line, origin: origin)
+        #expect(GamePhases([line.board]).at(0) == .opening)
+        #expect(matches.possible(line.board, phase: .opening))
+        #expect(matches.match(returned) == nil)
         let heldOut = Exercise.game(games[12].id, 4)
         practice.toggleFinding(.skill(.opening), at: heldOut)
         #expect(try await focus().targets.isEmpty)

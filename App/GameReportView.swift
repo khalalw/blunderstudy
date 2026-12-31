@@ -259,7 +259,8 @@ struct GameReportView: View {
                 .buttonStyle(DeskButton(primary: true, wide: true))
                 .disabled(request != nil)
             }
-            ScoreGraph(points: graph.points, provisional: graph.provisional, ply: ply, go: go)
+            ScoreGraph(points: graph.points, provisional: graph.provisional, phases: phaseMarkers,
+                       ply: ply, go: go, selectBoard: selectBoard)
             if !graph.provisional.isEmpty {
                 Text("Draft · \(graph.provisional.count) unverified points. Dashed segments show estimates.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -318,7 +319,7 @@ struct GameReportView: View {
                     if !graph.possibleTurns.isEmpty {
                         Text("Possible turning points · Draft").font(Desk.caption).foregroundStyle(.secondary)
                         ForEach(graph.possibleTurns, id: \.self) { index in
-                            Button(moveLabel(index)) { selectMoment(index) }.buttonStyle(.plain)
+                            Button(moveLabel(index)) { selectBoard(index + 1) }.buttonStyle(.plain)
                         }
                     }
                     Text("Key moments (\(report.turningPoints.count))").font(.headline).accessibilityAddTraits(.isHeader)
@@ -326,7 +327,7 @@ struct GameReportView: View {
                         Text("No mistakes found in the moves checked so far.").foregroundStyle(.secondary)
                     }
                     ForEach(report.turningPoints, id: \.self) { index in
-                        Button { selectMoment(index) } label: {
+                        Button { selectBoard(index + 1) } label: {
                             HStack {
                                 Text(moveLabel(index)).fontWeight(.semibold)
                                 Spacer()
@@ -363,14 +364,24 @@ struct GameReportView: View {
         }
     }
 
-    private func selectMoment(_ index: Int) {
-        go(index + 1)
+    private func selectBoard(_ board: Int) {
+        go(board)
         moveScroll.scrollTo(edge: .top)
     }
 
     private func moveLabel(_ index: Int) -> String {
         let board = game.positions[index]
-        return String(board.fen.split(separator: " ").last ?? "1") + (board.turn == .white ? ". " : "… ") + game.san[index]
+        return String(board.fullmoveNumber) + (board.turn == .white ? ". " : "… ") + game.san[index]
+    }
+
+    private var phaseMarkers: [PhaseMarker] {
+        guard line == nil, !game.moves.isEmpty else { return [] }
+        let phases = game.phases
+        let changes = [phases.middlegameStart, phases.endgameStart].compactMap { $0 }.filter { $0 > 0 }
+        return ([0] + changes).map { start in
+            PhaseMarker(start: start, name: phases.at(start).rawValue,
+                        location: start == 0 ? "starting position" : "after " + moveLabel(start - 1))
+        }
     }
 
     @ViewBuilder private func comparison(_ row: ReviewedMove, index: Int, decision: Decision?) -> some View {
@@ -406,11 +417,20 @@ struct ReportWhyNotButton: View {
     }
 }
 
+private struct PhaseMarker {
+    let start: Int
+    let name: String
+    let location: String
+}
+
 private struct ScoreGraph: View {
     let points: [Double?]
     let provisional: Set<Int>
+    let phases: [PhaseMarker]
     let ply: Int
     let go: (Int) -> Void
+    let selectBoard: (Int) -> Void
+    private var current: PhaseMarker? { phases.last { $0.start <= ply } }
 
     private var value: String {
         guard points.indices.contains(ply), let score = points[ply] else { return "—" }
@@ -418,6 +438,46 @@ private struct ScoreGraph: View {
     }
 
     var body: some View {
+        VStack(spacing: 2) {
+            graph
+            if !phases.isEmpty {
+                GeometryReader { bounds in
+                    phaseButtons(width: bounds.size.width)
+                }.frame(height: 22)
+            }
+        }
+    }
+
+    // Center each label under its span. Give even a last-move transition a readable target.
+    private func phaseButtons(width: CGFloat) -> some View {
+        let minimum = min(80, width / CGFloat(phases.count))
+        var edges: [CGFloat] = [0]
+        for index in phases.indices.dropFirst() {
+            let x = 5 + (width - 10) * CGFloat(phases[index].start) / CGFloat(points.count - 1)
+            let limit = width - minimum * CGFloat(phases.count - index)
+            edges.append(min(limit, max(edges[index - 1] + minimum, x)))
+        }
+        edges.append(width)
+        return HStack(spacing: 0) {
+            ForEach(phases.indices, id: \.self) { index in
+                let phase = phases[index]
+                let selected = current?.start == phase.start
+                Button { selectBoard(phase.start) } label: {
+                    Text(phase.name)
+                        .font(.system(size: 11, weight: selected ? .bold : .medium))
+                        .foregroundStyle(selected ? Desk.segmentText : Desk.muted)
+                        .frame(width: edges[index + 1] - edges[index], height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(phase.name), \(phase.location)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help("Jump to the \(phase.name.lowercased()) · \(phase.location)")
+            }
+        }
+    }
+
+    private var graph: some View {
         VStack(spacing: 5) {
             HStack {
                 Text("YOUR EXPECTED SCORE").font(Desk.caption).foregroundStyle(.secondary)
@@ -432,6 +492,10 @@ private struct ScoreGraph: View {
                     let dx = (width - edge * 2) / CGFloat(last)
                     func x(_ i: Int) -> CGFloat { edge + CGFloat(i) * dx }
                     func y(_ score: Double) -> CGFloat { edge + (1 - score / 100) * (size.height - edge * 2) }
+                    for phase in phases.dropFirst() {
+                        let rule = CGRect(x: x(phase.start) - 0.5, y: 0, width: 1, height: size.height)
+                        context.fill(Path(rule), with: .color(Desk.muted.opacity(0.45)))
+                    }
                     var middle = Path()
                     middle.move(to: CGPoint(x: 0, y: y(50)))
                     middle.addLine(to: CGPoint(x: width, y: y(50)))
@@ -462,7 +526,7 @@ private struct ScoreGraph: View {
             }.frame(height: 76)
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("Your expected score")
-        .accessibilityValue("Position \(ply), \(value)")
+        .accessibilityValue((current.map { $0.name + ", " } ?? "") + "Position \(ply), \(value)")
         .accessibilityAdjustableAction { direction in go(ply + (direction == .increment ? 1 : -1)) }
     }
 }

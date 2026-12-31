@@ -166,6 +166,39 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func gamePhasesNavigateTheRecordedPositionsWithoutEngineScores() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = """
+        [SetUp "1"]
+        [FEN "rn1qk1nr/8/8/8/8/8/8/RN1QKBNR w - - 0 17"]
+        [Result "1-0"]
+
+        17.Qxd8+ Kxd8 18.Rxa8 Kc7 19.Rxb8 Kxb8 20.Nf3 1-0
+        """
+        let game = try #require(PGN.parse(Data(raw.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        library.confirmImport([item])
+        try await mounted(GameReview(item: item, library: library, back: {}), library: library) { window in
+            let host = try #require(window.contentView)
+            #expect(labels(host).contains("Opening"))
+            try await press(window, "Game report")
+            try await press(window, "Middlegame, after 17. Qxd8+")
+            #expect(whyNotControl("d8, White Queen", in: host) != nil)
+            try await press(window, "Endgame, after 19… Kxb8")
+            #expect(whyNotControl("b8, Black King", in: host) != nil)
+            try await press(window, "Move list")
+            #expect(labels(host).contains("Endgame"))
+            try #require(try await key(window, "\u{f702}", code: 123))
+            #expect(labels(host).contains("Middlegame"))
+            #expect(whyNotControl("b8, White Rook", in: host) != nil)
+            try await press(window, "Game report")
+            try await press(window, "Opening, starting position")
+            #expect(whyNotControl("d8, Black Queen", in: host) != nil)
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
     @Test(arguments: [BoardPerspective.white, .black])
     func opponentReplayFollowsTheSelectedMoveThroughTheFinalTurn(side: BoardPerspective) async throws {
         let library = Library()
@@ -201,6 +234,7 @@ struct GameWorkspaceTests {
             }
             for mode in ["Game report", "Move list"] {
                 try await choose(white ? "Best, d5 d4" : "Best, e4 c5")
+                #expect(!labels(host).contains { $0.hasPrefix("Opening,") || $0 == "Opening" })
                 try expectBottom(side, in: controls(window))
                 #expect(controls(window)[white ? "d5, Black Pawn" : "e4, White Pawn"] != nil)
                 try #require(try await key(window, "\u{f703}", code: 124))
@@ -226,6 +260,8 @@ struct GameWorkspaceTests {
             for mode in ["Game report", "Move list"] {
                 #expect(whyNotControl("Played", in: host) == nil)
                 #expect(whyNotControl("Best", in: host) == nil)
+                #expect(whyNotControl("Opening, starting position", in: host) == nil)
+                #expect(!labels(host).contains("Opening"))
                 #expect(controls(window)["Next alternative (1)"] == nil)
                 try await press(window, mode)
             }

@@ -66,22 +66,25 @@ struct SkillBaselineTests {
         let id = try #require(practice.answer?.id)
         #expect(practice.skillBaselines == nil)
         practice.sawSkillFeedback(id, games: games, analyses: jobs, now: now)
-        let first = try #require(practice.skillBaselines?.first)
-        #expect(first.pool == MaterialPool(item))
-        #expect(first.games == [item.id, boundary.id])
-        #expect(first.analyzed?.isEmpty == true)
-        #expect(first.skills.contains(.skill(.mate)) && first.skills.contains(.skill(.opening)))
-        #expect(first.engine == "Fixture" && first.detector == MaterialReview.version)
+        let rows = try #require(practice.skillBaselines)
+        #expect(rows.map(\.policy) == [1, 3])
+        #expect(rows.map(\.skills) == [[.skill(.mate)], [.skill(.opening)]])
+        for row in rows {
+            #expect(row.pool == MaterialPool(item))
+            #expect(row.games == [item.id, boundary.id])
+            #expect(row.analyzed?.isEmpty == true)
+            #expect(row.engine == "Fixture" && row.detector == MaterialReview.version)
+        }
         #expect(practice.registrations == nil)
         practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
         practice.sawSkillFeedback(id, games: games, analyses: jobs, now: now.addingTimeInterval(120))
-        #expect(practice.skillBaselines?.count == 1 && practice.skillBaselines?.first?.feedback == now)
+        #expect(practice.skillBaselines == rows)
         #expect(practice.measurements?.records.first?.gradedFeedback == now)
         var skipped = [String: Int]()
         practice.isolateInvalid(in: games.indexed, skipped: &skipped)
         #expect(skipped.isEmpty)
         practice.removeGame(boundary.id)
-        #expect(practice.skillBaselines?.first?.games == [item.id])
+        #expect(practice.skillBaselines?.map(\.games) == [[item.id], [item.id]])
         practice.removeGame(item.id)
         #expect(practice.skillBaselines?.isEmpty == true)
     }
@@ -110,7 +113,37 @@ struct SkillBaselineTests {
         #expect(practice.skillBaselines?.first?.feedback == now.addingTimeInterval(10))
     }
 
-    @Test func materialForkGetsANewAnchorWithoutResettingOpeningOrPausedFeedback() throws {
+    @Test func pausedFeedbackKeepsThePhaseRuleFromSelection() throws {
+        let item = try InsightsTests().game("1.e4 a5 2.Nf3" + InsightsTests.intoMiddlegame, id: 11, side: .black,
+                                            result: "0-1", end: now.addingTimeInterval(-300_000))
+        let ply = 19
+        let move = item.game.moves[ply]
+        var result = GameReportTests().move(played: move.uci, best: move.uci, before: 1000, after: 1000).assessment
+        result.material = MaterialReview([], .clear, "")
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: now), at: ply, in: item)
+        let jobs = [item.id: job]
+        var practice = Practice()
+        practice.start(items: [.game(item.id, ply)], minutes: 5)
+        practice.trackChanges(from: Practice(), games: [item], analyses: jobs, now: now)
+        let index = try #require(practice.currentObservation)
+        #expect(practice.measurements?.records[index].skillMethod == 3)
+        practice.display(index, position: item.game.positions[ply], games: [item], now: now, rate: 0, draw: 99)
+        let displayed = practice
+        try #require(practice.submit(move, library: [item], analyses: jobs, now: now) == true)
+        practice.trackChanges(from: displayed, games: [item], analyses: jobs, now: now)
+        let id = try #require(practice.answer?.id)
+        for method in [1, 2, 3] {
+            practice.measurements?.records[index].skillMethod = method
+            var restored = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
+            restored.sawSkillFeedback(id, games: [item], analyses: jobs, now: now)
+            let phase: Skill = method == 3 ? .middle : .opening
+            #expect(restored.measurements?.records[index].skills == [.skill(phase)])
+            #expect(restored.skillBaselines?.map(\.policy) == [method == 3 ? 3 : 1])
+        }
+    }
+
+    @Test func phaseAndMaterialForkGetSeparateAnchorsWhilePreservingLegacyFeedback() throws {
         let item = try InsightsTests().game("1.e3 Nc6 2.Qf3 Nb4 3.h3 Nxc2+ 4.Ke2 Nxa1", id: 12, side: .black,
                                             result: "0-1", end: now.addingTimeInterval(-300_000))
         let exercise = Exercise.game(item.id, 5)
@@ -138,8 +171,8 @@ struct SkillBaselineTests {
         let first = try answer(&practice)
         var fresh = practice
         fresh.sawSkillFeedback(first, games: [item], analyses: jobs, now: now)
-        #expect(fresh.skillBaselines?.map(\.policy) == [1, 2])
-        #expect(fresh.skillBaselines?.map(\.skills) == [[.skill(.opening)], [.skill(.fork)]])
+        #expect(fresh.skillBaselines?.map(\.policy) == [2, 3])
+        #expect(fresh.skillBaselines?.map(\.skills) == [[.skill(.fork)], [.skill(.opening)]])
 
         practice.measurements?.records[0].skillMethod = 1
         practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
@@ -160,10 +193,10 @@ struct SkillBaselineTests {
         practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
         #expect(practice.isolateSkillBaselines(in: [item].indexed) == 0)
         let rows = try #require(practice.skillBaselines)
-        #expect(rows.map(\.policy) == [1, 2])
+        #expect(rows.map(\.policy) == [1, 2, 3])
         #expect(rows.first == legacy)
-        #expect(rows.last?.skills == [.skill(.fork)])
-        #expect(rows.last?.feedback == now.addingTimeInterval(1))
+        #expect(rows.dropFirst().map(\.skills) == [[.skill(.fork)], [.skill(.opening)]])
+        #expect(rows.dropFirst().allSatisfy { $0.feedback == now.addingTimeInterval(1) })
     }
 
     @Test func onlyPreCommitRevealsDisqualifyFeedback() throws {
@@ -235,6 +268,45 @@ struct SkillBaselineTests {
         #expect(rows.filter { $0.pool == MaterialPool(a) }.allSatisfy { $0.games == [a.id] })
         #expect(Set(rows.flatMap(\.skills)) == [.material, .skill(.mate), .skill(.fork), .skill(.pin), .skill(.skewer), .skill(.end)])
         #expect(practice.registrations == nil && practice.attempts.isEmpty)
+    }
+
+    @Test func collectionEndgameFeedbackKeepsSeparateLegacyAndReplayBaselines() throws {
+        let board = try Position(fen: "3r2k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1")
+        let origin = ReferenceOrigin(digest: String(repeating: "a", count: 64), row: 1, ply: 0, label: "Synthetic")
+        let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
+        let choices = ["d1d8", "g1f1"].map { move in
+            Assessment(best: "d1d8", bestLine: ["d1d8"], playedLine: [move], verdict: "Fixture", detail: "",
+                       stable: true, grade: move == "d1d8" ? .sound : .miss,
+                       witness: SearchWitness(discovery: "d1d8", best: ["d1d8"], played: [move]),
+                       comparisonBudgets: MixedSearch.budgets)
+        }
+        let proof = MixedProof(kind: .tactic, choices: choices, exact: false, uniqueness: .engine(gap: 300, runner: ["g1f1"]))
+        let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture"))
+        func event(_ skill: ExampleSkill, method: Int?, delay: Double) throws -> ExampleFeedback {
+            let example = UnfamiliarExample(puzzle: puzzle, skills: [.mate, .endgame], attack: nil, rating: nil,
+                                            game: nil, phaseMethod: method)
+            try #require(example.valid)
+            var visit = ExampleVisit(ExampleInvitation(id: UUID(), example: example, skill: skill))
+            _ = try visit.answerCollection(example, move: puzzle.solution, result: nil, retry: false, now: now, context: nil)
+            let displayed = visit.recordFeedback(for: example, at: now.addingTimeInterval(delay))
+            return try #require(displayed)
+        }
+        let legacy = try event(.endgame, method: nil, delay: 4)
+        let current = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 3)
+        let earlier = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 2)
+        let mate = try event(.mate, method: SkillBaseline.phaseMethod, delay: 1)
+        #expect(legacy.method == 1 && current.method == 3 && mate.method == 1)
+        let games = [try game(7)]
+        var practice = Practice()
+        practice.sawExampleFeedback(legacy, games: games, analyses: [:])
+        practice.sawExampleFeedback(current, games: games, analyses: [:])
+        practice.sawExampleFeedback(earlier, games: games, analyses: [:], recovered: true)
+        practice.sawExampleFeedback(current, games: games, analyses: [:])
+        let rows = try #require(practice.skillBaselines)
+        #expect(rows.map(\.policy) == [1, 3])
+        #expect(rows.map(\.source) == [.unfamiliar(legacy.id), .unfamiliar(earlier.id)])
+        #expect(rows.allSatisfy { $0.skills == [.skill(.end)] })
+        #expect(rows.last?.analyzed == nil)
     }
 
     @MainActor @Test func interruptedHandoffReopensOnceAndRemovingSyncClearsPools() async throws {

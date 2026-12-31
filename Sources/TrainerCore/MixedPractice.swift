@@ -29,25 +29,22 @@ struct MixedReview: Codable, Sendable {
 }
 
 enum MixedSample {
-    static func phase(_ board: Position, ply: Int) -> Int { board.labEnding ? 2 : ply < 20 ? 0 : 1 }
-
     // Select independently of the game's continuation, result and report scores.
     // Rotate the phase receiving first priority and sample one root per phase.
     static func plies(_ item: LibraryGame, manual: Set<Exercise>) -> [Int] {
         let positions = item.game.positions
-        var phases = [[Int]](repeating: [], count: 3)
+        let order: [Skill] = [.opening, .middle, .end]
+        var phases = [Skill: [Int]]()
         for ply in item.playerPlies {
             let saved = manual.contains(.game(item.id, ply))
             guard (item.automaticPractice && ply >= 4) || saved else { continue }
-            let index = phase(positions[ply], ply: ply)
-            phases[index].append(ply)
+            phases[item.game.phases.at(ply), default: []].append(ply)
         }
         let seed = positions[0].referenceKey.reduce(0) { ($0 * 31 + Int($1)) % 65521 } +
             Int((item.imported.timeIntervalSince1970.magnitude * 1000).truncatingRemainder(dividingBy: 65521))
-        return (0..<3).compactMap { offset -> Int? in
-            let group = phases[(offset + seed) % 3]
-            guard !group.isEmpty else { return nil }
-            return group.first(where: { manual.contains(.game(item.id, $0)) }) ?? group[(seed / 3) % group.count]
+        return order.indices.compactMap { offset -> Int? in
+            guard let group = phases[order[(offset + seed) % order.count]] else { return nil }
+            return group.first(where: { manual.contains(.game(item.id, $0)) }) ?? group[(seed / order.count) % group.count]
         }
     }
 
@@ -113,7 +110,7 @@ public struct MixedDeck: Sendable {
         let exercise: Exercise
         let key: String
         let kind: MixedKind
-        let phase: Int
+        let phase: Skill
         let original: Assessment.Grade?
         let due: Date?
         let seen: Bool
@@ -145,9 +142,8 @@ public struct MixedDeck: Sendable {
                 }
                 qualified += 1
                 guard !exclusions.blockedBoards.contains(key), exercise.eligibleForStudy(in: index, analyses: analyses) else { continue }
-                let board = item.game.positions[ply]
                 picks.append(Pick(exercise: exercise, key: key, kind: proof.kind,
-                                  phase: MixedSample.phase(board, ply: ply), original: review.original,
+                                  phase: item.game.phases.at(ply), original: review.original,
                                   due: reminder?.due, seen: seen.contains(key)))
             }
         }
@@ -158,7 +154,7 @@ public struct MixedDeck: Sendable {
         // Resolve due collisions first, then vary evidence, game phase and original grade.
         // Shuffle the chosen subset separately so order never announces a particular task.
         var selected = [Pick]()
-        var kinds = [MixedKind: Int](), phases = [Int: Int](), outcomes = [Assessment.Grade?: Int]()
+        var kinds = [MixedKind: Int](), phases = [Skill: Int](), outcomes = [Assessment.Grade?: Int]()
         if let seed {
             var generator = DailyRandom(state: seed)
             picks.sort { $0.exercise.precedes($1.exercise) }

@@ -8,9 +8,9 @@ public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .opening: "First ten moves per side, excluding low material."
-        case .middle: "After move ten, before low material."
-        case .end: "Both sides together have at most 20 points of non-pawn material."
+        case .opening: "Early moves, before pieces are developed, traded or in close contact."
+        case .middle: "Starts once either side has developed most of its pieces, several have been traded, or the two sides are in close contact."
+        case .end: "Starts when six or fewer queens, rooks, bishops and knights are left in total."
         case .check: "You had a choice of moves to get out of check."
         case .fork: "One piece threatens two non-pawn targets and wins material in both searches."
         case .pin: "A piece shields its king or a more valuable piece. Both searches show a gain from the pin."
@@ -24,7 +24,9 @@ public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
 /// An available tactic might be unsound. Only recommend the checked engine line.
 struct TacticalProbe {
     let options: [Skill: [Move]]
-    static func phase(_ board: Position, ply: Int) -> Skill {
+
+    // Keep the original test for saved puzzle proofs and turns selected before game phases.
+    static func legacyPhase(_ board: Position, ply: Int) -> Skill {
         withUnsafeBytes(of: board.native.state.pieces) { pieces in
             var material = 0
             for piece in pieces {
@@ -55,10 +57,10 @@ struct TacticalProbe {
         return moves.first { $0.from == from && $0.to == to && $0.promotion?.asciiValue == promotion }
     }
 
-    init(_ board: Position, ply: Int, includeMotifs: Bool = true, candidate: String? = nil) {
+    init(_ board: Position, phase: Skill, includeMotifs: Bool = true, candidate: String? = nil) {
         let moves = board.legalMoves
         guard moves.count > 1 else { options = [:]; return }
-        var result: [Skill: [Move]] = [Self.phase(board, ply: ply): []]
+        var result: [Skill: [Move]] = [phase: []]
         if board.inCheck { result[.check] = [] }
         guard includeMotifs else { options = result; return }
         // Keep every exact mate, even when the saved choice was a different move.
@@ -148,12 +150,13 @@ public struct SkillReport: Sendable {
     /// Use the same evidence at feedback time and in Progress. Exact mating
     /// moves can appear for inspection even without a graded engine choice.
     static func examples(item: LibraryGame, ply: Int, analyses: [String: GameAnalysis],
-                         includeMotifs: Bool = true) -> [Skill: SkillExample] {
+                         includeMotifs: Bool = true, legacyPhase: Bool = false) -> [Skill: SkillExample] {
         guard item.game.moves.indices.contains(ply), item.game.positions[ply].turn == item.side,
               let job = analyses[item.id], !job.disputed(ply), let review = job.results[ply] else { return [:] }
         let moment = GameMoment(item: item, ply: ply)
         let board = moment.position
-        var options = TacticalProbe(board, ply: ply, includeMotifs: includeMotifs,
+        let phase = legacyPhase ? TacticalProbe.legacyPhase(board, ply: ply) : item.game.phases.at(ply)
+        var options = TacticalProbe(board, phase: phase, includeMotifs: includeMotifs,
                                     candidate: review.assessment.best).options
         let line = review.assessment.mateOpportunity
         if includeMotifs, !options.isEmpty, options[.mate] == nil, let line, board.isMatingLine(line),

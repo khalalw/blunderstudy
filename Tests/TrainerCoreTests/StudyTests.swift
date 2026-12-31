@@ -5,6 +5,21 @@ import Foundation
 struct StudyTests {
     let fixture = ThinkingTests()
 
+    @Test func linkedStudyInheritsTheGamePhaseUnlessLabeled() async throws {
+        let item = try InsightsTests().game("1.e4 b5 2.d3 h5 3.g4 f5 4.e5", id: 5)
+        let study = try #require(Study(item: item, ply: 7, title: "Pawn advance"))
+        var practice = Practice()
+        practice.notebook = [study]
+        var query = LabSearch()
+        query.phase = .middlegame
+        let games = [item.id: item]
+        #expect(try await practice.searchStudies(query, games: games).map(\.id) == [study.id])
+        practice.notebook?[0].metadata.phase = .opening
+        #expect(try await practice.searchStudies(query, games: games).isEmpty)
+        query.phase = .opening
+        #expect(try await practice.searchStudies(query, games: games).map(\.id) == [study.id])
+    }
+
     func play(_ line: String, _ study: inout Study, _ item: LibraryGame) throws {
         for san in line.split(separator: " ") {
             let move = try #require(study.position(in: item)?.parse(String(san)))

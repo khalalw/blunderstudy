@@ -76,9 +76,10 @@ struct RecurringThemeTests {
         for i in 0..<14 {
             let white = ["a3", "a4", "b3"][i / 5]
             let black = ["a6", "a5", "b6", "b5", "c5"][i % 5]
-            let moves = "1.e4 f6 2.\(white) \(black) 3.h3 Nc6 4.Rh2 Nb8 5.h4 Nc6 6.Rh1 Nb8" +
-                " 7.Nc3 Nc6 8.Nb1 Nb8 9.Be2 Nc6 10.Bf1 g5 11.Qh5#"
+            let moves = "1.e4 f6 2.\(white) \(black) 3.h3 Nc6 4.Rh2 Nb8 5.h4 Nc6 6.Nh3 Nb8" +
+                " 7.Nc3 Nc6 8.d4 Nb8 9.Bd2 Nc6 10.Bc4 g5 11.Qh5#"
             let item = try InsightsTests().game(moves, id: i, end: now.addingTimeInterval(Double(i - 20)))
+            try #require(item.game.phases.at(4) == .opening && item.game.phases.at(20) == .middle)
             var job = GameAnalysis(item)
             let miss = i < 4 || i == 12
             var opening = GameReportTests().move(played: "h2h3", best: miss ? "b1c3" : "h2h3",

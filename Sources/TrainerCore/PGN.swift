@@ -11,6 +11,7 @@ public struct Game: Identifiable, Sendable {
     public fileprivate(set) var openingName: String?
     /// The initial position is index zero. Each move adds one position.
     public let positions: [Position]
+    public let phases: GamePhases
     public let moves: [Move]
     public let san: [String]
     /// Remaining clock text following each main-line move. Missing data stays nil.
@@ -265,7 +266,7 @@ private struct Reader {
             }
             return position
         }
-        return Game(id: record.id, raw: record.raw, tags: record.tags, positions: positions,
+        return Game(id: record.id, raw: record.raw, tags: record.tags, positions: positions, phases: GamePhases(positions),
                     moves: moves, san: san, clocks: record.clocks, pgnFinish: Self.finishDate(record.tags))
     }
 

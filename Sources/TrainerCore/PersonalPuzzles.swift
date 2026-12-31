@@ -85,7 +85,7 @@ public struct PersonalPuzzles: Sendable {
                         guard result.winsHangingPiece(on: root, previous: ply > 0 ? item.game.positions[ply - 1] : nil) else { continue }
                     } else if skill == .endgame {
                         guard !practice.contested(.skill(.end), at: exercise),
-                              TacticalProbe.phase(root, ply: ply) == .end else { continue }
+                              item.game.phases.at(ply) == .end else { continue }
                     } else if let motif = skill.motif {
                         let moment = GameMoment(item: item, ply: ply)
                         guard !practice.contested(.skill(motif), at: exercise),

@@ -75,7 +75,7 @@ public struct TimeInsights: Sendable {
             for reading in TimeUse(item).discretionary.reversed() {
                 let ply = reading.id
                 let moment = GameMoment(item: item, ply: ply)
-                let stage = TacticalProbe.phase(moment.position, ply: ply)
+                let stage = item.game.phases.at(ply)
                 guard phase == nil || stage == phase else { continue }
                 // A valid pre-move clock can survive a missing final increment.
                 guard let time = metric == .remaining ? reading.before : reading.charged,

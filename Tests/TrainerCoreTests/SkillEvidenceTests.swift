@@ -2,6 +2,13 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
+// Old probe fixtures describe a single position without a game history.
+extension TacticalProbe {
+    init(_ board: Position, ply: Int, candidate: String? = nil) {
+        self.init(board, phase: Self.legacyPhase(board, ply: ply), candidate: candidate)
+    }
+}
+
 struct SkillEvidenceTests {
     @Test func visibleMateRequiresAStableWitnessToCountAsAnEngineChoice() throws {
         let item = try InsightsTests().game("1.f3 e5 2.g4 Qh4#", id: 1, side: .black, result: "0-1")
@@ -52,12 +59,39 @@ struct SkillEvidenceTests {
         #expect((TacticalProbe(positions[3], ply: 8).options[.mate]?.count ?? 0) > 1)
     }
 
-    @Test func phaseCountsBothColorsAtMaterialAndPlyBoundaries() throws {
+    @Test func legacyPuzzlePhaseCountsBothColorsAtMaterialAndPlyBoundaries() throws {
         let twenty = try Position(fen: "4k2r/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
         let twentyOne = try Position(fen: "1n2k1b1/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
-        #expect(TacticalProbe.phase(twenty, ply: 19) == .end)
-        #expect(TacticalProbe.phase(twenty, ply: 20) == .end)
-        #expect(TacticalProbe.phase(twentyOne, ply: 19) == .opening)
-        #expect(TacticalProbe.phase(twentyOne, ply: 20) == .middle)
+        #expect(TacticalProbe.legacyPhase(twenty, ply: 19) == .end)
+        #expect(TacticalProbe.legacyPhase(twenty, ply: 20) == .end)
+        #expect(TacticalProbe.legacyPhase(twentyOne, ply: 19) == .opening)
+        #expect(TacticalProbe.legacyPhase(twentyOne, ply: 20) == .middle)
+    }
+
+    @Test func phaseUsesThePositionBeforeTheMoveAndRetainsEarlierCorrections() throws {
+        let line = "1.e4 a5 2.Nf3" + InsightsTests.intoMiddlegame
+        for ply in [18, 19] {
+            let side: BoardPerspective = ply == 18 ? .white : .black
+            let item = try InsightsTests().game(line, id: ply, side: side)
+            let move = item.game.moves[ply].uci
+            var job = GameAnalysis(item)
+            try job.record(GameReportTests().move(played: move, best: move, before: 1100, after: 1100), at: ply, in: item)
+            let jobs = [item.id: job]
+            let phase: Skill = ply == 18 ? .opening : .middle
+            let rows = SkillReport.examples(item: item, ply: ply, analyses: jobs, includeMotifs: false)
+            let exercise = Exercise.game(item.id, ply)
+            #expect(rows.count == 1 && rows[phase]?.id == exercise)
+
+            var practice = Practice()
+            practice.toggleFinding(.skill(.opening), at: exercise)
+            let report = SkillReport(items: [item], analyses: jobs, practice: practice)
+            #expect(report.patterns.first { $0.id == .skill(phase) }?.disputed == 1)
+            #expect(report.groups.first { $0.id == phase }?.resolved == 0)
+            #expect(!practice.contested(.skill(.check), at: exercise))
+            practice.toggleFinding(.skill(phase), at: exercise)
+            #expect(!practice.contested(.skill(.opening), at: exercise))
+            let restored = SkillReport(items: [item], analyses: jobs, practice: practice)
+            #expect(restored.groups.first { $0.id == phase }?.resolved == 1)
+        }
     }
 }

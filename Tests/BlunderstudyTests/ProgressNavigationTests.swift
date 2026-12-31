@@ -250,8 +250,10 @@ struct ProgressNavigationTests {
             try await host.waitForUI { chance() != nil }
             #expect(workspace.isEmpty)
 
+            window.setContentSize(NSSize(width: 760, height: 840))
             try await select("Opening stats")
             _ = try await require("Opening performance")
+            _ = try await require("Review Beta, Undated, After 2… Qh4#, Ended in opening, Loss")
             func explore() -> AnyObject? {
                 host.visibleControls { $0.hasPrefix("Explore ") && $0.contains("as White") }.first
             }
@@ -265,6 +267,49 @@ struct ProgressNavigationTests {
             try await host.waitForUI { explore() != nil }
             #expect(workspace.isEmpty)
 
+            // The same miss can leave White better, equal or worse in these synthetic reviews.
+            var games = [LibraryGame](), reviews = [GameAnalysis]()
+            for (opponent, reply, score) in [("Gamma", "g5", 1200), ("Delta", "Nf3", 1000), ("Epsilon", "gxf5", 800)] {
+                let opening = """
+                [White "Alpha"]
+                [Black "\(opponent)"]
+                [Result "1-0"]
+
+                1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.\(reply) 1-0
+                """
+                let replay = try #require(PGN.parse(Data(opening.utf8)).games.first)
+                let item = LibraryGame(game: replay, side: .white, imported: .distantPast)
+                var openingJob = GameAnalysis(item)
+                try openingJob.record(miss("e4e5", best: "g4f5", from: 1900, to: score), at: 6, in: item)
+                games.append(item)
+                reviews.append(openingJob)
+            }
+            library.confirmImport(games)
+            library.checkpoint(reviews)
+            window.setContentSize(NSSize(width: 760, height: 1000))
+            func summary() -> AnyObject? {
+                host.visibleControls {
+                    $0.contains("3 evaluated after the opening, 1 better, 1 equal, 1 worse") &&
+                        $0.contains("missed 3 of 3 graded opening choices")
+                }.first
+            }
+            try await host.waitForUI { summary() != nil }
+            try #require(summary()?.accessibilityPerformPress?() == true)
+            _ = try await require("Review Delta, Undated, After 4. e5, Equal, Win")
+            _ = try await require("Review Epsilon, Undated, After 4. e5, Worse, Win")
+
+            // Once the details are below the fold, pressing the same row must reveal them again.
+            window.setContentSize(NSSize(width: 760, height: 510))
+            let recurring = "Review before 4. e5 · missed in 3 games"
+            try await host.waitForUI { summary() != nil && host.visibleControls(named: recurring).isEmpty }
+            try #require(summary()?.accessibilityPerformPress?() == true)
+            try await host.waitForUI { !host.visibleControls(named: recurring).isEmpty }
+            window.setContentSize(NSSize(width: 760, height: 1000))
+            try await press("Review Gamma, Undated, After 4. e5, Better, Win")
+            _ = try await require("e5, White Pawn")
+            _ = try await require("b8, Black Knight")
+            try await press("Back to Insights")
+            try await host.waitForUI { explore() != nil }
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")

@@ -11,6 +11,30 @@ Blunderstudy’s own code is offered under [GNU GPL version 3 or later](LICENSE)
 - **Move review.** `Sources/TrainerCore/ReviewQuality.swift` adapts the [LichessNeo v0.2.537 review judge](https://github.com/theophile-wallez/LichessNeo/tree/d9f1ca20037cb295eb2db6da43faf04a9792ec67/src/page/review/judge) to Swift. Copyright (c) 2026 Théophile Wallez. The [MIT notice](https://github.com/theophile-wallez/LichessNeo/blob/d9f1ca20037cb295eb2db6da43faf04a9792ec67/LICENSE) in `Pieces/LichessNeo-LICENSE.txt` covers this adaptation’s source and the WebP artwork below. These credits refer only to that revision.
 - **System libraries.** The app uses macOS frameworks and the system SQLite library through `CSQLite`. SQLite’s authors [dedicated the deliverable code to the public domain](https://www.sqlite.org/copyright.html). The app ships no separate SQLite binary.
 
+- **Game phases.** `Sources/TrainerCore/GamePhases.swift` adapts the [scalachess 18.1.1 divider](https://github.com/lichess-org/scalachess/blob/18.1.1/core/src/main/scala/Divider.scala) to Swift. The [MIT notice](https://github.com/lichess-org/scalachess/blob/18.1.1/LICENSE) follows.
+
+    Copyright (c) 2012-2014 Thibault Duplessis
+
+    The MIT license
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is furnished
+    to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
 ## Included positions and data
 
 - `Samples.swift` contains 12 examples and explanations authored for Blunderstudy. The book lines in `ReviewQuality.swift` come from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings#copyright), selected by LichessNeo, [CC0 1.0](Licenses/CC0-1.0.txt).

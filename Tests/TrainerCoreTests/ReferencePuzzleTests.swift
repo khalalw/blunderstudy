@@ -15,9 +15,11 @@ struct ReferencePuzzleTests {
 
     private func fixture() throws -> (ReferenceCandidate, ReferencePuzzle) {
         let candidate = try mate()
-        let board = candidate.line.board
-        let root = "d8h4"
-        let other = "b8c6"
+        #expect(candidate.line.board.turn == .black && candidate.origin.ply == 3)
+        return (candidate, try puzzle(candidate, root: "d8h4", other: "b8c6"))
+    }
+
+    private func puzzle(_ candidate: ReferenceCandidate, root: String, other: String) throws -> ReferencePuzzle {
         func result(_ move: String) -> Assessment {
             Assessment(best: root, bestLine: [root], playedLine: [move], verdict: "Fixture", detail: "",
                        stable: true, grade: move == root ? .sound : .miss,
@@ -27,11 +29,24 @@ struct ReferencePuzzleTests {
         var proof = MixedProof(kind: .tactic, choices: [result(root), result(other)], exact: false)
         #expect(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture") == nil)
         proof.uniqueness = .engine(gap: 300, runner: [other])
-        #expect(board.turn == .black && candidate.origin.ply == 3)
         let puzzle = try #require(ReferencePuzzle(candidate: candidate, proof: proof, engine: "Fixture"))
         let ambiguous = MixedProof(kind: .plans, choices: proof.choices, exact: false, uniqueness: proof.uniqueness)
         #expect(ReferencePuzzle(candidate: candidate, proof: ambiguous, engine: "Fixture") == nil)
-        return (candidate, puzzle)
+        return puzzle
+    }
+
+    @Test func newCollectionEndgameCarriesItsVerificationRule() async throws {
+        let board = try Position(fen: "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQkq - 0 1")
+        let origin = ReferenceOrigin(digest: digest, row: 1, ply: 0, label: "Synthetic")
+        let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
+        let puzzle = try puzzle(candidate, root: "e2e4", other: "d2d4")
+        let example = try #require(try await puzzle.collectionExample(executable: URL(filePath: "/unused"),
+                                                                      worker: EngineWorker(), check: {}))
+        #expect(example.skills == [.endgame])
+        let restored = try JSONDecoder().decode(UnfamiliarExample.self, from: JSONEncoder().encode(example))
+        #expect(restored.valid)
+        let legacy = UnfamiliarExample(puzzle: puzzle, skills: [.endgame], attack: nil, rating: nil, game: nil)
+        #expect(!legacy.valid)
     }
 
     @Test func knownLossIsWithheldWithoutInvalidatingStoredReferenceHistory() throws {
