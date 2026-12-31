@@ -310,6 +310,27 @@ struct ProgressNavigationTests {
             _ = try await require("b8, Black Knight")
             try await press("Back to Insights")
             try await host.waitForUI { explore() != nil }
+            try await select("Compare")
+            _ = try await require("Miss rate")
+            func sampled() -> AnyObject? {
+                host.visibleControls { $0.hasPrefix("Review 4. e5 against Gamma") }.first
+            }
+            try await host.waitForUI { sampled() != nil }
+            try #require(sampled()?.accessibilityPerformPress?() == true)
+            _ = try await require("e5, White Pawn")
+            try #require(window.performKeyEquivalent(with: escape))
+            try await host.waitForUI { workspace.isEmpty && host.segments(containing: "Game flow") != nil }
+            try await select("Game flow")
+            let transition = "Review Opening after 4. e5 against Gamma, Better"
+            _ = try await require(transition)
+            try await select("Lost edges")
+            try await host.waitForUI { host.visibleControls(named: transition).isEmpty }
+            try await select("Games")
+            try await press(transition)
+            _ = try await require("b8, Black Knight")
+            _ = try await require("e5, White Pawn")
+            try await press("Back to Insights")
+            try await host.waitForUI { workspace.isEmpty && host.segments(containing: "Lost edges") != nil }
             try await press("Skills")
             try await press("Explore decisions")
             _ = try await require("Decision patterns")
@@ -345,6 +366,7 @@ struct ProgressNavigationTests {
             _ = try await require("Insights hidden")
             #expect(position() == nil && example() == nil)
             #expect(host.segments(containing: "Opening stats") == nil)
+            #expect(host.segments(containing: "Compare") == nil)
         }
     }
 

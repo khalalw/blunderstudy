@@ -34,13 +34,13 @@ struct ReportsView: View {
                     if section == .insights {
                         SegmentedChoice(title: "Insight", selection: $insight,
                                         options: [("Time", .time), ("Conversion", .conversion), ("Tactics", .tactics),
-                                                  ("Opening stats", .openings)]).fixedSize()
+                                                  ("Opening stats", .openings), ("Compare", .compare)]).fixedSize()
                     }
                     Picker("Games", selection: Binding(get: { current }, set: { selection = $0 })) {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
                     }.labelsHidden()
                     Spacer()
-                    if section != .reports {
+                    if section != .reports && !(section == .insights && insight == .compare) {
                         Picker("Period", selection: $days) {
                             ForEach([7, 30, 90], id: \.self) { Text("\($0) days").tag($0) }
                             Text("All time").tag(0)
