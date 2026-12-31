@@ -2,6 +2,13 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
+// Old probe fixtures describe a single position without a game history.
+extension TacticalProbe {
+    init(_ board: Position, ply: Int, candidate: String? = nil) {
+        self.init(board, phase: Self.legacyPhase(board, ply: ply), candidate: candidate)
+    }
+}
+
 struct SkillEvidenceTests {
     @Test func visibleMateRequiresAStableWitnessToCountAsAnEngineChoice() throws {
         let item = try InsightsTests().game("1.f3 e5 2.g4 Qh4#", id: 1, side: .black, result: "0-1")
@@ -55,10 +62,10 @@ struct SkillEvidenceTests {
     @Test func legacyPuzzlePhaseCountsBothColorsAtMaterialAndPlyBoundaries() throws {
         let twenty = try Position(fen: "4k2r/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
         let twentyOne = try Position(fen: "1n2k1b1/8/8/8/8/8/8/QN2K1B1 w - - 0 1")
-        #expect(TacticalProbe.phase(twenty, ply: 19) == .end)
-        #expect(TacticalProbe.phase(twenty, ply: 20) == .end)
-        #expect(TacticalProbe.phase(twentyOne, ply: 19) == .opening)
-        #expect(TacticalProbe.phase(twentyOne, ply: 20) == .middle)
+        #expect(TacticalProbe.legacyPhase(twenty, ply: 19) == .end)
+        #expect(TacticalProbe.legacyPhase(twenty, ply: 20) == .end)
+        #expect(TacticalProbe.legacyPhase(twentyOne, ply: 19) == .opening)
+        #expect(TacticalProbe.legacyPhase(twentyOne, ply: 20) == .middle)
     }
 
     @Test func phaseUsesThePositionBeforeTheMoveAndRetainsEarlierCorrections() throws {

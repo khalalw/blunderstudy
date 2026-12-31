@@ -26,7 +26,7 @@ struct TacticalProbe {
     let options: [Skill: [Move]]
 
     // Keep the original test for saved puzzle proofs and turns selected before game phases.
-    static func phase(_ board: Position, ply: Int) -> Skill {
+    static func legacyPhase(_ board: Position, ply: Int) -> Skill {
         withUnsafeBytes(of: board.native.state.pieces) { pieces in
             var material = 0
             for piece in pieces {
@@ -55,10 +55,6 @@ struct TacticalProbe {
         guard let from = square(0), let to = square(2) else { return nil }
         let promotion = bytes.count == 5 ? bytes[4] : nil
         return moves.first { $0.from == from && $0.to == to && $0.promotion?.asciiValue == promotion }
-    }
-
-    init(_ board: Position, ply: Int, includeMotifs: Bool = true, candidate: String? = nil) {
-        self.init(board, phase: Self.phase(board, ply: ply), includeMotifs: includeMotifs, candidate: candidate)
     }
 
     init(_ board: Position, phase: Skill, includeMotifs: Bool = true, candidate: String? = nil) {
@@ -159,7 +155,7 @@ public struct SkillReport: Sendable {
               let job = analyses[item.id], !job.disputed(ply), let review = job.results[ply] else { return [:] }
         let moment = GameMoment(item: item, ply: ply)
         let board = moment.position
-        let phase = legacyPhase ? TacticalProbe.phase(board, ply: ply) : item.game.phases.at(ply)
+        let phase = legacyPhase ? TacticalProbe.legacyPhase(board, ply: ply) : item.game.phases.at(ply)
         var options = TacticalProbe(board, phase: phase, includeMotifs: includeMotifs,
                                     candidate: review.assessment.best).options
         let line = review.assessment.mateOpportunity

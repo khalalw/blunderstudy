@@ -152,7 +152,7 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
             guard phaseMethod == SkillBaseline.phaseMethod, skills.contains(.endgame) else { return false }
             phase = GamePhases(puzzle.line.boards).at(ply)
         } else {
-            phase = TacticalProbe.phase(puzzle.board, ply: ply)
+            phase = TacticalProbe.legacyPhase(puzzle.board, ply: ply)
         }
         let probe = TacticalProbe(puzzle.board, phase: phase, candidate: puzzle.best)
         return (probe.options[.mate]?.count ?? 0) < 2 && skills.allSatisfy { Self.matches($0, puzzle, probe, attack) }
