@@ -73,12 +73,11 @@ extension EndgameTables {
     }
 
     public func confirmedChoices(items: [LibraryGame], analyses: [String: GameAnalysis],
-                                 includeContinuations: Bool = false, bothSides: Bool = false,
-                                 openingOnly: Bool = false) -> Set<Exercise> {
+                                 includeContinuations: Bool = false, bothSides: Bool = false) -> Set<Exercise> {
         var verified = Set<Exercise>()
         for item in items {
             guard let job = analyses[item.id], let endings = job.endings else { continue }
-            for ply in endings.keys where !openingOnly || item.game.phases.at(ply) == .opening {
+            for ply in endings.keys {
                 if Task.isCancelled { return [] }
                 // A capture can enter the tables from a six-piece position.
                 guard bothSides || job.results[ply] != nil, let ending = job.ending(at: ply),

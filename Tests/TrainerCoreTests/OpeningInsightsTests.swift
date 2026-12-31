@@ -61,36 +61,129 @@ struct OpeningInsightsTests {
         #expect(row.wins == 1 && row.short == 1 && row.evaluated == 0)
         #expect(row.graded == 1 && row.misses == 1)
         let example = try #require(row.examples.first)
-        #expect(example.endedEarly && example.better == nil && example.review?.ply == 30)
+        #expect(example.endedEarly && example.balance == nil && example.review?.ply == 30)
+    }
+
+    // Both comparisons are from the mover's perspective. Give the alternative and
+    // played move distinct scores to catch using the wrong side of the boundary.
+    private func review(_ item: LibraryGame, at ply: Int, best: (Int, Int) = (200, 200),
+                        played: (Int, Int) = (-200, -200)) throws -> ReviewedMove {
+        let move = item.game.moves[ply]
+        let other = try #require(item.game.positions[ply].legalMoves.first { $0 != move })
+        func standing(_ top: Int, _ actual: Int) throws -> ReviewStanding {
+            let a = try #require(SearchLine("info depth 18 score cp \(top) wdl 300 700 0 pv \(other.uci)"))
+            let b = try #require(SearchLine("info depth 18 score cp \(actual) wdl 0 700 300 pv \(move.uci)"))
+            return ReviewStanding(Comparison(best: a, played: b, practiceTolerance: false))
+        }
+        var result = GameReportTests().move(played: move.uci, best: other.uci, before: 1300, after: 700).assessment
+        result.reviewEvidence = try ReviewEvidence(early: standing(best.0, played.0), late: standing(best.1, played.1),
+                                                   playedWasBest: false)
+        return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+    }
+
+    private func row(_ item: LibraryGame, _ job: GameAnalysis, practice: Practice = Practice()) async throws -> OpeningInsights.Row {
+        let report = await OpeningInsights(items: [item], analyses: [item.id: job], practice: practice,
+                                           pool: MaterialPool(item))
+        return try #require(report.rows.first)
+    }
+
+    @Test(arguments: [BoardPerspective.white, .black], [BoardPerspective.white, .black])
+    func playedCentipawnsUseThePlayersPerspectiveBeforeResolvingDisagreement(
+        mover: BoardPerspective, side: BoardPerspective
+    ) async throws {
+        let line = mover == .white ? "1.e4 b5 2.d3 h5 3.g4 f5 4.e5" : nimzo
+        let item = try InsightsTests().game(line, id: 1, side: side)
+        let ply = mover == .white ? 6 : 13
+        try #require(item.game.phases.openingEnd == ply + 1)
+        let sign = mover == side ? 1 : -1
+        let cases: [(Int, Int, OpeningInsights.Balance?)] = [
+            (50, 50, .better), (0, 0, .equal), (-50, -50, .worse), (-49, 49, .equal),
+            (49, 50, nil), (50, 49, nil), (-50, 50, nil), (-49, -50, .worse), (-50, -49, .equal)
+        ]
+        for (early, late, expected) in cases {
+            var job = GameAnalysis(item)
+            let move = try review(item, at: ply, played: (early * sign, late * sign))
+            if mover == side { try job.record(move, at: ply, in: item) }
+            else { try job.recordReply(move, at: ply, in: item) }
+            let result = try await row(item, job)
+            #expect(result.examples.first?.balance == expected, "early \(early), late \(late)")
+            #expect(result.evaluated == (expected == nil ? 0 : 1))
+            #expect(result.short == 0 && result.examples.first?.review?.ply == ply)
+            if mover == .black {
+                #expect(result.name == "Nimzo-Indian Defense" && result.path == item.game.moves)
+            }
+        }
     }
 
     @Test(arguments: [BoardPerspective.white, .black])
-    func playedCentipawnsMustAgreeOnThePlayersEdge(mover: BoardPerspective) async throws {
-        let line = mover == .white ? "1.e4 b5 2.d3 h5 3.g4 f5 4.e5" : nimzo
-        let item = try InsightsTests().game(line, id: 1)
-        let ply = mover == .white ? 6 : 13
-        try #require(item.game.phases.openingEnd == ply + 1)
-        let played = item.game.moves[ply].uci
-        func standing(_ cp: Int) throws -> ReviewStanding {
-            let score = mover == .white ? cp : -cp
-            let move = try #require(SearchLine("info depth 18 score cp \(score) wdl 100 800 100 pv \(played)"))
-            return ReviewStanding(Comparison(best: move, played: move, practiceTolerance: false))
-        }
-        for (early, late, evaluated, better) in [(50, 60, 1, 1), (49, 50, 0, 0), (49, 0, 1, 0)] {
+    func playerOnlyReviewsUseBestScoresOnTheFirstMiddlegameBoard(side: BoardPerspective) async throws {
+        let moves = side == .white ? "\(nimzo) O-O" : "1.e4 Nf6 2.a4 a5 3.d4 c5 4.f4 g5 5.e5 Ng8"
+        let item = try InsightsTests().game(moves, id: 1, side: side)
+        let next = try #require(item.game.phases.openingEnd)
+        try #require(item.game.positions[next].turn == side && next == item.game.moves.count - 1)
+        let cases: [(Int, Int, OpeningInsights.Balance?)] = [
+            (50, 60, .better), (50, 49, nil), (-49, -50, .worse), (-50, -49, .equal)
+        ]
+        for (early, late, expected) in cases {
             var job = GameAnalysis(item)
-            var result = GameReportTests().move(played: played, best: played, before: 1000, after: 1000).assessment
-            result.reviewEvidence = try ReviewEvidence(early: standing(early), late: standing(late), playedWasBest: true)
-            let review = ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
-            if mover == .white { try job.record(review, at: ply, in: item) }
-            else { try job.recordReply(review, at: ply, in: item) }
-            let report = await OpeningInsights(items: [item], analyses: [item.id: job], practice: Practice(),
-                                               pool: MaterialPool(item))
-            let row = try #require(report.rows.first)
-            #expect(row.evaluated == evaluated && row.better == better)
-            #expect(row.short == 0 && row.examples.first?.review?.ply == ply)
-            if mover == .black {
-                #expect(row.name == "Nimzo-Indian Defense" && row.path == item.game.moves)
-            }
+            try job.record(review(item, at: next, best: (early, late)), at: next, in: item)
+            let result = try await row(item, job)
+            #expect(result.examples.first?.balance == expected, "early \(early), late \(late)")
+            #expect(result.examples.first?.review?.ply == next - 1)
+            #expect(result.graded == 0 && result.misses == 0)
+        }
+
+        var job = GameAnalysis(item)
+        try job.record(review(item, at: next), at: next, in: item)
+        var practice = Practice()
+        practice.toggleFinding(.skill(.middle), at: .game(item.id, next))
+        #expect(try await row(item, job, practice: practice).evaluated == 0)
+
+        // A split on the opponent's edge leaves the primary review unusable.
+        let split = try review(item, at: next - 1, played: (-50, -49))
+        try job.recordReply(split, at: next - 1, in: item)
+        #expect(try await row(item, job).better == 1)
+        // A usable played score takes priority even when the next review disagrees.
+        let confirmed = try review(item, at: next - 1, played: (50, 50))
+        try job.recordReply(confirmed, at: next - 1, in: item)
+        #expect(try await row(item, job).worse == 1)
+    }
+
+    @Test func unstableOrDisputedNextMoveCannotSupplyTheOpeningBalance() async throws {
+        let item = try InsightsTests().game("1.e4 Nf6 2.a4 a5 3.d4 c5 4.f4 g5 5.e5 Ng8", id: 1, side: .black)
+        let next = try #require(item.game.phases.openingEnd)
+        var job = GameAnalysis(item)
+        var unstable = try review(item, at: next).assessment
+        unstable.scores = .init(earlyBest: 999, earlyPlayed: 700, best: 1300, played: 700, agreed: true)
+        try job.record(.init(assessment: unstable, engine: "Fixture", checked: .now), at: next, in: item)
+        #expect(try await row(item, job).evaluated == 0)
+
+        // White's pawn push attacked the knight on f6.
+        let board = item.game.positions[next]
+        let targets = board.newTargets(after: item.game.positions[next - 1])
+        try #require(!targets.isEmpty)
+        var valid = try review(item, at: next).assessment
+        valid.material = MaterialReview(targets, .uncertain, "Fixture")
+        try job.record(.init(assessment: valid, engine: "Fixture", checked: .now), at: next, in: item)
+        #expect(try await row(item, job).better == 1)
+        job.toggleDispute(next)
+        try #require(job.disputed(next))
+        #expect(try await row(item, job).evaluated == 0)
+    }
+
+    @Test func legacyBestScoresResolveOnlyEqualAndWorseSplits() async throws {
+        let item = try InsightsTests().game("\(nimzo) O-O", id: 1)
+        let next = try #require(item.game.phases.openingEnd)
+        let cases: [(Int, Int, OpeningInsights.Balance?)] = [
+            (1150, 1150, .better), (1149, 1150, nil), (851, 850, .worse), (850, 851, .equal)
+        ]
+        for (early, late, expected) in cases {
+            var job = GameAnalysis(item)
+            var result = GameReportTests().move(played: "e1g1", best: "a2a3", before: late, after: 500).assessment
+            result.scores = .init(earlyBest: early, earlyPlayed: 500, best: late, played: 500, agreed: true)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: next, in: item)
+            let report = try await row(item, job)
+            #expect(report.examples.first?.balance == expected, "early \(early), late \(late)")
         }
     }
 
@@ -121,15 +214,17 @@ struct OpeningInsightsTests {
         let full = try await row()
         #expect(full.games == 10 && full.draws == 1 && full.score == (side == .white ? 0.65 : 0.35))
         #expect(full.evaluated == 10 && full.better == (side == .white ? 2 : 4))
+        #expect(full.equal == 4 && full.worse == (side == .white ? 4 : 2))
         #expect(full.betterRate == (side == .white ? 0.2 : 0.4))
+        #expect(full.worseRate == (side == .white ? 0.4 : 0.2))
         #expect(full.misses == (side == .white ? 0 : 10))
         items.removeLast()
         let thin = try await row()
-        #expect(thin.score == nil && thin.betterRate == nil)
+        #expect(thin.score == nil && thin.betterRate == nil && thin.worseRate == nil)
         items.append(try fixture.game("1.d4 Nf6 2.c4 e6 3.Nc3 Bb4", id: 20, side: side, result: "0-1"))
         let short = try await row()
         #expect(short.games == 10 && short.score == full.score && short.short == 1)
-        #expect(short.evaluated == 9 && short.betterRate == nil)
+        #expect(short.evaluated == 9 && short.betterRate == nil && short.worseRate == nil)
     }
 
     @Test func repeatedPositionsWithinGamesAndDisputedCheckpoints() async throws {
@@ -152,6 +247,42 @@ struct OpeningInsightsTests {
         let row = try #require(report.rows.first)
         #expect(row.games == 2 && row.evaluated == 0 && row.misses == 4 && row.recurring.isEmpty)
         #expect(row.examples.first?.review?.ply == 41)
+    }
+
+    @Test func recurringMissSpansOpeningsWithAnExampleFromEachFamily() async throws {
+        let fixture = InsightsTests()
+        let italian = "1.e4 e5 2.Nf3 Nc6 3.Bc4"
+        let items = try [fixture.game(italian, id: 1), fixture.game(italian, id: 2),
+                         fixture.game("1.e4 e5 2.Nf3 Nc6 3.Bb5", id: 3),
+                         fixture.game("1.e4 e5 2.Nc3", id: 4)]
+        var jobs = [String: GameAnalysis]()
+        for item in items {
+            var job = GameAnalysis(item)
+            let move = item.game.moves[2].uci
+            try job.record(GameReportTests().move(played: move, best: "d2d4", before: 1200, after: 500),
+                           at: 2, in: item)
+            jobs[item.id] = job
+        }
+        var practice = Practice()
+        func report() async -> OpeningInsights {
+            await OpeningInsights(items: items + [items[0]], analyses: jobs, practice: practice,
+                                  pool: MaterialPool(items[0]))
+        }
+        let rows = await report().rows
+        #expect(rows.count == 3)
+        for name in ["Italian Game", "Ruy Lopez"] {
+            let row = try #require(rows.first { $0.name == name })
+            #expect(row.recurring.count == 1)
+            let miss = try #require(row.recurring.first)
+            #expect(miss.games == 3 && miss.example.ply == 2)
+            #expect(row.examples.contains { $0.id == miss.example.item.id })
+        }
+        // Nc3 is a different move from the same board. Excluding the Ruy Lopez
+        // leaves just two distinct games with the Nf3 miss.
+        #expect(rows.first { $0.name == "Vienna Game" }?.recurring.isEmpty == true)
+        practice.toggleFinding(.skill(.opening), at: .game(items[2].id, 2))
+        let corrected = await report()
+        #expect(corrected.rows.allSatisfy { $0.recurring.isEmpty })
     }
 
     @Test func repeatCountsUseSeparateGamesAndOnlyUndisputedDecisionsInScope() async throws {
