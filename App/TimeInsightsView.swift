@@ -16,6 +16,7 @@ struct InsightsView: View {
         case time = "Time management"
         case conversion = "Conversion & resilience"
         case tactics = "Tactical awareness"
+        case openings = "Opening performance"
     }
 
     let library: Library
@@ -56,7 +57,7 @@ struct InsightsView: View {
                     SegmentedChoice(title: "Group moves by", selection: $metric,
                         options: TimeInsights.Metric.allCases.map { ($0.rawValue, $0) })
                         .frame(width: 188)
-                } else {
+                } else if topic != .openings {
                     Picker("Time left", selection: $clock) {
                         Text("Any time left").tag(nil as ConversionInsights.Clock?)
                         ForEach(ConversionInsights.Clock.options(for: scope.pool), id: \.self) {
@@ -69,10 +70,12 @@ struct InsightsView: View {
                     Text("White").tag(BoardPerspective.white)
                     Text("Black").tag(BoardPerspective.black)
                 }.labelsHidden().fixedSize()
-                Picker("Game phase", selection: $phase) {
-                    Text("All phases").tag(nil as Skill?)
-                    ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().fixedSize()
+                if topic != .openings {
+                    Picker("Game phase", selection: $phase) {
+                        Text("All phases").tag(nil as Skill?)
+                        ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().fixedSize()
+                }
             }
             switch topic {
             case .time:
@@ -81,6 +84,8 @@ struct InsightsView: View {
                 ConversionInsightsView(library: library, filter: positions)
             case .tactics:
                 TacticalInsightsView(library: library, filter: positions)
+            case .openings:
+                OpeningInsightsView(library: library, scope: scope, side: side)
             }
         }
         .onChange(of: scope.pool.control) { clock = nil }
