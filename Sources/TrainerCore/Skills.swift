@@ -10,7 +10,7 @@ public enum Skill: String, CaseIterable, Hashable, Codable, Sendable {
         switch self {
         case .opening: "Early moves, before pieces are developed, traded or in close contact."
         case .middle: "Starts once either side has developed most of its pieces, several have been traded, or the two sides are in close contact."
-        case .end: "Starts when six or fewer queens, rooks, bishops and knights are left in total."
+        case .end: "Starts when six or fewer queens, rooks, bishops and knights remain in total, unless each side still has a queen and two rooks."
         case .check: "You had a choice of moves to get out of check."
         case .fork: "One piece threatens two non-pawn targets and wins material in both searches."
         case .pin: "A piece shields its king or a more valuable piece. Both searches show a gain from the pin."
@@ -150,12 +150,18 @@ public struct SkillReport: Sendable {
     /// Use the same evidence at feedback time and in Progress. Exact mating
     /// moves can appear for inspection even without a graded engine choice.
     static func examples(item: LibraryGame, ply: Int, analyses: [String: GameAnalysis],
-                         includeMotifs: Bool = true, legacyPhase: Bool = false) -> [Skill: SkillExample] {
+                         includeMotifs: Bool = true, phaseRule: GamePhases.Rule? = .current) -> [Skill: SkillExample] {
         guard item.game.moves.indices.contains(ply), item.game.positions[ply].turn == item.side,
               let job = analyses[item.id], !job.disputed(ply), let review = job.results[ply] else { return [:] }
         let moment = GameMoment(item: item, ply: ply)
         let board = moment.position
-        let phase = legacyPhase ? TacticalProbe.legacyPhase(board, ply: ply) : item.game.phases.at(ply)
+        let phase: Skill
+        if let phaseRule {
+            let phases = phaseRule == .current ? item.game.phases : GamePhases(item.game.positions, rule: phaseRule)
+            phase = phases.at(ply)
+        } else {
+            phase = TacticalProbe.legacyPhase(board, ply: ply)
+        }
         var options = TacticalProbe(board, phase: phase, includeMotifs: includeMotifs,
                                     candidate: review.assessment.best).options
         let line = review.assessment.mateOpportunity

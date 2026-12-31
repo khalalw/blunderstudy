@@ -53,6 +53,24 @@ public enum ExampleSource: String, CaseIterable, Sendable {
     }
 }
 
+/// Narrow the choices for a new turn without rewriting the proof used by
+/// saved turns. A rule 3 endgame may still be eligible for other skills.
+fileprivate struct ExampleCandidate: Sendable {
+    let example: UnfamiliarExample
+    let skills: [ExampleSkill]
+
+    init?(_ example: UnfamiliarExample) {
+        self.example = example
+        if !example.fromCSV, example.phaseMethod == GamePhases.Rule.sixPieces.rawValue,
+           GamePhases(example.puzzle.line.boards).endgameStart == nil {
+            skills = example.skills.filter { $0 != .endgame }
+        } else {
+            skills = example.skills
+        }
+        if skills.isEmpty { return nil }
+    }
+}
+
 /// A read-only shortlist, with no draw, grade, reservation or player-facing details.
 public struct ExampleCandidates: Sendable {
     fileprivate let store: ReferencePuzzleStore
@@ -61,10 +79,10 @@ public struct ExampleCandidates: Sendable {
     fileprivate let linked: Set<String>?
     fileprivate let links: ReferenceLinks
     fileprivate let records: ExampleRecords
-    fileprivate let rows: [UnfamiliarExample]
+    fileprivate let rows: [ExampleCandidate]
 
     package func hasExamples(from source: ExampleSource) -> Bool {
-        rows.contains(where: source.includes)
+        rows.contains { source.includes($0.example) }
     }
 
     // Compare the exact input rows under the invitation's write lock. An import,
@@ -220,7 +238,7 @@ extension ReferencePuzzleStore {
     private func selectExamples(_ db: Connection, excluding history: ReferenceExposure?, source: ExampleSource,
                                 range: ClosedRange<Int>, combinationsOnly: Bool, includeStats: Bool = false, supplyOnly: Bool = false,
                                 linked: Set<String>? = nil,
-                                onReady: (UnfamiliarExample) -> Void = { _ in }) throws -> ExampleSummary {
+                                onReady: (ExampleCandidate) -> Void = { _ in }) throws -> ExampleSummary {
         var summary = ExampleSummary()
         if includeStats { try addResults(db, summary: &summary) }
         return try Self.collect(excluding: history, source: source, range: range, combinationsOnly: combinationsOnly,
@@ -236,7 +254,7 @@ extension ReferencePuzzleStore {
                                 includeStats: Bool = false, summary initialSummary: ExampleSummary = .init(),
                                 records: @escaping (ExampleTable, (String, Data) throws -> Void) throws -> Void,
                                 onPuzzle: (ReferencePuzzle, Set<String>) -> Void = { _, _ in },
-                                onReady: (UnfamiliarExample) -> Void) throws -> ExampleSummary {
+                                onReady: (ExampleCandidate) -> Void) throws -> ExampleSummary {
         var summary = initialSummary
         var puzzleLinks = initial
         // The optional import worker maintains its own target even when the
@@ -273,9 +291,10 @@ extension ReferencePuzzleStore {
             if combinationsOnly && (example.solution?.count ?? 0) < 3 { return }
             for skill in example.skills { summary.verified[skill, default: 0] += 1 }
             guard example.puzzle.proof == nil || example.puzzle.eligibleForStudy,
-                  links.fresh(example.puzzle, excluding: history, solution: example.solution) else { return }
-            onReady(example)
-            for skill in example.skills { summary.available[skill, default: 0] += 1 }
+                  links.fresh(example.puzzle, excluding: history, solution: example.solution),
+                  let candidate = ExampleCandidate(example) else { return }
+            onReady(candidate)
+            for skill in candidate.skills { summary.available[skill, default: 0] += 1 }
         }
         var installed = Set<String>()
         try records(.examples) { key, data in
@@ -303,7 +322,7 @@ extension ReferencePuzzleStore {
         try access { db in
             var combinations = [ExampleSkill: Int]()
             let summary = try selectExamples(db, excluding: history, source: .all, range: range, combinationsOnly: false, supplyOnly: true, onReady: { row in
-                if (row.solution?.count ?? 0) >= 3 {
+                if (row.example.solution?.count ?? 0) >= 3 {
                     for skill in row.skills { combinations[skill, default: 0] += 1 }
                 }
             })
@@ -355,7 +374,7 @@ extension ReferencePuzzleStore {
             }
             return (links, records)
         }
-        var rows = [UnfamiliarExample]()
+        var rows = [ExampleCandidate]()
         _ = try Self.collect(excluding: history, source: .all, range: range, combinationsOnly: false, linked: linked,
                              links: links, starters: starters, records: { table, read in
                                  for (key, data) in records.rows[table] ?? [:] { try read(key, data) }
@@ -374,7 +393,7 @@ extension ReferencePuzzleStore {
             var due = [ReferencePuzzle]()
             var sources = [String: Set<String>]()
             var records = ExampleRecords()
-            var rows = [UnfamiliarExample]()
+            var rows = [ExampleCandidate]()
             let stable: ReferenceLinks?
             if let db { stable = linked.isEmpty ? try starterLinks(db) : nil }
             else { stable = ReferenceLinks() }
@@ -409,11 +428,11 @@ extension ReferencePuzzleStore {
         try access { db -> ExampleInvitation? in
             try Task.checkCancellation()
             if let turnID, let existing = try restoreTurn(turnID, in: db) { return existing.invitation }
-            var rows = [UnfamiliarExample]()
+            var rows = [ExampleCandidate]()
             if let prepared, prepared.store === self, prepared.history == history,
                prepared.range == range, prepared.linked == linked, try prepared.matches(db) {
                 rows = prepared.rows.filter {
-                    source.includes($0) && (!combinationsOnly || ($0.solution?.count ?? 0) >= 3)
+                    source.includes($0.example) && (!combinationsOnly || ($0.example.solution?.count ?? 0) >= 3)
                 }
             } else {
                 _ = try selectExamples(db, excluding: history, source: source, range: range,
@@ -421,7 +440,7 @@ extension ReferencePuzzleStore {
             }
             let available = ExampleSkill.allCases.filter { label in rows.contains { $0.skills.contains(label) } }
             guard let label = skill ?? focus?.select(from: available) ?? available.randomElement() else { return nil }
-            let matches = rows.filter { $0.skills.contains(label) }
+            let matches = rows.compactMap { $0.skills.contains(label) ? $0.example : nil }
             guard var selected = matches.randomElement() else { return nil }
             if selected.fromCSV {
                 let band = try Self.difficulty(db).band(within: range)

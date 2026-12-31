@@ -67,7 +67,7 @@ struct SkillBaselineTests {
         #expect(practice.skillBaselines == nil)
         practice.sawSkillFeedback(id, games: games, analyses: jobs, now: now)
         let rows = try #require(practice.skillBaselines)
-        #expect(rows.map(\.policy) == [1, 3])
+        #expect(rows.map(\.policy) == [1, 4])
         #expect(rows.map(\.skills) == [[.skill(.mate)], [.skill(.opening)]])
         for row in rows {
             #expect(row.pool == MaterialPool(item))
@@ -114,9 +114,21 @@ struct SkillBaselineTests {
     }
 
     @Test func pausedFeedbackKeepsThePhaseRuleFromSelection() throws {
-        let item = try InsightsTests().game("1.e4 a5 2.Nf3" + InsightsTests.intoMiddlegame, id: 11, side: .black,
-                                            result: "0-1", end: now.addingTimeInterval(-300_000))
-        let ply = 19
+        let end = now.addingTimeInterval(-300_000)
+        let early = try InsightsTests().game("1.e4 a5 2.Nf3" + InsightsTests.intoMiddlegame, id: 11, side: .black,
+                                             result: "0-1", end: end)
+        try checkPausedFeedback(early, ply: 19, legacy: .opening, originalReplay: .middle, current: .middle)
+
+        // All minor pieces are gone, but both players still have a queen and two rooks.
+        let heavy = try InsightsTests().game("""
+        1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6 4.Bxc6 dxc6 5.Nxe5 Bd6 6.Nc4 Be6 7.Nxd6+ Qxd6
+        8.Nc3 O-O 9.d3 Rad8 10.Bg5 h6 11.Bxf6 gxf6 12.Nd5 Bxd5 13.exd5 Qxd5 14.Qf3
+        """, id: 12, end: end)
+        try checkPausedFeedback(heavy, ply: 26, legacy: .middle, originalReplay: .end, current: .middle)
+    }
+
+    private func checkPausedFeedback(_ item: LibraryGame, ply: Int, legacy: Skill,
+                                     originalReplay: Skill, current: Skill) throws {
         let move = item.game.moves[ply]
         var result = GameReportTests().move(played: move.uci, best: move.uci, before: 1000, after: 1000).assessment
         result.material = MaterialReview([], .clear, "")
@@ -127,19 +139,18 @@ struct SkillBaselineTests {
         practice.start(items: [.game(item.id, ply)], minutes: 5)
         practice.trackChanges(from: Practice(), games: [item], analyses: jobs, now: now)
         let index = try #require(practice.currentObservation)
-        #expect(practice.measurements?.records[index].skillMethod == 3)
+        #expect(practice.measurements?.records[index].skillMethod == 4)
         practice.display(index, position: item.game.positions[ply], games: [item], now: now, rate: 0, draw: 99)
         let displayed = practice
         try #require(practice.submit(move, library: [item], analyses: jobs, now: now) == true)
         practice.trackChanges(from: displayed, games: [item], analyses: jobs, now: now)
         let id = try #require(practice.answer?.id)
-        for method in [1, 2, 3] {
+        for (method, phase) in [(1, legacy), (2, legacy), (3, originalReplay), (4, current)] {
             practice.measurements?.records[index].skillMethod = method
             var restored = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
             restored.sawSkillFeedback(id, games: [item], analyses: jobs, now: now)
-            let phase: Skill = method == 3 ? .middle : .opening
             #expect(restored.measurements?.records[index].skills == [.skill(phase)])
-            #expect(restored.skillBaselines?.map(\.policy) == [method == 3 ? 3 : 1])
+            #expect(restored.skillBaselines?.map(\.policy) == [method >= 3 ? method : 1])
         }
     }
 
@@ -171,7 +182,7 @@ struct SkillBaselineTests {
         let first = try answer(&practice)
         var fresh = practice
         fresh.sawSkillFeedback(first, games: [item], analyses: jobs, now: now)
-        #expect(fresh.skillBaselines?.map(\.policy) == [2, 3])
+        #expect(fresh.skillBaselines?.map(\.policy) == [2, 4])
         #expect(fresh.skillBaselines?.map(\.skills) == [[.skill(.fork)], [.skill(.opening)]])
 
         practice.measurements?.records[0].skillMethod = 1
@@ -193,7 +204,7 @@ struct SkillBaselineTests {
         practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(practice))
         #expect(practice.isolateSkillBaselines(in: [item].indexed) == 0)
         let rows = try #require(practice.skillBaselines)
-        #expect(rows.map(\.policy) == [1, 2, 3])
+        #expect(rows.map(\.policy) == [1, 2, 4])
         #expect(rows.first == legacy)
         #expect(rows.dropFirst().map(\.skills) == [[.skill(.fork)], [.skill(.opening)]])
         #expect(rows.dropFirst().allSatisfy { $0.feedback == now.addingTimeInterval(1) })
@@ -292,19 +303,21 @@ struct SkillBaselineTests {
             return try #require(displayed)
         }
         let legacy = try event(.endgame, method: nil, delay: 4)
+        let original = try event(.endgame, method: 3, delay: 3)
         let current = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 3)
         let earlier = try event(.endgame, method: SkillBaseline.phaseMethod, delay: 2)
         let mate = try event(.mate, method: SkillBaseline.phaseMethod, delay: 1)
-        #expect(legacy.method == 1 && current.method == 3 && mate.method == 1)
+        #expect(legacy.method == 1 && original.method == 3 && current.method == 4 && mate.method == 1)
         let games = [try game(7)]
         var practice = Practice()
         practice.sawExampleFeedback(legacy, games: games, analyses: [:])
+        practice.sawExampleFeedback(original, games: games, analyses: [:], recovered: true)
         practice.sawExampleFeedback(current, games: games, analyses: [:])
         practice.sawExampleFeedback(earlier, games: games, analyses: [:], recovered: true)
         practice.sawExampleFeedback(current, games: games, analyses: [:])
         let rows = try #require(practice.skillBaselines)
-        #expect(rows.map(\.policy) == [1, 3])
-        #expect(rows.map(\.source) == [.unfamiliar(legacy.id), .unfamiliar(earlier.id)])
+        #expect(rows.map(\.policy) == [1, 3, 4])
+        #expect(rows.map(\.source) == [.unfamiliar(legacy.id), .unfamiliar(original.id), .unfamiliar(earlier.id)])
         #expect(rows.allSatisfy { $0.skills == [.skill(.end)] })
         #expect(rows.last?.analyzed == nil)
     }

@@ -358,14 +358,61 @@ struct GameFlowInsightsTests {
         }
     }
 
+    private let queenTrade = """
+    1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6 4.Bxc6 dxc6 5.Nxe5 Bd6 6.Nc4 Be6 7.Nxd6+ Qxd6
+    8.Nc3 O-O 9.d3 Rad8 10.Bg5 h6 11.Bxf6 gxf6 12.Nd5 Bxd5 13.exd5 Qxd5 14.Qf3 Qxf3 15.gxf3
+    """
+
     @Test func queensAtEntryIgnoreTheLaterQueenTrade() async throws {
-        let item = try InsightsTests().game("""
-        1.e4 e5 2.Nf3 Nc6 3.Bb5 Nf6 4.Bxc6 dxc6 5.Nxe5 Bd6 6.Nc4 Be6 7.Nxd6+ Qxd6
-        8.Nc3 O-O 9.d3 Rad8 10.Bg5 h6 11.Bxf6 gxf6 12.Nd5 Bxd5 13.exd5 Qxd5 14.Qf3 Qxf3 15.gxf3
-        """, id: 1)
-        try #require(item.game.moves.count == 29)
+        let item = try InsightsTests().game(queenTrade, id: 1)
+        // With QRR on both sides the middlegame continues until 14...Qxf3.
+        try #require(item.game.phases.endgameStart == 28)
+        #expect(item.game.positions.last?.endgameType == .rook)
         let report = try await row(item, GameAnalysis(item))
-        #expect(report.examples.first?.queensAtEntry == 2)
+        let example = try #require(report.examples.first)
+        #expect(example.endgame?.san == "Qxf3" && example.queensAtEntry == 1)
+        #expect(example.typeAtEntry == .heavy)
+        #expect(report.entries(.type(.heavy)).unconfirmed == 1)
+        #expect(report.entries(.type(.rook)).count == 0)
+        #expect(report.entries(.queens).count == 1 && report.entries(.queenless).count == 0)
+    }
+
+    @Test func entryRatesUseTheFirstEndgameBoardAndTheSelectedMaterialOnly() async throws {
+        var games = [LibraryGame]()
+        var jobs = [String: GameAnalysis]()
+        for i in 0..<14 {
+            let line = i == 13 ? "1.e4 e5" : i == 9 ? queenTrade : exchanges
+            let result = (7...9).contains(i) ? (i == 7 ? "1/2-1/2" : "0-1") : "1-0"
+            let item = try InsightsTests().game(line, id: i + 1, result: result)
+            games.append(item)
+            // Ten confirmed edges, one equal, one worse, one unreviewed and one without an endgame.
+            guard i < 12 else { continue }
+            let ply = try #require(item.game.phases.endgameStart)
+            let played = item.game.moves[ply].uci
+            let score = i < 10 ? 1300 : i == 10 ? 1000 : 700
+            var job = GameAnalysis(item)
+            try job.record(GameReportTests().move(played: played, best: played, before: score, after: score),
+                           at: ply, in: item)
+            jobs[item.id] = job
+        }
+        let flow = await GameFlowInsights(items: games + [games[0]], analyses: jobs, practice: Practice(),
+                                          pool: MaterialPool(games[0]))
+        let total = try #require(flow.rows.first { $0.opening.isAll })
+        #expect(total.opening.games == 14 && total.opening.better == 0 && total.winRate == nil)
+        let all = total.entries(.all)
+        #expect(all.count == 13 && all.better == 10 && all.equal == 1 && all.worse == 1 && all.unconfirmed == 1)
+        #expect(all.winsFromBetter == 7 && all.winRate == 0.7)
+        let mixed = total.entries(.type(.mixed))
+        #expect(mixed.better == 9 && mixed.winsFromBetter == 7 && mixed.winRate == nil)
+        #expect(total.entries(.type(.heavy)).better == 1 && total.entries(.type(.heavy)).winsFromBetter == 0)
+        let filters: [GameFlowInsights.EntryFilter] = [.queens, .queenless] + EndgameType.allCases.map { .type($0) }
+        for filter in filters {
+            let group = total.entries(filter)
+            let listed = total.examples.filter(filter.includes)
+            #expect(group.count == listed.count)
+            #expect(!listed.contains { $0.endgame == nil })
+            #expect(group.count == flow.rows.dropFirst().reduce(0) { $0 + $1.entries(filter).count })
+        }
     }
 
     @Test(arguments: [BoardPerspective.white, .black])

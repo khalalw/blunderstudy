@@ -10,11 +10,12 @@ extension EnvironmentValues {
 struct InsightPracticeButton: View {
     let library: Library
     let moments: [GameMoment]
+    var offerConversion = false
     @Environment(\.openPractice) private var openPractice
     @Environment(\.reportRevision) private var revision
     @State private var prepared: (Request, [Exercise])?
 
-    private struct Request: Equatable {
+    private struct Request: Hashable {
         let revision: Int
         let positions: [Exercise]
     }
@@ -24,21 +25,26 @@ struct InsightPracticeButton: View {
            !library.practice.hasSavedSession, !library.labBlocksOtherPractice {
             let request = Request(revision: revision, positions: moments.map(\.id))
             let items = prepared?.0 == request ? prepared?.1 : nil
-            HStack(spacing: 0) {
+            HStack(spacing: 8) {
                 if let items, !items.isEmpty {
-                    Button("Practice \(items.count)", systemImage: "play.fill") {
+                    let label = offerConversion ? Desk.count(items.count, "move") : "\(items.count)"
+                    Button("Practice \(label)", systemImage: "play.fill") {
                         library.finishPendingWrite()
                         guard revision == library.changeNumber, !library.labBlocksOtherPractice,
                               !library.practice.hasSavedSession,
                               library.beginDecisions(items.shuffled(), minutes: 0, fromInsights: true) else { return }
                         openPractice()
                     }
-                    .buttonStyle(DeskButton(primary: true))
-                    .accessibilityLabel("Practice \(Desk.count(items.count, "position"))")
+                    .buttonStyle(DeskButton(primary: !offerConversion))
+                    .accessibilityLabel("Practice \(Desk.count(items.count, offerConversion ? "move" : "position"))")
                     .help("Start a shuffled set of up to five eligible decisions from this selection.")
                 } else if items != nil {
-                    Text("No positions ready").font(.callout).foregroundStyle(Desk.muted)
+                    Text(offerConversion ? "No moves ready" : "No positions ready").font(.callout).foregroundStyle(Desk.muted)
                         .help("Practice needs verified answers. Disputes, reserved positions and reviews due later are skipped.")
+                }
+                if offerConversion, library.lab.current == nil {
+                    EndgameConversionButton(library: library, moments: moments, revision: revision)
+                        .id(request)
                 }
             }.frame(minHeight: 32)
             .task(id: request) {
@@ -59,5 +65,48 @@ struct InsightPracticeButton: View {
                 }
             }
         }
+    }
+}
+
+/// Checking a full ending can start Stockfish. Only start work on request, and
+/// cancel it if the report, selected type, sample or misses filter changes.
+private struct EndgameConversionButton: View {
+    let library: Library
+    let moments: [GameMoment]
+    let revision: Int
+    @Environment(LocalEngine.self) private var engine
+    @Environment(\.openLab) private var openLab
+    @Environment(\.isEnabled) private var enabled
+    private var options = LabOptions()
+    @State private var checking = false
+    @State private var notice: String?
+
+    var body: some View {
+        Button(checking ? "Cancel check" : "Play out a win", systemImage: checking ? "stop.fill" : "flag.checkered") {
+            checking.toggle()
+        }
+        .buttonStyle(DeskButton(primary: true))
+        .help("Check your selected positions for a win to convert in Endgame Lab. Uses local tables or a Stockfish estimate.")
+        // Workspace navigation keeps the covered report mounted.
+        .onChange(of: enabled) { if !enabled { checking = false } }
+        .onDisappear { checking = false }
+        .task(id: checking && enabled) {
+            guard checking && enabled else { return }
+            defer { if !Task.isCancelled { checking = false } }
+            do {
+                if try await library.startEndgameConversion(moments, revision: revision, using: engine, settings: options.settings) {
+                    openLab()
+                } else if !Task.isCancelled {
+                    notice = "No eligible win was verified in this selection. Try a different endgame type or a wider period."
+                }
+            } catch LabError.changed {
+                if !Task.isCancelled { notice = "The report or practice session changed. Check your selection and try again." }
+            } catch {
+                if !Task.isCancelled { notice = error.localizedDescription }
+            }
+        }
+        .alert("Couldn’t start an endgame", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK") { notice = nil }
+        } message: { Text(notice ?? "") }
     }
 }

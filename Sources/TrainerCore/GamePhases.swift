@@ -7,11 +7,18 @@ public struct GamePhases: Sendable, Equatable {
     /// The first board outside the opening. Nil if the game ended during the opening.
     package var openingEnd: Int? { middlegameStart ?? endgameStart }
 
-    init(_ positions: [Position]) {
+    // Raw values identify the rule saved with practice turns and collection proofs.
+    enum Rule: Int {
+        case sixPieces = 3
+        case keepQueensAndRooks = 4
+        static let current = Self.keepQueensAndRooks
+    }
+
+    init(_ positions: [Position], rule: Rule = .current) {
         var middle: Int?
         var end: Int?
         for (ply, board) in positions.enumerated() {
-            let phase = Self.phase(board, reachedMiddle: middle != nil)
+            let phase = Self.phase(board, reachedMiddle: middle != nil, rule: rule)
             if phase == .end {
                 end = ply
                 break
@@ -29,7 +36,7 @@ public struct GamePhases: Sendable, Equatable {
         return .opening
     }
 
-    private static func phase(_ board: Position, reachedMiddle: Bool) -> Skill {
+    private static func phase(_ board: Position, reachedMiddle: Bool, rule: Rule) -> Skill {
         withUnsafeBytes(of: board.native.state.pieces) { pieces in
             var white: UInt64 = 0, black: UInt64 = 0
             var majorsAndMinors = 0
@@ -45,6 +52,12 @@ public struct GamePhases: Sendable, Equatable {
                 if piece >= UInt8(ascii: "a") { black |= 1 << square }
                 else { white |= 1 << square }
             }
+            // At exactly six, keep the middlegame while both sides have a queen
+            // and two rooks. Promotions can make the rook counts asymmetric.
+            if majorsAndMinors == 6, rule == .keepQueensAndRooks,
+               pieces.contains(UInt8(ascii: "Q")), pieces.contains(UInt8(ascii: "q")),
+               pieces.count(where: { $0 == UInt8(ascii: "R") }) == 2,
+               pieces.count(where: { $0 == UInt8(ascii: "r") }) == 2 { return .middle }
             if majorsAndMinors <= 6 { return .end }
             if majorsAndMinors <= 10 || (white & 0xff).nonzeroBitCount < 4 || (black >> 56).nonzeroBitCount < 4 {
                 return .middle

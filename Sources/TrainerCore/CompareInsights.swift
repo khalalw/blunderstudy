@@ -43,13 +43,22 @@ public struct CompareInsights: Sendable {
         public var period = Period.all
         public var side: BoardPerspective?
         public var opening: String?
-        public var phase: Skill?
+        public var phase: Skill? {
+            didSet { if phase != .end { selectedType = nil } }
+        }
+        private var selectedType: EndgameType?
+        public var endgameType: EndgameType? {
+            get { selectedType }
+            set { selectedType = phase == .end ? newValue : nil }
+        }
         public var clock: ConversionInsights.Clock?
         public var material: Material?
         public var opponent: Opponent?
 
-        public init(phase: Skill? = nil, period: Period = .all, material: Material? = nil, opponent: Opponent? = nil) {
+        public init(phase: Skill? = nil, endgameType: EndgameType? = nil, period: Period = .all,
+                    material: Material? = nil, opponent: Opponent? = nil) {
             self.phase = phase
+            self.endgameType = endgameType
             self.period = period
             self.material = material
             self.opponent = opponent
@@ -210,7 +219,8 @@ public struct CompareInsights: Sendable {
                               coverage: "\(count) results · \(count - examples.count) without moves")
             case .conversion:
                 let report = await ConversionInsights(items: items, analyses: analyses, practice: practice, pool: pool,
-                                                      phase: filter.phase, clock: filter.clock, material: filter.material, now: now)
+                                                      phase: filter.phase, endgameType: filter.endgameType,
+                                                      clock: filter.clock, material: filter.material, now: now)
                 guard let row = report.rows.first(where: { $0.id == .conversion }) else {
                     return Sample(games: count, examples: [], value: nil, counts: "No winning positions", coverage: "")
                 }
@@ -223,7 +233,8 @@ public struct CompareInsights: Sendable {
                               coverage: "\(report.evaluated) games with evaluations")
             case .tactics:
                 let report = await TacticalInsights(items: items, analyses: analyses, practice: practice, pool: pool,
-                                                    phase: filter.phase, clock: filter.clock, material: filter.material, now: now)
+                                                    phase: filter.phase, endgameType: filter.endgameType,
+                                                    clock: filter.clock, material: filter.material, now: now)
                 let row = report.yourReplies
                 let examples = row.examples.compactMap { example -> Example? in
                     guard let reply = example.reply, example.effect?.classified == true else { return nil }
@@ -242,13 +253,13 @@ public struct CompareInsights: Sendable {
                     let job = analyses[item.id]
                     for reading in TimeUse(item).discretionary {
                         let ply = reading.id
-                        let phase = item.game.phases.at(ply)
-                        guard filter.phase == nil || filter.phase == phase,
-                              filter.clock?.includes(reading.before) != false else { continue }
                         let moment = GameMoment(item: item, ply: ply)
-                        guard filter.material?.includes(moment) != false else { continue }
+                        guard filter.clock?.includes(reading.before) != false,
+                              moment.matches(phase: filter.phase, endgameType: filter.endgameType,
+                                             material: filter.material) else { continue }
                         total += 1
                         guard let job, job.gameID == item.id, let move = job.results[ply] else { continue }
+                        let phase = item.game.phases.at(ply)
                         guard !job.disputed(ply), !practice.contested(.skill(phase), at: moment.id) else {
                             disputed += 1
                             continue

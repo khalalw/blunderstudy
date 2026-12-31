@@ -6,6 +6,7 @@ struct TrendResults: View {
     let library: Library
     let metric: CompareInsights.Metric
     let report: CompareInsights.Trends
+    let endgames: Bool
     @Binding var period: ReportPeriod
     @Binding var selection: Date?
 
@@ -39,7 +40,7 @@ struct TrendResults: View {
                     }
                 }.monospacedDigit().deskPanel(14)
                 if let selected {
-                    CompareExamples(library: library, metric: metric, name: title(selected), sample: selected.sample)
+                    CompareExamples(library: library, metric: metric, name: title(selected), sample: selected.sample, endgames: endgames)
                 }
             }.padding(.trailing, 6)
         }

@@ -85,7 +85,8 @@ public struct TacticalInsights: Sendable {
 
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                 pool: MaterialPool, days: Int? = nil, side: BoardPerspective? = nil, phase: Skill? = nil,
-                clock: ConversionInsights.Clock? = nil, material: CompareInsights.Material? = nil, now: Date = .now) async {
+                endgameType: EndgameType? = nil, clock: ConversionInsights.Clock? = nil,
+                material: CompareInsights.Material? = nil, now: Date = .now) async {
         let sample = pool.insightGames(in: items, days: days, side: side, now: now)
         let verified = await EndgameTables.shared.confirmedChoices(items: sample, analyses: analyses, bothSides: true)
         var yours = [Example](), theirs = [Example]()
@@ -115,9 +116,10 @@ public struct TacticalInsights: Sendable {
                 // Filters always describe the player's turn, even when Black made the first move.
                 let ours = mistake.ours ? ply : ply + 1
                 let time = times[ours]?.before
+                let decision = GameMoment(item: item, ply: ours)
+                guard clock?.includes(time) != false,
+                      decision.matches(phase: phase, endgameType: endgameType, material: material) else { continue }
                 let stage = game.phases.at(ours)
-                guard phase == nil || phase == stage, clock?.includes(time) != false,
-                      material?.includes(GameMoment(item: item, ply: ours)) != false else { continue }
                 let reply = game.moves.indices.contains(ply + 1) ? GameMoment(item: item, ply: ply + 1) : nil
                 let outcome: Outcome
                 var loss: Double?

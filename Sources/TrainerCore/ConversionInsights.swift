@@ -64,7 +64,8 @@ public struct ConversionInsights: Sendable {
 
     public init(items: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                 pool: MaterialPool, days: Int? = nil, side: BoardPerspective? = nil, phase: Skill? = nil,
-                clock: Clock? = nil, material: CompareInsights.Material? = nil, now: Date = .now) async {
+                endgameType: EndgameType? = nil, clock: Clock? = nil, material: CompareInsights.Material? = nil,
+                now: Date = .now) async {
         let sample = pool.insightGames(in: items, days: days, side: side, now: now)
         let verified = await EndgameTables.shared.confirmedChoices(items: sample, analyses: analyses, includeContinuations: true)
         var examples = [Question: [Example]]()
@@ -113,8 +114,8 @@ public struct ConversionInsights: Sendable {
             func add(_ question: Question, _ reading: ClockReading?, _ success: Bool?, recovery: GameMoment? = nil) {
                 guard let reading, clock?.includes(reading.before) != false else { return }
                 let moment = GameMoment(item: item, ply: reading.id)
+                guard moment.matches(phase: phase, endgameType: endgameType, material: material) else { return }
                 let stage = item.game.phases.at(reading.id)
-                guard phase == nil || phase == stage, material?.includes(moment) != false else { return }
                 examples[question, default: []].append(Example(moment: moment, phase: stage, time: reading.before,
                                                               result: result, success: success, regained: recovery))
             }

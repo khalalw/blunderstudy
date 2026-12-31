@@ -20,7 +20,7 @@ struct ConversionInsightsView: View {
                 EmptyPane("No confirmed positions", systemImage: "chart.bar",
                           description: Text("Check analysis in Games. Both engine searches must agree on the position, or a local endgame table must verify it."))
             } else {
-                ConversionBreakdown(library: library, report: report).id(filter)
+                ConversionBreakdown(library: library, report: report, endgames: filter.phase == .end).id(filter)
             }
         }
     }
@@ -55,6 +55,7 @@ private extension ConversionInsights.Question {
 private struct ConversionBreakdown: View {
     let library: Library
     let report: ConversionInsights
+    let endgames: Bool
     @State private var selection: ConversionInsights.Question?
     @State private var selected: GameMoment?
 
@@ -92,7 +93,7 @@ private struct ConversionBreakdown: View {
                         Spacer()
                         InsightPracticeButton(library: library, moments: current.examples.compactMap {
                             $0.success == nil ? nil : $0.moment
-                        })
+                        }, offerConversion: endgames && current.id == .conversion)
                     }
                     Text(current.id.explanation).foregroundStyle(Desk.muted)
                         .fixedSize(horizontal: false, vertical: true)
