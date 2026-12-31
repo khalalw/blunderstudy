@@ -232,10 +232,8 @@ struct ReferenceFocusTests {
             [Event "Synthetic"]
             [White "A"]
             [Black "B"]
-            [SetUp "1"]
-            [FEN "5r1k/6pp/4Q2N/8/8/q7/5PPP/6K1 w - - 0 1"]
 
-            1. Qg8+ Rxg8 2. Nf7# 1-0
+            1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0
 
             [Event "Illegal"]
 
