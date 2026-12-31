@@ -29,6 +29,7 @@ public struct OpeningInsights: Sendable {
         public let item: LibraryGame
         public let result: ConversionInsights.Result
         public let balance: Balance?
+        let familyID: String
         public var id: String { item.id }
         public var endedEarly: Bool { item.game.phases.openingEnd == nil }
         public var review: GameMoment? {
@@ -40,6 +41,7 @@ public struct OpeningInsights: Sendable {
         public let name: String
         public let side: BoardPerspective
         public let path: [Move]
+        public let isAll: Bool
         public fileprivate(set) var examples = [Example]()
         public fileprivate(set) var wins = 0, draws = 0
         public fileprivate(set) var better = 0, equal = 0, worse = 0, short = 0
@@ -49,7 +51,7 @@ public struct OpeningInsights: Sendable {
         public fileprivate(set) var recurring = [RepeatedMiss]()
         fileprivate var gradedGames = 0
 
-        public var id: String { side.rawValue + "|" + name }
+        public var id: String { isAll ? side.rawValue : side.rawValue + "|" + name }
         public var games: Int { examples.count }
         public var evaluated: Int { better + equal + worse }
         public var score: Double? {
@@ -68,6 +70,26 @@ public struct OpeningInsights: Sendable {
             guard SkillSummary.supportsRate(resolved: graded, distinctGames: gradedGames) else { return nil }
             return Double(misses) / Double(graded)
         }
+
+        fileprivate mutating func add(_ example: Example, choices: Int, decisions: [GameMoment], misses: Int) {
+            examples.append(example)
+            switch example.result {
+            case .win: wins += 1
+            case .draw: draws += 1
+            case .loss: break
+            }
+            if example.endedEarly { short += 1 }
+            switch example.balance {
+            case .better: better += 1
+            case .equal: equal += 1
+            case .worse: worse += 1
+            case nil: break
+            }
+            self.choices += choices
+            self.decisions.append(contentsOf: decisions)
+            self.misses += misses
+            if !decisions.isEmpty { gradedGames += 1 }
+        }
     }
 
     public let rows: [Row]
@@ -84,12 +106,12 @@ public struct OpeningInsights: Sendable {
             guard let result = ConversionInsights.Result(item) else { continue }
             let game = item.game
             let (name, path) = Self.opening(game)
-            let initial = Row(name: name, side: item.side, path: path)
-            let key = initial.id
+            let family = Row(name: name, side: item.side, path: path, isAll: false)
+            let all = Row(name: "All openings", side: item.side, path: [], isAll: true)
             let job = analyses[item.id].flatMap { $0.gameID == item.id ? $0 : nil }
             let balance = job.flatMap { Self.balance(item, $0, practice, at: game.phases.openingEnd) }
-            let example = Example(item: item, result: result, balance: balance)
-            Self.add(example, job, practice, row: &groups[key, default: initial], repeats: &repeats)
+            let example = Example(item: item, result: result, balance: balance, familyID: family.id)
+            Self.add(example, job, practice, family: family, all: all, groups: &groups, repeats: &repeats)
         }
         for count in repeats.values where count.games >= 3 {
             for (key, moment) in count.examples {
@@ -101,7 +123,9 @@ public struct OpeningInsights: Sendable {
                 (-$0.games, $0.example.ply, $0.example.item.id) < (-$1.games, $1.example.ply, $1.example.item.id)
             }
         }
-        rows = groups.values.sorted { (-$0.games, $0.name, $0.id) < (-$1.games, $1.name, $1.id) }
+        let totals = BoardPerspective.allCases.compactMap { groups[$0.rawValue] }
+        let families = groups.values.filter { !$0.isAll }.sorted { (-$0.games, $0.name, $0.id) < (-$1.games, $1.name, $1.id) }
+        rows = totals + families
     }
 
     private struct Miss: Hashable {
@@ -115,47 +139,37 @@ public struct OpeningInsights: Sendable {
         var games = 0
         var examples = [String: GameMoment]()
 
-        mutating func record(_ moment: GameMoment, in opening: String) {
+        mutating func record(_ moment: GameMoment, family: String, all: String) {
             games += 1
-            if examples[opening] == nil { examples[opening] = moment }
+            if examples[family] == nil { examples[family] = moment }
+            if examples[all] == nil { examples[all] = moment }
         }
     }
 
     private static func add(_ example: Example, _ job: GameAnalysis?, _ practice: Practice,
-                            row: inout Row, repeats: inout [Miss: Occurrences]) {
+                            family: Row, all: Row, groups: inout [String: Row], repeats: inout [Miss: Occurrences]) {
         let item = example.item
         let game = item.game
-        row.examples.append(example)
-        switch example.result {
-        case .win: row.wins += 1
-        case .draw: row.draws += 1
-        case .loss: break
-        }
-        if example.endedEarly { row.short += 1 }
-        switch example.balance {
-        case .better: row.better += 1
-        case .equal: row.equal += 1
-        case .worse: row.worse += 1
-        case nil: break
-        }
-
         var seen = Set<Miss>()
-        let previous = row.graded
+        var choices = 0, misses = 0
+        var decisions = [GameMoment]()
         for ply in game.openingMoves where game.positions[ply].turn == item.side {
             let board = game.positions[ply]
             guard board.legalMoves.count > 1 else { continue }
-            row.choices += 1
+            choices += 1
             let moment = GameMoment(item: item, ply: ply)
             guard let job, job.results[ply] != nil, let grade = job.grade(at: ply),
                   accepted(moment, job, practice) else { continue }
-            row.decisions.append(moment)
+            decisions.append(moment)
             guard grade == .miss else { continue }
-            row.misses += 1
+            misses += 1
             let miss = Miss(side: item.side, position: board.practiceKey, move: game.moves[ply])
             guard seen.insert(miss).inserted else { continue }
-            repeats[miss, default: Occurrences()].record(moment, in: row.id)
+            repeats[miss, default: Occurrences()].record(moment, family: family.id, all: all.id)
         }
-        if row.graded > previous { row.gradedGames += 1 }
+        for row in [family, all] {
+            groups[row.id, default: row].add(example, choices: choices, decisions: decisions, misses: misses)
+        }
     }
 
     static func opening(_ game: Game) -> (String, [Move]) {

@@ -13,7 +13,66 @@ struct GameFlowInsightsTests {
         -> GameFlowInsights.Row {
         let report = await GameFlowInsights(items: [item], analyses: [item.id: job], practice: practice,
                                             pool: MaterialPool(item))
-        return try #require(report.rows.first)
+        return try #require(report.rows.first { !$0.opening.isAll })
+    }
+
+    @Test func allOpeningsCombinesFilteredGamesBeforeApplyingRateMinimums() async throws {
+        let nimzo = "d4 Nf6 c4 e6 Nc3 Bb4 Qc2 b6 e3 Bb7 Nf3 Ne4 Bd3 f5 O-O"
+        let items = try (0..<12).map { i in
+            let black = i == 10
+            let result = i < 5 ? "1-0" : i == 5 ? "1/2-1/2" : "0-1"
+            let text = """
+            [White "\(black ? "Guest" : "Student")"]
+            [Black "\(black ? "Student" : "Guest \(i)")"]
+            [EndDate "\(i == 11 ? "2025.01.01" : "2025.01.20")"]
+            [EndTime "\(10 + i):00:00"]
+            [Timezone "UTC"]
+
+            \(i.isMultiple(of: 2) ? nimzo : exchanges) \(result)
+            """
+            let game = try #require(PGN.parse(Data(text.utf8)).games.first)
+            return LibraryGame(game: game, side: black ? .black : .white, imported: .now)
+        }
+        let now = try #require(items[10].game.playedAt)
+        let fixture = GameReportTests()
+        var jobs = [String: GameAnalysis]()
+        for (i, item) in items.prefix(10).enumerated() {
+            var job = GameAnalysis(item)
+            if i.isMultiple(of: 2) {
+                let slip = fixture.move(played: "e1g1", best: "a2a3", before: 1300, after: 700)
+                try job.record(slip, at: 14, in: item)
+            } else {
+                for ply in [14, 16, 28] {
+                    let move = item.game.moves[ply].uci
+                    try job.record(fixture.move(played: move, best: move, before: 1300, after: 1300), at: ply, in: item)
+                }
+            }
+            jobs[item.id] = job
+        }
+        func report(side: BoardPerspective?) async -> [GameFlowInsights.Row] {
+            await GameFlowInsights(items: items + [items[0]], analyses: jobs, practice: Practice(),
+                                   pool: MaterialPool(items[0]), days: 7, side: side, now: now).rows
+        }
+        let both = await report(side: nil)
+        #expect(both.prefix(2).map(\.opening.side) == [.white, .black])
+        #expect(both.prefix(2).allSatisfy { $0.opening.isAll })
+        let black = await report(side: .black)
+        #expect(black.first?.examples.map(\.id) == [items[10].id])
+        let white = await report(side: .white)
+        let total = try #require(white.first)
+        let families = white.dropFirst()
+        #expect(total.opening.isAll && total.opening.side == .white && families.count == 2)
+        #expect(total.examples.map(\.id) == items.prefix(10).reversed().map(\.id))
+        #expect(total.opening.games == 10 && total.opening.score == 0.55 && total.opening.betterRate == 1)
+        #expect(total.winsFromBetter == 5 && total.winRate == 0.5)
+        #expect(total.endgames == 5 && total.endBetter == 5)
+        #expect(total.graded == 10 && total.misses == 5 && total.missRate == 0.5)
+        #expect(families.allSatisfy { !$0.opening.isAll && $0.winRate == nil && $0.missRate == nil && $0.opening.score == nil })
+        #expect(total.choices == families.reduce(0) { $0 + $1.choices })
+        let examples = families.flatMap(\.examples)
+        #expect(total.examples.compactMap(\.slip).count == 5)
+        #expect(Set(total.examples.compactMap(\.slip?.id)) == Set(examples.compactMap(\.slip?.id)))
+        #expect(Set(total.examples.flatMap(\.decisions).map(\.id)) == Set(examples.flatMap(\.decisions).map(\.id)))
     }
 
     @Test func winsFromConfirmedOpeningEdgesAndMiddleMissesHaveIndependentSamples() async throws {
@@ -41,7 +100,7 @@ struct GameFlowInsightsTests {
         func report() async throws -> GameFlowInsights.Row {
             let flow = await GameFlowInsights(items: items + [items[0], other], analyses: jobs, practice: Practice(),
                                               pool: MaterialPool(items[0]))
-            return try #require(flow.rows.first)
+            return try #require(flow.rows.first { !$0.opening.isAll })
         }
         let full = try await report()
         #expect(full.opening.games == 11 && full.opening.better == 10 && full.opening.equal == 1)

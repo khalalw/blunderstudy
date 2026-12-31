@@ -34,8 +34,12 @@ struct OpeningInsightsTests {
         let items = [white, black, white]
         let pool = MaterialPool(white)
         let report = await OpeningInsights(items: items, analyses: [white.id: job], practice: Practice(), pool: pool)
-        #expect(report.rows.count == 2)
-        for row in report.rows {
+        #expect(report.rows.count == 4)
+        #expect(report.rows.prefix(2).map(\.side) == [.white, .black])
+        #expect(report.rows.prefix(2).allSatisfy { $0.isAll && $0.path.isEmpty && $0.games == 1 })
+        #expect(Set(report.rows.map(\.id)).count == 4)
+        for row in report.rows.dropFirst(2) {
+            #expect(!row.isAll)
             #expect(row.name == "Four Knights Game" && row.games == 1)
             #expect(row.wins == (row.side == .white ? 1 : 0))
             #expect(row.graded == 0 && row.evaluated == 0 && row.score == nil)
@@ -56,7 +60,7 @@ struct OpeningInsightsTests {
         try job.record(fixture.move(played: "c2c4", best: "e2e4", before: 1500, after: 800), at: 30, in: item)
         let report = await OpeningInsights(items: [item], analyses: [item.id: job], practice: Practice(),
                                            pool: MaterialPool(item))
-        let row = try #require(report.rows.first)
+        let row = try #require(report.rows.first { !$0.isAll })
         #expect(row.name == "Queen's Gambit" && row.path == item.game.moves)
         #expect(row.wins == 1 && row.short == 1 && row.evaluated == 0)
         #expect(row.graded == 1 && row.misses == 1)
@@ -85,7 +89,7 @@ struct OpeningInsightsTests {
     private func row(_ item: LibraryGame, _ job: GameAnalysis, practice: Practice = Practice()) async throws -> OpeningInsights.Row {
         let report = await OpeningInsights(items: [item], analyses: [item.id: job], practice: practice,
                                            pool: MaterialPool(item))
-        return try #require(report.rows.first)
+        return try #require(report.rows.first { !$0.isAll })
     }
 
     @Test(arguments: [BoardPerspective.white, .black], [BoardPerspective.white, .black])
@@ -210,7 +214,7 @@ struct OpeningInsightsTests {
         }
         func row() async throws -> OpeningInsights.Row {
             let report = await OpeningInsights(items: items, analyses: jobs, practice: Practice(), pool: MaterialPool(items[0]))
-            return try #require(report.rows.first)
+            return try #require(report.rows.first { !$0.isAll })
         }
         let full = try await row()
         #expect(full.games == 10 && full.draws == 1 && full.score == (side == .white ? 0.65 : 0.35))
@@ -245,7 +249,7 @@ struct OpeningInsightsTests {
             jobs[item.id] = job
         }
         let report = await OpeningInsights(items: items, analyses: jobs, practice: practice, pool: MaterialPool(items[0]))
-        let row = try #require(report.rows.first)
+        let row = try #require(report.rows.first { !$0.isAll })
         #expect(row.games == 2 && row.evaluated == 0 && row.misses == 4 && row.recurring.isEmpty)
         #expect(row.examples.first?.review?.ply == 41)
     }
@@ -270,7 +274,15 @@ struct OpeningInsightsTests {
                                   pool: MaterialPool(items[0]))
         }
         let rows = await report().rows
-        #expect(rows.count == 3)
+        #expect(rows.count == 4)
+        let all = try #require(rows.first)
+        #expect(all.isAll && all.name == "All openings" && all.games == 4)
+        #expect(all.choices == rows.dropFirst().reduce(0) { $0 + $1.choices })
+        #expect(all.graded == 4 && all.misses == 4 && all.missRate == nil)
+        #expect(Set(all.decisions.map(\.id)) == Set(items.map { Exercise.game($0.id, 2) }))
+        #expect(all.recurring.count == 1 && all.recurring.first?.games == 3)
+        let link = try #require(all.recurring.first?.example)
+        #expect(items.prefix(3).contains { $0.id == link.item.id } && link.ply == 2)
         for name in ["Italian Game", "Ruy Lopez"] {
             let row = try #require(rows.first { $0.name == name })
             #expect(row.recurring.count == 1)
@@ -313,13 +325,17 @@ struct OpeningInsightsTests {
         let black = await report(.black)
         #expect(black.rows.isEmpty)
         let white = await report(.white)
-        let row = try #require(white.rows.first)
+        let all = try #require(white.rows.first)
+        #expect(all.isAll && all.side == .white && all.games == 3 && all.missRate == 0.25)
+        #expect(Set(all.examples.map(\.id)) == Set(items.map(\.id)))
+        let row = try #require(white.rows.first { !$0.isAll })
         #expect(row.name == "Italian Game" && row.games == 3 && row.graded == 12)
         #expect(row.misses == 3 && row.missRate == 0.25)
         #expect(row.recurring.count == 1 && row.recurring.first?.games == 3 && row.recurring.first?.example.ply == 0)
         practice.toggleFinding(.skill(.opening), at: .game(items[0].id, 0))
         let revised = await report(.white)
-        let after = try #require(revised.rows.first)
+        let after = try #require(revised.rows.first { !$0.isAll })
+        #expect(revised.rows.first?.graded == 11 && revised.rows.first?.recurring.isEmpty == true)
         #expect(after.graded == 11 && after.misses == 2 && after.recurring.isEmpty)
         #expect(after.decisions.allSatisfy { $0.ours && $0.id != .game(items[0].id, 0) })
     }

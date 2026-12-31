@@ -17,7 +17,7 @@ struct GameCluster {
 public struct TransferInterval: Sendable {
     public let lower, upper: Double
     public static let seed: UInt64 = 0x5350415245
-    private struct Generator: RandomNumberGenerator {
+    struct Generator: RandomNumberGenerator {
         var state = TransferInterval.seed
         mutating func next() -> UInt64 {
             state &+= 0x9e3779b97f4a7c15

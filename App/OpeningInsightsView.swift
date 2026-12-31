@@ -100,7 +100,7 @@ private struct OpeningBreakdown: View {
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                    Text(row.name).fontWeight(row.isAll ? .bold : .medium).fixedSize(horizontal: false, vertical: true)
                     Text("As \(color)").font(.caption).foregroundStyle(Desk.muted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(row.games)").frame(width: 55, alignment: .trailing)
@@ -145,10 +145,12 @@ private struct OpeningBreakdown: View {
             Text("\(row.name) · \(color)").font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
             InsightPracticeButton(library: library, moments: row.decisions)
-            Button("Explore line", systemImage: "arrow.triangle.branch") { exploring = row }
-                .buttonStyle(DeskButton())
-                .accessibilityLabel("Explore \(row.name) as \(color) in your openings")
-                .help("Open a matching game’s line in your opening explorer.")
+            if !row.isAll {
+                Button("Explore line", systemImage: "arrow.triangle.branch") { exploring = row }
+                    .buttonStyle(DeskButton())
+                    .accessibilityLabel("Explore \(row.name) as \(color) in your openings")
+                    .help("Open a matching game’s line in your opening explorer.")
+            }
         }
         .id("opening-details")
         VStack(alignment: .leading, spacing: 4) {

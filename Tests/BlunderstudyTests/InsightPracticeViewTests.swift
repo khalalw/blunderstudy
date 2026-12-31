@@ -10,23 +10,30 @@ struct InsightPracticeViewTests {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
-        let pgn = "[White \"Alpha\"]\n[Black \"Beta\"]\n\n1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.g5 1-0"
-        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
-        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
-        library.confirmImport([item], analyze: false)
-        var job = GameAnalysis(item)
-        // White's 4.e5 ends the opening. Black's reply and White's 5.g5 are in the middlegame.
-        for (ply, best) in [(6, "g4f5"), (7, "e7e6"), (8, "g4f5")] {
-            let played = game.moves[ply].uci
+        func add(_ name: String, daysAgo: Int, ply: Int) throws -> LibraryGame {
+            let pgn = """
+            [White "Alpha"]
+            [Black "\(name)"]
+            \(insightFinish(daysAgo: daysAgo))
+
+            1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.g5 1-0
+            """
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+            library.confirmImport([item], analyze: false)
+            var job = GameAnalysis(item)
+            let best = "g4f5", played = game.moves[ply].uci
             let result = Assessment(best: best, bestLine: [best], playedLine: [played],
                                     verdict: "", detail: "", stable: true, grade: .miss,
                                     witness: SearchWitness(discovery: best, best: [best], played: [played]),
                                     scores: MatchedScores(earlyBest: 1300, earlyPlayed: 700, best: 1300, played: 700, agreed: true))
-            let review = ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
-            if ply == 7 { try job.recordReply(review, at: ply, in: item) }
-            else { try job.record(review, at: ply, in: item) }
+            try job.record(ReviewedMove(assessment: result, engine: "Fixture", checked: .now), at: ply, in: item)
+            library.checkpoint([job])
+            return item
         }
-        library.checkpoint([job])
+        // A contains a recent middlegame choice and B an older opening choice.
+        _ = try add("Gamma", daysAgo: 10, ply: 8)
+        let item = try add("Beta", daysAgo: 45, ply: 6)
 
         var opened = false
         let suite = UUID().uuidString
@@ -50,12 +57,26 @@ struct InsightPracticeViewTests {
         try await press("Insights")
         try await host.waitForUI { host.segments(containing: "Compare") != nil }
         try host.pressSegment("Compare")
+        try await host.waitForUI { !host.visibleControls { $0.hasPrefix("Review 5. g5 against Gamma") }.isEmpty }
         try await press("Sample B")
-        try await host.waitForUI { !host.visibleControls { $0.hasPrefix("Review 5. g5 against Beta") }.isEmpty }
+        try await host.waitForUI { !host.visibleControls { $0.hasPrefix("Review 4. e5 against Beta") }.isEmpty }
         try await press("Practice 1 position")
         try await host.waitForUI { opened && host.segments(containing: "Compare") == nil }
-        #expect(library.practice.active?.items == [.game(item.id, 8)])
+        #expect(library.practice.active?.items == [.game(item.id, 6)])
         #expect(library.practice.attempts.isEmpty)
         #expect(host.visibleControls(named: "Practice 1 position").isEmpty)
     }
+}
+
+func insightFinish(daysAgo: Int) -> String {
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.timeZone = .gmt
+    format.dateFormat = "yyyy.MM.dd"
+    let day = format.string(from: Date.now.addingTimeInterval(-Double(daysAgo) * 86400))
+    return """
+    [EndDate "\(day)"]
+    [EndTime "12:00:00"]
+    [Timezone "UTC"]
+    """
 }
