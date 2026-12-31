@@ -77,7 +77,7 @@ private struct EndgameConversionButton: View {
     @Environment(LocalEngine.self) private var engine
     @Environment(\.openLab) private var openLab
     @Environment(\.isEnabled) private var enabled
-    private var options = LabOptions()
+    var options = LabOptions()
     @State private var checking = false
     @State private var notice: String?
 
