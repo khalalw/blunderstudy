@@ -237,7 +237,7 @@ struct PuzzlePlayer: View {
                     MixPrompt(turn: promptBoard.turn, hint: { hint(at: 0) }, skip: next, scored: !unscored)
                     if let error { Text(error).foregroundStyle(.secondary) }
                 } else if retrying == nil, run.ply == 0, let set = library.practice.active,
-                          set.minutes > 0 || set.unlimited || set.reviewsOnly || (takingBack && library.practice.answer?.puzzle == nil) {
+                          set.minutes > 0 || set.unlimited || set.skipOnly || (takingBack && library.practice.answer?.puzzle == nil) {
                     DecisionPrompt(library: library, decision: decision, unscored: unscored,
                                    hint: { hint(at: 0) })
                     if let error { Text(error).foregroundStyle(.secondary) }

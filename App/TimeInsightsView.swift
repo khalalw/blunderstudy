@@ -179,17 +179,19 @@ private struct TimeBreakdown: View {
                 Text("Rates need at least 10 graded choices across 3 games per time range. Forced moves are excluded.")
                     .foregroundStyle(Desk.muted).font(.callout)
                 if let current {
+                    let visible = missesOnly ? current.examples.filter(\.missed) : current.examples
                     HStack {
                         Text("Moves · \(current.label)").font(.system(size: 18, weight: .semibold))
                             .accessibilityAddTraits(.isHeader)
                         Spacer()
+                        InsightPracticeButton(library: library, moments: visible.map(\.moment))
                         Toggle("Misses only", isOn: $missesOnly)
                     }.id("moves")
                     if missesOnly && current.misses == 0 {
                         Text("No misses in this time range.").foregroundStyle(Desk.muted)
                     }
                     LazyVStack(spacing: 0) {
-                        ForEach(missesOnly ? current.examples.filter(\.missed) : current.examples) { example in
+                        ForEach(visible) { example in
                             move(example)
                             Divider()
                         }

@@ -137,6 +137,9 @@ private struct SampleResults: View {
                     Text("Sample \(showB ? "B" : "A") · \(Desk.count(visible.count, metric == .score ? "game" : "position"))")
                         .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
+                    if metric != .score {
+                        InsightPracticeButton(library: library, moments: visible.map(\.moment))
+                    }
                     if metric == .misses || metric == .loss {
                         Toggle("Misses only", isOn: $missesOnly)
                     }

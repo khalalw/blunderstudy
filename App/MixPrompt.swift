@@ -65,8 +65,7 @@ struct MixFinish: ToolbarContent {
     }
 }
 
-/// Recognizing a position preserves its review. A due-only set skips it
-/// rather than introducing a new position.
+/// Recognizing a position preserves its review. Fixed sets skip it.
 struct DecisionPrompt: View {
     let library: Library
     let decision: Decision
@@ -81,7 +80,7 @@ struct DecisionPrompt: View {
             Text("Play the move you would choose in a game.").foregroundStyle(.secondary)
             Divider()
             HintButton(scored: !unscored, action: hint).buttonStyle(DeskButton(wide: true))
-            let action = library.practice.active?.reviewsOnly == true ? "Skip position" : "Try another"
+            let action = library.practice.active?.skipOnly == true ? "Skip position" : "Try another"
             Button(action, action: replace)
                 .practiceKey("s", action: replace)
                 .buttonStyle(.plain).foregroundStyle(Desk.muted)

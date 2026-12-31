@@ -655,11 +655,12 @@ public final class Library {
 
     /// Direct starts (saved cards, studies and reports) share the same check as
     /// automatic selection. Re-read after pending analysis writes have landed.
-    package func beginDecisions(_ items: [Exercise], minutes: Int) -> Bool {
+    package func beginDecisions(_ items: [Exercise], minutes: Int, fromInsights: Bool = false) -> Bool {
         finishPendingWrite()
         guard !practice.hasSavedSession, (0...180).contains(minutes) else { return false }
         var draft = practice
         draft.start(items: items, minutes: minutes, games: games, analyses: analyses)
+        if fromInsights { draft.active?.fromInsights = true }
         guard let set = draft.active else { return false }
         return installDecisions(set)
     }

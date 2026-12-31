@@ -23,6 +23,11 @@ public struct TacticalInsights: Sendable {
         public let phase: Skill
         public let time: Int?
         public var id: Exercise { mistake.id }
+        /// A report link identifies the mistake. The practice board must belong to the player.
+        package var practiceMoment: GameMoment? {
+            guard effect?.classified == true else { return nil }
+            return mistake.ours ? mistake : reply
+        }
         public var effect: ReplyEffect? {
             guard case let .reply(effect) = outcome else { return nil }
             return effect

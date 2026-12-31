@@ -60,6 +60,7 @@ struct OpeningInsightsTests {
         #expect(row.name == "Queen's Gambit" && row.path == item.game.moves)
         #expect(row.wins == 1 && row.short == 1 && row.evaluated == 0)
         #expect(row.graded == 1 && row.misses == 1)
+        #expect(row.decisions.map(\.ply) == [30])
         let example = try #require(row.examples.first)
         #expect(example.endedEarly && example.balance == nil && example.review?.ply == 30)
     }
@@ -320,5 +321,6 @@ struct OpeningInsightsTests {
         let revised = await report(.white)
         let after = try #require(revised.rows.first)
         #expect(after.graded == 11 && after.misses == 2 && after.recurring.isEmpty)
+        #expect(after.decisions.allSatisfy { $0.ours && $0.id != .game(items[0].id, 0) })
     }
 }

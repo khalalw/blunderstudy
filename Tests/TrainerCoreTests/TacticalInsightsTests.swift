@@ -55,6 +55,7 @@ struct TacticalInsightsTests {
             #expect(row.examples.count == 1 && row.resolved == (effect.classified ? 1 : 0))
             let example = try #require(row.examples.first)
             #expect(example.mistake.ply == 0 && example.reply?.ply == 1 && example.effect == effect)
+            #expect(example.practiceMoment?.ply == (effect.classified ? 1 : nil))
             #expect(example.loss == nil && row.measured == 0)
             #expect(row.fullRate == nil && row.missedRate == nil && row.averageLoss == nil)
         }
@@ -89,6 +90,7 @@ struct TacticalInsightsTests {
             let row = side == .white ? matching.theirReplies : matching.yourReplies
             #expect(matching.games == 1 && row.full == 1 && row.examples.count == 1)
             #expect(row.examples.first?.time == (side == .white ? 29000 : 9000))
+            #expect(row.examples.first?.practiceMoment?.id == .game(item.id, side == .white ? 2 : 3))
             let wrongClock = await report(ranges[0])
             let wrongPhase = await report(nil, phase: .middle)
             var practice = Practice()
@@ -112,6 +114,7 @@ struct TacticalInsightsTests {
                                                 pool: MaterialPool(item))
             let example = try #require(report.theirReplies.examples.first)
             #expect(example.effect == effect && (example.reply == nil) == (effect == .absent))
+            #expect(example.practiceMoment == nil)
             #expect(report.theirReplies.resolved == 0 && report.theirReplies.missed == 0)
         }
     }
@@ -193,6 +196,7 @@ struct TacticalInsightsTests {
             let small = try await report((0, -115), (early, 0), late: (late, 0))
             #expect(small.examples.count == 1 && small.unknown == 0 && small.resolved == 0)
             #expect(small.noChance == 1 && small.examples.first?.outcome == .noChance)
+            #expect(small.examples.first?.practiceMoment == nil)
             #expect(small.measured == 0)
         }
     }

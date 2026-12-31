@@ -44,6 +44,7 @@ struct ReportSnapshot<Filter: Equatable, Output: Sendable, Content: View>: View 
                 // Screening saves each move separately. Keep the current report interactive
                 // until its replacement is ready so every save doesn't dim the whole page.
                 content(cached.1)
+                    .environment(\.reportRevision, cached.0.revision)
                     .disabled(cached.0.filter != filter)
             } else {
                 ProgressView { if let loading { Text(loading) } }

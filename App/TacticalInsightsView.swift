@@ -49,10 +49,12 @@ private struct TacticalBreakdown: View {
                 Text("How often did each side take the chance after a mistake? Phase and time left refer to your turn.")
                     .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 comparison
+                let visible = missedOnly ? current.examples.filter { $0.effect == .missed } : current.examples
                 HStack {
                     Text(yours ? "After their mistakes" : "After your mistakes")
                         .font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
+                    InsightPracticeButton(library: library, moments: visible.compactMap { $0.practiceMoment })
                     Toggle("Unpunished only", isOn: $missedOnly).toggleStyle(.checkbox)
                 }
                 Text("\(current.full) fully punished · \(current.partial) partly punished · \(current.missed) unpunished")
@@ -65,7 +67,7 @@ private struct TacticalBreakdown: View {
                     Text("No unpunished mistakes in this group.").foregroundStyle(Desk.muted)
                 } else {
                     LazyVStack(spacing: 0) {
-                        ForEach(missedOnly ? current.examples.filter { $0.effect == .missed } : current.examples) { example in
+                        ForEach(visible) { example in
                             game(example)
                             Divider()
                         }
