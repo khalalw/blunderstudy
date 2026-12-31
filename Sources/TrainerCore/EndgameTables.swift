@@ -75,6 +75,28 @@ public actor EndgameTables {
     }
 
     #if os(macOS)
+    /// A set or its CURRENT marker can be removed outside the app. Watch
+    /// only while the report is visible, without polling.
+    package func waitForFileChange() async -> Bool {
+        let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let paths = [directory.path, directory.appendingPathComponent("CURRENT").path, installed]
+        let sources = paths.compactMap { path -> DispatchSourceFileSystemObject? in
+            guard let path else { return nil }
+            let descriptor = open(path, O_EVTONLY | O_CLOEXEC)
+            guard descriptor >= 0 else { return nil }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
+                eventMask: [.write, .delete, .rename, .revoke], queue: .global(qos: .utility))
+            source.setEventHandler { @Sendable in signal.yield(()) }
+            source.setCancelHandler { @Sendable in close(descriptor) }
+            source.activate()
+            return source
+        }
+        guard !sources.isEmpty else { return false }
+        defer { sources.forEach { $0.cancel() } }
+        for await _ in events { return !Task.isCancelled }
+        return false
+    }
+
     /// Only an explicit download or folder selection can start installation.
     /// Probes continue using the previous release until the pointer changes.
     public func install(from folder: URL?, progress: @Sendable (Int) async -> Void) async throws {
