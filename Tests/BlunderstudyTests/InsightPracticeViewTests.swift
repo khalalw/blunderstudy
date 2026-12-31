@@ -66,6 +66,63 @@ struct InsightPracticeViewTests {
         #expect(library.practice.attempts.isEmpty)
         #expect(host.visibleControls(named: "Practice 1 position").isEmpty)
     }
+
+    @Test func practiceUsesOnlyTheSelectedOpeningLosses() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        var games = [LibraryGame]()
+        var jobs = [GameAnalysis]()
+        for (peer, result) in [("Maple", "1-0"), ("Oak", "0-1"), ("Pine", "1/2-1/2")] {
+            let pgn = """
+            [White "Student"]
+            [Black "\(peer)"]
+
+            1.e4 b5 2.d3 h5 3.g4 f5 4.e5 Nc6 5.g5 \(result)
+            """
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+            var job = GameAnalysis(item)
+            // The opening closes after 4.e5. Only Oak has a confirmed lost edge in a non-win.
+            for ply in [6, 8] where ply == 6 || peer != "Pine" {
+                let played = game.moves[ply].uci
+                let best = ply == 6 ? played : "g4f5"
+                let after = ply == 6 ? 1300 : 700
+                let assessment = Assessment(best: best, bestLine: [best], playedLine: [played],
+                    verdict: "", detail: "", stable: true, grade: ply == 6 ? .sound : .miss,
+                    witness: SearchWitness(discovery: best, best: [best], played: [played]),
+                    scores: MatchedScores(earlyBest: 1300, earlyPlayed: after, best: 1300, played: after, agreed: true))
+                try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: ply, in: item)
+            }
+            games.append(item)
+            jobs.append(job)
+        }
+        library.confirmImport(games, analyze: false)
+        library.checkpoint(jobs)
+        let scope = ReportScope(pool: MaterialPool(games[0]), days: 0)
+        var opened = false
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 960, height: 860),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: GameFlowInsightsView(library: library, scope: scope, side: nil)
+            .environment(\.accessibilityEnabled, true).environment(\.openPractice, { opened = true }))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func select(_ label: String) async throws {
+            try await host.waitForUI { host.segments(containing: label) != nil }
+            try host.pressSegment(label)
+        }
+        let practice = "Practice 1 position"
+        try await select("Better, no win (2)")
+        try await select("Unknown 1")
+        try await host.waitForUI { !host.visibleControls { $0.contains("Pine") && $0.contains("Unknown") }.isEmpty }
+        #expect(host.visibleControls(named: practice).isEmpty)
+        try await select("Middlegame 1")
+        try await host.waitForUI { !host.visibleControls(named: practice).isEmpty }
+        #expect(!host.visibleControls { $0.hasPrefix("Review before 5. g5 against Oak") }.isEmpty)
+        try #require(host.visibleControls(named: practice).first?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { opened }
+        #expect(library.practice.active?.items == [.game(games[1].id, 8)])
+    }
 }
 
 func insightFinish(daysAgo: Int) -> String {
