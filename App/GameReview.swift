@@ -276,9 +276,17 @@ struct GameReview: View {
                         Text(name).font(.headline).lineLimit(3)
                     }
                 }
-                if !branching && !analyzing {
-                    if let finish = item.sparringFinish { Text(finish) }
-                    Text(item.date).foregroundStyle(.secondary)
+                if !branching {
+                    if !analyzing, let finish = item.sparringFinish { Text(finish) }
+                    HStack {
+                        if !analyzing { Text(item.date).foregroundStyle(.secondary) }
+                        if library.showsOpeningNames, line == nil, !game.moves.isEmpty {
+                            Spacer(minLength: 0)
+                            Text(game.phases.at(ply).rawValue)
+                                .font(.callout.weight(.medium)).foregroundStyle(Desk.muted)
+                                .help("Estimated phase of the recorded game")
+                        }
+                    }
                 }
                 if !branching, library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
