@@ -114,7 +114,7 @@ struct CompareInsightsView: View {
                     Text("Any material").tag(nil as CompareInsights.Material?)
                     ForEach(CompareInsights.Material.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.fixedSize()
-                .help("Material before your move. A pawn counts 1, a bishop or knight 3, a rook 5 and a queen 9.")
+                .help("If you can take back on the same square, material includes the rest of the exchange. A pawn counts 1, a bishop or knight 3, a rook 5 and a queen 9.")
             }
         }
         return ViewThatFits(in: .horizontal) {

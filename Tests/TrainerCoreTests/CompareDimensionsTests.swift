@@ -55,6 +55,46 @@ struct CompareDimensionsTests {
         #expect(CompareInsights.Material.even.includes(GameMoment(item: item, ply: 0)))
     }
 
+    @Test func materialSettlesTheExchangeBeforeThePlayersDecision() throws {
+        // Classify the board before the last move, even when the player declines the recapture.
+        let cases: [(String, BoardPerspective, CompareInsights.Material)] = [
+            ("1.e4 d5 2.exd5 Nf6", .black, .even),
+            ("1.d4 e5 2.Nf3 exd4 3.Nxd4", .white, .even),
+            ("1.e4 e5 2.Nf3 Nc6 3.d4 exd4 4.Nxd4 Nxd4 5.Qxd4", .white, .even),
+            ("1.e4 e5 2.Nf3 Nf6 3.Nc3 d5 4.exd5 Nxd5 5.Nxd5 Qxd5", .black, .even),
+            ("1.d4 d6 2.e4 e5 3.dxe5 dxe5 4.Qxd8+ Kxd8", .black, .even),
+            ("1.d4 d6 2.e4 e5 3.dxe5 dxe5 4.Nf3 Qxd1+ 5.Kxd1", .white, .even),
+            ("1.e4 a6 2.e5 d5 3.exd6 cxd6", .black, .even), // En passant lands on d6.
+            ("1.d4 e5 2.Nf3 e4 3.Ne5 d6 4.Nc3 dxe5 5.dxe5", .white, .behind),
+            ("1.e4 d5 2.e5 Nf6 3.d4 Ne4 4.f3 Nc6 5.fxe4 dxe4", .black, .behind),
+            ("1.e4 e5 2.Ba6 bxa6 3.Nf3", .white, .behind), // No recapture.
+            ("1.e4 e5 2.Nf3 Ba3 3.bxa3 Nc6", .black, .behind),
+            ("1.e4 d5 2.Nc3 h6 3.exd5 Nf6", .black, .behind), // Qxd5 loses the queen to Nxd5.
+            ("1.e4 e5 2.d4 Qg5 3.Nf3 Qxc1 4.Qxc1", .white, .ahead)
+        ]
+        for (moves, side, expected) in cases {
+            let item = try InsightsTests().game(moves, id: 1, side: side)
+            let moment = GameMoment(item: item, ply: item.game.moves.count - 1)
+            #expect(CompareInsights.Material.allCases.filter { $0.includes(moment) } == [expected], "\(moves)")
+        }
+    }
+
+    @Test func incompleteExchangeKeepsTheCurrentBoardCount() throws {
+        // The same dense d4 exchange as ExchangeEvidenceTests exceeds the search limit.
+        let pgn = """
+        [SetUp "1"]
+        [FEN "8/7k/2N1n3/1N3n2/3R4/1N3n2/2N1n3/7K b - - 1 1"]
+
+        1...N6xd4 1/2-1/2
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let move = try #require(game.moves.first)
+        let capture = try #require(game.positions[0].captureFact(move))
+        #expect(!capture.recapturers.isEmpty && capture.gain == nil)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        #expect(CompareInsights.Material.even.includes(GameMoment(item: item, ply: 1)))
+    }
+
     @Test(arguments: [BoardPerspective.white, .black])
     func choicesUseTheBoardBeforeTheMoveFromThePlayersSide(side: BoardPerspective) async throws {
         let item = try InsightsTests().game("1.e4 d5 2.exd5 Nf6 3.Nc3 Nxd5 4.Nf3", id: 1, side: side)
@@ -98,12 +138,21 @@ struct CompareDimensionsTests {
         #expect(recovery.moment.ply == 4 && recovery.regained?.ply == 6)
     }
 
-    @Test func tacticalMaterialFollowsThePlayerEvenWhenTheReplyIsUnclearOrAbsent() async throws {
+    @Test func everyPositionMeasureUsesTheSettledMaterialAtThePlayersTurn() async throws {
         let games = try (1...3).map {
             try InsightsTests().game($0 == 3 ? "1.e4 d5 2.exd5" : "1.e4 d5 2.exd5 Qxd5", id: $0, side: .black)
         }
-        let mistake = GameReportTests().move(played: "e4d5", best: "e4e5", before: 1300, after: 700)
-        let reply = GameReportTests().move(played: "d8d5", best: "d8d5", before: 1300, after: 1300)
+        func review(_ played: String, best: String, before: Int, after: Int) throws -> ReviewedMove {
+            let a = try #require(SearchLine("info depth 18 score cp \(before) wdl 0 1000 0 pv \(best)"))
+            let b = try #require(SearchLine("info depth 18 score cp \(after) wdl 0 1000 0 pv \(played)"))
+            let pair = ReviewStanding(Comparison(best: a, played: b, practiceTolerance: false))
+            var result = GameReportTests().move(played: played, best: best, before: 1000 + before,
+                                                after: 1000 + after).assessment
+            result.reviewEvidence = ReviewEvidence(early: pair, late: pair, playedWasBest: best == played)
+            return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+        }
+        let mistake = try review("e4d5", best: "e4e5", before: 0, after: -400)
+        let reply = try review("d8d5", best: "d8d5", before: 400, after: 400)
         var jobs = [String: GameAnalysis]()
         for item in games {
             var job = GameAnalysis(item)
@@ -112,10 +161,12 @@ struct CompareDimensionsTests {
             jobs[item.id] = job
         }
         let pool = MaterialPool(games[0])
-        let report = await CompareInsights(items: games, analyses: jobs, practice: Practice(), pool: pool,
-                                           metric: .tactics, a: .init(material: .behind), b: .init(material: .even))
-        #expect(report.a.examples.map(\.id) == [.game(games[0].id, 3)] && report.b.examples.isEmpty)
-        let tactics = await TacticalInsights(items: games, analyses: jobs, practice: Practice(), pool: pool, material: .behind)
+        for metric in [CompareInsights.Metric.misses, .loss, .conversion, .tactics] {
+            let report = await CompareInsights(items: games, analyses: jobs, practice: Practice(), pool: pool,
+                                               metric: metric, a: .init(material: .even), b: .init(material: .behind))
+            #expect(report.a.examples.map(\.id) == [.game(games[0].id, 3)] && report.b.examples.isEmpty, "\(metric)")
+        }
+        let tactics = await TacticalInsights(items: games, analyses: jobs, practice: Practice(), pool: pool, material: .even)
         #expect(tactics.yourReplies.full == 1 && tactics.yourReplies.unknown == 1 && tactics.yourReplies.absent == 1)
 
         // As White the decision is the mistake itself, before taking the pawn.

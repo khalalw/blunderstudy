@@ -5,12 +5,27 @@ extension CompareInsights {
         case behind = "Behind in material"
 
         func includes(_ moment: GameMoment) -> Bool {
-            let balance = moment.position.balance(for: moment.item.side)
+            let balance = Self.balance(at: moment)
             switch self {
             case .ahead: return balance > 0
             case .even: return balance == 0
             case .behind: return balance < 0
             }
+        }
+
+        private static func balance(at moment: GameMoment) -> Int {
+            let item = moment.item
+            if moment.ply > 0, moment.ours {
+                let before = item.game.positions[moment.ply - 1]
+                let move = item.game.moves[moment.ply - 1]
+                if before.captures(move), let exchange = before.captureFact(move),
+                   !exchange.recapturers.isEmpty, let gain = exchange.gain {
+                    // The net gain belongs to the opponent and already includes
+                    // legal recaptures on the landing square, regardless of our reply.
+                    return before.balance(for: item.side) - gain
+                }
+            }
+            return moment.position.balance(for: item.side)
         }
     }
 
