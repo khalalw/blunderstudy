@@ -4,7 +4,12 @@ import TrainerCore
 struct CompareInsightsView: View {
     let library: Library
     let pool: MaterialPool
-    @State private var flow = false
+    @Environment(\.calendar) private var calendar
+    private enum Mode { case samples, trends, flow }
+    @State private var mode = Mode.samples
+    @State private var trend = CompareInsights.Filter()
+    @State private var period = ReportPeriod.month
+    @State private var selectedPeriod: Date?
     @State private var metric = CompareInsights.Metric.misses
     @State private var a = CompareInsights.Filter(period: .month)
     @State private var b = CompareInsights.Filter(period: .priorMonth)
@@ -21,10 +26,10 @@ struct CompareInsightsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                SegmentedChoice(title: "Comparison", selection: $flow,
-                                options: [("Two samples", false), ("Game flow", true)]).fixedSize()
+                SegmentedChoice(title: "Comparison", selection: $mode,
+                                options: [("Two samples", .samples), ("Trends", .trends), ("Game flow", .flow)]).fixedSize()
                 Spacer()
-                if flow {
+                if mode == .flow {
                     Picker("Your color", selection: $side) {
                         Text("Both colors").tag(nil as BoardPerspective?)
                         Text("White").tag(BoardPerspective.white)
@@ -40,17 +45,27 @@ struct CompareInsightsView: View {
                     }.fixedSize()
                 }
             }
-            if flow {
+            if mode == .flow {
                 GameFlowInsightsView(library: library, scope: ReportScope(pool: pool, days: days), side: side)
             } else {
                 ReportSnapshot(revision: library.changeNumber, filter: pool) { [items = library.games] in
                     CompareInsights.families(in: items, pool: pool)
                 } content: { families in
-                    VStack(spacing: 6) {
-                        filters("A", $a, families)
-                        filters("B", $b, families)
-                    }
-                    comparison.onChange(of: families) {
+                    Group {
+                        if mode == .trends {
+                            filters("", $trend, families)
+                            TimelineView(.everyMinute) { clock in
+                                history(at: clock.date)
+                            }
+                        } else {
+                            VStack(spacing: 6) {
+                                filters("A", $a, families)
+                                filters("B", $b, families)
+                            }
+                            comparison
+                        }
+                    }.onChange(of: families) {
+                        if let name = trend.opening, !families.contains(name) { trend.opening = nil }
                         if let name = a.opening, !families.contains(name) { a.opening = nil }
                         if let name = b.opening, !families.contains(name) { b.opening = nil }
                     }
@@ -60,11 +75,13 @@ struct CompareInsightsView: View {
     }
 
     private func filters(_ name: String, _ sample: Binding<CompareInsights.Filter>, _ families: [String]) -> some View {
-        HStack(spacing: 6) {
-            Text(name).font(.headline).frame(width: 20)
-            Picker("Period \(name)", selection: sample.period) {
-                ForEach(CompareInsights.Period.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.fixedSize()
+        let gameFilters = HStack(spacing: 6) {
+            if !name.isEmpty {
+                Text(name).font(.headline).frame(width: 20)
+                Picker("Period \(name)", selection: sample.period) {
+                    ForEach(CompareInsights.Period.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
+            }
             Picker("Color \(name)", selection: sample.side) {
                 Text("Both colors").tag(nil as BoardPerspective?)
                 Text("White").tag(BoardPerspective.white)
@@ -73,8 +90,15 @@ struct CompareInsightsView: View {
             Picker("Opening \(name)", selection: sample.opening) {
                 Text("All openings").tag(nil as String?)
                 ForEach(families, id: \.self) { Text($0).tag(Optional($0)) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minWidth: 105, maxWidth: .infinity, alignment: .leading)
             .help(sample.wrappedValue.opening ?? "All openings")
+            Picker("Opponent \(name)", selection: sample.opponent) {
+                Text("All opponents").tag(nil as CompareInsights.Opponent?)
+                ForEach(CompareInsights.Opponent.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+            }.fixedSize()
+            .help("Similar means within 100 rating points of you at game time. Unknown means a rating is missing or invalid.")
+        }
+        let moveFilters = HStack(spacing: 6) {
             if metric != .score {
                 Picker("Phase \(name)", selection: sample.phase) {
                     Text("All phases").tag(nil as Skill?)
@@ -86,8 +110,47 @@ struct CompareInsightsView: View {
                         Text($0.label).tag(Optional($0))
                     }
                 }.fixedSize()
+                Picker("Material \(name)", selection: sample.material) {
+                    Text("Any material").tag(nil as CompareInsights.Material?)
+                    ForEach(CompareInsights.Material.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                }.fixedSize()
+                .help("Material before your move. A pawn counts 1, a bishop or knight 3, a rook 5 and a queen 9.")
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { gameFilters; moveFilters }
+            VStack(alignment: .leading, spacing: 5) {
+                gameFilters
+                moveFilters.padding(.leading, name.isEmpty ? 0 : 26)
             }
         }.labelsHidden().controlSize(.small)
+    }
+
+    private struct TrendRequest: Hashable {
+        let pool: MaterialPool
+        let metric: CompareInsights.Metric
+        let filter: CompareInsights.Filter
+        let period: ReportPeriod
+        let calendar: Calendar
+        let interval: DateInterval
+        let tables: Int
+    }
+
+    private func history(at date: Date) -> some View {
+        // Only the current calendar interval invalidates the report at rollover.
+        let request = TrendRequest(pool: pool, metric: metric, filter: trend, period: period,
+                                   calendar: calendar, interval: period.interval(containing: date, calendar: calendar),
+                                   tables: EndgameTables.shared.installationGeneration)
+        return ReportSnapshot(revision: library.changeNumber, filter: request, loading: "Loading trends…") {
+            [games = library.games, analyses = library.analyses, practice = library.practice] in
+            await CompareInsights.Trends(items: games, analyses: analyses, practice: practice, pool: request.pool,
+                                         metric: request.metric, filter: request.filter, period: request.period,
+                                         calendar: request.calendar)
+        } content: { report in
+            TrendResults(library: library, metric: metric, report: report, period: $period, selection: $selectedPeriod)
+                .id(request)
+        }
+        .onChange(of: period) { selectedPeriod = nil }
     }
 
     private var comparison: some View {
@@ -107,61 +170,22 @@ private struct SampleResults: View {
     let metric: CompareInsights.Metric
     let report: CompareInsights
     @State private var showB = false
-    @State private var missesOnly = false
-    @State private var selected: GameMoment?
-
-    private var explanation: String {
-        switch metric {
-        case .misses: "Misses among graded choices. Each rate needs 10 choices in 3 games."
-        case .loss: "Average win chance lost per choice in percentage points (pp). Needs 10 measured choices in 3 games."
-        case .conversion: "Wins after the first confirmed winning position. Each rate needs 10 qualifying games."
-        case .tactics: "How often you fully punished a mistake. Needs 10 graded replies in 3 games and at most 20% unclear."
-        case .score: "Wins plus half a point per draw, divided by games played. Each score needs 10 games."
-        }
-    }
 
     var body: some View {
         let sample = showB ? report.b : report.a
-        let visible = missesOnly ? sample.examples.filter(\.missed) : sample.examples
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(metric.rawValue).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Text(explanation).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                    Text(metric.explanation).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     summary(report.a, second: false)
                     summary(report.b, second: true)
                     difference
                     Text("\(Desk.count(report.sharedGames, "game")) in both samples before move filters. Prior periods come directly before the corresponding recent period.")
                         .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 }.monospacedDigit().deskPanel(14)
-                HStack {
-                    Text("Sample \(showB ? "B" : "A") · \(Desk.count(visible.count, metric == .score ? "game" : "position"))")
-                        .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if metric != .score {
-                        InsightPracticeButton(library: library, moments: visible.map(\.moment))
-                    }
-                    if metric == .misses || metric == .loss {
-                        Toggle("Misses only", isOn: $missesOnly)
-                    }
-                }
-                if sample.examples.isEmpty {
-                    Text(metric == .score && sample.games > 0 ? "These games have no moves to review." : sample.games == 0 ? "No matching games. Try another period, opening or color." :
-                         "No qualifying positions. Check analysis in Games or widen the filters.")
-                        .foregroundStyle(Desk.muted)
-                } else if visible.isEmpty {
-                    Text("No misses in this sample.").foregroundStyle(Desk.muted)
-                }
-                LazyVStack(spacing: 0) {
-                    ForEach(visible) { example in
-                        comparisonLink(example)
-                        Divider()
-                    }
-                }
+                CompareExamples(library: library, metric: metric, name: showB ? "Sample B" : "Sample A", sample: sample)
             }.padding(.trailing, 6)
-        }
-        .workspaceDestination(item: $selected) {
-            MomentReview(library: library, moment: $0, title: "Insights", beforeMove: metric == .conversion || metric == .tactics)
         }
     }
 
@@ -207,8 +231,7 @@ private struct SampleResults: View {
 
     private func summary(_ sample: CompareInsights.Sample, second: Bool) -> some View {
         let name = second ? "B" : "A"
-        let value = sample.value.map { metric == .loss ? $0.formatted(.number.precision(.fractionLength(1))) + " pp" :
-            $0.formatted(.percent.precision(.fractionLength(1))) }
+        let value = sample.value.map(metric.display)
         let selected = showB == second
         return Button {
             showB = second
@@ -235,6 +258,63 @@ private struct SampleResults: View {
         .accessibilityLabel("Sample \(name), \(sample.counts), \(value ?? "insufficient data"), \(sample.games) games searched, \(sample.coverage)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint("Show the contributing games and positions")
+    }
+}
+
+extension CompareInsights.Metric {
+    var explanation: String {
+        switch self {
+        case .misses: "Misses among graded choices. Each rate needs 10 choices in 3 games."
+        case .loss: "Average win chance lost per choice in percentage points (pp). Needs 10 measured choices in 3 games."
+        case .conversion: "Wins after the first confirmed winning position. Each rate needs 10 qualifying games."
+        case .tactics: "How often you fully punished a mistake. Needs 10 graded replies in 3 games and at most 20% unclear."
+        case .score: "Wins plus half a point per draw, divided by games played. Each score needs 10 games."
+        }
+    }
+
+    func display(_ value: Double) -> String {
+        self == .loss ? value.formatted(.number.precision(.fractionLength(1))) + " pp" :
+            value.formatted(.percent.precision(.fractionLength(1)))
+    }
+}
+
+struct CompareExamples: View {
+    let library: Library
+    let metric: CompareInsights.Metric
+    let name: String
+    let sample: CompareInsights.Sample
+    @State private var missesOnly = false
+    @State private var selected: GameMoment?
+
+    var body: some View {
+        let visible = missesOnly ? sample.examples.filter(\.missed) : sample.examples
+        HStack {
+            Text("\(name) · \(Desk.count(visible.count, metric == .score ? "game" : "position"))")
+                .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if metric != .score {
+                InsightPracticeButton(library: library, moments: visible.map(\.moment))
+            }
+            if metric == .misses || metric == .loss {
+                Toggle("Misses only", isOn: $missesOnly)
+            }
+        }
+        if sample.examples.isEmpty {
+            Text(metric == .score && sample.games > 0 ? "These games have no moves to review." : sample.games == 0 ? "No matching games. Try another period, opening or color." :
+                 "No qualifying positions. Check analysis in Games or widen the filters.")
+                .foregroundStyle(Desk.muted)
+        } else if visible.isEmpty {
+            Text("No misses in this sample.").foregroundStyle(Desk.muted)
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(visible) { example in
+                comparisonLink(example)
+                Divider()
+            }
+        }
+        .workspaceDestination(item: $selected) {
+            MomentReview(library: library, moment: $0, title: "Insights", beforeMove: metric == .conversion || metric == .tactics)
+        }
     }
 
     private func comparisonLink(_ example: CompareInsights.Example) -> some View {
