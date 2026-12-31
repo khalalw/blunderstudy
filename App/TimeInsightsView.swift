@@ -17,6 +17,7 @@ struct InsightsView: View {
         case conversion = "Conversion & resilience"
         case tactics = "Tactical awareness"
         case openings = "Opening performance"
+        case compare = "Compare"
     }
 
     let library: Library
@@ -49,34 +50,7 @@ struct InsightsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text(topic.rawValue)
-                    .font(.displayTitle).lineLimit(1).minimumScaleFactor(0.72)
-                Spacer()
-                if topic == .time {
-                    SegmentedChoice(title: "Group moves by", selection: $metric,
-                        options: TimeInsights.Metric.allCases.map { ($0.rawValue, $0) })
-                        .frame(width: 188)
-                } else if topic != .openings {
-                    Picker("Time left", selection: $clock) {
-                        Text("Any time left").tag(nil as ConversionInsights.Clock?)
-                        ForEach(ConversionInsights.Clock.options(for: scope.pool), id: \.self) {
-                            Text($0.label).tag($0)
-                        }
-                    }.labelsHidden().fixedSize()
-                }
-                Picker("Your color", selection: $side) {
-                    Text("Both colors").tag(nil as BoardPerspective?)
-                    Text("White").tag(BoardPerspective.white)
-                    Text("Black").tag(BoardPerspective.black)
-                }.labelsHidden().fixedSize()
-                if topic != .openings {
-                    Picker("Game phase", selection: $phase) {
-                        Text("All phases").tag(nil as Skill?)
-                        ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().fixedSize()
-                }
-            }
+            if topic != .compare { controls }
             switch topic {
             case .time:
                 timeManagement
@@ -84,11 +58,44 @@ struct InsightsView: View {
                 ConversionInsightsView(library: library, filter: positions)
             case .tactics:
                 TacticalInsightsView(library: library, filter: positions)
+            case .compare:
+                CompareInsightsView(library: library, pool: scope.pool).id(scope.pool)
             case .openings:
                 OpeningInsightsView(library: library, scope: scope, side: side)
             }
         }
         .onChange(of: scope.pool.control) { clock = nil }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Text(topic.rawValue)
+                .font(.displayTitle).lineLimit(1).minimumScaleFactor(0.72)
+            Spacer()
+            if topic == .time {
+                SegmentedChoice(title: "Group moves by", selection: $metric,
+                    options: TimeInsights.Metric.allCases.map { ($0.rawValue, $0) })
+                    .frame(width: 188)
+            } else if topic != .openings {
+                Picker("Time left", selection: $clock) {
+                    Text("Any time left").tag(nil as ConversionInsights.Clock?)
+                    ForEach(ConversionInsights.Clock.options(for: scope.pool), id: \.self) {
+                        Text($0.label).tag($0)
+                    }
+                }.labelsHidden().fixedSize()
+            }
+            Picker("Your color", selection: $side) {
+                Text("Both colors").tag(nil as BoardPerspective?)
+                Text("White").tag(BoardPerspective.white)
+                Text("Black").tag(BoardPerspective.black)
+            }.labelsHidden().fixedSize()
+            if topic != .openings {
+                Picker("Game phase", selection: $phase) {
+                    Text("All phases").tag(nil as Skill?)
+                    ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+        }
     }
 
     private var timeManagement: some View {

@@ -85,7 +85,7 @@ public struct OpeningInsights: Sendable {
             let initial = Row(name: name, side: item.side, path: path)
             let key = initial.id
             let job = analyses[item.id].flatMap { $0.gameID == item.id ? $0 : nil }
-            let balance = job.flatMap { Self.balance(item, $0, practice) }
+            let balance = job.flatMap { Self.balance(item, $0, practice, at: game.phases.openingEnd) }
             let example = Example(item: item, result: result, balance: balance)
             Self.add(example, job, practice, row: &groups[key, default: initial], repeats: &repeats)
         }
@@ -156,7 +156,7 @@ public struct OpeningInsights: Sendable {
         if row.graded > previous { row.gradedGames += 1 }
     }
 
-    private static func opening(_ game: Game) -> (String, [Move]) {
+    static func opening(_ game: Game) -> (String, [Move]) {
         // Full-game tags and cached names may describe a variation reached much later.
         for ply in (0...game.openingMoves.upperBound).reversed() {
             guard let label = OpeningNames.byPosition[game.positions[ply].referenceKey] else { continue }
@@ -167,19 +167,20 @@ public struct OpeningInsights: Sendable {
         return ("Other openings", [])
     }
 
-    private static func accepted(_ moment: GameMoment, _ job: GameAnalysis, _ practice: Practice) -> Bool {
+    static func accepted(_ moment: GameMoment, _ job: GameAnalysis, _ practice: Practice) -> Bool {
         guard !job.disputed(moment.ply) else { return false }
         let phase = moment.item.game.phases.at(moment.ply)
         return !moment.ours || !practice.contested(.skill(phase), at: moment.id)
     }
 
-    private static func balance(_ item: LibraryGame, _ job: GameAnalysis, _ practice: Practice) -> Balance? {
-        guard let end = item.game.phases.openingEnd, end > 0 else { return nil }
+    /// Both phase transitions use the same evidence on the first board of the new phase.
+    static func balance(_ item: LibraryGame, _ job: GameAnalysis, _ practice: Practice, at end: Int?) -> Balance? {
+        guard let end, end > 0 else { return nil }
         let last = GameMoment(item: item, ply: end - 1)
         guard accepted(last, job, practice) else { return nil }
         if let played = estimate(last, job, best: false) { return played }
 
-        // A player-only review starts on this same board if the opponent ended the opening.
+        // A player-only review starts on this same board if the opponent ended the phase.
         // Its best score is already from our perspective and precedes our actual choice.
         guard !last.ours, item.game.moves.indices.contains(end) else { return nil }
         let next = GameMoment(item: item, ply: end)
@@ -187,7 +188,7 @@ public struct OpeningInsights: Sendable {
         return estimate(next, job, best: true)
     }
 
-    private static func estimate(_ moment: GameMoment, _ job: GameAnalysis, best: Bool) -> Balance? {
+    static func estimate(_ moment: GameMoment, _ job: GameAnalysis, best: Bool) -> Balance? {
         guard let result = job.reportMove(at: moment.ply)?.assessment,
               result.playedLine.first == moment.item.game.moves[moment.ply].uci,
               result.exactReview != true, let scores = result.scores, scores.valid else { return nil }
