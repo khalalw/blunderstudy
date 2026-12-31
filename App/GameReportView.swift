@@ -259,7 +259,8 @@ struct GameReportView: View {
                 .buttonStyle(DeskButton(primary: true, wide: true))
                 .disabled(request != nil)
             }
-            ScoreGraph(points: graph.points, provisional: graph.provisional, phases: phaseMarkers, ply: ply, go: go)
+            ScoreGraph(points: graph.points, provisional: graph.provisional, phases: phaseMarkers,
+                       ply: ply, go: go, selectBoard: selectBoard)
             if !graph.provisional.isEmpty {
                 Text("Draft · \(graph.provisional.count) unverified points. Dashed segments show estimates.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -318,7 +319,7 @@ struct GameReportView: View {
                     if !graph.possibleTurns.isEmpty {
                         Text("Possible turning points · Draft").font(Desk.caption).foregroundStyle(.secondary)
                         ForEach(graph.possibleTurns, id: \.self) { index in
-                            Button(moveLabel(index)) { selectMoment(index) }.buttonStyle(.plain)
+                            Button(moveLabel(index)) { selectBoard(index + 1) }.buttonStyle(.plain)
                         }
                     }
                     Text("Key moments (\(report.turningPoints.count))").font(.headline).accessibilityAddTraits(.isHeader)
@@ -326,7 +327,7 @@ struct GameReportView: View {
                         Text("No mistakes found in the moves checked so far.").foregroundStyle(.secondary)
                     }
                     ForEach(report.turningPoints, id: \.self) { index in
-                        Button { selectMoment(index) } label: {
+                        Button { selectBoard(index + 1) } label: {
                             HStack {
                                 Text(moveLabel(index)).fontWeight(.semibold)
                                 Spacer()
@@ -363,8 +364,8 @@ struct GameReportView: View {
         }
     }
 
-    private func selectMoment(_ index: Int) {
-        go(index + 1)
+    private func selectBoard(_ board: Int) {
+        go(board)
         moveScroll.scrollTo(edge: .top)
     }
 
@@ -428,6 +429,7 @@ private struct ScoreGraph: View {
     let phases: [PhaseMarker]
     let ply: Int
     let go: (Int) -> Void
+    let selectBoard: (Int) -> Void
     private var current: PhaseMarker? { phases.last { $0.start <= ply } }
 
     private var value: String {
@@ -460,7 +462,7 @@ private struct ScoreGraph: View {
             ForEach(phases.indices, id: \.self) { index in
                 let phase = phases[index]
                 let selected = current?.start == phase.start
-                Button { go(phase.start) } label: {
+                Button { selectBoard(phase.start) } label: {
                     Text(phase.name)
                         .font(.system(size: 11, weight: selected ? .bold : .medium))
                         .foregroundStyle(selected ? Desk.segmentText : Desk.muted)
