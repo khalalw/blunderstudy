@@ -13,6 +13,7 @@ struct ReportsView: View {
     let section: Section
     @State private var selection: MaterialPool?
     @State private var days = 0
+    @State private var insight = InsightsView.Topic.time
 
     var body: some View {
         ReportSnapshot(revision: library.changeNumber, filter: section) { [games = library.games] in
@@ -30,6 +31,10 @@ struct ReportsView: View {
             let scope = ReportScope(pool: current, days: section == .reports ? 0 : days)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
+                    if section == .insights {
+                        SegmentedChoice(title: "Insight", selection: $insight,
+                                        options: [("Time", .time), ("Conversion", .conversion)]).fixedSize()
+                    }
                     Picker("Games", selection: Binding(get: { current }, set: { selection = $0 })) {
                         ForEach(pools, id: \.self) { Text($0.label).tag($0) }
                     }.labelsHidden()
@@ -50,7 +55,7 @@ struct ReportsView: View {
                     case .skills:
                         ReportBody(library: library, scope: scope)
                     case .insights:
-                        TimeInsightsView(library: library, scope: scope)
+                        InsightsView(library: library, scope: scope, topic: insight)
                     }
                 }.id(section == .insights ? nil : scope).id(section)
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -58,7 +63,7 @@ struct ReportsView: View {
             ExampleResults(standalone: true).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if section == .insights {
             EmptyPane("No completed games", systemImage: "clock",
-                description: Text("Import or sync completed games with clocks to explore your time management."))
+                description: Text("Import or sync completed games to explore time management and game outcomes."))
         } else {
             EmptyPane("No completed games", systemImage: section == .reports ? "doc.text" : "arrow.triangle.branch",
                 description: Text(section == .reports ? "Import or sync your games to see weekly and monthly reports." : "Import or sync your games to explore the openings you play.")) {
@@ -250,9 +255,10 @@ struct MomentReview: View {
     let library: Library
     let moment: GameMoment
     let title: String
+    var beforeMove = false
     @Environment(\.closeWorkspace) private var dismiss
 
     var body: some View {
-        GameReview(item: moment.item, library: library, startPly: moment.ply + 1, backTitle: title) { dismiss() }
+        GameReview(item: moment.item, library: library, startPly: beforeMove ? moment.ply : moment.ply + 1, backTitle: title) { dismiss() }
     }
 }

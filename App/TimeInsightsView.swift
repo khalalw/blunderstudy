@@ -1,9 +1,23 @@
 import SwiftUI
 import TrainerCore
 
-struct TimeInsightsView: View {
+extension ClockReading {
+    static func seconds(_ value: Int) -> String {
+        (Double(value) / 100).formatted(.number.precision(.fractionLength(0...2))) + " s"
+    }
+
+    static func timeLeft(_ value: Int) -> String {
+        (value >= 6000 ? format(value) : seconds(value)) + " left"
+    }
+}
+
+struct InsightsView: View {
+    enum Topic { case time, conversion }
+
     let library: Library
     let scope: ReportScope
+    let topic: Topic
+    @State private var clock: ConversionInsights.Clock?
     @State private var metric = TimeInsights.Metric.remaining
     @State private var side: BoardPerspective?
     @State private var phase: Skill?
@@ -16,14 +30,23 @@ struct TimeInsightsView: View {
     }
 
     var body: some View {
-        let filter = Filter(scope: scope, metric: metric, side: side, phase: phase)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text("Time management").font(.displayTitle).lineLimit(1).minimumScaleFactor(0.72)
+                Text(topic == .time ? "Time management" : "Conversion & resilience")
+                    .font(.displayTitle).lineLimit(1).minimumScaleFactor(0.72)
                 Spacer()
-                SegmentedChoice(title: "Group moves by", selection: $metric,
-                    options: TimeInsights.Metric.allCases.map { ($0.rawValue, $0) })
-                    .frame(width: 188)
+                if topic == .time {
+                    SegmentedChoice(title: "Group moves by", selection: $metric,
+                        options: TimeInsights.Metric.allCases.map { ($0.rawValue, $0) })
+                        .frame(width: 188)
+                } else {
+                    Picker("Time left", selection: $clock) {
+                        Text("Any time left").tag(nil as ConversionInsights.Clock?)
+                        ForEach(ConversionInsights.Clock.options(for: scope.pool), id: \.self) {
+                            Text($0.label).tag($0)
+                        }
+                    }.labelsHidden().fixedSize()
+                }
                 Picker("Your color", selection: $side) {
                     Text("Both colors").tag(nil as BoardPerspective?)
                     Text("White").tag(BoardPerspective.white)
@@ -34,15 +57,26 @@ struct TimeInsightsView: View {
                     ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().fixedSize()
             }
-            ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking clocks…") {
-                [games = library.games, analyses = library.analyses, practice = library.practice] in
-                let scope = filter.scope
-                return TimeInsights(items: games, analyses: analyses, practice: practice,
-                                    pool: scope.pool, days: scope.days == 0 ? nil : scope.days,
-                                    side: filter.side, phase: filter.phase, metric: filter.metric)
-            } content: { report in
-                results(report).id(filter)
+            switch topic {
+            case .time:
+                timeManagement
+            case .conversion:
+                ConversionInsightsView(library: library, scope: scope, side: side, phase: phase, clock: clock)
             }
+        }
+        .onChange(of: scope.pool.control) { clock = nil }
+    }
+
+    private var timeManagement: some View {
+        let filter = Filter(scope: scope, metric: metric, side: side, phase: phase)
+        return ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking clocks…") {
+            [games = library.games, analyses = library.analyses, practice = library.practice] in
+            let scope = filter.scope
+            return TimeInsights(items: games, analyses: analyses, practice: practice,
+                                pool: scope.pool, days: scope.days == 0 ? nil : scope.days,
+                                side: filter.side, phase: filter.phase, metric: filter.metric)
+        } content: { report in
+            results(report).id(filter)
         }
     }
 
@@ -168,9 +202,7 @@ private struct TimeBreakdown: View {
     private func move(_ example: TimeInsights.Example) -> some View {
         let moment = example.moment
         let move = "\(moment.position.fullmoveNumber)\(moment.item.side == .white ? "." : "…") \(moment.san)"
-        let seconds = (Double(example.time) / 100).formatted(.number.precision(.fractionLength(0...2)))
-        let time = metric == .spent ? "\(seconds) s spent" :
-            (example.time < 6000 ? "\(seconds) s left" : ClockReading.format(example.time) + " left")
+        let time = metric == .spent ? ClockReading.seconds(example.time) + " spent" : ClockReading.timeLeft(example.time)
         let grade = example.missed ? "Miss" : "Sound"
         return Button {
             selectedMove = moment
