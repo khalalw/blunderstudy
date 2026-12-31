@@ -65,6 +65,47 @@ import Testing
         #expect(library.lab.current == run)
     }
 
+    @Test func missedRookEndingWithPawnsComesBeforeSoundQueenEnding() async throws {
+        let pgn = """
+        [White "Student"]
+        [Black "A"]
+        [TimeControl "600"]
+        [SetUp "1"]
+        [FEN "7k/8/8/8/8/8/8/1Q4K1 w - - 0 1"]
+
+        1.Qb7 1-0
+        """
+        let parsed = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let queen = LibraryGame(game: parsed, side: .white, imported: .distantPast)
+        let rook = try game("B")
+        let library = try reviewedLibrary([queen, rook], misses: [.game(rook.id, 0)])
+        let choices = [GameMoment(item: queen, ply: 0), GameMoment(item: rook, ply: 0)]
+        let started = try await library.startEndgameConversion(choices, revision: library.changeNumber,
+                                                               settings: .init()) { line, source in
+            #expect(source == .personal(rook.id, 0))
+            return LabExercise(source: source, line: line, goal: .win, evidence: "Fixture")
+        }
+        #expect(started && library.lab.current?.seed.source == .personal(rook.id, 0))
+    }
+
+    @Test func threeFailedEstimatesStillAllowASoundTableWin() async throws {
+        let small = try game("A", small: true), larger = try game("B")
+        let library = try reviewedLibrary([small, larger], misses: [.game(larger.id, 0)])
+        let table = GameMoment(item: small, ply: 1)
+        // Leave extra larger endings after the third check to exercise the budget guard.
+        let choices = [table] + larger.playerPlies.map { GameMoment(item: larger, ply: $0) }
+        var checked = [LabSource]()
+        let started = try await library.startEndgameConversion(choices, revision: library.changeNumber,
+                                                               settings: .init()) { line, source in
+            checked.append(source)
+            guard line.board.needsTables else { throw LabError.noGoal }
+            return LabExercise(source: source, line: line, goal: .win, evidence: EndgameTables.catalog)
+        }
+        #expect(checked.first == .personal(larger.id, 0))
+        #expect(checked.count == 4 && checked.last == .personal(small.id, 1))
+        #expect(started && library.lab.current?.seed.source == .personal(small.id, 1))
+    }
+
     @Test func estimatesRequireAnEarlierWinningScoreAndAreBoundedEvenAcrossTranspositions() async throws {
         let first = try game("A"), second = try game("B")
         let equal = [first, second].map { Exercise.game($0.id, 0) }
@@ -83,19 +124,22 @@ import Testing
 
     @Test func missingTablesNeverFallBackToEstimatingTheSameBoard() async throws {
         let small = try game("A", small: true), larger = try game("B")
-        let library = try reviewedLibrary([small, larger])
         let exact = GameMoment(item: small, ply: 1), estimate = GameMoment(item: larger, ply: 2)
+        let library = try reviewedLibrary([small, larger], misses: [exact.id])
         let revision = library.changeNumber
         await #expect(throws: LabError.unavailable) {
             try await library.startEndgameConversion([exact], revision: revision, settings: .init()) { _, _ in
                 throw LabError.unavailable
             }
         }
+        var checked = [LabSource]()
         let started = try await library.startEndgameConversion([estimate, exact], revision: revision, settings: .init()) {
             line, source in
+            checked.append(source)
             if line.board.needsTables { throw LabError.unavailable }
             return LabExercise(source: source, line: line, goal: .win, evidence: "Fixture")
         }
+        #expect(checked == [.personal(small.id, 1), .personal(larger.id, 2)])
         #expect(started && library.lab.current?.seed.source == .personal(larger.id, 2))
     }
 
@@ -166,11 +210,12 @@ import Testing
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_SYZYGY"] == "1"))
-    func tableWinCanStartEvenWhenTheSavedEstimateWasEqual() async throws {
-        let item = try game("A", small: true)
+    func tableWinCanStartWithAnEqualReviewAndStockfishDisconnected() async throws {
+        let item = try game("A", small: true), larger = try game("B")
         let moment = GameMoment(item: item, ply: 1)
-        let library = try reviewedLibrary([item], equal: [moment.id])
-        let started = try await library.startEndgameConversion([moment], revision: library.changeNumber,
+        let library = try reviewedLibrary([item, larger], equal: [moment.id])
+        let choices = [GameMoment(item: larger, ply: 0), moment]
+        let started = try await library.startEndgameConversion(choices, revision: library.changeNumber,
                                                                using: LocalEngine(), settings: .init())
         let run = try #require(library.standaloneLab)
         #expect(started && !run.estimated && run.seed.goal == .win && run.side == .black)

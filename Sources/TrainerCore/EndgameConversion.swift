@@ -30,14 +30,14 @@ extension Library {
         let choices = try await practice.conversionChoices(moments, games: games, analyses: analyses, now: .now)
         try check()
         var exact = 0, estimates = 0
-        var unavailable = false
+        var missingTables = false, disconnected = false
         var checked = Set<[Data]>()
         for moment in choices {
             try Task.checkCancellation()
             let small = moment.position.needsTables
-            // Match the Lab draw's bounds. Never use an estimate for a missing table.
+            // The two budgets span all grades. A sound table win can still follow the estimates.
             if small && exact >= 24 { continue }
-            if !small && estimates >= 3 { break }
+            if !small && (estimates >= 3 || disconnected) { continue }
             let candidate = try await moment.conversionLine(analyses: analyses)
             try check()
             // Different reversible histories can change a table result on the same board.
@@ -53,7 +53,11 @@ extension Library {
                 continue
             } catch LabError.unavailable where small {
                 try check()
-                unavailable = true
+                missingTables = true
+                continue
+            } catch EngineProbe.Failure.disconnected where !small {
+                try check()
+                disconnected = true
                 continue
             }
             try check()
@@ -63,7 +67,8 @@ extension Library {
             return true
         }
         try check()
-        if unavailable { throw LabError.unavailable }
+        if disconnected { throw EngineProbe.Failure.disconnected }
+        if missingTables { throw LabError.unavailable }
         return false
     }
 }
@@ -105,8 +110,10 @@ private extension Practice {
                 estimated[grade, default: []].append(moment)
             }
         }
-        let probes = (exact[.miss] ?? []).shuffled() + (exact[.sound] ?? []).shuffled()
-        return probes + (estimated[.miss] ?? []).shuffled() + (estimated[.sound] ?? []).shuffled()
+        return exact[.miss, default: []].shuffled()
+            + estimated[.miss, default: []].shuffled()
+            + estimated[.sound, default: []].shuffled()
+            + exact[.sound, default: []].shuffled()
     }
 }
 
