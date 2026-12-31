@@ -92,7 +92,8 @@ struct TodayStartTests {
         #expect(calls == 2)
     }
 
-    @Test func queuedReturnSurvivesSuccessiveImportsAndStartsFromCurrentGames() async throws {
+    @Test(arguments: [false, true])
+    func queuedReturnSurvivesSuccessiveImportsAndStartsFromCurrentGames(unlimited: Bool) async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -101,7 +102,7 @@ struct TodayStartTests {
         var calls = 0, starts = 0
         var cancelled = false
         let view = TodayStart(library: library, sync: .constant(SyncRequests()),
-                              options: TodayOptions(minutes: 10, unlimited: false, samples: false), now: .now,
+                              options: TodayOptions(minutes: 10, unlimited: unlimited, samples: false), now: .now,
                               training: Binding(get: { false }, set: { if $0 { starts += 1 } }),
                               store: ReferencePuzzleStore(file: file)) {
             calls += 1
@@ -132,7 +133,7 @@ struct TodayStartTests {
         gate = nil
         try await waitFor { calls == 2 && gate != nil }
         let due = Exercise.game(library.games[1].id, 2)
-        try confirmSecondMove(library.games[1], in: library)
+        for game in library.games { try confirmSecondMove(game, in: library) }
         try #require(library.edit { $0.scheduleReview(due, days: 1, now: .distantPast) })
         gate?.resume()
         gate = nil
@@ -140,6 +141,7 @@ struct TodayStartTests {
         #expect(!cancelled && calls == 2)
         #expect(library.practice.active?.current == due)
         #expect(library.practice.daily?.slot?.due == true)
+        #expect(library.practice.daily?.count == (unlimited ? 1 : 3))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))

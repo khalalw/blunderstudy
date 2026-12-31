@@ -14,6 +14,7 @@ struct DailyResources: Sendable {
     let range: ClosedRange<Int>
     let store: ReferencePuzzleStore
     var includeStudies = false
+    var firstOnly = false
 }
 
 struct DailyChoice: Sendable {
@@ -419,9 +420,10 @@ extension DailyPlanner {
                 }.min { rank($0) < rank($1) }
             }
             guard let i = review ?? freshChoice() else { break }
+            // Unlimited shows no total. Next draws again from live eligibility.
+            if practice.daily != nil || resources.firstOnly { return [pool[i]] }
             let choice = pool.remove(at: i)
             selected.append(choice)
-            if practice.daily != nil { break }
             if !choice.slot.due {
                 fresh += 1
                 if personal(choice.slot.kind) { own += 1 }

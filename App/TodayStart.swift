@@ -134,7 +134,7 @@ struct TodayStart: View {
             let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
                                                     samples: options.samples, linked: linked,
                                                     range: inputs.range, store: store, includeStudies: options.includeStudies,
-                                                    previous: plan)
+                                                    firstOnly: options.unlimited, previous: plan)
             guard !Task.isCancelled else { return }
             preparingPreview = nil
             plan = selection

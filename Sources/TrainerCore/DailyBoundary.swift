@@ -66,7 +66,7 @@ extension Library {
             busy = "Choosing positions…"
             let refresh = await todayPlan(minutes: plan.minutes, unlimited: plan.unlimited, samples: plan.samples,
                                           linked: resources.linked, range: resources.range, store: resources.store,
-                                          now: now, includeStudies: resources.includeStudies)
+                                          now: now, includeStudies: resources.includeStudies, firstOnly: resources.firstOnly)
             busy = nil
             guard let refresh else { return false }
             current = refresh
