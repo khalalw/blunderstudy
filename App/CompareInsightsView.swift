@@ -72,6 +72,13 @@ struct CompareInsightsView: View {
                 }
             }
         }
+        .onChange(of: metric) {
+            if metric == .score {
+                a.endgameType = nil
+                b.endgameType = nil
+                trend.endgameType = nil
+            }
+        }
     }
 
     private func filters(_ name: String, _ sample: Binding<CompareInsights.Filter>, _ families: [String]) -> some View {
@@ -104,6 +111,13 @@ struct CompareInsightsView: View {
                     Text("All phases").tag(nil as Skill?)
                     ForEach([Skill.opening, .middle, .end], id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                 }.fixedSize()
+                if sample.wrappedValue.phase == .end {
+                    Picker(name.isEmpty ? "Endgame type" : "Endgame type \(name)", selection: sample.endgameType) {
+                        Text("All endgames").tag(nil as EndgameType?)
+                        ForEach(EndgameType.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                    }.fixedSize()
+                    .help("Uses the pieces on the board before your move, including any piece you can recapture.")
+                }
                 Picker("Time left \(name)", selection: sample.clock) {
                     Text("Any time left").tag(nil as ConversionInsights.Clock?)
                     ForEach(ConversionInsights.Clock.options(for: pool), id: \.self) {
@@ -147,7 +161,7 @@ struct CompareInsightsView: View {
                                          metric: request.metric, filter: request.filter, period: request.period,
                                          calendar: request.calendar)
         } content: { report in
-            TrendResults(library: library, metric: metric, report: report, period: $period, selection: $selectedPeriod)
+            TrendResults(library: library, metric: metric, report: report, endgames: trend.phase == .end, period: $period, selection: $selectedPeriod)
                 .id(request)
         }
         .onChange(of: period) { selectedPeriod = nil }
@@ -160,7 +174,8 @@ struct CompareInsightsView: View {
             await CompareInsights(items: games, analyses: analyses, practice: practice, pool: request.pool,
                                   metric: request.metric, a: request.a, b: request.b)
         } content: { report in
-            SampleResults(library: library, metric: metric, report: report).id(request)
+            SampleResults(library: library, metric: metric, report: report,
+                          endgamesA: a.phase == .end, endgamesB: b.phase == .end).id(request)
         }
     }
 }
@@ -169,6 +184,7 @@ private struct SampleResults: View {
     let library: Library
     let metric: CompareInsights.Metric
     let report: CompareInsights
+    let endgamesA, endgamesB: Bool
     @State private var showB = false
 
     var body: some View {
@@ -184,7 +200,8 @@ private struct SampleResults: View {
                     Text("\(Desk.count(report.sharedGames, "game")) in both samples before move filters. Prior periods come directly before the corresponding recent period.")
                         .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 }.monospacedDigit().deskPanel(14)
-                CompareExamples(library: library, metric: metric, name: showB ? "Sample B" : "Sample A", sample: sample)
+                CompareExamples(library: library, metric: metric, name: showB ? "Sample B" : "Sample A",
+                                sample: sample, endgames: showB ? endgamesB : endgamesA)
             }.padding(.trailing, 6)
         }
     }
@@ -283,6 +300,7 @@ struct CompareExamples: View {
     let metric: CompareInsights.Metric
     let name: String
     let sample: CompareInsights.Sample
+    let endgames: Bool
     @State private var missesOnly = false
     @State private var selected: GameMoment?
 
@@ -293,7 +311,7 @@ struct CompareExamples: View {
                 .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
             if metric != .score {
-                InsightPracticeButton(library: library, moments: visible.map(\.moment))
+                InsightPracticeButton(library: library, moments: visible.map(\.moment), offerConversion: endgames)
             }
             if metric == .misses || metric == .loss {
                 Toggle("Misses only", isOn: $missesOnly)
@@ -313,7 +331,9 @@ struct CompareExamples: View {
             }
         }
         .workspaceDestination(item: $selected) {
-            MomentReview(library: library, moment: $0, title: "Insights", beforeMove: metric == .conversion || metric == .tactics)
+            let endgame = metric != .score && $0.item.game.phases.at($0.ply) == .end
+            MomentReview(library: library, moment: $0, title: "Insights",
+                         beforeMove: endgame || metric == .conversion || metric == .tactics)
         }
     }
 
@@ -322,8 +342,10 @@ struct CompareExamples: View {
         let item = moment.item
         let label = example.loss.map { $0.formatted(.number.precision(.fractionLength(1))) + " pp lost" }
             ?? example.label.capitalized
+        let phase = item.game.phases.at(moment.ply)
+        let stage = phase == .end ? "\(moment.position.endgameType.rawValue) endgame" : phase.rawValue
         let context = metric == .score ? item.side.rawValue.capitalized :
-            "\(item.game.phases.at(moment.ply).rawValue) · \(example.time.map(ClockReading.timeLeft) ?? "No clock")"
+            "\(stage) · \(example.time.map(ClockReading.timeLeft) ?? "No clock")"
         return Button {
             selected = moment
         } label: {

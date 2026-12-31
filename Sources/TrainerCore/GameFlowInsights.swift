@@ -65,10 +65,49 @@ public struct GameFlowInsights: Sendable {
         public let endgame: GameMoment?
         public let endBalance: OpeningInsights.Balance?
         public let queensAtEntry: Int?
+        public let typeAtEntry: EndgameType?
         public let decisions: [Decision]
         public let slip: Slip?
         public let unconverted: Outcome?
         public var id: String { opening.id }
+
+        fileprivate var queenGroup: EntryFilter? {
+            queensAtEntry.map { $0 > 0 ? .queens : .queenless }
+        }
+    }
+
+    public enum EntryFilter: Hashable, Sendable {
+        case all, queens, queenless, type(EndgameType)
+
+        public func includes(_ game: Example) -> Bool {
+            switch self {
+            case .all: true
+            case .queens, .queenless: game.queenGroup == self
+            case .type(let type): game.typeAtEntry == type
+            }
+        }
+    }
+
+    /// Games that actually reached the endgame, classified once on the first endgame board.
+    public struct EntrySummary: Sendable {
+        public fileprivate(set) var count = 0, better = 0, equal = 0, worse = 0, winsFromBetter = 0
+        public var unconfirmed: Int { count - better - equal - worse }
+        public var winRate: Double? {
+            guard better >= 10 else { return nil }
+            return Double(winsFromBetter) / Double(better)
+        }
+
+        fileprivate mutating func add(_ game: Example) {
+            count += 1
+            switch game.endBalance {
+            case .better:
+                better += 1
+                if game.opening.result == .win { winsFromBetter += 1 }
+            case .equal: equal += 1
+            case .worse: worse += 1
+            case nil: break
+            }
+        }
     }
 
     public struct Row: Identifiable, Sendable {
@@ -76,11 +115,16 @@ public struct GameFlowInsights: Sendable {
         public fileprivate(set) var examples = [Example]()
         public fileprivate(set) var winsFromBetter = 0
         public fileprivate(set) var choices = 0, graded = 0, misses = 0
-        public fileprivate(set) var endgames = 0, endBetter = 0, endEqual = 0, endWorse = 0
+        fileprivate var entriesByGroup = [EntryFilter: EntrySummary]()
         fileprivate var gradedGames = 0
 
         public var id: String { opening.id }
-        public var endEvaluated: Int { endBetter + endEqual + endWorse }
+        public func entries(_ filter: EntryFilter) -> EntrySummary { entriesByGroup[filter] ?? EntrySummary() }
+        public var endgames: Int { entries(.all).count }
+        public var endBetter: Int { entries(.all).better }
+        public var endEqual: Int { entries(.all).equal }
+        public var endWorse: Int { entries(.all).worse }
+        public var endEvaluated: Int { endgames - entries(.all).unconfirmed }
         public var winRate: Double? {
             guard opening.better >= 10 else { return nil }
             return Double(winsFromBetter) / Double(opening.better)
@@ -93,12 +137,10 @@ public struct GameFlowInsights: Sendable {
         fileprivate mutating func add(_ example: Example, choices: Int, misses: Int) {
             examples.append(example)
             if example.opening.balance == .better && example.opening.result == .win { winsFromBetter += 1 }
-            if example.endgame != nil { endgames += 1 }
-            switch example.endBalance {
-            case .better: endBetter += 1
-            case .equal: endEqual += 1
-            case .worse: endWorse += 1
-            case nil: break
+            if let type = example.typeAtEntry, let queenGroup = example.queenGroup {
+                entriesByGroup[.all, default: EntrySummary()].add(example)
+                entriesByGroup[queenGroup, default: EntrySummary()].add(example)
+                entriesByGroup[.type(type), default: EntrySummary()].add(example)
             }
             self.choices += choices
             self.misses += misses
@@ -113,9 +155,8 @@ public struct GameFlowInsights: Sendable {
             let phases = item.game.phases
             let endgame = phases.endgameStart.map { GameMoment(item: item, ply: $0 - 1) }
             let endBalance = job.flatMap { OpeningInsights.balance(item, $0, practice, at: phases.endgameStart) }
-            let queens = phases.endgameStart.map { ply in
-                item.game.positions[ply].pieces.count { $0 == "Q" || $0 == "q" }
-            }
+            let entry = phases.endgameStart.map { item.game.positions[$0] }
+            let queens = entry?.pieces.count { $0 == "Q" || $0 == "q" }
             var choices = 0, misses = 0
             var decisions = [Decision]()
             var slip: Slip?
@@ -153,7 +194,7 @@ public struct GameFlowInsights: Sendable {
                 }
             }
             let game = Example(opening: example, endgame: endgame, endBalance: endBalance, queensAtEntry: queens,
-                               decisions: decisions, slip: slip, unconverted: unconverted)
+                               typeAtEntry: entry?.endgameType, decisions: decisions, slip: slip, unconverted: unconverted)
             return (game, choices, misses)
         }
     }

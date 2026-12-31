@@ -149,8 +149,8 @@ public struct UnfamiliarExample: Codable, Sendable, Identifiable {
         let ply = puzzle.line.moves.count
         let phase: Skill
         if let phaseMethod {
-            guard phaseMethod == SkillBaseline.phaseMethod, skills.contains(.endgame) else { return false }
-            phase = GamePhases(puzzle.line.boards).at(ply)
+            guard let rule = GamePhases.Rule(rawValue: phaseMethod), skills.contains(.endgame) else { return false }
+            phase = GamePhases(puzzle.line.boards, rule: rule).at(ply)
         } else {
             phase = TacticalProbe.legacyPhase(puzzle.board, ply: ply)
         }

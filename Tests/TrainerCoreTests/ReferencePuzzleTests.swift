@@ -36,7 +36,7 @@ struct ReferencePuzzleTests {
     }
 
     @Test func newCollectionEndgameCarriesItsVerificationRule() async throws {
-        let board = try Position(fen: "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQkq - 0 1")
+        let board = try Position(fen: "r2qkb2/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQq - 0 1")
         let origin = ReferenceOrigin(digest: digest, row: 1, ply: 0, label: "Synthetic")
         let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
         let puzzle = try puzzle(candidate, root: "e2e4", other: "d2d4")
@@ -44,9 +44,82 @@ struct ReferencePuzzleTests {
                                                                       worker: EngineWorker(), check: {}))
         #expect(example.skills == [.endgame])
         let restored = try JSONDecoder().decode(UnfamiliarExample.self, from: JSONEncoder().encode(example))
-        #expect(restored.valid)
+        #expect(restored.valid && restored.phaseMethod == 4)
         let legacy = UnfamiliarExample(puzzle: puzzle, skills: [.endgame], attack: nil, rating: nil, game: nil)
         #expect(!legacy.valid)
+    }
+
+    @Test func savedSixHeavyPieceProofReopensUnderItsOriginalRuleOnly() async throws {
+        let board = try Position(fen: "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQkq - 0 1")
+        let origin = ReferenceOrigin(digest: digest, row: 1, ply: 0, label: "Synthetic")
+        let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
+        let puzzle = try puzzle(candidate, root: "e2e4", other: "d2d4")
+        let saved = UnfamiliarExample(puzzle: puzzle, skills: [.endgame], attack: nil, rating: nil,
+                                       game: nil, phaseMethod: 3)
+        var restored = try JSONDecoder().decode(UnfamiliarExample.self, from: JSONEncoder().encode(saved))
+        #expect(restored.valid)
+        restored.phaseMethod = 4
+        #expect(!restored.valid)
+        let fresh = try await puzzle.collectionExample(executable: URL(filePath: "/unused"),
+                                                       worker: EngineWorker(), check: {})
+        #expect(fresh == nil)
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = ReferencePuzzleStore(file: file)
+        try await store.finish(candidate, puzzle: puzzle)
+        try await store.cache(saved, collection: puzzle.id)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let prepared = try await store.prepareExamples(excluding: history, range: 1000...1600)
+        #expect(!prepared.hasExamples(from: .collection))
+        let summary = try await store.exampleSummary(excluding: history)
+        #expect(summary.available.isEmpty && summary.unreadable == 0)
+
+        // Simulate a reservation written by the previous release.
+        let turn = ExampleInvitation(id: UUID(), example: saved, skill: .endgame)
+        try await store.access { db in
+            try ReferenceCursor(key: saved.id, skill: turn.skill).save(turn.id, in: db)
+            try db.run("INSERT INTO invitations VALUES (?,?)", key: saved.id, data: JSONEncoder().encode(ExampleVisit(turn)))
+            try db.run("INSERT INTO seen VALUES (?)", key: saved.id)
+        }
+        let resumed = try #require(try await store.invite(nil, focus: nil, excluding: history, source: .collection,
+                                                         range: 1000...1600, turnID: turn.id))
+        #expect(resumed.skill == .endgame && resumed.example.phaseMethod == 3)
+        let move = try #require(puzzle.solution)
+        try await store.submitDailyReference(turn.id, move: move)
+        _ = try await store.answerExample(resumed, move: move, result: nil)
+        #expect(try await store.recordExampleFeedback(resumed)?.method == 3)
+    }
+
+    @Test(arguments: [true, false])
+    func cachedRuleThreeKeepsOtherSkillsAndUnchangedEndgames(twoRooks: Bool) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = ReferencePuzzleStore(file: file)
+        let rank = twoRooks ? "r3k2r" : "r3kb2"
+        let board = try Position(fen: "\(rank)/ppp1pppp/8/3q4/8/8/PPP1PPPP/R2QK2R w - - 0 1")
+        let origin = ReferenceOrigin(digest: digest, row: 1, ply: 0, label: "Synthetic")
+        let candidate = try ReferenceCandidate(line: LabLine(start: board), origin: origin, priority: 0)
+        let puzzle = try puzzle(candidate, root: "d1d5", other: "e2e4")
+        let saved = UnfamiliarExample(puzzle: puzzle, skills: [.endgame, .hanging], attack: nil,
+                                       rating: nil, game: nil, phaseMethod: 3)
+        try await store.finish(candidate, puzzle: puzzle)
+        try await store.cache(saved, collection: puzzle.id)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let range = 1000...1600
+        let counts = try await store.reserveCounts(excluding: history, range: range)
+        #expect(counts.ready[.hanging] == 1 && counts.ready[.endgame, default: 0] == (twoRooks ? 0 : 1))
+        let prepared = try await store.prepareExamples(excluding: history, range: range)
+        if twoRooks {
+            #expect(try await store.invite(.endgame, focus: nil, excluding: history, source: .collection, range: range) == nil)
+            #expect(try await store.invite(.endgame, focus: nil, excluding: history, source: .collection,
+                                           range: range, prepared: prepared) == nil)
+        }
+        let turn = try #require(try await store.invite(twoRooks ? nil : .endgame, focus: nil, excluding: history,
+                                                      source: .collection, range: range, turnID: UUID(), prepared: prepared))
+        #expect(turn.skill == (twoRooks ? .hanging : .endgame))
+        let resumed = try #require(try await store.dailyReference(turn.id)?.invitation)
+        #expect(resumed.skill == turn.skill && resumed.example.valid && resumed.example.phaseMethod == 3)
     }
 
     @Test func knownLossIsWithheldWithoutInvalidatingStoredReferenceHistory() throws {

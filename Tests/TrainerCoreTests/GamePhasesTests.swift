@@ -65,12 +65,43 @@ struct GamePhasesTests {
         #expect(game.phases.middlegameStart == 1)
     }
 
-    @Test func sixPiecesStartTheEndgameEvenWithBothQueensAndAllPawns() throws {
-        let board = try Position(fen: "r2qk2r/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R w KQkq - 0 1")
+    @Test func queenAndTwoRooksEachStayInTheMiddlegameUntilARookIsCaptured() throws {
+        let game = try parse("""
+        [SetUp "1"]
+        [FEN "r2qk2r/1ppppppp/8/8/8/8/1PPPPPPP/R2QK2R w KQkq - 0 1"]
+
+        1.e4 e5 2.Rxa8 Qxa8 1-0
+        """)
+        #expect(game.phases.middlegameStart == 0)
+        #expect(game.phases.endgameStart == 3)
+        #expect(game.phases.at(2) == .middle)
+        #expect(game.phases.at(3) == .end)
+        #expect(GamePhases(game.positions, rule: .sixPieces).endgameStart == 0)
+    }
+
+    @Test(arguments: [
+        "r2qkb2/pppppppp/8/8/8/8/PPPPPPPP/R2QK2R", // A bishop replaces a rook.
+        "rr1qk2r/ppppppp1/8/8/8/8/PPPPPPPP/R2QK3", // Three black rooks and one white rook.
+        "r3k2r/pppppppp/8/8/8/8/PPPPPPP1/R1QQK2R"  // Both queens belong to White.
+    ])
+    func otherSixPiecePositionsStillStartInTheEndgame(placement: String) throws {
+        let board = try Position(fen: "\(placement) w - - 0 1")
         let phases = GamePhases([board])
         #expect(phases.middlegameStart == nil)
         #expect(phases.endgameStart == 0)
         #expect(phases.at(0) == .end)
+    }
+
+    @Test func promotionRestoringASecondRookDoesNotReopenTheMiddlegame() throws {
+        let game = try parse("""
+        [SetUp "1"]
+        [FEN "r2qk2r/1P6/8/8/8/8/8/R2QK3 w Qkq - 0 29"]
+
+        29.b8=R 1-0
+        """)
+        #expect(game.phases.endgameStart == 0)
+        #expect(game.phases.at(1) == .end)
+        #expect(GamePhases([game.positions[1]]).at(0) == .middle)
     }
 
     @Test func promotionToASeventhPieceDoesNotReopenTheMiddlegame() throws {

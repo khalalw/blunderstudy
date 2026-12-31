@@ -49,7 +49,7 @@ private struct FlowBreakdown: View {
     @State private var section = Section.games
 
     private enum Section { case games, unconverted, slips, decisions }
-    private enum Ending { case all, queens, queenless }
+    private typealias Ending = GameFlowInsights.EntryFilter
     @State private var ending = Ending.all
     @State private var missesOnly = false
 
@@ -131,7 +131,9 @@ private struct FlowBreakdown: View {
             .accessibilityAddTraits(.isHeader).id("flow-details")
         VStack(alignment: .leading, spacing: 5) {
             Text("After opening   \(opening.better) better · \(opening.equal) equal · \(opening.worse) worse · \(opening.games - opening.evaluated - opening.short) unconfirmed · \(opening.short) ended early")
-            Text("Into endgame   \(row.endBetter) better · \(row.endEqual) equal · \(row.endWorse) worse · \(row.endgames - row.endEvaluated) unconfirmed · \(opening.games - row.endgames) never reached it")
+            if section != .games || ending == .all {
+                Text("Into endgame   \(row.endBetter) better · \(row.endEqual) equal · \(row.endWorse) worse · \(row.endgames - row.endEvaluated) unconfirmed · \(opening.games - row.endgames) never reached it")
+            }
         }.foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
         let count = opening.better - row.winsFromBetter
         HStack {
@@ -145,38 +147,7 @@ private struct FlowBreakdown: View {
         }
         switch section {
         case .games:
-            let withQueens = row.examples.count { ($0.queensAtEntry ?? 0) > 0 }
-            HStack {
-                Text("Select a move to review the transition.").font(.callout).foregroundStyle(Desk.muted)
-                Spacer()
-                Picker("Endgame entry", selection: $ending) {
-                    Text("All games (\(opening.games))").tag(Ending.all)
-                    Text("Queen present (\(withQueens))").tag(Ending.queens)
-                    Text("Queenless (\(row.endgames - withQueens))").tag(Ending.queenless)
-                }.fixedSize()
-            }
-            let games = row.examples.filter {
-                switch ending {
-                case .all: true
-                case .queens: ($0.queensAtEntry ?? 0) > 0
-                case .queenless: $0.queensAtEntry == 0
-                }
-            }
-            if games.isEmpty { Text("No games with this endgame entry.").foregroundStyle(Desk.muted) }
-            LazyVStack(spacing: 0) {
-                ForEach(games) { example in
-                    HStack {
-                        let item = example.opening.item
-                        Text("\(item.opponent) · \(item.date)").lineLimit(1)
-                        Spacer()
-                        transition("Opening", example.opening.review, example.opening.balance,
-                                   endedEarly: example.opening.endedEarly)
-                        transition("Endgame", example.endgame, example.endBalance)
-                        Text(example.opening.result.rawValue).frame(width: 42, alignment: .trailing)
-                    }.padding(.vertical, 8)
-                    Divider()
-                }
-            }
+            games(row)
         case .unconverted:
             OpeningEdgeOutcomes(library: library, games: row.examples.filter { $0.unconverted != nil })
                 .id(row.id)
@@ -210,18 +181,69 @@ private struct FlowBreakdown: View {
         }
     }
 
+    @ViewBuilder private func games(_ row: GameFlowInsights.Row) -> some View {
+        let summary = row.entries(ending)
+        let visible = ending == .all ? row.examples : row.examples.filter(ending.includes)
+        HStack {
+            Text("Select a move to review the transition.").font(.callout).foregroundStyle(Desk.muted)
+            Spacer()
+            Picker("Endgame entry", selection: $ending) {
+                Text("All games (\(row.opening.games))").tag(Ending.all)
+                Text("Queen present (\(row.entries(.queens).count))").tag(Ending.queens)
+                Text("Queenless (\(row.entries(.queenless).count))").tag(Ending.queenless)
+                if row.endgames > 0 { Divider() }
+                ForEach(EndgameType.allCases, id: \.self) { type in
+                    let count = row.entries(.type(type)).count
+                    if count > 0 || ending == .type(type) {
+                        Text("\(type.rawValue) (\(count))").tag(Ending.type(type))
+                    }
+                }
+            }.fixedSize().help("Material on the first endgame board, before any later trades or promotions")
+        }
+        if visible.isEmpty {
+            Text("No games with this endgame entry.").foregroundStyle(Desk.muted)
+        } else if summary.better > 0 || ending != .all {
+            VStack(alignment: .leading, spacing: 5) {
+                if ending != .all {
+                    Text("At entry   \(summary.better) better · \(summary.equal) equal · \(summary.worse) worse · \(summary.unconfirmed) unconfirmed")
+                        .foregroundStyle(Desk.muted)
+                }
+                if summary.better > 0 {
+                    let rate = summary.winRate.map { " · " + $0.formatted(.percent.precision(.fractionLength(1))) } ?? ""
+                    Text("Won from a better endgame   \(summary.winsFromBetter) of \(summary.better)\(rate)")
+                        .fontWeight(.medium).monospacedDigit()
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+        }
+        LazyVStack(spacing: 0) {
+            ForEach(visible) { example in
+                HStack {
+                    let item = example.opening.item
+                    Text("\(item.opponent) · \(item.date)").lineLimit(1)
+                    Spacer()
+                    transition("Opening", example.opening.review, example.opening.balance,
+                               endedEarly: example.opening.endedEarly)
+                    transition("Endgame", example.endgame, example.endBalance, type: example.typeAtEntry)
+                    Text(example.opening.result.rawValue).frame(width: 42, alignment: .trailing)
+                }.padding(.vertical, 8)
+                Divider()
+            }
+        }
+    }
+
     private func transition(_ title: String, _ moment: GameMoment?, _ balance: OpeningInsights.Balance?,
-                            endedEarly: Bool = false) -> some View {
+                            endedEarly: Bool = false, type: EndgameType? = nil) -> some View {
         let label = endedEarly ? "Ended early" : balance?.rawValue ?? "Unconfirmed"
         return Group {
             if let moment {
+                let material = type.map { $0.rawValue + " · " } ?? ""
                 Button { selected = moment } label: {
                     VStack(alignment: .trailing) {
                         Text("\(title) · \(label)")
-                        Text(moment.insightMove).font(.caption).foregroundStyle(Desk.muted)
+                        Text(material + moment.insightMove).font(.caption).foregroundStyle(Desk.muted)
                     }
                 }.buttonStyle(.link)
-                .accessibilityLabel("Review \(title) after \(moment.insightMove) against \(moment.item.opponent), \(label)")
+                .accessibilityLabel("Review \(title) after \(moment.insightMove) against \(moment.item.opponent), \(material)\(label)")
             } else {
                 Text("No \(title.lowercased())").foregroundStyle(Desk.muted)
             }

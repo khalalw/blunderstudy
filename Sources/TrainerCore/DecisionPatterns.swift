@@ -289,8 +289,8 @@ public struct DecisionPattern: Sendable, Identifiable {
     }
 }
 
-/// Patterns and Insights share the same schedule and saved-answer requirements.
-private struct ReportPractice {
+/// Patterns, Insights and Lab play-outs share the same source and schedule checks.
+struct ReportPractice {
     let practice: Practice
     let index: [String: LibraryGame]
     let analyses: [String: GameAnalysis]
@@ -314,16 +314,24 @@ private struct ReportPractice {
         (schedule[id]?.due ?? .distantFuture, used.contains(id) ? 1 : 0)
     }
 
-    func allows(_ moment: GameMoment) -> Bool {
+    func available(_ moment: GameMoment) -> Bool {
         let id = moment.id
-        guard let item = index[moment.item.id], item.automaticPractice || schedule[id]?.manual == true,
-              id.eligibleForStudy(in: index, analyses: analyses), !reserved.contains(moment.position.practiceKey),
-              !practice.usesPuzzle(id) else { return false }
-        return practice.hasDecisionAnswer(id, in: index, analyses: analyses)
+        guard let item = index[moment.item.id], item.automaticPractice || schedule[id]?.manual == true else { return false }
+        return !reserved.contains(moment.position.practiceKey) && !practice.usesPuzzle(id)
+    }
+
+    func allows(_ moment: GameMoment) -> Bool {
+        available(moment) && moment.id.eligibleForStudy(in: index, analyses: analyses) &&
+            practice.hasDecisionAnswer(moment.id, in: index, analyses: analyses)
     }
 }
 
 extension Practice {
+    func insightDisputed(_ id: Exercise) -> Bool {
+        pairDisputed(id) || mixedDisputed(id) ||
+            patternEdits?[id]?.contains(where: { contested($0.context, at: id) }) == true
+    }
+
     /// An insight can link to an opponent's turn or an ungraded board. Draw
     /// only from player choices in the selected sample with a current answer.
     package func insightItems(_ moments: [GameMoment], games: [LibraryGame], analyses: [String: GameAnalysis],
@@ -342,8 +350,7 @@ extension Practice {
             }
             let id = moment.id
             guard item.game.moves.indices.contains(moment.ply), item.game.positions[moment.ply].turn == item.side,
-                  let grade = moment.grade(in: analyses), !pairDisputed(id), !mixedDisputed(id),
-                  patternEdits?[id]?.contains(where: { contested($0.context, at: id) }) != true else { continue }
+                  let grade = moment.grade(in: analyses), !insightDisputed(id) else { continue }
             choices[grade, default: []].append(id)
         }
 

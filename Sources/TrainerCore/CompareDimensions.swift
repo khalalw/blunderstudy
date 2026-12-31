@@ -1,3 +1,12 @@
+extension GameMoment {
+    func matches(phase: Skill?, endgameType: EndgameType?, material: CompareInsights.Material?) -> Bool {
+        if let phase, phase != item.game.phases.at(ply) { return false }
+        // Type describes the actual decision board. Only the material balance settles exchanges.
+        if phase == .end, let endgameType, position.endgameType != endgameType { return false }
+        return material?.includes(self) != false
+    }
+}
+
 extension CompareInsights {
     public enum Material: String, CaseIterable, Sendable {
         case ahead = "Ahead in material"

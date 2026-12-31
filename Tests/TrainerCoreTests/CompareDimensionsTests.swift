@@ -33,7 +33,7 @@ struct CompareDimensionsTests {
         let items = try [rated(1, white: "1500", black: "1601"),
                          rated(2, side: .black, white: "1701", black: "1600"),
                          rated(3, white: nil, black: "1601"), rated(4, white: "1500", black: "1500")]
-        let a = CompareInsights.Filter(material: .behind, opponent: .higher)
+        let a = CompareInsights.Filter(phase: .end, endgameType: .rook, material: .behind, opponent: .higher)
         func score(_ other: CompareInsights.Filter) async -> CompareInsights {
             await CompareInsights(items: items + [items[0]], analyses: [:], practice: Practice(),
                                   pool: MaterialPool(items[0]), metric: .score, a: a, b: other)
@@ -138,18 +138,19 @@ struct CompareDimensionsTests {
         #expect(recovery.moment.ply == 4 && recovery.regained?.ply == 6)
     }
 
+    private func review(_ played: String, best: String, before: Int, after: Int) throws -> ReviewedMove {
+        let a = try #require(SearchLine("info depth 18 score cp \(before) wdl 0 1000 0 pv \(best)"))
+        let b = try #require(SearchLine("info depth 18 score cp \(after) wdl 0 1000 0 pv \(played)"))
+        let pair = ReviewStanding(Comparison(best: a, played: b, practiceTolerance: false))
+        var result = GameReportTests().move(played: played, best: best, before: 1000 + before,
+                                            after: 1000 + after).assessment
+        result.reviewEvidence = ReviewEvidence(early: pair, late: pair, playedWasBest: best == played)
+        return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
+    }
+
     @Test func everyPositionMeasureUsesTheSettledMaterialAtThePlayersTurn() async throws {
         let games = try (1...3).map {
             try InsightsTests().game($0 == 3 ? "1.e4 d5 2.exd5" : "1.e4 d5 2.exd5 Qxd5", id: $0, side: .black)
-        }
-        func review(_ played: String, best: String, before: Int, after: Int) throws -> ReviewedMove {
-            let a = try #require(SearchLine("info depth 18 score cp \(before) wdl 0 1000 0 pv \(best)"))
-            let b = try #require(SearchLine("info depth 18 score cp \(after) wdl 0 1000 0 pv \(played)"))
-            let pair = ReviewStanding(Comparison(best: a, played: b, practiceTolerance: false))
-            var result = GameReportTests().move(played: played, best: best, before: 1000 + before,
-                                                after: 1000 + after).assessment
-            result.reviewEvidence = ReviewEvidence(early: pair, late: pair, playedWasBest: best == played)
-            return ReviewedMove(assessment: result, engine: "Fixture", checked: .now)
         }
         let mistake = try review("e4d5", best: "e4e5", before: 0, after: -400)
         let reply = try review("d8d5", best: "d8d5", before: 400, after: 400)
@@ -177,5 +178,57 @@ struct CompareDimensionsTests {
         let theirs = await TacticalInsights(items: [white], analyses: [white.id: job], practice: Practice(),
                                            pool: MaterialPool(white), material: .even)
         #expect(theirs.theirReplies.full == 1)
+    }
+
+    @Test func endgameTypeRequiresAnExplicitEndgamePhase() {
+        for phase: Skill? in [nil, .opening, .middle] {
+            let plain = CompareInsights.Filter(phase: phase)
+            #expect(CompareInsights.Filter(phase: phase, endgameType: .pawn) == plain)
+            var filter = CompareInsights.Filter(phase: .end, endgameType: .rook)
+            filter.phase = phase
+            #expect(filter == plain)
+            filter.endgameType = .queen
+            filter.phase = .end
+            #expect(filter.endgameType == nil)
+        }
+    }
+
+    func changingEndgame(_ id: Int) throws -> LibraryGame {
+        // Mixed pieces at entry, a rook just before White recaptures, then only pawns.
+        let pgn = """
+        [White "Student"]
+        [Black "Guest \(id)"]
+        [EndDate "2026.10.10"]
+        [EndTime "12:00:00"]
+        [Timezone "UTC"]
+        [SetUp "1"]
+        [FEN "3r3k/1p5p/8/3B4/4P3/8/PP6/7K b - - 0 1"]
+
+        1...Rxd5 2.exd5 h6 3.a3 1-0
+        """
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        return LibraryGame(game: game, side: .white, imported: .distantPast)
+    }
+
+    @Test func endgameTypeUsesTheActualBoardBeforeThePlayersMove() async throws {
+        let item = try changingEndgame(1)
+        var job = GameAnalysis(item)
+        try job.recordReply(review("d8d5", best: "d8d7", before: 0, after: -400), at: 0, in: item)
+        try job.record(review("e4d5", best: "e4d5", before: 400, after: 400), at: 1, in: item)
+        try job.record(review("a2a3", best: "a2a3", before: 400, after: 400), at: 3, in: item)
+        let jobs = [item.id: job], practice = Practice()
+        for metric in [CompareInsights.Metric.misses, .loss, .conversion, .tactics] {
+            let report = await CompareInsights(items: [item], analyses: jobs, practice: practice,
+                                               pool: MaterialPool(item), metric: metric,
+                                               a: .init(phase: .end, endgameType: .rook, material: .ahead),
+                                               b: .init(phase: .end, endgameType: .pawn, material: .ahead))
+            #expect(!report.sameSamples && report.sharedGames == 1)
+            #expect(report.a.examples.map(\.id) == [.game(item.id, 1)], "\(metric)")
+            let queue = practice.insightItems(report.a.examples.map(\.moment), games: [item], analyses: jobs)
+            #expect(queue == [.game(item.id, 1)])
+            // A later win in the pawn ending cannot replace the first win or the reply.
+            let later = metric == .misses || metric == .loss
+            #expect(report.b.examples.map(\.moment.ply) == (later ? [3] : []), "\(metric)")
+        }
     }
 }

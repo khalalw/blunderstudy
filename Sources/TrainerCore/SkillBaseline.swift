@@ -6,8 +6,8 @@ struct SkillBaseline: Codable, Sendable, Equatable {
     static let method = 1
     // Personal tactics changed from geometry to a demonstrated gain in method 2.
     static let personalMethod = 2
-    // Only the three phase labels need new anchors when switching to replay history.
-    static let phaseMethod = 3
+    // Phase labels have independent anchors for each replay rule.
+    static let phaseMethod = GamePhases.Rule.current.rawValue
     static let materialTactics: Set<DecisionContext> = [.skill(.fork), .skill(.pin), .skill(.skewer)]
 
     enum Source: Codable, Sendable, Equatable {
@@ -50,7 +50,7 @@ extension Practice {
                                    profile: AnalysisProfile?, budgets: [Int]?, recovered: Bool = false) {
         var pending = Dictionary(grouping: skills) { skill in
             if source.unfamiliar { return method }
-            if method == SkillBaseline.phaseMethod && skill.isPhase { return SkillBaseline.phaseMethod }
+            if skill.isPhase && GamePhases.Rule(rawValue: method) != nil { return method }
             if SkillBaseline.materialTactics.contains(skill) { return SkillBaseline.personalMethod }
             return SkillBaseline.method
         }.mapValues(Set.init)
@@ -115,7 +115,7 @@ extension Practice {
         guard result?.stable == true, result?.grade != nil else { return }
 
         let evidence = SkillReport.examples(item: item, ply: ply, analyses: analyses,
-                                            legacyPhase: method != SkillBaseline.phaseMethod)
+                                            phaseRule: GamePhases.Rule(rawValue: method))
         var skills = Set<DecisionContext>()
         for (skill, example) in evidence where example.grade != nil && (example.option == nil || example.engineChoice) {
             skills.insert(.skill(skill))
@@ -143,7 +143,7 @@ extension Practice {
     /// result to a player's game history or to the original defense comparison.
     mutating func sawExampleFeedback(_ event: ExampleFeedback, games: [LibraryGame],
                                      analyses: [String: GameAnalysis], recovered: Bool = false) {
-        let collectionEnding = !event.fromCSV && event.skill == .endgame && event.method == SkillBaseline.phaseMethod
+        let collectionEnding = !event.fromCSV && event.skill == .endgame && GamePhases.Rule(rawValue: event.method) != nil
         guard event.qualifies, event.method == SkillBaseline.method || collectionEnding, event.detector == MaterialReview.version,
               event.rules == ReviewedMove.rulesVersion, event.submitted <= event.feedback else { return }
         // Capturing a hanging piece does not establish a defensive baseline.

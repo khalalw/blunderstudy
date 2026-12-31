@@ -11,9 +11,10 @@ struct ReportBody: View {
             let dashboard = GameDashboard(games: games, analyses: analyses, pool: scope.pool,
                                           days: scope.days == 0 ? nil : scope.days)
             let verified = await EndgameTables.shared.confirmedChoices(items: dashboard.items, analyses: analyses)
-            return SkillReport(items: dashboard.items, analyses: analyses, practice: practice, confirmedEndings: verified)
-        } content: { report in
-            SkillsView(library: library, data: report)
+            let report = SkillReport(items: dashboard.items, analyses: analyses, practice: practice, confirmedEndings: verified)
+            return (report, report.endgamesByType)
+        } content: { report, endings in
+            SkillsView(library: library, data: report, endings: endings)
         }
     }
 }
@@ -24,11 +25,19 @@ struct SkillReview: Equatable {
     var group: Skill?
     var missesOnly = false
     var supportedOnly = false
+    var endgameType: EndgameType?
 
-    func selection(in data: SkillReport) -> (summary: SkillSummary, suggested: Bool, rows: [SkillExample])? {
+    func selection(in data: SkillReport, endings: [EndgameType: SkillSummary])
+        -> (summary: SkillSummary, suggested: Bool, rows: [SkillExample])? {
         let suggested = group == nil && data.recommendation != nil
-        guard let summary = data.groups.first(where: { $0.id == group }) ?? data.recommendation ??
+        guard let groupSummary = data.groups.first(where: { $0.id == group }) ?? data.recommendation ??
                 data.groups.first(where: { !$0.examples.isEmpty }) else { return nil }
+        let summary: SkillSummary
+        if !suggested, groupSummary.id == .end, let endgameType, let selected = endings[endgameType] {
+            summary = selected
+        } else {
+            summary = groupSummary
+        }
         let rows = summary.examples.filter {
             (!suggested || $0.grade != nil) && (!missesOnly || $0.grade == .miss) &&
                 (!supportedOnly || $0.option == nil || $0.engineChoice)
@@ -40,13 +49,14 @@ struct SkillReview: Equatable {
 private struct SkillsView: View {
     let library: Library
     let data: SkillReport
+    let endings: [EndgameType: SkillSummary]
     @State private var patterns = false
     @State private var review = SkillReview()
     @State private var selected: GameMoment?
     @State private var limit = 12
 
     var body: some View {
-        let selection = review.selection(in: data)
+        let selection = review.selection(in: data, endings: endings)
         let recurring = data.patterns.contains(where: \.recurring)
         ScrollViewReader { proxy in
           ReportScroll {
@@ -91,24 +101,10 @@ private struct SkillsView: View {
                     }
                     VStack(spacing: 3) {
                         ForEach(data.groups) { row in
-                            Button {
+                            summaryButton(row.id.rawValue, row, selected: row.id == selection?.summary.id) {
                                 review = SkillReview(group: row.id)
                                 proxy.scrollTo("decisions", anchor: .top)
-                            } label: {
-                                HStack {
-                                    Text(row.id.rawValue).fontWeight(.medium)
-                                    Spacer()
-                                    Text(Desk.count(row.distinctGames, "game")).foregroundStyle(Desk.muted)
-                                        .frame(width: 110, alignment: .trailing)
-                                    Text("\(row.sound)/\(row.resolved)").foregroundStyle(Desk.muted).frame(width: 98, alignment: .trailing)
-                                    Text(row.rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "—")
-                                        .fontWeight(.medium).frame(width: 46, alignment: .trailing)
-                                }.monospacedDigit().padding(.vertical, 6).padding(.horizontal, 10)
-                                    .background(Desk.accent.opacity(row.id == selection?.summary.id ? 0.14 : 0.035),
-                                                in: RoundedRectangle(cornerRadius: 7))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(row.id == selection?.summary.id ? .isSelected : [])
-                                .accessibilityLabel("\(row.id.rawValue), \(row.sound) sound out of \(row.resolved) graded, \(Desk.count(row.distinctGames, "game"))")
+                            }
                         }
                     }
                     Text("Rates need at least 10 graded decisions across 3 games. Patterns can overlap. Forks, pins and skewers require Stockfish confirmation. Sound alternatives count.")
@@ -116,6 +112,7 @@ private struct SkillsView: View {
                     ExampleResults()
                     Divider().id("decisions")
                     if let (chosen, suggested, rows) = selection {
+                        let showEndings = chosen.id == .end && !suggested && !endings.isEmpty
                         HStack {
                             Text(chosen.id.rawValue).font(.system(size: 19, weight: .semibold))
                             Spacer()
@@ -124,13 +121,23 @@ private struct SkillsView: View {
                             } else if chosen.id == .mate {
                                 Toggle("Engine picks", isOn: $review.supportedOnly)
                             }
-                            Toggle("Misses only", isOn: $review.missesOnly)
+                            if !showEndings { Toggle("Misses only", isOn: $review.missesOnly) }
                         }
                         let ungraded = chosen.examples.count - chosen.resolved
                         Text(chosen.id.explanation + (suggested
                             ? " Showing the graded positions behind this suggestion, once per board."
-                            : (ungraded > 0 ? " \(ungraded) ungraded." : "")))
+                            : (!showEndings && ungraded > 0 ? " \(ungraded) ungraded." : "")))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if showEndings {
+                            endgameChoices
+                            HStack {
+                                Text(Desk.count(rows.count, "decision") + (!review.missesOnly && ungraded > 0 ? " · \(ungraded) ungraded" : ""))
+                                    .font(.headline)
+                                Spacer()
+                                Toggle("Misses only", isOn: $review.missesOnly)
+                                InsightPracticeButton(library: library, moments: rows.map(\.moment), offerConversion: true)
+                            }
+                        }
                         if rows.isEmpty { Text("No matching decisions.").foregroundStyle(.secondary) }
                         let visible = rows.prefix(limit)
                         let tactics = visible.compactMap(\.tactic)
@@ -172,12 +179,61 @@ private struct SkillsView: View {
           }
         }
         .onChange(of: review) { limit = 12 }
+        .onChange(of: Set(endings.keys)) {
+            if let type = review.endgameType, endings[type] == nil { review.endgameType = nil }
+        }
         .workspaceDestination(isPresented: $patterns) { PatternBrowser(library: library, report: data) }
-        .workspaceDestination(item: $selected) { MomentReview(library: library, moment: $0, title: "Skills") }
+        .workspaceDestination(item: $selected) {
+            MomentReview(library: library, moment: $0, title: "Skills", beforeMove: selection?.summary.id == .end)
+        }
+    }
+
+    private func summaryButton(_ title: String, _ row: SkillSummary, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).fontWeight(.medium)
+                if selected { Image(systemName: "checkmark").foregroundStyle(Desk.accent).accessibilityHidden(true) }
+                Spacer()
+                Text(Desk.count(row.distinctGames, "game")).foregroundStyle(Desk.muted)
+                    .frame(width: 110, alignment: .trailing)
+                Text("\(row.sound)/\(row.resolved)").foregroundStyle(Desk.muted).frame(width: 98, alignment: .trailing)
+                Text(row.rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "—")
+                    .fontWeight(.medium).frame(width: 46, alignment: .trailing)
+            }.monospacedDigit().padding(.vertical, 6).padding(.horizontal, 10)
+                .background(Desk.accent.opacity(selected ? 0.14 : 0.035), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel("\(title), \(row.sound) sound out of \(row.resolved) graded, \(Desk.count(row.distinctGames, "game"))")
+            .accessibilityValue(row.rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
+    }
+
+    private var endgameChoices: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text("Material before your move").font(.headline)
+                Spacer()
+                Text("Games").frame(width: 110, alignment: .trailing)
+                Text("Sound / graded").frame(width: 98, alignment: .trailing)
+                Text("Rate").frame(width: 46, alignment: .trailing)
+            }.font(.callout).padding(.horizontal, 10).padding(.bottom, 3)
+            if let all = data.groups.first(where: { $0.id == .end }) {
+                summaryButton("All endgames", all, selected: review.endgameType == nil) { review.endgameType = nil }
+            }
+            ForEach(EndgameType.allCases, id: \.self) { type in
+                if let summary = endings[type] {
+                    summaryButton(type.rawValue, summary, selected: review.endgameType == type) {
+                        review.endgameType = type
+                    }
+                }
+            }
+            Text("Each choice counts once. A game can appear in several types as pieces change. Rates need 10 graded choices across 3 games.")
+                .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        }
     }
 
     private func summary(_ row: SkillExample, skill: Skill) -> String {
         var text = "Move \(row.moment.ply / 2 + 1)  ·  Played \(row.moment.san)"
+        if skill == .end { text += "  ·  \(row.moment.position.endgameType.rawValue) ending" }
         if let tactic = row.tactic {
             guard tactic.started else { return text + "  ·  Different line" }
             text += "  ·  \(skill.rawValue) started"

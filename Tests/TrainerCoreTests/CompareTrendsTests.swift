@@ -46,7 +46,8 @@ struct CompareTrendsTests {
             game(7, "2026.03.11", "16:00:00"), game(8, "2026.03.11", "16:00:01"),
             game(9), game(10, black: true), game(11, clock: "300"), game(12, rating: 1400), game(13, moves: "1.d4 d5")
         ]
-        var filter = CompareInsights.Filter(phase: .end, period: .priorWeek, material: .behind, opponent: .higher)
+        var filter = CompareInsights.Filter(phase: .end, endgameType: .minor, period: .priorWeek,
+                                            material: .behind, opponent: .higher)
         filter.opening = "Sicilian Defense"
         filter.side = .white
         func trends(_ period: ReportPeriod) async -> CompareInsights.Trends {
@@ -65,6 +66,38 @@ struct CompareTrendsTests {
         let previous = try #require(weekly.points.dropLast().last)
         #expect(previous.interval.duration == 167 * 3600 && previous.interval.end == current.id)
         #expect(weekly.points.allSatisfy { $0.sample.value == nil && $0.lower == nil && $0.upper == nil })
+    }
+
+    @Test func onlyTheSelectedEndgameTypeContributesToTheRangeAndExamples() async throws {
+        let games = try (1...20).map { try CompareDimensionsTests().changingEndgame($0) }
+        let instant = try #require(games.first?.game.playedAt)
+        var jobs = [String: GameAnalysis]()
+        for (index, item) in games.enumerated() {
+            var job = GameAnalysis(item)
+            for ply in [1, 3] where ply == 1 || index < 19 {
+                let played = item.game.moves[ply].uci
+                let missed = (index < 10) == (ply == 1)
+                let best = missed ? (ply == 1 ? "a2a3" : "b2b3") : played
+                let move = GameReportTests().move(played: played, best: best, before: 1000, after: missed ? 500 : 1000)
+                try job.record(move, at: ply, in: item)
+            }
+            jobs[item.id] = job
+        }
+        let pool = MaterialPool(games[0])
+        let rook = CompareInsights.Filter(phase: .end, endgameType: .rook)
+        let pawn = CompareInsights.Filter(phase: .end, endgameType: .pawn)
+        let report = await CompareInsights(items: games, analyses: jobs, practice: Practice(), pool: pool,
+                                           metric: .misses, a: rook, b: pawn, now: instant)
+        #expect(report.gap?.assessment == .tooFew && report.sharedGames == 20)
+        for (filter, sample) in [(rook, report.a), (pawn, report.b)] {
+            let trends = await CompareInsights.Trends(items: games, analyses: jobs, practice: Practice(), pool: pool,
+                                                      metric: .misses, filter: filter, period: .month, now: instant)
+            let point = try #require(trends.points.last)
+            #expect(point.sample.examples.map(\.id) == sample.examples.map(\.id))
+            #expect(point.sample.games == 20 && point.contributors == (filter == rook ? 20 : 19))
+            #expect(point.sample.value == (filter == rook ? 0.5 : 9.0 / 19))
+            #expect((point.lower != nil && point.upper != nil) == (filter == rook))
+        }
     }
 
     @Test func extremeScoresAndSmallSamplesRetainCountsWithoutRanges() async throws {
