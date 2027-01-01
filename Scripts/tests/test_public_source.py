@@ -135,24 +135,12 @@ class SourceCheckTests(unittest.TestCase):
                 self.assertFalse((self.root / "unsafe.tar.gz").exists())
                 self.git("reset", "-q", "HEAD", "--", path)
 
-    def test_only_reviewed_move_sounds_are_allowed(self):
-        manifest = []
-        for name in ("capture", "castle", "move-self"):
-            path = f"App/MoveSounds/{name}.wav"
-            content = b"RIFF\0" + name.encode()
-            self.write(path, content)
-            manifest.append(f"{hashlib.sha256(content).hexdigest()}  {path}\n")
-        self.assertNotEqual(self.scan("--staged").returncode, 0)
-        self.write("Scripts/public-assets.sha256", "".join(manifest).encode())
-        result = self.scan("--staged")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for path in ("App/MoveSounds/other.wav", "App/MoveSounds/capture.mp3", "App/castle.wav"):
+    def test_audio_files_are_not_allowed(self):
+        for path in ("App/MoveSounds/capture.wav", "App/other.wav", "App/capture.mp3"):
             with self.subTest(path=path):
-                self.write(path, b"other sound")
+                self.write(path, b"audio")
                 self.assertIn(b"Unapproved path or file type", self.scan("--staged").stderr)
                 self.git("reset", "-q", "HEAD", "--", path)
-        self.write("App/MoveSounds/capture.wav", b"changed")
-        self.assertIn(b"Review changes to media", self.scan("--staged").stderr)
 
     def test_only_the_pinned_murphy_model_is_allowed(self):
         path = "Sources/TrainerCore/murphy-1.json"

@@ -57,13 +57,13 @@ if [[ "$public" = 1 ]]; then
 fi
 app="$output/$name.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources/Pieces" "$contents/Resources/MoveSounds"
+mkdir -p "$contents/MacOS" "$contents/Resources/Pieces"
 # Replace the executable by rename so a running preview keeps its own copy.
 cp "$bin/$executable" "$contents/MacOS/$executable.next"
 mv -f "$contents/MacOS/$executable.next" "$contents/MacOS/$executable"
 # Remove retired artwork and sounds from incremental builds as well as clean ones.
 /usr/bin/rsync -a --delete App/Pieces/ "$contents/Resources/Pieces/"
-/usr/bin/rsync -a --delete App/MoveSounds/ "$contents/Resources/MoveSounds/"
+rm -rf "$contents/Resources/MoveSounds"
 # Ship the same legal notices in clean and incremental builds, independent
 # of which SwiftPM scratch directory holds the dependency checkout.
 install -m 644 Sources/TrainerCore/{OpeningNames,StarterPuzzles}.txt "$contents/Resources/"

@@ -123,7 +123,6 @@ struct BlunderstudyApp: App {
                     if online.locked {
                         ranks.stop()
                         murphy.stop()
-                        MoveSoundPlayer.shared.stop()
                         imports.task?.cancel()
                         explorer.cancel()
                         showingSettings = false

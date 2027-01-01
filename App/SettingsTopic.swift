@@ -3,7 +3,7 @@ import TrainerCore
 
 enum SettingsTopic: CaseIterable, Hashable, Identifiable {
     case chessCom, lichess
-    case pieces, pieceMovement, arrows, coordinates, appearance, replay, chessnut, evaluationBar, moveSounds
+    case pieces, pieceMovement, arrows, coordinates, appearance, replay, chessnut, evaluationBar
     case stockfish, worker, automatic, interactive
     case reserves, range, confidence
     case storage
@@ -14,7 +14,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
     var pane: SettingsPane {
         switch self {
         case .chessCom, .lichess: .accounts
-        case .pieces, .pieceMovement, .arrows, .coordinates, .appearance, .replay, .chessnut, .evaluationBar, .moveSounds: .board
+        case .pieces, .pieceMovement, .arrows, .coordinates, .appearance, .replay, .chessnut, .evaluationBar: .board
         case .stockfish, .worker, .automatic, .interactive: .analysis
         case .reserves, .range, .confidence: .training
         case .storage: .storage
@@ -34,7 +34,6 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .replay: "Replay speed"
         case .chessnut: "Chessnut"
         case .evaluationBar: "Evaluation bar"
-        case .moveSounds: "Move sounds"
         case .stockfish: "Stockfish on this Mac"
         case .worker: "Private worker"
         case .automatic: "Automatic analysis"
@@ -64,7 +63,6 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .pieceMovement: ["movement input mouse trackpad drag and drop"] + PieceMovement.allCases.map(\.rawValue)
         case .arrows:
             ["arrows square highlights annotations drawing marks auto"] + BoardAnnotations.Ink.allCases.map(\.rawValue)
-        case .moveSounds: ["audio mute capture castle sparring replay"]
         case .evaluationBar: ["score white advantage analyze review"]
         case .coordinates: ["labels ranks files numbers letters inside outside"]
         case .appearance: ["window system light dark mode theme"]

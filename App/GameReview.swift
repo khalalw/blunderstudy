@@ -138,7 +138,6 @@ struct GameReview: View {
             HStack(spacing: focused ? 0 : 18) {
                 VStack {
                     ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove, replayPly: frame.ply,
-                               sound: preview == nil ? .replay : nil,
                                quality: graded ? game.quality(at: ply - 1, analysis: job) : nil, inspectPieces: true,
                                play: { play($0, from: frame.position, preview: preview) })
                         .evaluationBar(boardScore(focused: focused), side: item.side)

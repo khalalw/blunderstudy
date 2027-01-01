@@ -500,7 +500,7 @@ struct RecentBoard: View {
             if let item {
                 let frame = ReplayFrame(game: item.game, ply: index)
                 ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove, replayPly: index,
-                           sound: .replay, quality: quality, inspectPieces: true, play: { move in
+                           quality: quality, inspectPieces: true, play: { move in
                     if index < count && move == item.game.moves[index] {
                         go(to: index + 1)
                     } else if library.showsOpeningNames {

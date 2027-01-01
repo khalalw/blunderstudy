@@ -197,7 +197,6 @@ struct AnalysisBoardView: View {
                 let side = perspective ?? (session.flipped ? BoardPerspective.black : .white)
                 let board = ChessBoard(position: tree.position, side: side,
                                        highlight: tree.lastMove, replayPly: tree.ply,
-                                       sound: perspective == nil ? .analysis : nil,
                                        play: tree.canPlay ? { play($0) } : nil)
                 if perspective == nil {
                     VStack(spacing: 8) {

@@ -244,7 +244,7 @@ Neutral setup lights and known replies may guide copying. Never light the expect
 
 The Swift encoder sends only `0B 04 03 E8 00 C8`, a write without response on the operations characteristic. It never changes board-wide sound settings or bundles an SDK. Require a supported board and explicit audible test. Remember confirmation and mute locally by hashed Core Bluetooth identifier. A new identifier starts silent.
 
-Only an accepted local Sparring check by either side can trigger one alert, including mate. No gameplay alerts on setup, duplicate readings, copying, reconnect, undo, practice or online play. Decide the move and clock first. A busy connection may drop a tone. Never queue or retry it. Mac move effects are independent. Firmware may make its own sounds. Packet tests cannot verify [physical audibility](release.md#open-mac-and-chessnut-checks).
+Only an accepted local Sparring check by either side can trigger one alert, including mate. No gameplay alerts on setup, duplicate readings, copying, reconnect, undo, practice or online play. Decide the move and clock first. A busy connection may drop a tone. Never queue or retry it. Firmware may make its own sounds. Packet tests cannot verify [physical audibility](release.md#open-mac-and-chessnut-checks).
 
 ## Storage and recovery
 
