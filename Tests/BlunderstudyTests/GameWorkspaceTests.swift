@@ -1775,6 +1775,65 @@ struct GameWorkspaceTests {
         }
     }
 
+    enum PracticeAction: CaseIterable { case practice, punish, dispute, removeGame }
+
+    @Test(arguments: PracticeAction.allCases)
+    func gamePracticeControlsSurviveUnrelatedAnalysisSaves(_ action: PracticeAction) async throws {
+        let (library, item) = try gameWithSavedMiss()
+        var job = try #require(library.analyses[item.id])
+        let source = try #require(job.results[2])
+        func line(_ move: String, runner: String) -> EpisodeLine {
+            EpisodeLine(moves: [move], earlier: [move], proof: .unique([.engine(gap: 400, runner: [runner])]))
+        }
+        let pair = MistakeEpisode(id: UUID(), gameID: item.id, ply: 2, prevention: line("e2e4", runner: "g2g4"),
+                                  punishment: line("d8h4", runner: "b8c6"), effect: .full, consequence: "Checkmate",
+                                  exact: false, checked: .now, engine: "Fixture", sourceDate: source.checked)
+        try job.recordEpisode(EpisodeCheck(episode: pair), at: 2, in: item)
+        library.checkpoint([job])
+        let game = try #require(PGN.parse(Data("1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Bg5 Be7 1-0".utf8)).games.first)
+        let other = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([other])
+        let review = GameReview(item: item, library: library, startPly: 3, back: {})
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 1210, height: 1080))
+            let practice = "Practice this game (1)"
+            let punish = "Punish my mistakes"
+            try await host.waitForUI { whyNotControl(practice, in: host) != nil && whyNotControl(punish, in: host) != nil }
+            var background = GameAnalysis(other)
+            for ply in other.playerPlies {
+                let move = game.moves[ply].uci
+                let result = Assessment(best: move, bestLine: [move], playedLine: [move],
+                                        verdict: "Sound", detail: "", stable: true, grade: .sound)
+                try background.record(.init(assessment: result, engine: "Fixture", checked: .now), at: ply, in: other)
+                library.checkpoint([background])
+                // Check the first layout after each save, before a replacement plan can arrive.
+                host.refreshHost()
+                try #require(whyNotControl(practice, in: host) != nil)
+                try #require(whyNotControl(punish, in: host) != nil)
+            }
+            switch action {
+            case .practice, .punish:
+                try await press(window, action == .practice ? practice : punish)
+                #expect(library.practice.active?.current == (action == .practice ? pair.prevent : pair.punish))
+            case .dispute:
+                // The same game's plan stays visible until its replacement arrives.
+                library.edit { $0.toggleFinding(.material, at: pair.prevent) }
+                host.refreshHost()
+                try #require(whyNotControl(punish, in: host) != nil)
+                try await press(window, practice)
+                #expect(library.practice.active == nil)
+                try await host.waitForUI { whyNotControl(practice, in: host) == nil && whyNotControl(punish, in: host) == nil }
+            case .removeGame:
+                library.remove(item)
+            }
+            host.refreshHost()
+            #expect(whyNotControl(practice, in: host) == nil)
+            #expect(whyNotControl(punish, in: host) == nil)
+        }
+    }
+
     @Test func gamePracticeReturnsToTheDecisionAndKeepsFeedbackSeparateFromSparring() async throws {
         let (library, item) = try gameWithSavedMiss()
         let assessment = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],

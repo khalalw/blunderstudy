@@ -1,7 +1,7 @@
 import Foundation
 
 /// A saved observation about the original game, never a practice grade or a transfer label.
-public struct ReviewedMove: Codable, Sendable {
+public struct ReviewedMove: Codable, Sendable, Equatable {
     public let assessment: Assessment
     public let engine: String
     public let checked: Date

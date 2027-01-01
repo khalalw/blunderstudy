@@ -336,7 +336,7 @@ struct GameReportTests {
         #expect(library.games.count == 1 && library.analyses[item.id] == nil && library.reportingGames.isEmpty)
     }
 
-    @Test @MainActor func reviewedGameMixesDecisionsWithoutDrawingFromAnotherGame() async throws {
+    @MainActor private func reviewedGame() async throws -> (Library, LibraryGame, GamePractice) {
         let pgn = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 1-0"
         let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
         let item = LibraryGame(game: game, side: .black, imported: .distantPast)
@@ -352,14 +352,46 @@ struct GameReportTests {
         library.useTemporaryLibrary()
         library.confirmImport([item, try example(side: .white)])
         library.checkpoint([job])
-        let review = await GamePractice.prepare(item, revision: library.changeNumber, practice: library.practice,
+        let review = await GamePractice.prepare(item, practice: library.practice,
                                                 games: library.games, analyses: library.analyses)
-        let plan = try #require(review)
+        return (library, item, try #require(review))
+    }
+
+    @Test @MainActor func reviewedGameMixesDecisionsWithoutDrawingFromAnotherGame() async throws {
+        let (library, item, plan) = try await reviewedGame()
         #expect(plan.decisions == [5, 1, 9].map { .game(item.id, $0) })
         try #require(library.beginGamePractice(plan))
         #expect(library.practice.active?.skipOnly == true)
         #expect(Set(library.practice.active?.items ?? []) == Set(plan.decisions))
         #expect(!library.beginGamePractice(plan))
         #expect(library.practice.attempts.isEmpty)
+    }
+
+    @Test @MainActor func gamePracticeRechecksEveryChoiceWithoutReplacingAny() async throws {
+        let (library, item, plan) = try await reviewedGame()
+        let last = Exercise.game(item.id, 9)
+        try #require(plan.decisions.last == last)
+        library.edit { $0.toggleFinding(.material, at: last) }
+        #expect(!library.beginGamePractice(plan))
+        library.edit { $0.toggleFinding(.material, at: last) }
+        library.edit { $0.scheduleReview(last, days: 2) }
+        #expect(!library.beginGamePractice(plan))
+        library.edit { $0.scheduleReview(last, days: nil) }
+
+        let original = try #require(library.analyses[item.id])
+        func recheck(_ ply: Int) throws {
+            var job = original
+            let played = item.game.moves[ply].uci
+            // Same grade and best move, new analysis.
+            try job.record(move(played: played, best: played, before: 900, after: 900), at: ply, in: item)
+            library.checkpoint([job])
+        }
+        try recheck(9)
+        #expect(!library.beginGamePractice(plan))
+        #expect(library.practice.active == nil)
+        // Restore the chosen analysis and change only a neighboring move.
+        try recheck(11)
+        try #require(library.beginGamePractice(plan))
+        #expect(Set(library.practice.active?.items ?? []) == Set(plan.decisions))
     }
 }

@@ -251,7 +251,7 @@ struct EpisodeTests {
         library.confirmImport([item])
         library.checkpoint([job])
         func plan() async -> GamePractice? {
-            await GamePractice.prepare(item, revision: library.changeNumber, practice: library.practice,
+            await GamePractice.prepare(item, practice: library.practice,
                                        games: library.games, analyses: library.analyses, now: now)
         }
         let initial = try #require(await plan())
@@ -265,6 +265,7 @@ struct EpisodeTests {
         #expect(await plan()?.punishments == [])
         library.edit { $0.togglePairDispute(pair, now: now) }
         library.edit { $0.scheduleReview(pair.punish, days: 2, now: now) }
+        #expect(!library.beginGamePractice(initial, punish: pair, now: now))
         #expect(await plan()?.punishments == [])
         library.edit { $0.scheduleReview(pair.punish, days: nil, now: now) }
         let current = try #require(await plan())

@@ -70,26 +70,38 @@ struct GameReview: View {
     @State private var reportMode = false
     @State private var blind = [Int]()
     @State private var prepared: GamePractice?
+    @State private var practiceRetry = 0
     @State private var practicing = false
     @Environment(\.isEnabled) private var enabled
 
-    private var practiceRevision: Int? {
-        guard enabled, library.showsOpeningNames, !library.practice.hasSavedSession, !library.labBlocksOtherPractice,
-              !checking, !branching, !library.reportingGames.contains(item.id), job?.results.isEmpty == false else { return nil }
-        return library.changeNumber
+    private struct PracticeRequest: Equatable {
+        let gameID: String
+        let practice: Int
+        let games: Int
+        let analysis: Int
+        let retry: Int
+    }
+
+    private var practiceRequest: PracticeRequest? {
+        guard !library.practice.hasSavedSession, library.gamesByID[item.id] != nil,
+              let version = library.analysisVersion(for: item.id) else { return nil }
+        return PracticeRequest(gameID: item.id, practice: library.practiceChangeNumber, games: library.gamesChangeNumber,
+                               analysis: version, retry: practiceRetry)
     }
 
     private var plan: GamePractice? {
-        guard let prepared, prepared.revision == practiceRevision else { return nil }
+        guard enabled, library.showsOpeningNames, !library.labBlocksOtherPractice, !checking, !branching,
+              !library.reportingGames.contains(item.id), practiceRequest != nil,
+              let prepared, prepared.matches(item) else { return nil }
         return prepared
     }
 
     private func preparePractice() async {
-        guard let revision = practiceRevision else { return }
+        guard let request = practiceRequest else { prepared = nil; return }
         while !Task.isCancelled {
-            let result = await GamePractice.prepare(item, revision: revision, practice: library.practice,
+            let result = await GamePractice.prepare(item, practice: library.practice,
                                                     games: library.games, analyses: library.analyses)
-            guard !Task.isCancelled, practiceRevision == revision else { return }
+            guard !Task.isCancelled, practiceRequest == request else { return }
             prepared = result
             guard let next = result?.nextChange, next < .distantFuture else { return }
             do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
@@ -97,8 +109,11 @@ struct GameReview: View {
         }
     }
 
-    private func practice(_ episode: MistakeEpisode? = nil) {
-        guard let plan, library.beginGamePractice(plan, punish: episode) else { return }
+    private func practice(_ plan: GamePractice?, punish episode: MistakeEpisode? = nil) {
+        guard let plan, library.beginGamePractice(plan, punish: episode) else {
+            practiceRetry += 1
+            return
+        }
         practicing = true
     }
 
@@ -122,7 +137,7 @@ struct GameReview: View {
                     play(move, from: game.positions[ply], preview: nil)
                 }
                 .whyNot($whyNot)
-                .task(id: practiceRevision) { await preparePractice() }
+                .task(id: practiceRequest) { await preparePractice() }
                 .workspaceDestination(isPresented: $practicing) {
                     ReviewPracticeSession(library: library)
                 }
@@ -278,7 +293,7 @@ struct GameReview: View {
                     Spacer(minLength: 0)
                     if let plan, !plan.decisions.isEmpty {
                         Button("Practice this game (\(plan.decisions.count))", systemImage: "play.fill") {
-                            practice()
+                            practice(plan)
                         }
                         .buttonStyle(QuietButton())
                         .help("Try up to three decisions in a shuffled set. Your answers count toward practice.")
@@ -299,7 +314,7 @@ struct GameReview: View {
     @ViewBuilder private func inspector(preview: Replay?, focused: Bool) -> some View {
         if reportMode {
             GameReportView(library: library, item: item, ply: ply, go: go, line: $line, step: $step,
-                           blind: $blind, whyNot: $whyNot, plan: plan, punish: { practice($0) })
+                           blind: $blind, whyNot: $whyNot, plan: plan, punish: { [plan] in practice(plan, punish: $0) })
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if !library.showsOpeningNames {
@@ -414,7 +429,7 @@ struct GameReview: View {
                 GameCommentary(item: item, library: library, index: index)
             }
             if let episode = job?.episode(at: index) {
-                ReviewEpisode(library: library, episode: episode, plan: plan, punish: { practice($0) })
+                ReviewEpisode(library: library, episode: episode, plan: plan, punish: { [plan] in practice(plan, punish: $0) })
             }
             ThreatControls()
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
