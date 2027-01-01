@@ -174,7 +174,8 @@ struct OfflineAnalysisCoverageTests {
                 #expect(library.analyses[item.id]?.results.isEmpty == true)
             }
             #expect(library.draftScores(for: item, using: engine) == [0: 75, 1: 25, 2: 75, 3: 25])
-            for ply in [0, 1, 2] {
+            // Verify the first trainable player decision before the other checks.
+            for ply in [2, 0, 1] {
                 await pool.update(library: library, engine: engine, hold: nil, reduced: true)
                 let current = try #require(pool.running[0])
                 #expect(current.ticket.ply == ply)

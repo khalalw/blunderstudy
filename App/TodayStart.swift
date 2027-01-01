@@ -88,7 +88,7 @@ struct TodayStart: View {
             if library.games.isEmpty && !library.temporary && !badge.hasChoices {
                 let empty = library.chessAccounts.isEmpty && library.lichessAccounts.isEmpty
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(empty ? "Start with the included puzzles or bring your own games. Import a PGN offline or add a Chess.com or Lichess username." :
+                    Text(empty ? "Add your games to practice the moves you missed." :
                          "Try an included puzzle, import a completed game or check your sync in Accounts.")
                         .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     AddGamesMenu(library: library, sync: $sync).disabled(starting)
@@ -104,7 +104,7 @@ struct TodayStart: View {
                 }.buttonStyle(QuietButton()).disabled(starting)
             }
             if resources.engineAvailable, hold == nil, library.analysisProblem == nil, library.gameAnalysisActive {
-                Text("Stockfish is still checking your games. Practice positions will appear here as they’re ready.")
+                Text("Stockfish is checking your moves. Start now or come back as more positions are ready.")
                     .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -188,8 +188,9 @@ struct TodayStart: View {
         var text = plan.unlimited ? "Finish when you like" : "About \(Desk.count(plan.count, "position"))"
         if !plan.unlimited && plan.due > 0 {
             text += " · \(plan.due) due"
+        } else if let estimate = plan.estimatedMinutes {
+            text += " · about \(estimate) min"
         }
-        if let estimate = plan.estimatedMinutes { text += " · about \(estimate) min" }
         return text
     }
 }

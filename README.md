@@ -42,7 +42,7 @@ Blunderstudy is still growing. If something goes wrong, [report a problem](https
 
 ## How it works
 
-Choose **Add my games** to import completed games from a PGN file or [sync with Chess.com or Lichess](docs/guide.md#sync-completed-games). Only rated rapid and blitz games from sync enter automatic practice. To start offline without games, choose **Try a puzzle first**.
+Choose **Add my games** to import completed games from a PGN file or [sync with Chess.com or Lichess](docs/guide.md#sync-completed-games). Only rated rapid and blitz games from sync enter automatic practice. To start offline, choose **See the mistake** for a short example or **Try a puzzle first** to practice.
 
 ### Review yesterday’s mistakes
 

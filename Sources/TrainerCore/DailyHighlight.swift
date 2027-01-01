@@ -61,6 +61,7 @@ public struct DailySummary: Sendable {
     public private(set) var sound = 0, graded = 0
     public private(set) var ungraded = [Int]()
     public private(set) var studies = 0, endings = 0
+    public private(set) var nextReview: Date?
 
     public var explanations: [String] {
         var seen = Set<String>()
@@ -79,6 +80,13 @@ public struct DailySummary: Sendable {
         }
         // A second verified answer retires the line, never the first grade.
         guard !item.retired else { return }
+        switch item.outcome {
+        case .ending, .lostGoal: break // Scheduled in Endgame Lab.
+        default:
+            if let date = item.due {
+                nextReview = min(nextReview ?? date, date)
+            }
+        }
         if highlights.count < 2 {
             highlights.append(item)
         } else if item.outcome.revisit, let i = highlights.lastIndex(where: { !$0.outcome.revisit }) {

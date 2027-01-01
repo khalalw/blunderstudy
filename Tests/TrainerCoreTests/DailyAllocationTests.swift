@@ -5,6 +5,41 @@ import Testing
 struct DailyAllocationTests {
     private let store = ReferencePuzzleStore(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
 
+    @Test func firstGameComesBeforeFreshExamplesButNeverBeforeReviews() throws {
+        let fixture = MixedDecisionTests()
+        let item = try fixture.fixture(fixture.spanish)
+        let resources = DailyResources(linked: [], range: 1000...1600, store: store)
+        let slot = DailySlot(kind: .decision, due: false, reason: "")
+        let miss = DailyChoice(slot: slot, due: nil, seconds: 60, exercise: .game(item.id, 4), original: .miss)
+        let sound = DailyChoice(slot: slot, due: nil, seconds: 60, exercise: .game(item.id, 2), original: .sound)
+        let review = DailyChoice(slot: DailySlot(kind: .study, due: true, reason: ""), due: .distantPast, seconds: 60)
+        for seed in 0..<24 {
+            let session = DailySession(minutes: 1, count: 1, samples: false, seed: UInt64(seed))
+            let planner = DailyPlanner(practice: Practice(), games: [item], analyses: [:], resources: resources,
+                                       now: .now, session: session)
+            var random = DailyRandom(state: session.seed)
+            let pool = [miss, sound] + planner.examples([.pin: 20], focus: .fixture([:]))
+            #expect(planner.select(pool, using: &random).first?.exercise == miss.exercise)
+            #expect(planner.select(pool + [review], using: &random).first?.slot.due == true)
+        }
+    }
+
+    @Test func freshImportChecksAPlayerChoiceAfterTheDraft() async throws {
+        let item = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 Nc6 1-0")
+        let session = UUID()
+        var analysis = GameAnalysis(item)
+        analysis.set(.queued)
+        let draft = BackgroundDraft(generation: analysis.generation, session: session,
+                                    unavailable: Set(item.game.positions.indices))
+        let jobs = AnalysisCandidates(games: [item], reporting: [], analyses: [item.id: analysis],
+                                      drafts: [item.id: draft], practice: Practice(), reviewSources: [:],
+                                      gameAnalysisActive: true, waitingForTables: [], session: session, now: .now)
+        let work = await jobs.select(local: [0], remote: [], worker: nil, allowed: [.screen],
+                                     starting: 0, reserved: [], drawing: [], preparing: []).work
+        #expect(work.first?.2.ply == 2)
+        #expect(work.first?.2.isDraft == false)
+    }
+
     @Test func largeNewRepertoiresDoNotCrowdGamesOutOfTheFirstDraw() throws {
         let resources = DailyResources(linked: [], range: 1000...1600, store: store, includeStudies: true)
         let game = DailyChoice(slot: DailySlot(kind: .decision, due: false, reason: ""), due: nil, seconds: 60)

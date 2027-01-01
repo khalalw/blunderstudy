@@ -14,6 +14,28 @@ struct WelcomeTests {
         }
     }
 
+    @Test func exampleShowsALegalMateAndAnAlternativeWithoutIt() throws {
+        let start = WelcomeExample.choice
+        #expect(start.arrows.map(\.uci) == ["c4d5", "e4d5"])
+        #expect(start.next.board.turn == .black)
+        let reply = start.next.next
+        #expect(reply.board.inCheck && reply.board.legalMoves.isEmpty)
+        #expect(reply.next.board.turn == .black && !reply.next.board.hasMateInOne)
+        #expect(reply.next.next.board == start.board)
+    }
+
+    @Test func nextReviewUsesCalendarDaysAndKeepsTheTime() throws {
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23)))
+        let later = now.addingTimeInterval(60)
+        let nextDay = now.addingTimeInterval(7200)
+        #expect(DailyRecap.nextReview(now, now: now).contains("due again"))
+        #expect(DailyRecap.nextReview(later, now: now).contains("today"))
+        #expect(DailyRecap.nextReview(nextDay, now: now).contains("tomorrow"))
+        let laterWeek = now.addingTimeInterval(3 * 86400)
+        #expect(DailyRecap.nextReview(laterWeek, now: now).contains(laterWeek.formatted(date: .abbreviated, time: .omitted)))
+    }
+
     @Test func libraryAndPracticeTakePriority() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -105,6 +127,13 @@ struct WelcomeTests {
             let control = try #require(whyNotControl(label, in: host), "Missing \(label)")
             let frame = try #require(control.accessibilityFrame?())
             #expect(window.frame.contains(frame))
+        }
+        for button in ["See the mistake", "Show the reply", "Try the other capture", "Replay example"] {
+            let step = try #require(whyNotControl(button, in: host))
+            #expect(step.accessibilityPerformPress?() == true)
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+            #expect(check.choice == nil && !training && library.practice.attempts.isEmpty)
         }
         if dark {
             try key("u", code: 32, flags: .command)
