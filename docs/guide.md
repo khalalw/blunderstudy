@@ -60,6 +60,8 @@ When available, **H** highlights a piece and counts as a miss immediately. **S**
 
 After you finish a puzzle from your games or choose **Show solution**, **From your game** shows the players, date, source and time control when available. A hint alone keeps the game hidden. Click the link to replay the recorded game from the puzzle’s starting position without analysis. Use ← and → to step through the moves, **Puzzle position** to jump back to the decision and **Escape** to return to feedback.
 
+After solving or revealing a solution, choose **Play this out against Maia** to start a separate local game at the original decision. You can choose a level, switch sides or change opponents. **Back to feedback** or Escape closes setup. Finishing the game returns to the same feedback. Your practice result and review date stay the same.
+
 Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
 
 ![Compare a move with Show threats on. The explanation and pink reply arrow show how cxd5 allows Rxc1#. The threat list labels the capture Checkmate.](images/why-not-threats.png)
@@ -134,6 +136,8 @@ Use finished standard games and independent study only. Never use analysis or pr
 2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
 3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. You can replay a game immediately. Today and other practice modes with hints can offer a decision as soon as Stockfish confirms a best move for that position, even while it checks the rest of the game. Reviews waiting for confirmation keep their original dates.
 
+In a Mac app that supports text services, select the PGN of a completed game and choose **Services → Review PGN in Blunderstudy**. You’ll review the selection and choose your side before importing. The service accepts up to 16 MiB of text. Links inside the selection stay offline.
+
 Press **⌘V** outside a text field on a main page. PGN opens import. FEN opens **Set position**. Both work offline. For a Lichess link, **Fetch game** sends only the public game ID to Lichess without signing in. Confirm import separately. Chess.com links show instructions only.
 
 ### Sync completed games
@@ -156,6 +160,8 @@ If you turn **Engine** off, you can keep trying moves and stepping through lines
 
 On a variation, choose **Save line to Studies** to keep the whole line shown in the move list, including the moves ahead of you. The study starts where you left the recorded game and opens at the position you’re viewing. Saving another line from the same game and move adds it to that study alongside your notes and other lines. **Back to game** returns to your variation. Saving leaves review dates unchanged.
 
+For a line you want to remember, choose **Schedule this line** under the move list. This saves the same variation and adds your moves to study reviews in one step. Include at least one move for your side. If a response changes, you can cancel or replace it and restart recall for that position. Unchanged responses keep their dates. Study reviews test recall of the moves you saved.
+
 A study holds up to 511 moves across all branches and 128 half-moves per line. If the line won’t fit, the study stays unchanged.
 
 Choose **Analyze all missing moves** in **Games** to fill gaps across your whole library, even with search or filters active. The confirmation counts only additional work. It can add opponent moves to running player-only requests. Paused games and active reports are skipped. No reimport is needed.
@@ -170,7 +176,7 @@ Open **Key moments** or **Game report**. Games and Today count the same mistakes
 
 **Missed win** means both checks found a winning advantage that slipped to an equal or worse position. This is an engine estimate. **Missed mate** identifies a missed checkmate. **Missed draw** needs a concrete drawing resource, such as a legal draw claim or a tablebase result. A broader **Missed opportunity** can mean you could have punished an earlier mistake. These descriptions leave your practice grades unchanged.
 
-Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** to return. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
+Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** or Escape to return to the selected move. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
 
 Choose **Check** or **Recheck** in the move list for a fresh local comparison of that move. Only your own moves count toward personal practice and statistics.
 
@@ -198,11 +204,15 @@ For a mistake, the app explains the tactic or trade when the saved lines agree. 
 
 Some older mistakes have scores but lack the earlier lines. With Stockfish connected, Blunderstudy checks each affected move once, using the same worker permissions as for new games. This runs in the background and pauses during play and practice. A new result can remove a mistake from the count. Move badges still reflect the original analysis. Past answers and review dates stay saved. If the searches disagree on the best move, the app leaves the lines unpaired.
 
-Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. **Time use** needs recorded clocks.
+Games queued for both sides get a report automatically. The dashed graph shows a quick estimate while Stockfish checks the biggest changes first. Only completed comparisons can count as mistakes or supply practice. You can also use **Build report** or **Complete report** to check both sides. Select a turning point and compare **Played** and **Best**. **Decisions → Narrow** can show a difficult choice you got right. Select a turn to compare moves, then press Escape to return to **All decisions**. **Time use** needs recorded clocks.
 
 The report graph uses your perspective. Scores in the move list, live analysis and Analyze use White’s perspective. Positive scores favor White. **−M3** means Black can force mate in three.
 
 Select **Opening**, **Middlegame** or **Endgame** below the graph to jump to the first position of that phase. The move list also shows the current phase. Blunderstudy estimates when the opening ends from development, exchanges and how closely the two sides’ pieces mix. The endgame starts when six or fewer queens, rooks, bishops and knights remain across both sides, unless both players still have a queen and two rooks each. In that case, the middlegame continues until one of those pieces is captured. Only phases reached in the game appear. A move that starts the middlegame still counts as an opening decision because you chose it in the opening.
+
+Choose **Practice this game** to try up to three decisions from the game in a shuffled set. It can include moves you got right. Blunderstudy skips neighboring decisions, disputed positions and reviews due later. Your answers count as practice. **Done** returns to the selected move. If you pause, resume on Today.
+
+When the checks on both sides of a mistake agree that your opponent missed the reply, the move list and report flag it. Choose **Punish my mistakes** on an eligible move to find the reply from your opponent’s side. **Compare both sides** shows the reply, the move that would have prevented it and what happened in the game.
 
 **Learn from mistakes** replays your mistakes with paired saved lines and skips positions unsuitable for study, such as games already lost before the move. Use **Retry blind** on any of your mistakes with paired lines, including those skipped positions. Both hide the report while you play and check your answer as Today does. The app records that you saw the position, leaving grades and dates unchanged. Add your own explanation under **What happened?**
 

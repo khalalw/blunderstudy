@@ -284,6 +284,9 @@ struct PuzzlePlayer: View {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
+                if !takingBack && (solution != nil || solved) {
+                    PracticeSparring(playback: $playback, decision: decision, library: library)
+                }
                 if let retrying, library.practice.answer?.id == retrying, feedback, !takingBack {
                     PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback)
                 }

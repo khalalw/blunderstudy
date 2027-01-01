@@ -898,6 +898,9 @@ struct ReferenceTurn: View {
         if canExplore {
             Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
         }
+        if review && (solved || !played || comparison != nil) {
+            PracticeSparring(playback: $playback, line: puzzle.line).disabled(locked)
+        }
         if retry && solvedLine == nil && solved { Text("Unscored retry · first miss kept") }
         if puzzle.retired { Text("Another move works. This position has left the set.") }
         if solution != nil, reviewLine.count > 1, let frames = board.replay(reviewLine) {

@@ -664,8 +664,7 @@ public final class Library {
         finishPendingWrite()
         guard !practice.hasSavedSession, (0...180).contains(minutes) else { return false }
         var draft = practice
-        draft.start(items: items, minutes: minutes, games: games, analyses: analyses)
-        if fromInsights { draft.active?.fromInsights = true }
+        draft.start(items: items, minutes: minutes, games: games, analyses: analyses, fromInsights: fromInsights)
         guard let set = draft.active else { return false }
         return installDecisions(set)
     }

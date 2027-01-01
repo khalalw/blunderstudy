@@ -39,6 +39,7 @@ def build(folder):
     plist = folder / "Packaging/Info.plist"
     info = plistlib.loads(plist.read_bytes())
     del info["CFBundleDocumentTypes"]
+    info.pop("NSServices", None)
     info.update(CFBundleIdentifier="local.startup-probe." + uuid.uuid4().hex, LSUIElement=True)
     plist.write_bytes(plistlib.dumps(info))
     app = folder / "App"

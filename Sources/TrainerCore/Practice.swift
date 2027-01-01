@@ -231,7 +231,7 @@ public struct Practice: Codable, Sendable, Equatable {
     }
 
     mutating func start(items: [Exercise], minutes: Int, games: [LibraryGame] = [],
-                        analyses: [String: GameAnalysis] = [:], now: Date = .now) {
+                        analyses: [String: GameAnalysis] = [:], now: Date = .now, fromInsights: Bool = false) {
         guard active == nil, !items.isEmpty else { return }
         var pairs = [Exercise: PairAssignment]()
         let index = games.indexed
@@ -242,14 +242,16 @@ public struct Practice: Codable, Sendable, Equatable {
         for item in items where !holds.contains(item) && !selected.contains(item) {
             if item.matchesAnyBoard(protected, in: index) { continue }
             if let sibling = item.sibling, selected.contains(sibling) { continue }
-            if let task = assignment(item, mode: .mixed, fromDaily: true, guided: false, delay: nil,
+            // A named report or game gives away the source before the set begins.
+            if let task = assignment(item, mode: .mixed, fromDaily: !fromInsights, guided: false, delay: nil,
                                      games: index, analyses: analyses, exposure: &exposure, now: now) {
                 pairs[item] = task
             } else if item.isPunishment { continue }
             selected.append(item)
         }
         guard !selected.isEmpty else { return }
-        active = PracticeSet(items: selected, minutes: minutes, pairs: pairs.isEmpty ? nil : pairs)
+        active = PracticeSet(fromInsights: fromInsights ? true : nil, items: selected, minutes: minutes,
+                             pairs: pairs.isEmpty ? nil : pairs)
     }
 
     public mutating func startMixed(_ deck: MixedDeck, count: Int) {

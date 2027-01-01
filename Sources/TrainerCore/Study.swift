@@ -214,7 +214,12 @@ public extension Practice {
 public extension Library {
     @discardableResult
     func saveStudy(_ value: Study, resumeSeconds: Double? = nil, now: Date = .now,
-                   replacing expected: Date? = nil, restoring snapshot: StudyEditSnapshot? = nil) -> Bool {
+                   replacing expected: Date? = nil, restoring snapshot: StudyEditSnapshot? = nil,
+                   scheduling drill: StudyDrill? = nil) -> Bool {
+        if let drill {
+            guard drill.studyID == value.id,
+                  drill.decisions.allSatisfy({ $0.exists(in: value) }) else { return false }
+        }
         let item = value.gameID.flatMap { gamesByID[$0] }
         guard value.valid(in: item, hidden: hiddenLabBoards), let board = value.position(in: item) else { return false }
         var copy = value
@@ -239,6 +244,7 @@ public extension Library {
             if let previous, previous.nodes.count > copy.nodes.count || snapshot != nil {
                 state.updateStudyCards(for: copy, previous: previous, restoring: snapshot)
             }
+            if let drill { state.enroll(drill, at: now) }
             if previous?.path != copy.path || resumeSeconds != nil {
                 state.exposeStudy(copy, board: board, ply: copy.path.count, at: now)
             }

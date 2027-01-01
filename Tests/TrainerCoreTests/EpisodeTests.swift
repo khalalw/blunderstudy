@@ -243,4 +243,36 @@ struct EpisodeTests {
         let check = try await engine.checkPuzzle(run, decision: decision)
         #expect(check.exactReview == true && check.grade == .miss)
     }
+
+    @Test @MainActor func reviewStartsOnlyTheSelectedPunishment() async throws {
+        let (item, job, pair) = try sample()
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        library.checkpoint([job])
+        func plan() async -> GamePractice? {
+            await GamePractice.prepare(item, revision: library.changeNumber, practice: library.practice,
+                                       games: library.games, analyses: library.analyses, now: now)
+        }
+        let initial = try #require(await plan())
+        #expect(initial.punishments == [pair.ply])
+        #expect(!library.beginGamePractice(initial, now: initial.nextChange))
+        try #require(library.beginGamePractice(initial, now: now))
+        #expect(library.practice.active?.pair?.blindFirst == false)
+        library.edit { $0.finish() }
+        library.edit { $0.togglePairDispute(pair, now: now) }
+        #expect(!library.beginGamePractice(initial, punish: pair, now: now))
+        #expect(await plan()?.punishments == [])
+        library.edit { $0.togglePairDispute(pair, now: now) }
+        library.edit { $0.scheduleReview(pair.punish, days: 2, now: now) }
+        #expect(await plan()?.punishments == [])
+        library.edit { $0.scheduleReview(pair.punish, days: nil, now: now) }
+        let current = try #require(await plan())
+        try #require(library.beginGamePractice(current, punish: pair, now: now))
+        #expect(library.practice.active?.items == [pair.punish])
+        #expect(library.practice.active?.pair?.mode == .punish)
+        #expect(library.practice.active?.pair?.blindFirst == false)
+        #expect(await plan() == nil)
+        #expect(library.practice.validSession(in: [item]))
+    }
 }

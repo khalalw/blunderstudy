@@ -169,6 +169,8 @@ struct GameReportView: View {
     @Binding var step: Int
     @Binding var blind: [Int]
     @Binding var whyNot: WhyNotQuestion?
+    let plan: GamePractice?
+    let punish: (MistakeEpisode) -> Void
     @Environment(LocalEngine.self) private var engine
     @Environment(\.analysisHold) private var hold
     @State private var section = 0
@@ -294,7 +296,8 @@ struct GameReportView: View {
                             GameAccountButton(library: library, exercise: .game(item.id, index))
                         }
                         if let episode = library.analyses[item.id]?.episode(at: index) {
-                            EpisodeButton(library: library, episode: episode)
+                            ReviewEpisode(library: library, episode: episode, plan: plan, punish: punish)
+                                .disabled(request != nil)
                         }
                         if let row, row.assessment.hasReviewLines {
                             comparison(row, index: index, decision: Decision(.game(item.id, index), library: [item]))
@@ -649,6 +652,9 @@ struct BlindReportRetry: View {
                             playback = UUID()
                         }
                     }.buttonStyle(DeskButton(wide: true))
+                    if canReplay && !checking {
+                        PracticeSparring(playback: $playback, decision: decision, library: library)
+                    }
                     if solutionVisible {
                         ReportWhyNotButton(decision: decision, solution: solution, submitted: move) {
                             playback = nil

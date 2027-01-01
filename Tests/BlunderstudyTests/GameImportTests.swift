@@ -140,4 +140,40 @@ struct GameImportTests {
         #expect(library.pending?.duplicates == 1 && imports.files.isEmpty)
         #expect(library.games.count == 1 && library.games.first?.side == .black)
     }
+
+    @Test func selectedPGNWaitsForReviewAndNeverFollowsLinks() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let imports = GameImports()
+        #expect(imports.responds(to: NSSelectorFromString("reviewPGN:userData:error:")))
+        func share(_ value: String) -> NSString? {
+            board.clearContents()
+            #expect(board.setString(value, forType: .string))
+            var error: NSString?
+            imports.reviewPGN(board, userData: nil, error: &error)
+            return error
+        }
+
+        #expect(share(pgn) == nil)
+        #expect(share("1.e4 e5 0-1") != nil)
+        imports.reviewNext(in: library)
+        #expect(imports.task == nil && imports.sharedPGN == Data(pgn.utf8))
+        library.useTemporaryLibrary()
+        imports.reviewNext(in: library)
+        await imports.task?.value
+        #expect(library.pending?.games.map(\.raw) == [Data(pgn.utf8)])
+        #expect(!imports.hasIncomingGame && library.games.isEmpty)
+        library.pending = nil
+        for value in ["1.e4 e5 *", "https://lichess.org/Ab12Cd34"] {
+            #expect(share(value) == nil)
+            imports.reviewNext(in: library)
+            await imports.task?.value
+            #expect(library.pending?.games.isEmpty != false)
+            #expect(imports.offer == nil && imports.position == nil && library.games.isEmpty)
+            library.pending = nil
+            library.problem = nil
+        }
+    }
 }
