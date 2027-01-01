@@ -243,15 +243,20 @@ struct InsightsTests {
         let earlier = PeriodReport(games: items, analyses: jobs, practice: practice, pool: MaterialPool(old),
             window: DateInterval(start: time, end: cut), now: time.addingTimeInterval(4000))
         #expect(earlier.transfer.later.rows.isEmpty && earlier.transfer.later.repeats.count == 1)
+        #expect(earlier.later.first?.repeats == 1 && earlier.later.first?.choices.isEmpty == true)
         let after = PeriodReport(games: items, analyses: jobs, practice: practice, pool: MaterialPool(old),
             window: DateInterval(start: cut, duration: 1000), now: time.addingTimeInterval(4000))
         #expect(after.transfer.later.rows.map(\.item.id) == [later.id])
         #expect(after.games.map(\.id) == [later.id])
+        let defense = try #require(after.later.first)
+        #expect(defense.id == .material && defense.original?.id == id && defense.source.id == .game(old.id, 4))
+        #expect(defense.choices.map(\.id) == [.game(later.id, 4)] && defense.graded == 1)
         jobs[old.id]?.toggleDispute(4)
         #expect(report().invalidated)
         let suspended = PeriodReport(games: items, analyses: jobs, practice: practice, pool: MaterialPool(old),
             window: DateInterval(start: time.addingTimeInterval(-310000), end: cut), now: time.addingTimeInterval(4000))
         #expect(suspended.skills.disputed == 1 && suspended.transfer.invalidated)
+        #expect(suspended.later.isEmpty)
         practice.removeGame(old.id)
         #expect(!practice.hasBaseline(MaterialPool(old)))
     }

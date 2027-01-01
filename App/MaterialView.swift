@@ -54,7 +54,12 @@ struct ProgressPage: View {
                 case .endgames: LabProgress(book: library.lab)
                 }
             case .reports:
-                ReportsView(library: library, section: .reports)
+                if library.showsOpeningNames {
+                    ReportsView(library: library, section: .reports)
+                } else {
+                    EmptyPane("Reports hidden", systemImage: "eye.slash",
+                        description: Text("Finish practice to see your moves and their grades."))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

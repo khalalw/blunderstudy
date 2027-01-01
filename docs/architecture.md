@@ -213,6 +213,8 @@ Optional reflections can affect advice if one response accounts for at least hal
 
 [Experimental Transfer](../Sources/TrainerCore/Transfer.swift) covers attacked-piece defense in synced rated rapid or blitz. Freeze the prior 90 days when the player first sees graded defense feedback. Compare games started after feedback and finished within 90 days. Match provider, player, exact clock, detector, engine, profile and budgets. Separate repeats from new positions. Keep [other skill baselines](../Sources/TrainerCore/SkillBaseline.swift) separate.
 
+[Period reports](../Sources/TrainerCore/PeriodReport.swift) keep first unaided answers to new families, graded scheduled returns and blind reference invitations separate. The reference ledger spans all groups. [Later decisions](../Sources/TrainerCore/LaterDecisions.swift) uses the defense registration and a separate personal baseline for replies to check. Detect check and multiple legal replies before grading. Require the same account, site, exact clock and analysis settings, and use the full history for prior exposure even outside the selected period. A passed review must match the original exercise and predate the later game’s start. Show individual examples without inferring a trend or combining counts across skills.
+
 To show an interval, require the complete window and, in **each** period, at least 30 resolved decisions across 20 games, both saves and misses, at least 90% coverage and at most 10% uncertain cases. Small or overlapping samples, selection and changing opponents limit interpretation. These reports cannot establish improvement or causation.
 
 ## Trust and privacy

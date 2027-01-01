@@ -212,18 +212,33 @@ extension ReferencePuzzleStore {
         return level
     }
 
-    private func addResults(_ db: Connection, summary: inout ExampleSummary) throws {
+    private nonisolated func addResults(_ db: Connection, summary: inout ExampleSummary,
+                                        window: DateInterval? = nil, now: Date = .now) throws {
         try db.records("SELECT id,record FROM invitations") { _, data in
             guard let visit = try? JSONDecoder().decode(ExampleVisit.self, from: data) else {
                 summary.unreadable += 1
                 return
             }
-            guard let grade = visit.attempt?.grade else { return }
+            try Task.checkCancellation()
+            guard let attempt = visit.attempt, let grade = attempt.grade else { return }
+            if let window {
+                guard attempt.blind, !attempt.hint, attempt.date >= window.start, attempt.date < window.end,
+                      attempt.date <= now else { return }
+            }
             if visit.ply == nil {
                 summary.previousFirstMoves += 1
             }
             summary.results[visit.skill, default: ExampleResult()].attempted += 1
             if grade == .sound { summary.results[visit.skill, default: ExampleResult()].solved += 1 }
+        }
+    }
+
+    /// Period reports are read only. No invitation, database creation or migrations.
+    public nonisolated func exampleResults(in window: DateInterval, now: Date = .now) throws -> ExampleSummary {
+        try readExamples { db in
+            var summary = ExampleSummary()
+            if let db { try addResults(db, summary: &summary, window: window, now: now) }
+            return summary
         }
     }
 
