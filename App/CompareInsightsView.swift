@@ -155,7 +155,7 @@ struct CompareInsightsView: View {
         let request = TrendRequest(pool: pool, metric: metric, filter: trend, period: period,
                                    calendar: calendar, interval: period.interval(containing: date, calendar: calendar),
                                    tables: EndgameTables.shared.installationGeneration)
-        return ReportSnapshot(revision: library.changeNumber, filter: request, loading: "Loading trends…") {
+        return ReportSnapshot(revision: library.changeNumber, filter: request, loading: "Loading trends…", insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             await CompareInsights.Trends(items: games, analyses: analyses, practice: practice, pool: request.pool,
                                          metric: request.metric, filter: request.filter, period: request.period,
@@ -169,7 +169,7 @@ struct CompareInsightsView: View {
 
     private var comparison: some View {
         let request = Request(pool: pool, metric: metric, a: a, b: b, tables: EndgameTables.shared.installationGeneration)
-        return ReportSnapshot(revision: library.changeNumber, filter: request, loading: "Comparing samples…") {
+        return ReportSnapshot(revision: library.changeNumber, filter: request, loading: "Comparing samples…", insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             await CompareInsights(items: games, analyses: analyses, practice: practice, pool: request.pool,
                                   metric: request.metric, a: request.a, b: request.b)

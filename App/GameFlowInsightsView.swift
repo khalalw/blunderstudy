@@ -6,20 +6,16 @@ struct GameFlowInsightsView: View {
     let scope: ReportScope
     let side: BoardPerspective?
 
-    @State private var tableChanges = 0
-
     private struct Filter: Hashable {
         let scope: ReportScope
         let side: BoardPerspective?
         let tables: Int
-        let tableChanges: Int
     }
 
     var body: some View {
-        let filter = Filter(scope: scope, side: side, tables: EndgameTables.shared.installationGeneration,
-                            tableChanges: tableChanges)
+        let filter = Filter(scope: scope, side: side, tables: EndgameTables.shared.installationGeneration)
         ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Following game phases…",
-                       keepPreviousWhileLoading: true) {
+                       keepPreviousWhileLoading: true, insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             let scope = filter.scope
             return await GameFlowInsights(items: games, analyses: analyses, practice: practice, pool: scope.pool,
@@ -34,7 +30,7 @@ struct GameFlowInsightsView: View {
         }
         .task(id: filter.tables) {
             while !Task.isCancelled, await EndgameTables.shared.waitForFileChange() {
-                tableChanges += 1
+                library.insightReports.invalidate()
             }
         }
     }

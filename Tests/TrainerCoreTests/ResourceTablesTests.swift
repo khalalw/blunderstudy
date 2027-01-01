@@ -65,6 +65,47 @@ struct ResourceTablesTests {
         #expect(await !tables.verified())
     }
 
+    @Test func insightStateTracksExternalSelectionsAndRemoval() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let tables = EndgameTables(directory: fixture.root)
+        let first = await tables.insightState()
+        #expect(await tables.insightState() == first)
+        try Data("set-old\n".utf8).write(to: fixture.marker, options: .atomic)
+        let replaced = await tables.insightState()
+        #expect(replaced != first)
+        try Data("set-new\n".utf8).write(to: fixture.marker)
+        let missing = await tables.insightState()
+        #expect(missing != replaced)
+        try FileManager.default.moveItem(at: fixture.folder, to: fixture.root.appendingPathComponent("set-new"))
+        let selected = await tables.insightState()
+        #expect(selected != missing)
+        try FileManager.default.removeItem(at: fixture.marker)
+        let removed = await tables.insightState()
+        #expect(removed != selected)
+        #expect(await tables.insightState() == removed)
+        #expect(await tables.installationGeneration == 0)
+    }
+
+    @Test func insightStateTracksInPlaceEditsAndReplacements() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let file = fixture.root.appendingPathComponent("set-old/KPvK.rtbz")
+        try FileManager.default.copyItem(at: fixture.last, to: file)
+        let tables = EndgameTables(directory: fixture.root)
+        let original = await tables.insightState()
+        // Change a byte without replacing the file or changing its length.
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: Data("S".utf8))
+        try handle.close()
+        let edited = await tables.insightState()
+        #expect(edited != original)
+        try Data("Synthetic".utf8).write(to: file, options: .atomic)
+        let replaced = await tables.insightState()
+        #expect(replaced != edited)
+        #expect(await tables.insightState() == replaced)
+    }
+
     @Test func failedProbeBadDigestAndSymlinkNeverReplaceSelection() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

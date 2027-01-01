@@ -179,7 +179,9 @@ public final class Library {
     public var reportingGames: Set<String> { Set(reportRequests.keys) }
     /// A restored game can share an ID with a different revision of the same game.
     package private(set) var restoreGeneration = 0
-    public private(set) var ready = false
+    public private(set) var ready = false {
+        didSet { if !ready { insightReports.invalidate() } }
+    }
     public internal(set) var busy: String?
     public var problem: String?
     public var pending: ImportBatch?
@@ -219,7 +221,10 @@ public final class Library {
     @ObservationIgnored private var store: LocalStore?
     private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
     private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
-    private var revision = 0
+    package let insightReports = InsightReportCache()
+    private var revision = 0 {
+        didSet { insightReports.removeAll() }
+    }
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
 

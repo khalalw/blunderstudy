@@ -107,6 +107,7 @@ struct BlunderstudyApp: App {
                     }
                 }
                 .task(id: updates.automatic && !online.locked) { await updates.monitor(online: online) }
+                .insightReportLifetime(library)
                 .onChange(of: training || online.locked) { updates.manualRequest = nil }
                 .dropDestination(for: URL.self) { urls, _ in imports.enqueue(urls) }
                 .environment(\.chessnutEnabled, chessnutEnabled)

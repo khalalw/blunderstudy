@@ -13,7 +13,7 @@ struct OpeningInsightsView: View {
 
     var body: some View {
         let filter = Filter(scope: scope, side: side)
-        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Comparing openings…") {
+        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Comparing openings…", insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             let scope = filter.scope
             return await OpeningInsights(items: games, analyses: analyses, practice: practice, pool: scope.pool,
