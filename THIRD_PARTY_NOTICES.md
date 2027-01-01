@@ -6,7 +6,7 @@ Blunderstudy’s own code is offered under [GNU GPL version 3 or later](LICENSE)
 
 - **Murphy 1.** [khalalw/murphy-chess v1.0](https://github.com/khalalw/murphy-chess/releases/tag/v1.0), [AGPL-3.0](Licenses/AGPL-3.0.txt). The [Swift reader](https://github.com/khalalw/murphy-chess/blob/e779dc59abe0146a5b84497fca30f4ea84040fcb/Swift/Murphy1.swift) and frozen classifier `murphy-1.json` are included unchanged. Model SHA-256 `7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52`. The [model card](https://github.com/khalalw/murphy-chess/blob/e779dc59abe0146a5b84497fca30f4ea84040fcb/MODEL_CARD.md) describes training on CC0 Lichess games.
 - **Scheduling.** [swift-fsrs 6.0.0](https://github.com/open-spaced-repetition/swift-fsrs/tree/74cb02977ba94dd505aa2a13149238b5f5d48a1b), copyright (c) 2023 Ben Smiley, [MIT](Licenses/swift-fsrs.txt). `Package.resolved` pins this Swift package.
-- **Rules, replay and exact endgames.** The Rust static library links [Shakmaty and pgn-reader](https://github.com/niklasf/shakmaty/tree/e6ea3cb24801bb7f42deceb28493bdb2d98122b0) and [shakmaty-syzygy](https://github.com/niklasf/shakmaty/tree/4588149aaa94396330eb196151c97551b0a7599b) by Niklas Fiekas and contributors, each under GPL-3.0-or-later. The probe credits Ronald de Man’s implementation for Stockfish. The full Rust inventory follows below.
+- **Rules, replay and exact endgames.** The Rust static library links [Shakmaty, pgn-reader and shakmaty-syzygy](https://github.com/niklasf/shakmaty/tree/fed6ba38988756de3c567a507d493404a6e1a7d7) by Niklas Fiekas and contributors, each under GPL-3.0-or-later. The probe credits Ronald de Man’s implementation for Stockfish. The full Rust inventory follows below.
 - **Archive decompression.** The Rust core links Zstandard 1.6.0 from the pinned [`zstd-sys` crate](https://crates.io/crates/zstd-sys/2.2.1+zstd.1.6.0). The bundled C library uses the [BSD-3-Clause option](Licenses/Rust-crates.txt). Legacy decoders and the dictionary builder are disabled.
 - **Move review.** `Sources/TrainerCore/ReviewQuality.swift` adapts the [LichessNeo v0.2.537 review judge](https://github.com/theophile-wallez/LichessNeo/tree/d9f1ca20037cb295eb2db6da43faf04a9792ec67/src/page/review/judge) to Swift. Copyright (c) 2026 Théophile Wallez. The [MIT notice](https://github.com/theophile-wallez/LichessNeo/blob/d9f1ca20037cb295eb2db6da43faf04a9792ec67/LICENSE) in `Pieces/LichessNeo-LICENSE.txt` covers this adaptation’s source and the WebP artwork below. These credits refer only to that revision.
 - **System libraries.** The app uses macOS frameworks and the system SQLite library through `CSQLite`. SQLite’s authors [dedicated the deliverable code to the public domain](https://www.sqlite.org/copyright.html). The app ships no separate SQLite binary.
@@ -68,11 +68,11 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 
 | Crate and version | Role | Declared license |
 | --- | --- | --- |
-| [pgn-reader 0.29.2](https://crates.io/crates/pgn-reader/0.29.2) | Direct | GPL-3.0-or-later |
+| [pgn-reader 0.30.0](https://crates.io/crates/pgn-reader/0.30.0) | Direct | GPL-3.0-or-later |
 | [sha2 0.11.3](https://crates.io/crates/sha2/0.11.3) | Direct | MIT OR Apache-2.0 |
-| [shakmaty 0.30.3](https://crates.io/crates/shakmaty/0.30.3) | Direct | GPL-3.0-or-later |
-| [shakmaty-syzygy 0.28.1](https://crates.io/crates/shakmaty-syzygy/0.28.1) | Direct | GPL-3.0-or-later |
-| [zstd 0.13.6](https://crates.io/crates/zstd/0.13.6) | Direct | BSD-3-Clause |
+| [shakmaty 0.31.0](https://crates.io/crates/shakmaty/0.31.0) | Direct | GPL-3.0-or-later |
+| [shakmaty-syzygy 0.29.0](https://crates.io/crates/shakmaty-syzygy/0.29.0) | Direct | GPL-3.0-or-later |
+| [zstd 0.14.6](https://crates.io/crates/zstd/0.14.6) | Direct | BSD-3-Clause |
 | [arrayvec 0.7.9](https://crates.io/crates/arrayvec/0.7.9) | Transitive | MIT OR Apache-2.0 |
 | [bitflags 2.13.2](https://crates.io/crates/bitflags/2.13.2) | Transitive | MIT OR Apache-2.0 |
 | [block-buffer 0.12.3](https://crates.io/crates/block-buffer/0.12.3) | Transitive | MIT OR Apache-2.0 |
@@ -93,7 +93,7 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [tracing 0.1.45](https://crates.io/crates/tracing/0.1.45) | Transitive | MIT |
 | [tracing-core 0.1.37](https://crates.io/crates/tracing-core/0.1.37) | Transitive | MIT |
 | [typenum 1.20.1](https://crates.io/crates/typenum/1.20.1) | Transitive | MIT OR Apache-2.0 |
-| [zstd-safe 7.4.2](https://crates.io/crates/zstd-safe/7.4.2) | Transitive | BSD-3-Clause |
+| [zstd-safe 8.5.0](https://crates.io/crates/zstd-safe/8.5.0) | Transitive | BSD-3-Clause |
 | [zstd-sys 2.2.1+zstd.1.6.0](https://crates.io/crates/zstd-sys/2.2.1+zstd.1.6.0) | Transitive | BSD-3-Clause AND BSD-2-Clause |
 | [autocfg 1.5.2](https://crates.io/crates/autocfg/1.5.2) | Build | Apache-2.0 OR MIT |
 | [cc 1.16.0](https://crates.io/crates/cc/1.16.0) | Build | MIT OR Apache-2.0 |
@@ -107,12 +107,16 @@ The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interf
 | [tracing-attributes 0.1.32](https://crates.io/crates/tracing-attributes/0.1.32) | Proc macro or its dependency | MIT |
 | [unicode-ident 1.0.27](https://crates.io/crates/unicode-ident/1.0.27) | Proc macro or its dependency | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [gigachess 0.6.0](https://crates.io/crates/gigachess/0.6.0) | Tests | MIT |
+| [bincode 2.0.1](https://crates.io/crates/bincode/2.0.1) | Inactive | MIT |
+| [bincode_derive 2.0.1](https://crates.io/crates/bincode_derive/2.0.1) | Inactive | MIT |
 | [getrandom 0.4.4](https://crates.io/crates/getrandom/0.4.4) | Inactive | MIT OR Apache-2.0 |
 | [nohash-hasher 0.2.0](https://crates.io/crates/nohash-hasher/0.2.0) | Inactive | Apache-2.0 OR MIT |
 | [r-efi 7.2.0](https://crates.io/crates/r-efi/7.2.0) | Inactive | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | [serde 1.0.230](https://crates.io/crates/serde/1.0.230) | Inactive | MIT OR Apache-2.0 |
 | [serde_core 1.0.230](https://crates.io/crates/serde_core/1.0.230) | Inactive | MIT OR Apache-2.0 |
 | [serde_derive 1.0.230](https://crates.io/crates/serde_derive/1.0.230) | Inactive | MIT OR Apache-2.0 |
+| [unty 0.0.4](https://crates.io/crates/unty/0.0.4) | Inactive | MIT OR Apache-2.0 |
+| [virtue 0.0.18](https://crates.io/crates/virtue/0.0.18) | Inactive | MIT |
 
 The [runtime notices](Licenses/Rust-runtime.txt) cover the Rust standard library and its dependencies identified in the Apple silicon static archive for [Rust 1.100.1](https://github.com/rust-lang/rust/blob/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/Cargo.lock). Another target or toolchain may use different versions. Recheck these notices together with the two application lockfiles when preparing a build for distribution.
 

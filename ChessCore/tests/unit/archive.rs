@@ -36,8 +36,12 @@ fn output_limit_spans_frames() {
 
 #[test]
 fn rejects_windows_over_128_mib() {
-    let mut frame = zstd::encode_all(&b"abc"[..], 1).unwrap();
-    // A streaming frame with no pledged size has a window descriptor at byte 5.
+    // Keep a window descriptor at byte 5 even for a three-byte payload.
+    let mut encoder = Encoder::new(Vec::new(), 1).unwrap();
+    encoder.include_contentsize(false).unwrap();
+    encoder.write_all(b"abc").unwrap();
+    let mut frame = encoder.finish().unwrap();
+    assert_eq!(frame[4] & 0x20, 0); // Single-segment frames omit the window descriptor.
     frame[5] = (27 - 10) << 3;
     assert_eq!(decode(&frame[..], Vec::new(), 3, || false).unwrap(), 1);
     frame[5] += 1;
