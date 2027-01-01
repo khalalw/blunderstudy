@@ -16,6 +16,7 @@ struct StartView: View {
     @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
     private var minutes: Int { preset == 0 ? customMinutes : preset }
     @SceneStorage("practice.samples") private var samples = false
+    @AppStorage("todayEmphasis") private var emphasis = DailyEmphasis.balanced
     @State private var showingOptions = false
     @State private var showingWaitingReviews = false
     @State private var available: Bool?
@@ -131,7 +132,8 @@ struct StartView: View {
     }
 
     @ViewBuilder private var today: some View {
-        let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples, includeStudies: includeStudies)
+        let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples, includeStudies: includeStudies,
+                                   emphasis: samples ? .balanced : emphasis)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(unlimited ? "Unlimited" : Desk.count(minutes, "minute")).font(.trainingTitle)
@@ -314,7 +316,10 @@ struct StartView: View {
                             options: [("Automatic", false), ("Samples only", true)])
                 .labeled
             if !samples {
-                Text("Due reviews come first, with room for new positions.")
+                SegmentedChoice(title: "New positions", selection: $emphasis,
+                                options: [("Balanced", .balanced), ("My games", .games), ("Variety", .variety)])
+                    .labeled
+                Text("Due reviews come first. " + emphasis.detail)
                     .font(.callout).foregroundStyle(Desk.muted)
                 Toggle("Include scheduled study lines", isOn: $includeStudies)
                     .help("Only lines you chose to review. Recall is separate from move quality.")
@@ -437,6 +442,16 @@ struct StartView: View {
         case .queued: return "Not analyzed yet · Queued"
         case .paused: return "Not analyzed yet · Analysis paused"
         default: return "Not analyzed yet"
+        }
+    }
+}
+
+private extension DailyEmphasis {
+    var detail: String {
+        switch self {
+        case .games: "Favor your games and study lines when available."
+        case .variety: "Give unfamiliar puzzles as much space as your games and study lines."
+        default: "Mix your games and study lines with unfamiliar puzzles."
         }
     }
 }

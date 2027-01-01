@@ -40,6 +40,7 @@ struct DailyUse: Codable, Sendable, Equatable {
     var sources: Set<String>?
     var board: String?
     var sibling: String?
+    var precedingBoard: String?
     var family: String?
     var focus: DecisionContext?
     var skill: ExampleSkill?
@@ -58,6 +59,10 @@ struct DailySlot: Codable, Sendable, Equatable {
     var study: StudyReturn?
     // Suppress study matches for later decisions in a paused combination.
     var protectedBoards: Set<String>?
+}
+
+public enum DailyEmphasis: String, Codable, Sendable {
+    case balanced, games, variety, catchUp
 }
 
 public struct DailySession: Identifiable, Codable, Sendable, Equatable {
@@ -90,12 +95,13 @@ public struct DailySession: Identifiable, Codable, Sendable, Equatable {
     var studyGroup: StudyReviewGroup?
     let samples: Bool
     let seed: UInt64
+    var emphasis: DailyEmphasis?
     var slot: DailySlot?
     var used = [DailyUse]()
     var referencesUnavailable = false
 
     private enum CodingKeys: String, CodingKey {
-        case studiesOnly, studyGroup, id, minutes, count, elapsed, currentSeconds, playable = "playableSeconds"
+        case emphasis, studiesOnly, studyGroup, id, minutes, count, elapsed, currentSeconds, playable = "playableSeconds"
         case current, finished, results, nextID, samples, seed, slot, used, referencesUnavailable
     }
 
@@ -224,7 +230,7 @@ extension Practice {
             session.used.append(slot.use)
         }
         session.clearSlot()
-        session.finished = finish || session.remaining <= 0
+        session.finished = finish || session.remaining <= 0 || (session.emphasis == .catchUp && session.results.count >= 3)
         daily = session
     }
 }

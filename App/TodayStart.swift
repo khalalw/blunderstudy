@@ -8,6 +8,7 @@ struct TodayOptions: Hashable {
     let unlimited: Bool
     let samples: Bool
     var includeStudies = true
+    var emphasis = DailyEmphasis.balanced
 }
 
 extension EnvironmentValues {
@@ -36,7 +37,7 @@ struct TodayStart: View {
     private var starting: Bool { launch != nil }
 
     private enum Launch: Equatable {
-        case daily
+        case daily, catchUp
         case review(TodayActivity)
     }
 
@@ -60,7 +61,8 @@ struct TodayStart: View {
             ?? .preview(now, games: library.games.count, reviewRevision: badge.previewRevision)
         let inputs = Inputs(request: request, range: resources.range)
         VStack(alignment: .leading, spacing: 13) {
-            TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…") {
+            TodayReviews(badge: badge, estimate: plan.map(summary) ?? "Checking available positions…",
+                         catchUp: options.samples ? nil : { notice = nil; launch = .catchUp }) {
                 notice = nil
                 launch = .review($0)
             }
@@ -116,7 +118,7 @@ struct TodayStart: View {
         }
         .onChange(of: enabled) {
             // Today stays mounted when the player opens a game over it.
-            if !enabled, case .review = launch { launch = nil }
+            if !enabled, launch != .daily { launch = nil }
         }
         .workspaceDestination(item: $round) { DuePuzzlePlayer(round: $0) }
         // Refresh periodically without starving the request on every analysis write.
@@ -134,14 +136,17 @@ struct TodayStart: View {
             let selection = await library.todayPlan(minutes: options.minutes, unlimited: options.unlimited,
                                                     samples: options.samples, linked: linked,
                                                     range: inputs.range, store: store, includeStudies: options.includeStudies,
-                                                    firstOnly: options.unlimited, previous: plan)
+                                                    firstOnly: options.unlimited && launch != .catchUp,
+                                                    emphasis: launch == .catchUp ? .catchUp : options.emphasis, previous: plan)
             guard !Task.isCancelled else { return }
             preparingPreview = nil
             plan = selection
-            if request == .start(.daily) {
-                if enabled, launch == .daily, let selection, await library.beginToday(selection), !Task.isCancelled {
+            if request == .start(.daily) || request == .start(.catchUp) {
+                if enabled, request == launch.map(Request.start), let selection, selection.count > 0,
+                   await library.beginToday(selection), !Task.isCancelled {
                     training = true
                 } else if !Task.isCancelled {
+                    if launch == .catchUp { notice = "No reviews available right now." }
                     launch = nil
                 }
             }

@@ -15,6 +15,7 @@ struct DailyResources: Sendable {
     let store: ReferencePuzzleStore
     var includeStudies = false
     var firstOnly = false
+    var emphasis = DailyEmphasis.balanced
 }
 
 struct DailyChoice: Sendable {
@@ -29,6 +30,7 @@ struct DailyChoice: Sendable {
     var original: Assessment.Grade?
     var weakness = Int.max
     var weaknessReason: String?
+    var practicalChoice = false
     var mistakePriority = 1 // Unscored decisions stay with ranks 4–8.
 }
 
@@ -221,10 +223,22 @@ struct DailyPlanner: Sendable {
             if due == nil, let id = item.gameID, let game = index[id], let ply = item.sourcePly {
                 let moment = GameMoment(item: game, ply: ply)
                 choice.original = moment.grade(in: analyses)
+                if ply >= 2 { choice.slot.use.precedingBoard = game.game.positions[ply - 2].practiceKey }
+                if !item.isPunishment, let result = analyses[id]?.results[ply]?.assessment,
+                   let best = board.parse(result.best), choice.original != nil {
+                    choice.practicalChoice = board.inCheck || result.material?.resolved == true ||
+                        (!board.captures(best) && best.promotion == nil && !board.playing(best).inCheck)
+                }
                 if choice.original == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true { return }
                 if choice.original == .miss, let score = maia[item],
                    analyses[id]?.results[ply]?.assessment.best == score.best {
+                    // A plausible alternative makes a better challenge than
+                    // a rank-one answer when the player asks for more variety.
                     choice.mistakePriority = score.priority
+                    if session.emphasis == .variety, let rank = score.rank {
+                        if (2...5).contains(rank) { choice.mistakePriority = 0 }
+                        if rank == 1 { choice.mistakePriority = 1 }
+                    }
                 }
                 if choice.original == .miss, !weaknesses.ranked.isEmpty {
                     let missed = ExampleFocus.opportunities(at: moment, analyses: analyses, practice: practice)
@@ -362,7 +376,11 @@ extension DailyPlanner {
     }
 
     func select(_ choices: [DailyChoice], using rng: inout DailyRandom) -> [DailyChoice] {
-        var pool = choices.shuffled(using: &rng)
+        let emphasis = session.emphasis ?? .balanced
+        let catchingUp = emphasis == .catchUp
+        var pool = (catchingUp ? choices.filter(\.slot.due) : choices).shuffled(using: &rng)
+        var previousBoards = Set(session.used.compactMap(\.board))
+        var previousStarts = Set(session.used.compactMap(\.precedingBoard))
         lazy var starts = NewStudyStarts(practice, turns: choices.compactMap { $0.slot.due ? nil : $0.slot.study })
         var remaining = session.remaining
         var selected = [DailyChoice]()
@@ -378,7 +396,18 @@ extension DailyPlanner {
         while !pool.isEmpty, !Task.isCancelled {
             let index = session.results.count + selected.count
             if index > 0 { pool.removeAll { $0.seconds / 2 > remaining } }
-            let ticket = draw(fresh, block: 10, seed: session.seed)
+            if catchingUp && index >= 3 { break }
+            let drawIndex = draw(fresh, block: 10, seed: session.seed)
+            // Shuffle within pairs for Variety. A short session can see
+            // both sources without always advertising which one comes first.
+            let ticket: Int
+            switch emphasis {
+            case .games: ticket = drawIndex == 0 ? 0 : 3
+            case .variety:
+                let personal = draw(fresh, block: 2, seed: session.seed) == 1
+                ticket = personal ? 3 : ((fresh / 2).isMultiple(of: 2) ? 0 : 2)
+            default: ticket = drawIndex
+            }
             func rank(_ i: Int) -> (Int, Int, Int, Int) {
                 let choice = pool[i]
                 let slot = choice.slot
@@ -400,9 +429,13 @@ extension DailyPlanner {
             func freshChoice() -> Int? {
                 // Compare originals only within game decisions.
                 let wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
-                func gameRank(_ i: Int) -> (Int, Int, Int) {
-                    guard let grade = pool[i].original else { return (2, 0, 0) }
-                    return (grade == wanted ? 0 : 1, pool[i].mistakePriority, pool[i].weakness)
+                func gameRank(_ i: Int) -> (Int, Int, Int, Int, Int) {
+                    let choice = pool[i]
+                    // Defer a sibling continuation or the very next decision
+                    // from another game. Keep it available in a small library.
+                    let related = choice.slot.use.precedingBoard.map { previousBoards.contains($0) || previousStarts.contains($0) } == true
+                    let grade = choice.original.map { $0 == wanted ? 0 : 1 } ?? 2
+                    return (related ? 1 : 0, grade, choice.mistakePriority, choice.weakness, choice.practicalChoice ? 0 : 1)
                 }
                 let game = pool.indices.filter { personal(pool[$0].slot.kind) }.min {
                     let a = gameRank($0), b = gameRank($1)
@@ -453,6 +486,8 @@ extension DailyPlanner {
             }
             remaining -= choice.seconds
             let use = choice.slot.use
+            if let key = use.board { previousBoards.insert(key) }
+            if let key = choice.slot.use.precedingBoard { previousStarts.insert(key) }
             if let cue = use.focus { focus.append(cue) }
             last = choice.slot.kind
             counts[choice.slot.kind, default: 0] += 1
