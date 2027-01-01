@@ -12,7 +12,6 @@ struct GameReplayBoard: View {
     let reference: ReferenceGame
     let side: BoardPerspective
     let ply: Int
-    var sound: MoveSound.Context? = .replay
     let advance: () -> Void
     @Environment(\.linkedAnalysis) private var destination
     @Environment(\.linkedThreatAccess) private var threatAccess
@@ -21,7 +20,7 @@ struct GameReplayBoard: View {
     var body: some View {
         ChessBoard(position: reference.positions[ply], side: side,
                    highlight: ply > 0 ? reference.moves[ply - 1] : nil, replayPly: ply,
-                   sound: sound, inspectPieces: true, play: destination == nil ? nil : { play($0) })
+                   inspectPieces: true, play: destination == nil ? nil : { play($0) })
             .alert("Couldn’t replay this position", isPresented: $failed) {
                 Button("OK", role: .cancel) {}
             }

@@ -23,7 +23,6 @@ struct BoardSettings: View {
     @AppStorage("boardTheme") private var theme = BoardTheme.defaultTheme
     @AppStorage("boardArrowColor") private var arrowColor = ""
     @AppStorage("boardCoordinatesInside") private var inside = false
-    @AppStorage("moveSounds") private var moveSounds = false
     @AppStorage("evaluationBar") private var evaluationBar = false
     @AppStorage("replaySpeed") private var replaySpeed = ReplaySpeed.normal
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -108,10 +107,6 @@ struct BoardSettings: View {
                 .toggleStyle(.switch)
                 .help("Show White’s advantage beside the board in Analyze and completed games.")
                 .settingsTarget(.evaluationBar)
-            Toggle("Move sounds", isOn: $moveSounds)
-                .toggleStyle(.switch)
-                .help("Play sounds on this Mac during game replay, Analyze and local Sparring.")
-                .settingsTarget(.moveSounds)
         }
     }
 

@@ -28,8 +28,7 @@ SPECIAL = {
 }
 SOURCE = {".swift", ".rs", ".txt", ".md", ".toml", ".lock", ".sha256", ".h", ".modulemap",
           ".sh", ".py", ".plist", ".yml", ".yaml"}
-ASSET = {".png", ".pdf", ".svg", ".webp", ".pgn", ".wav"}
-MOVE_SOUNDS = {"App/MoveSounds/move-self.wav", "App/MoveSounds/capture.wav", "App/MoveSounds/castle.wav"}
+ASSET = {".png", ".pdf", ".svg", ".webp", ".pgn"}
 PRIVATE = re.compile(
     rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
     rb"\b(?:gh[pousr]_|github_pat_|lip_|lio_|dop_v1_|sk-proj-)[A-Za-z0-9_-]{20,}|"
@@ -52,8 +51,6 @@ def permitted(name):
         return False
     if path.suffix == ".pgn":
         return name == "Tests/TrainerCoreTests/Fixtures/reference.pgn"
-    if path.suffix == ".wav":
-        return name in MOVE_SOUNDS
     return path.suffix in SOURCE | ASSET and path.name != "RustBuild.generated.swift"
 
 

@@ -68,8 +68,7 @@ struct PracticeGameReplay: View {
         let frame = ReplayFrame(game: game, ply: ply)
         let clocks = game.replayClocks
         TrainingLayout(inspectorWidth: TrainingInspector.practice, fillsHeight: true) {
-            ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove,
-                       replayPly: frame.ply, sound: .replay)
+            ChessBoard(position: frame.position, side: item.side, highlight: frame.lastMove, replayPly: frame.ply)
         } inspector: {
             MoveList(root: game.positions[0], count: game.moves.count, ply: ply, tree: nil, select: { _ in }) { index in
                 GameMoveCell(item: item, index: index, clock: clocks[index], selected: ply == index + 1,

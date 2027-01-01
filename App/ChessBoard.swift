@@ -60,22 +60,17 @@ struct ChessBoard: View {
     let play: ((Move) -> Void)?
     private let input: BoardInput?
     private let replay: ReplayFrame?
-    private var sound: MoveSound.Context?
-    @AppStorage("moveSounds") private var moveSounds = false
-    @Environment(OnlinePlay.self) private var online: OnlinePlay?
-    @Environment(\.playMoveSound) private var playMoveSound
     private var showsTargets = true
     private let coordinateInset: CGFloat
 
     init(position: Position, side: BoardPerspective, highlight: Move? = nil, replayPly: Int? = nil,
-         sound: MoveSound.Context? = nil, quality: MoveQuality? = nil, hintSquare: Int? = nil,
+         quality: MoveQuality? = nil, hintSquare: Int? = nil,
          lessonMoves: [Move] = [], lessonInk: BoardAnnotations.Ink? = nil,
          inspectPieces: Bool = false, showsCheck: Bool = true, showsTargets: Bool = true,
          coordinateInset: CGFloat = 20, showsCoordinates: Bool = true, play: ((Move) -> Void)? = nil) {
         self.position = position
         self.side = side
         self.highlight = highlight
-        self.sound = sound
         self.showsTargets = showsTargets
         self.coordinateInset = coordinateInset
         warning = showsCheck ? KingWarning(position) : nil
@@ -321,10 +316,6 @@ struct ChessBoard: View {
         .onChange(of: replay, initial: true) { old, new in
             observedReplay = new
             guard old != new else { return }
-            if let sound, enabled, moveSounds, online?.locked == false, let old, let new,
-               let effect = MoveSound.effect(from: old, to: new, in: sound) {
-                playMoveSound(effect)
-            }
             // A drag already showed the journey. Consume it once so stepping
             // back and replaying the same move still animates.
             if !droppedMoves.isEmpty {

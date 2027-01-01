@@ -96,7 +96,7 @@ Quit the app before testing. These checks use synthetic data. The 100 cancellati
 ENGINE_STRESS=1 swift test -c release --no-parallel --filter cancelAndRestart
 MEASURE_HISTORY=1 swift test -c release --no-parallel --filter 'syntheticNotebookCheckpoints|syntheticYearPerformance|syntheticReplayPerformance|syntheticTimeInsightsPerformance'
 MEASURE_REMINDERS=1 swift test -c release --disable-automatic-resolution --no-parallel --filter syntheticReminderPerformance
-swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Chessnut|MoveSoundTests'
+swift test --no-parallel --filter 'PhysicalPracticeTests|TrainingBoardTests|Chessnut'
 ```
 
 The reminder benchmark uses disposable libraries with 50,000 attempts, 50,000 observations, 3,000 completed games and 3,000 analyses. Use the same Mac for both builds. Each workload discards one warm-up and reports 21 samples. Set `MEASURE_REMINDERS=reveal` to time only solution reveals. Main-thread CPU excludes waits. The separate transaction probe includes encoding and comparisons, so the phase times overlap. Memory figures are changes in live heap bytes with the starting snapshot held. The 2 ms sampler can miss brief peaks.
@@ -197,7 +197,7 @@ Keep development history private. Review the intended commit, workflows, fixture
 For intentional media, model or fixture changes, confirm redistribution rights and stage the reviewed files. With those files matching the working tree, regenerate and inspect the manifest. The [permanent backup checksum](#backup-compatibility) must stay unchanged. Stage the manifest and repeat the source check.
 
 ```sh
-git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' '*.wav' \
+git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' \
   Sources/TrainerCore/murphy-1.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
   xargs -0 shasum -a 256 > Scripts/public-assets.sha256
 git diff -- Scripts/public-assets.sha256
@@ -330,7 +330,7 @@ Record the revision, OS, hardware and firmware. Separate real and simulated resu
 - [ ] **Recovery.** Upgrade and [restore](architecture.md#storage-and-recovery) a synthetic library. Compare PGNs, replay, attempts and dates. Cancel and restart scans under load, across sleep and power changes. Check responsiveness and rule out duplicate writes.
 - [ ] **Online.** Verify provider terms, authorization, Keychain and sign-out. Play a casual Lichess 10+5 game with a consenting opponent. Check reconnect, server clocks during copying and one human move per turn. Confirm engines, coaching, analysis, training, studies and check alerts stay unavailable until Lichess confirms completion. Verify one completed import.
 - [ ] **Chessnut Pro.** Check Bluetooth denial, screen fallback, both orientations, setup LEDs, diagram capture, staged captures, castling, en passant and promotion. Disconnect mid-move and after commitment. Match the position again. Only a committed answer should count, exactly once. In 15+10 Sparring check one increment per move and paused clocks during copying and disconnection.
-- [ ] **Sound.** Check Mac replay effects separately. Mute Mac speakers and [test the Pro buzzer](architecture.md#chessnut-sound). In Sparring try both sides of `k6R/b1K5/8/8/8/8/8/8 b - - 0 1`. With alerts on, expect one beep for **Bb8+** and silence on setup, copying and reconnect. Check mute, retest and persistence per board.
+- [ ] **Chessnut buzzer.** [Test the Pro buzzer](architecture.md#chessnut-sound). In Sparring try both sides of `k6R/b1K5/8/8/8/8/8/8 b - - 0 1`. With alerts on, expect one beep for **Bb8+** and silence on setup, copying and reconnect. Check mute, retest and persistence per board.
 
 ## Protect main
 

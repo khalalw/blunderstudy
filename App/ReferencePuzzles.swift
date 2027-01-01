@@ -402,7 +402,7 @@ struct ReferenceTurn: View {
         let retryPrompt = retry && !review && !checkingMove && !replying && blind != nil
         TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
             if let original {
-                GameReplayBoard(reference: original, side: board.turn, ply: originalPly, sound: nil) {
+                GameReplayBoard(reference: original, side: board.turn, ply: originalPly) {
                     originalPly = min(original.moves.count, originalPly + 1)
                 }
                 .onChange(of: originalPly, initial: true) { _, index in

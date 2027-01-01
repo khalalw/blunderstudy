@@ -21,7 +21,7 @@ targets.append(.executableTarget(
     name: "Blunderstudy",
     dependencies: ["TrainerCore"],
     path: "App",
-    resources: [.copy("Pieces"), .copy("MoveSounds"), .copy("AppIcon.png")]
+    resources: [.copy("Pieces"), .copy("AppIcon.png")]
 ))
 targets.append(.testTarget(name: "BlunderstudyTests", dependencies: ["Blunderstudy"]))
 #endif

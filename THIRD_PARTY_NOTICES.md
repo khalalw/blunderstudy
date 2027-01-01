@@ -1,6 +1,6 @@
 # Blunderstudy third-party notices
 
-Blunderstudy’s own code is offered under [GNU GPL version 3 or later](LICENSE). The works below retain their respective notices and terms. In the Mac app, open **Show Package Contents → Contents → Resources** to find this file, `LICENSE`, `Licenses/`, `Pieces/` and `MoveSounds/`. In the source tree the artwork and sounds are in `App/Pieces/` and `App/MoveSounds/`.
+Blunderstudy’s own code is offered under [GNU GPL version 3 or later](LICENSE). The works below retain their respective notices and terms. In the Mac app, open **Show Package Contents → Contents → Resources** to find this file, `LICENSE`, `Licenses/` and `Pieces/`. In the source tree the artwork is in `App/Pieces/`.
 
 ## Code in the native app
 
@@ -61,10 +61,6 @@ Keep `Pieces/Artwork-Credits.txt` and the companion notices with the artwork. Th
 The [chessmen piece notices](https://github.com/slate-chess/chessmen/blob/28d6d16755411319abce1387ec4fd1cfddc9e66b/THIRD-PARTY-NOTICES.md) specify the two Staunton sets’ terms. See also [Linu Alex’s upstream notice](Licenses/chessmen-NOTICE.txt) and [Apache 2.0](Licenses/Apache-2.0.txt) for the surrounding project. Only the artwork is used here. The chessmen JavaScript bundle and chess.js are absent.
 
 The Dusk, Slate and Sage boards use colors in `App/BoardStyle.swift`. The interface draws on the [Dracula palette](https://github.com/dracula/dracula-theme), [MIT](Licenses/Dracula.txt). The Dusk rook icon was generated for the project. `Packaging/Icon.md` records the prompts and the source PNG is `App/AppIcon.png`. The sidebar uses a tinted Sahne rook. Fonts and system symbols in the app come from macOS.
-
-## Move sounds
-
-`move-self.wav`, `capture.wav` and `castle.wav` are unchanged sound effects from Théophile Wallez’s [Warm wood example pack](https://github.com/theophile-wallez/LichessNeo/tree/605ee6328ae5078eafa64fc7df6e4dcf78179cf2/packs/example/sounds). The [pack credits](https://github.com/theophile-wallez/LichessNeo/blob/605ee6328ae5078eafa64fc7df6e4dcf78179cf2/packs/example/README.md#L32-L36) identify the sounds as synthesized. [Section 6 of the LichessNeo license](https://github.com/theophile-wallez/LichessNeo/blob/605ee6328ae5078eafa64fc7df6e4dcf78179cf2/LICENSE#L69-L76) places the pack under [CC0 1.0](Licenses/CC0-1.0.txt).
 
 ## Rust packages
 
