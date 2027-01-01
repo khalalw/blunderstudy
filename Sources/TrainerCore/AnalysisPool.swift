@@ -407,6 +407,17 @@ struct AnalysisCandidates: Sendable {
             }
             if waiting { continue }
             if let draft { moves = DraftPass.order(moves, scores: draft.scores) }
+            // Keep the draft ranking, but get one usable personal decision
+            // checked before spending the first session on opponent replies.
+            if !direct, reporting.isEmpty, item.automaticPractice, !item.isSparring,
+               !practice.attempts.reversed().contains(where: { $0.exercise.gameID != nil }),
+               !job.results.contains(where: { $0.key >= 2 && $0.value.assessment.trainingGrade != nil }),
+               let first = moves.firstIndex(where: {
+                   $0 >= 2 && item.game.positions[$0].turn == item.side &&
+                       !excluding.contains(.game(item.id, $0)) && item.game.positions[$0].legalMoves.count > 1
+               }) {
+                moves.insert(moves.remove(at: first), at: 0)
+            }
             for ply in moves where !excluding.contains(.game(item.id, ply)) {
                 let player = item.game.positions[ply].turn == item.side
                 if direct && !player {

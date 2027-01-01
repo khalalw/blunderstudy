@@ -408,6 +408,20 @@ extension DailyPlanner {
                     let a = gameRank($0), b = gameRank($1)
                     return a == b ? rank($0) < rank($1) : a < b
                 }
+                // A player's first session should get to their own game
+                // quickly. Never advertise the source or verdict on the turn.
+                if index == 0, game != nil, !games.isEmpty,
+                   !practice.attempts.reversed().contains(where: { $0.exercise.gameID != nil }) {
+                    let imported = Set(games.lazy.filter { $0.automaticPractice && !$0.isSparring }.map(\.id))
+                    let ready = pool.indices.filter { i in
+                        guard personal(pool[i].slot.kind), let id = pool[i].exercise?.gameID else { return false }
+                        return imported.contains(id) && pool[i].original != nil
+                    }
+                    if let first = ready.min(by: { a, b in
+                        if pool[a].original != pool[b].original { return pool[a].original == .miss }
+                        return gameRank(a) < gameRank(b)
+                    }) { return first }
+                }
                 // Choose from the remaining positions, including after a skip.
                 // The entire repertoire still gets one entry against the best game.
                 let studyIDs = Set(pool.compactMap { $0.slot.study?.cardID })

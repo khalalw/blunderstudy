@@ -17,7 +17,9 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 ## First session
 
-When you first open a public build with an empty library, choose **Add my games** (Return) for [PGN import](#import-a-game-or-paste-a-position) or [account setup](#sync-completed-games). Confirm that the username is yours before syncing. **Try a puzzle first** (P) starts a normal Today session. As Stockfish checks imported games, practice positions appear on Today when they’re ready.
+On the welcome screen, choose **See the mistake** or press → to step through two ways of capturing the same knight. The example works offline and leaves your practice history untouched.
+
+Choose **Add my games** (Return) for [PGN import](#import-a-game-or-paste-a-position) or [account setup](#sync-completed-games). Confirm that the username is yours before syncing. **Try a puzzle first** (P) starts a normal Today session. As Stockfish checks imported games, press Return on **Today**. Once your reviews are clear, your first session favors a checked decision from your games when one is ready. Otherwise you can practice with the included puzzles while analysis continues.
 
 The daily update checkbox starts on. Change it with **⌘U** before choosing either button. Blunderstudy saves your choice when you continue. If you already have games, answer the update question on **Today** instead. No update request goes out before you choose. You can change [update settings](#app-updates) later.
 
@@ -25,7 +27,7 @@ The daily update checkbox starts on. Change it with **⌘U** before choosing eit
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. By default, click the piece and destination or drag between them. You can [choose one method](#customize-the-board). For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
 4. Watch the piece you moved. A white ✓ in a green circle stays for 300 milliseconds before the opponent replies. On the final correct move it stays until you advance, even if you pause and resume. A white × in a red circle marks a miss for 300 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
-5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. Check **Why these positions?** and **Worth revisiting** in the recap.
+5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. The recap gives you one idea to take into your next game and shows the earliest scheduled review from the session, when available. Choose **Worth revisiting** to replay a position, or expand **Why these positions?** to see how it was picked.
 
 ### Read the feedback
 

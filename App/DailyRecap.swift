@@ -40,6 +40,18 @@ struct DailyRecap: View {
                     }
                 }
 
+                if let takeaway = highlights.compactMap(\.reminder).first ?? highlights.compactMap(\.cardIdea).first
+                    ?? highlights.first?.prompt {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("For your next game").font(.headline).foregroundStyle(Desk.accent)
+                        Text(takeaway).fixedSize(horizontal: false, vertical: true)
+                        if let date = summary?.nextReview {
+                            Text(Self.nextReview(date)).font(.callout).foregroundStyle(Desk.muted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).deskPanel(14)
+                }
+
                 if let summary, !summary.explanations.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(summary.explanations, id: \.self) { reason in
@@ -58,12 +70,6 @@ struct DailyRecap: View {
                             ForEach(highlights) { item in
                                 card(item)
                             }
-                        }
-                    }
-                    if let reminder = highlights.compactMap(\.reminder).first {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("For your next game").font(.headline).foregroundStyle(Desk.accent)
-                            Text(reminder).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -102,6 +108,16 @@ struct DailyRecap: View {
         }
     }
 
+    static func nextReview(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let day: String
+        if date <= now { return "A position from this session is due again. Open Today to practice." }
+        if calendar.isDate(date, inSameDayAs: now) { day = "today" }
+        else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+                calendar.isDate(date, inSameDayAs: tomorrow) { day = "tomorrow" }
+        else { day = date.formatted(date: .abbreviated, time: .omitted) }
+        return "Next review from this session · \(day) at \(date.formatted(date: .omitted, time: .shortened)). Open Today to try it again."
+    }
+
     private func card(_ item: DailyHighlight) -> some View {
         let board = item.root.board
         return Button { reviewing = item } label: {
@@ -121,7 +137,8 @@ struct DailyRecap: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let idea = item.cardIdea {
+                if let idea = item.cardIdea,
+                   highlights.contains(where: { $0.reminder != nil }) || highlights.first(where: { $0.cardIdea != nil })?.id != item.id {
                     Text(idea).fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
@@ -162,6 +179,14 @@ extension DailyHighlight {
             let moves = root.board.replayForDisplay(played)
             guard let last = moves.last else { return "Review your move" }
             return moves.count == 1 ? "First try · \(last.san)" : "First try · move \(moves.count / 2 + 1) · \(last.san)"
+        }
+    }
+
+    fileprivate var prompt: String {
+        switch outcome {
+        case .recalled, .different, .revealed: "When you recognize a familiar position, check what changed on the last move before playing your prepared reply."
+        case .ending, .lostGoal: "Before trading, picture the ending and count how many moves each king needs."
+        default: "Before you move, picture your opponent’s strongest check or capture. Does your idea still work?"
         }
     }
 

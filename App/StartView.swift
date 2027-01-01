@@ -131,7 +131,6 @@ struct StartView: View {
     }
 
     @ViewBuilder private var today: some View {
-        if !library.games.isEmpty { TodayHabit(library: library) }
         let options = TodayOptions(minutes: minutes, unlimited: unlimited, samples: samples, includeStudies: includeStudies)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -154,6 +153,7 @@ struct StartView: View {
                 .id(options)
                 .disabled(showingOptions)
         }
+        if !library.games.isEmpty { TodayHabit(library: library) }
         practiceLink
         if let last = library.practice.attempts.last {
             Button { history = true } label: {

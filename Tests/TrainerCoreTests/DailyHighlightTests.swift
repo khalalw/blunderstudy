@@ -120,6 +120,7 @@ struct DailyHighlightTests {
         }
         let summary = await practice.dailySummary(games: [:], analyses: [:], store: store)
         #expect(summary.graded == 2 && summary.sound == 0 && summary.ungraded == [1, 2])
+        #expect(summary.nextReview != nil && summary.nextReview == summary.highlights.compactMap(\.due).min())
         let selected = summary.highlights
         #expect(selected.map(\.id) == [3, 4])
         #expect(selected.allSatisfy { $0.outcome == .hint && $0.focus == nil })
