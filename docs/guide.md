@@ -99,7 +99,12 @@ While you review an answer, Blunderstudy can prepare the next position. Choose *
 
 First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.
 
-In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. The app checks that the published moves are legal. Import, practice and **Show reply** work offline without Stockfish. Set **Training → Ready per skill** to control automatic preparation.
+In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. The app checks that the published moves are legal. Import, practice and **Show reply** work offline without Stockfish. Choose **Settings → Training → Target per skill** to set how many puzzles Stockfish should prepare. Choose **Custom** to adjust each target with the arrow keys. Turning preparation off keeps saved puzzles available.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/reserve-settings-dark-after.png">
+  <img src="images/reserve-settings-light-after.png" alt="Automatic puzzle preparation with a target of ten puzzles per skill." width="500">
+</picture>
 
 ## Choose practice
 

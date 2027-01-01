@@ -499,7 +499,9 @@ public final class Library {
     private nonisolated static func parseImport(_ read: @Sendable () throws -> PGNReport,
                                                 existing: [LibraryGame]) async throws -> ImportBatch {
         try Task.checkCancellation()
-        return ImportBatch(report: try read(), existing: existing)
+        let report = try read()
+        try Task.checkCancellation()
+        return ImportBatch(report: report, existing: existing)
     }
 
     public func confirmImport(_ selection: [LibraryGame], analyze: Bool = false) {

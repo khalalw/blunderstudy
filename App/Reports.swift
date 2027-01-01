@@ -62,14 +62,14 @@ private struct SkillsView: View {
           ReportScroll {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("Skills in your games").font(.displayTitle)
+                    Text("Skills in your games").font(.displayTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if !data.patterns.isEmpty {
                         Button(recurring ? "Recurring decisions" : "Explore decisions", systemImage: "square.stack.3d.up") { patterns = true }
                             .buttonStyle(DeskButton())
                     }
                 }
-                Text("\(data.checked) of \(data.total) moves checked  ·  \(data.disputed) disputed  ·  Sound moves / graded choices")
+                Text("\(data.checked) of \(data.total) moves checked  ·  \(data.disputed) disputed")
                     .foregroundStyle(.secondary)
                 if data.checked == 0 {
                     ExampleResults()
@@ -100,6 +100,15 @@ private struct SkillsView: View {
                             .frame(maxWidth: .infinity).frame(height: 288)
                     }
                     VStack(spacing: 3) {
+                        HStack {
+                            Text("Skill")
+                            Spacer()
+                            Text("Games").frame(width: 110, alignment: .trailing)
+                            Text("Sound / graded").frame(width: 98, alignment: .trailing)
+                            Text("Rate").frame(width: 46, alignment: .trailing)
+                        }
+                        .font(.callout.bold()).foregroundStyle(Desk.muted)
+                        .padding(.horizontal, 10).accessibilityHidden(true)
                         ForEach(data.groups) { row in
                             summaryButton(row.id.rawValue, row, selected: row.id == selection?.summary.id) {
                                 review = SkillReview(group: row.id)
@@ -107,14 +116,17 @@ private struct SkillsView: View {
                             }
                         }
                     }
-                    Text("Rates need at least 10 graded decisions across 3 games. Patterns can overlap. Forks, pins and skewers require Stockfish confirmation. Sound alternatives count.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup("How are skills counted?") {
+                        Text("A rate needs 10 graded decisions across 3 games. Skills can overlap. Stockfish checks forks, pins and skewers. Sound alternatives count.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     ExampleResults()
                     Divider().id("decisions")
                     if let (chosen, suggested, rows) = selection {
                         let showEndings = chosen.id == .end && !suggested && !endings.isEmpty
                         HStack {
-                            Text(chosen.id.rawValue).font(.system(size: 19, weight: .semibold))
+                            Text(chosen.id.rawValue).font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
                             Spacer()
                             if suggested {
                                 Button("Show full group") { review = SkillReview(group: chosen.id) }
@@ -204,7 +216,8 @@ private struct SkillsView: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel("\(title), \(row.sound) sound out of \(row.resolved) graded, \(Desk.count(row.distinctGames, "game"))")
-            .accessibilityValue(row.rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
+            .accessibilityValue(row.rate.map { $0.formatted(.percent.precision(.fractionLength(0))) }
+                ?? "Rate unavailable. Requires 10 graded decisions across 3 games.")
     }
 
     private var endgameChoices: some View {
