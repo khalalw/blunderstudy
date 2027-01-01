@@ -144,8 +144,9 @@ private struct PositionContrast: View {
     }
 }
 
-private struct UnfamiliarFollowUp: View {
+struct UnfamiliarFollowUp: View {
     let skill: ExampleSkill
+    var store = ReferencePuzzleStore.shared
     @Environment(Library.self) private var library
     @Environment(\.isEnabled) private var enabled
     @State private var choosing = false
@@ -160,7 +161,7 @@ private struct UnfamiliarFollowUp: View {
             .workspaceDestination(item: $invitation) { turn in
                 ReferenceTurn(seed: turn.example.puzzle, sources: resources.shelf.sources, remaining: 1, directed: false,
                               reason: turn.skill.rawValue, leave: { invitation = nil }, next: { _ in invitation = nil },
-                              invitation: turn, singleInvitation: true)
+                              invitation: turn, singleInvitation: true, store: store)
                     .analysisHost("Back to practice")
             }
             .task(id: choosing && enabled) {
@@ -169,15 +170,14 @@ private struct UnfamiliarFollowUp: View {
                 do {
                     notice = nil
                     resources.shelf.load()
-                    let store = ReferencePuzzleStore.shared
-                    let snapshot = library.practiceSnapshot
+                    let inputs = (library.practiceChangeNumber, library.gamesChangeNumber)
                     let history = try await store.exposure(games: library.games, practice: library.practice)
-                    try Task.checkCancellation()
-                    guard snapshot == library.practiceSnapshot else { throw LabError.changed }
+                    guard choosing, !Task.isCancelled else { return }
+                    guard inputs == (library.practiceChangeNumber, library.gamesChangeNumber) else { throw LabError.changed }
                     let turn = try await store.invite(skill, focus: nil, excluding: history, source: .all,
                                                       range: resources.range, linked: resources.linked, requiringProof: true)
-                    try Task.checkCancellation()
-                    guard snapshot == library.practiceSnapshot else { throw LabError.changed }
+                    // invite already marked the puzzle as seen. Later saves must not discard it.
+                    guard choosing, !Task.isCancelled else { return }
                     invitation = turn
                     if turn == nil { notice = "No unfamiliar puzzles are ready for this theme." }
                 } catch {
