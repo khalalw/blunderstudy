@@ -2034,7 +2034,7 @@ struct GameWorkspaceTests {
             let host = try #require(window.contentView)
             // Keep the linked inspector accessible on macOS 15 and vary only
             // width so the board changes from height-limited to width-limited.
-            window.setContentSize(NSSize(width: 1200, height: 800))
+            window.setContentSize(NSSize(width: 1200, height: 820))
             try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
             let frame = try boardFrame(in: host)
             let link = try #require(whyNotControl("Analyze from here", in: host))
@@ -2047,7 +2047,7 @@ struct GameWorkspaceTests {
             #expect(try boardFrame(in: host) == frame)
 
             // Enter by playing a reply on a width-limited board as well.
-            window.setContentSize(NSSize(width: 860, height: 800))
+            window.setContentSize(NSSize(width: 860, height: 820))
             await refresh(window)
             let narrow = try boardFrame(in: host)
             try await play("b1", to: "c3", in: window)
