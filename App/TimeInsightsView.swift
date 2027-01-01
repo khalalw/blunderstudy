@@ -100,7 +100,7 @@ struct InsightsView: View {
 
     private var timeManagement: some View {
         let filter = Filter(scope: scope, metric: metric, side: side, phase: phase)
-        return ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking clocks…") {
+        return ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking clocks…", insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice] in
             let scope = filter.scope
             return TimeInsights(items: games, analyses: analyses, practice: practice,

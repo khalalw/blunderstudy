@@ -36,6 +36,7 @@ struct OpeningInsightsTests {
         let report = await OpeningInsights(items: items, analyses: [white.id: job], practice: Practice(), pool: pool)
         #expect(report.rows.count == 4)
         #expect(report.rows.prefix(2).map(\.side) == [.white, .black])
+        #expect(report.rows.prefix(2).map(\.name) == ["White total", "Black total"])
         #expect(report.rows.prefix(2).allSatisfy { $0.isAll && $0.path.isEmpty && $0.games == 1 })
         #expect(Set(report.rows.map(\.id)).count == 4)
         for row in report.rows.dropFirst(2) {
@@ -276,7 +277,7 @@ struct OpeningInsightsTests {
         let rows = await report().rows
         #expect(rows.count == 4)
         let all = try #require(rows.first)
-        #expect(all.isAll && all.name == "All openings" && all.games == 4)
+        #expect(all.isAll && all.name == "White total" && all.games == 4)
         #expect(all.choices == rows.dropFirst().reduce(0) { $0 + $1.choices })
         #expect(all.graded == 4 && all.misses == 4 && all.missRate == nil)
         #expect(Set(all.decisions.map(\.id)) == Set(items.map { Exercise.game($0.id, 2) }))

@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import CBlunderstudy
+#if os(macOS)
+import Darwin
+#endif
 
 /// Optimal play from this position, expressed for the side to move.
 /// Never substitute an engine evaluation for an unavailable table.
@@ -75,6 +78,44 @@ public actor EndgameTables {
     }
 
     #if os(macOS)
+    /// A report can outlive its file watcher. Compare metadata in manifest
+    /// order, including missing files. Only the chess core verifies a set.
+    package struct InsightState: Equatable, Sendable {
+        fileprivate let selection: String?
+        fileprivate let stamps: [FileStamp?]
+    }
+
+    fileprivate struct FileStamp: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let seconds, nanoseconds: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            seconds = info.st_ctimespec.tv_sec
+            nanoseconds = info.st_ctimespec.tv_nsec
+        }
+    }
+
+    private static let tableNames = (try? TableRelease.standard().entries.map(\.name)) ?? []
+
+    package func insightState() -> InsightState {
+        let marker = FileStamp(directory.appendingPathComponent("CURRENT").path)
+        let selection = marker == nil ? nil : installed
+        var stamps = [FileStamp(directory.path), marker]
+        if let selection, let folder = FileStamp(selection) {
+            stamps.append(folder)
+            stamps.reserveCapacity(3 + Self.tableNames.count)
+            for name in Self.tableNames { stamps.append(FileStamp(selection + "/" + name)) }
+        }
+        return InsightState(selection: selection, stamps: stamps)
+    }
+
     /// A set or its CURRENT marker can be removed outside the app. Watch
     /// only while the report is visible, without polling.
     package func waitForFileChange() async -> Bool {

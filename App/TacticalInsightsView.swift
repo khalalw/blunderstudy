@@ -6,7 +6,7 @@ struct TacticalInsightsView: View {
     let filter: InsightsView.PositionFilter
 
     var body: some View {
-        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking replies…") {
+        ReportSnapshot(revision: library.changeNumber, filter: filter, loading: "Checking replies…", insights: library) {
             [games = library.games, analyses = library.analyses, practice = library.practice, filter] in
             let scope = filter.scope
             return await TacticalInsights(items: games, analyses: analyses, practice: practice, pool: scope.pool,
