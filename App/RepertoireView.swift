@@ -12,6 +12,9 @@ struct RepertoireView: View {
     @State private var matches = [OpeningID: [OpeningChapters.Match]]()
     @State private var selected: OpeningID?
     @State private var prepared = false
+    @State private var gaps = [OpeningEntry]()
+    @State private var review: GameMoment?
+    @State private var gapReview = false
     @State private var run = [OpeningEntry]()
     @State private var note: String?
 
@@ -30,6 +33,7 @@ struct RepertoireView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Desk.base)
+        .workspaceDestination(item: $review) { MomentReview(library: library, moment: $0, title: "Repertoire", beforeMove: true) }
         .task(id: enabled ? library.changeNumber : nil) {
             guard enabled else { return }
             let games = library.games, analyses = library.analyses, practice = library.practice
@@ -39,19 +43,25 @@ struct RepertoireView: View {
                                            pool: scope.pool, side: side, days: scope.days == 0 ? nil : scope.days)
                 let chapters = try? OpeningChapters(entries: data.entries, studies: practice.studies, games: sources,
                                                     side: side, pool: scope.pool, hidden: hidden)
-                return (data, chapters)
+                let gaps = data.rankedGaps(hidden: hidden)
+                return (data, chapters, gaps)
             }
             let updated = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !Task.isCancelled else { return }
             coverage = updated.0
             matches = updated.1?.matches ?? [:]
+            gaps = updated.2
         }
     }
 
     private func browser(_ data: OpeningCoverage) -> some View {
         let hidden = library.hiddenLabBoards
         let entries = hidden.isEmpty ? data.entries : data.entries.filter { !$0.overlaps(hidden) }
-        let rows = entries.filter { ($0.prepared != nil) == prepared }
+        let ranked = gaps.filter { !$0.overlaps(hidden) }
+        let rows = prepared ? entries.filter { $0.prepared != nil } : ranked
+        let biggest = ranked.first { entry in
+            entry.drill != nil && matches[entry.id]?.contains(where: { !$0.replies.isEmpty }) != true
+        }
         let current = rows.first { $0.id == selected } ?? rows.first
         let count = entries.filter { $0.prepared != nil }.count
         let due = data.due().filter { !$0.overlaps(hidden) }
@@ -69,7 +79,11 @@ struct RepertoireView: View {
                 if let current {
                     PreparationBoard(library: library, entry: current, matches: matches[current.id] ?? [], explore: explore) { move in
                         if library.edit({ $0.prepare(move, for: current) }) {
-                            note = move.map { "Saved \(current.position.san($0)) · \(current.games.count) games" } ?? "Response removed"
+                            gapReview = false
+                            note = move.map {
+                                let suffix = current.drill == nil ? "Review only" : "Ready in Drill due"
+                                return "Saved \(current.position.san($0)) · \(suffix)"
+                            } ?? "Response removed"
                         }
                     }.id(current.id)
                 } else {
@@ -80,23 +94,43 @@ struct RepertoireView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     SegmentedChoice(title: "Coverage", selection: $prepared,
                                     options: [("Gaps \(entries.count - count)", false), ("Prepared \(count)", true)])
-                        .onChange(of: prepared) { selected = nil; note = nil }
+                        .onChange(of: prepared) { selected = nil; note = nil; gapReview = false }
+                    if !prepared, let biggest, !gapReview {
+                        Button("Review my biggest gap", systemImage: "scope") {
+                            selected = biggest.id
+                            gapReview = true
+                            note = "Play a response on the board. Save it to practice this position in Drill due."
+                        }
+                        .buttonStyle(DeskButton(primary: due.isEmpty, wide: true))
+                        .help("Among eligible positions outside saved lines, each verified miss counts as two extra games.")
+                    }
+                    let problems = current?.visibleProblems(hidden: hidden) ?? []
+                    if library.showsOpeningNames, problems.count >= 2, let next = problems.first {
+                        Button("After the opening · misses in \(problems.count) games") { review = next }
+                            .buttonStyle(.link)
+                            .help("Review the first miss in your first three decisions after the opening in a game with this position.")
+                    }
                     if let current, current.prepared != nil, current.drill != nil {
                         PreparationLink(library: library, target: .response(current.id), side: side, pool: scope.pool)
                     }
-                    Text(note ?? "Most frequent positions after an opponent’s move in the first ten moves.")
+                    Text(note ?? (prepared ? "Review a saved response or play the next decision." :
+                        "Ranked by games and verified misses. The book marks a saved line."))
                         .font(.callout).foregroundStyle(note == nil ? Color.secondary : Desk.accent)
                     ScrollView {
                         LazyVStack(spacing: 6) {
                             ForEach(rows) { row in
                                 Button {
                                     selected = row.id
+                                    gapReview = false
                                     note = nil
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(row.notation).lineLimit(2).truncationMode(.head).font(.body.monospaced())
                                         HStack {
                                             Text("\(row.games.count) \(row.games.count == 1 ? "game" : "games")")
+                                            if row.misses > 0 {
+                                                Text(Desk.count(row.misses, "miss", plural: "misses"))
+                                            }
                                             if matches[row.id] != nil {
                                                 Image(systemName: "book.closed.fill").foregroundStyle(Desk.accent)
                                                     .accessibilityLabel("In repertoire lines").help("In repertoire lines")

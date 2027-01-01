@@ -287,6 +287,10 @@ struct GameReview: View {
                         }
                     }
                 }
+                if library.showsOpeningNames, line == nil, !focused, game.positions.first == Position() {
+                    GamePreparation(library: library, item: item, ply: ply,
+                                    variation: branching ? tree?.history.moves.dropFirst(ply).first : nil, go: go)
+                }
                 if !branching, library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }

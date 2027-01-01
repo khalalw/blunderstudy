@@ -1369,6 +1369,29 @@ struct GameWorkspaceTests {
         return (library, item)
     }
 
+    @Test func repertoireSchedulesTheChosenAlternativeWithoutChangingTheGame() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let review = GameReview(item: item, library: library, startPly: 3, back: {})
+        try await mounted(review.workspaceHost(WorkspaceNavigation()), library: library) { window in
+            let host = try #require(window.contentView)
+            window.alphaValue = 0.01
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            try await host.waitForUI { whyNotControl("Try another response", in: host) != nil }
+            #expect(whyNotControl("Save g4 to repertoire", in: host) == nil)
+            try await press(window, "Try another response")
+            try await host.pressSquare("e2", dragTo: "e4")
+            try await host.waitForUI { whyNotControl("Variation, move 2, White, e4", in: host) != nil }
+            try await host.waitForUI { whyNotControl("Save e4 to repertoire", in: host) != nil }
+            try await press(window, "Save e4 to repertoire")
+            let coverage = OpeningCoverage(games: library.games, analyses: library.analyses, practice: library.practice,
+                                           pool: MaterialPool(item), side: .white, days: nil)
+            #expect(coverage.due().compactMap { $0.prepared?.uci } == ["e2e4"])
+            #expect(library.games.first?.game.moves[2].uci == "g2g4")
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
     private func mountedWithStockfish(_ view: some View, library: Library, evaluationBar: Bool = false,
                                       run: (NSWindow, LocalEngine) async throws -> Void) async throws {
         let suite = UUID().uuidString

@@ -161,3 +161,57 @@ public extension OpeningEntry {
         return study
     }
 }
+
+/// Follow the recorded game against today's saved responses and chapter
+/// branches. Being outside the line says nothing about memory or move quality.
+public struct PreparationDeparture: Sendable {
+    public let moment: GameMoment
+    public let expected: [Move]
+    public let grade: Assessment.Grade?
+    public var outsideReply: Bool { expected.isEmpty }
+
+    public static func first(in item: LibraryGame, sources: [String: LibraryGame], practice: Practice,
+                             analyses: [String: GameAnalysis], hidden: Set<String>) throws -> Self? {
+        guard item.game.positions.first == Position(), sources[item.id]?.side == item.side,
+              sources[item.id]?.game.moves == item.game.moves else { return nil }
+        let pool = MaterialPool(item)
+        var replies = [String: Set<String>]()
+        for study in practice.studies where study.repertoireSide == item.side {
+            try Task.checkCancellation()
+            let source = study.gameID.flatMap { sources[$0] }
+            if study.gameID != nil {
+                guard let source, MaterialPool(source) == pool, analyses[source.id]?.disputed(study.ply) != true else { continue }
+            }
+            guard let graph = try? StudyLineGraph(study: study, item: source, hidden: hidden) else {
+                try Task.checkCancellation()
+                continue
+            }
+            for point in graph.layout() where !point.node.children.isEmpty {
+                replies[point.node.key, default: []].formUnion(point.node.children.compactMap(\.last))
+            }
+        }
+
+        var followed = false
+        for ply in item.game.moves.indices.prefix(20) {
+            try Task.checkCancellation()
+            let board = item.game.positions[ply]
+            guard !hidden.contains(board.practiceKey), analyses[item.id]?.disputed(ply) != true else { return nil }
+            guard board.turn == item.side else { continue }
+            guard !practice.insightDisputed(.game(item.id, ply)) else { return nil }
+            var known = replies[board.practiceKey] ?? []
+            if let saved = practice.repertoire?[OpeningID(pool: pool, key: board.practiceKey)] {
+                known.insert(saved.move)
+            }
+            let moves = known.sorted().compactMap(board.parse)
+            let moment = GameMoment(item: item, ply: ply)
+            if moves.contains(item.game.moves[ply]) { followed = true; continue }
+            if moves.isEmpty {
+                guard ply > 0, board.legalMoves.count > 1 else { continue }
+                let prior = item.game.positions[ply - 1]
+                guard followed || replies[prior.practiceKey] != nil else { continue }
+            }
+            return Self(moment: moment, expected: moves, grade: moment.grade(in: analyses))
+        }
+        return nil
+    }
+}
