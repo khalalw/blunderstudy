@@ -4,7 +4,7 @@ import TrainerCore
 extension View {
     /// Attach to the library window so changing tabs keeps the reports.
     func insightReportLifetime(_ library: Library) -> some View {
-        onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+        onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
             library.insightReports.invalidate()
         }
         .onDisappear { library.insightReports.invalidate() }

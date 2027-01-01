@@ -71,6 +71,36 @@ struct ReportSnapshotTests {
         #expect(starts.withLock { $0 } == ["A", "B", "A", "B", "B", "A", "A"])
     }
 
+    @MainActor @Test func backgroundDayChangeRebuildsOpenInsightOnce() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let builds = Mutex(0)
+        var displayed = [Int]()
+        let report = ReportSnapshot(revision: library.changeNumber, filter: "rapid", insights: library) {
+            builds.withLock { $0 += 1; return $0 }
+        } content: { value in
+            Text("Report \(value)").onChange(of: value, initial: true) { displayed.append(value) }
+        }
+        let host = NSHostingView(rootView: report.insightReportLifetime(library))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 320, height: 140),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        try await host.waitForUI { displayed == [1] }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                #expect(!Thread.isMainThread)
+                NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+                continuation.resume()
+            }
+        }
+        try await host.waitForUI { displayed.count >= 2 }
+        #expect(displayed == [1, 2])
+        #expect(builds.withLock { $0 } == 2)
+    }
+
     @MainActor @Test func cancelledInsightCannotSupplyItsPartialResultOnReturn() async throws {
         _ = NSApplication.shared
         let library = Library()
