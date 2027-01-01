@@ -19,11 +19,13 @@ Apple silicon · macOS 15 or later · Free
 The move you missed last night can be your first puzzle today. The opening you prepared for tomorrow can be part of the same session.
 
 - **Learn from your games.** Stockfish checks your completed games and turns missed opportunities into puzzles.
-- **Build your repertoire.** Save opening lines, explore alternatives and rehearse your side of the board.
-- **Go beyond preparation.** Face a reply from a completed game that takes you past the end of your saved line.
+- **See what’s costing you games.** [Compare your openings, time use, conversions and endgames](docs/guide.md#explore-your-games). When there isn’t enough data to tell, it says so.
+- **Build your repertoire.** Save and rehearse opening lines, then [face an unfamiliar reply from a completed game](docs/guide.md#beyond-preparation).
 - **Remember what you learn.** Spaced repetition brings back puzzles and opening moves for review.
-- **Spar with Maia.** [Play out a position from your game](docs/guide.md#sparring) against an opponent that imitates human moves at a level you choose.
-- **Keep your games private.** Analysis, practice and sparring work offline. No Blunderstudy account is required.
+- **Finish what you started.** [Play out winning endgames](docs/guide.md#offline-endgames) from your own games until you can convert them.
+- **Spar with Maia.** Choose a level and [play out a position from your game](docs/guide.md#sparring).
+- **Train on a real board.** [Connect a Chessnut board](docs/guide.md#practice-with-chessnut) for practice, sparring and online Lichess games.
+- **Keep your games private.** Practice, analyze and spar offline.
 
 ### What’s a Blunderstudy?
 
@@ -36,7 +38,7 @@ The move you missed last night can be your first puzzle today. The opening you p
 
 Use **Blunderstudy → Check for Updates…** or [daily checks](docs/guide.md#app-updates). To update, quit Blunderstudy, download and unzip the new version, replace the app in Applications and reopen it. Your games and reviews are kept.
 
-This is an early version. If something goes wrong, [report a problem](https://github.com/khalalw/blunderstudy/issues/new?template=bug_report.yml).
+Blunderstudy is still growing. If something goes wrong, [report a problem](https://github.com/khalalw/blunderstudy/issues/new?template=bug_report.yml).
 
 ## How it works
 
@@ -74,6 +76,17 @@ In a chapter where a branch ends with your move, choose [Train → Beyond prepar
 </picture>
 
 *The saved line ended at 5.d4. After 5…exd4, White played 6.e5 in the example game. Stockfish accepts our 6.cxd4.*
+
+### Find out what to work on
+
+Do you make more mistakes when you’re short on time? Press **⌘5** for **Progress**, then open [Insights → Time](docs/guide.md#explore-your-games) to compare miss rates by time left. Pick a range, turn on **Misses only** and choose **Practice** to retry up to five positions. For a full ending in [Endgame Lab](docs/guide.md#offline-endgames), filter **Conversion** by **Endgame** and choose **Won from a winning position → Play out a win**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-insights-dark.png">
+  <img src="docs/images/readme-insights-light.png" alt="Insights shows 21 misses in 69 moves with under ten seconds left. Misses only is checked and Practice 5 is ready.">
+</picture>
+
+*In these sample games, the miss rate was 4.5% with at least two minutes left and 30.4% with less than ten seconds.*
 
 ## Privacy
 
