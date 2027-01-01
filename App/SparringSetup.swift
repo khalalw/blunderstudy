@@ -14,7 +14,15 @@ struct SparringSetup: View {
     @Environment(\.chessnutEnabled) private var chessnutEnabled
     @State private var useChessnut = false
     private var chessnut: Bool { chessnutEnabled && useChessnut }
-    @AppStorage("sparring.maia") private var maia = true
+    @AppStorage("sparring.maia") private var savedMaia = true
+    @State private var practiceOpponent: Bool?
+    private var maia: Bool { practiceOpponent ?? savedMaia }
+    private var opponentSelection: Binding<Bool> {
+        Binding(get: { maia }, set: { selected in
+            if practiceOpponent != nil { practiceOpponent = selected }
+            else { savedMaia = selected }
+        })
+    }
     @AppStorage("sparring.elo") private var elo = 1500
     @AppStorage("sparring.skill") private var skill = 6
     @State private var coaching = false
@@ -28,7 +36,8 @@ struct SparringSetup: View {
     @Environment(\.closeWorkspace) private var close
 
     init(openGames: (() -> Void)? = nil, board: AnalysisBoard? = nil, side: BoardPerspective = .white,
-         backTitle: String = "Back to game") {
+         backTitle: String = "Back to game", preferMaia: Bool = false) {
+        _practiceOpponent = State(initialValue: preferMaia ? true : nil)
         self.backTitle = backTitle
         self.openGames = openGames
         self.board = board
@@ -107,10 +116,10 @@ struct SparringSetup: View {
                     fieldLabel("Opponent")
                     HStack(spacing: 8) {
                         ViewThatFits(in: .horizontal) {
-                            SegmentedChoice(title: "Opponent", selection: $maia,
+                            SegmentedChoice(title: "Opponent", selection: opponentSelection,
                                             options: [("Maia", true), ("Stockfish", false)])
                                 .frame(minWidth: 154)
-                            Picker("Opponent", selection: $maia) {
+                            Picker("Opponent", selection: opponentSelection) {
                                 Text("Maia").tag(true)
                                 Text("Stockfish").tag(false)
                             }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
@@ -243,6 +252,7 @@ struct SparringReview: View {
     let side: BoardPerspective
     var backTitle = "Back to game"
     var localOnly = false
+    var preferMaia = false
     @State private var game: LocalGame?
     @Environment(\.closeWorkspace) private var close
 
@@ -250,7 +260,7 @@ struct SparringReview: View {
         if let game {
             LocalGameView(game: game, close: close)
         } else if let board, board.canPlay {
-            SparringSetup(board: board, side: side, backTitle: backTitle)
+            SparringSetup(board: board, side: side, backTitle: backTitle, preferMaia: preferMaia)
                 .environment(\.playLocalGame, { initial in
                     var next = initial
                     next.localOnly = localOnly
@@ -264,6 +274,43 @@ struct SparringReview: View {
             } actions: {
                 WorkspaceBackButton(backTitle, action: close)
             }
+        }
+    }
+}
+
+/// Start at the decision, even if the solver is viewing the end of a line.
+/// Keep the answer mounted so closing setup or finishing returns to that step.
+struct PracticeSparring: View {
+    @Binding var playback: UUID?
+    let side: BoardPerspective
+    let localOnly: Bool
+    let board: () throws -> AnalysisBoard
+    @State private var showing = false
+
+    init(playback: Binding<UUID?>, decision: Decision, library: Library) {
+        _playback = playback
+        side = decision.position.turn
+        localOnly = decision.exercise.gameID.flatMap { library.gamesByID[$0]?.requiresLocalAnalysis } ?? true
+        board = { try AnalysisBoard(decision: decision, continuation: []) }
+    }
+
+    init(playback: Binding<UUID?>, line: LabLine) {
+        _playback = playback
+        side = line.board.turn
+        localOnly = true
+        board = { try AnalysisBoard(line: line) }
+    }
+
+    var body: some View {
+        Button("Play this out against Maia", systemImage: "person.2") {
+            playback = nil
+            showing = true
+        }
+        .buttonStyle(DeskButton(wide: true))
+        .help("Start a separate sparring game from the original position.")
+        .workspaceDestination(isPresented: $showing) {
+            SparringReview(board: try? board(), side: side, backTitle: "Back to feedback",
+                           localOnly: localOnly, preferMaia: true)
         }
     }
 }

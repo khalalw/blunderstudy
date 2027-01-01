@@ -69,6 +69,39 @@ struct GameReview: View {
     }
     @State private var reportMode = false
     @State private var blind = [Int]()
+    @State private var prepared: GamePractice?
+    @State private var practicing = false
+    @Environment(\.isEnabled) private var enabled
+
+    private var practiceRevision: Int? {
+        guard enabled, library.showsOpeningNames, !library.practice.hasSavedSession, !library.labBlocksOtherPractice,
+              !checking, !branching, !library.reportingGames.contains(item.id), job?.results.isEmpty == false else { return nil }
+        return library.changeNumber
+    }
+
+    private var plan: GamePractice? {
+        guard let prepared, prepared.revision == practiceRevision else { return nil }
+        return prepared
+    }
+
+    private func preparePractice() async {
+        guard let revision = practiceRevision else { return }
+        while !Task.isCancelled {
+            let result = await GamePractice.prepare(item, revision: revision, practice: library.practice,
+                                                    games: library.games, analyses: library.analyses)
+            guard !Task.isCancelled, practiceRevision == revision else { return }
+            prepared = result
+            guard let next = result?.nextChange, next < .distantFuture else { return }
+            do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
+            catch { return }
+        }
+    }
+
+    private func practice(_ episode: MistakeEpisode? = nil) {
+        guard let plan, library.beginGamePractice(plan, punish: episode) else { return }
+        practicing = true
+    }
+
     @State private var whyNot: WhyNotQuestion?
 
     var body: some View {
@@ -89,7 +122,11 @@ struct GameReview: View {
                     play(move, from: game.positions[ply], preview: nil)
                 }
                 .whyNot($whyNot)
-                .preference(key: ReportPracticeKey.self, value: whyNot != nil)
+                .task(id: practiceRevision) { await preparePractice() }
+                .workspaceDestination(isPresented: $practicing) {
+                    ReviewPracticeSession(library: library)
+                }
+                .preference(key: ReportPracticeKey.self, value: whyNot != nil || practicing)
                 .onChange(of: decisionIndex, initial: true) { _, index in
                     if let index { library.sawDecision(.game(item.id, index)) }
                 }
@@ -151,6 +188,13 @@ struct GameReview: View {
             .threatReview(frame.position, previous: previous, access: focused ? .hidden : .review)
         }
         .padding(14).background(Desk.base)
+        // The move list, report and Decisions all preview lines on this board.
+        // Keep Escape available even if the originating inspector row disappears.
+        .background {
+            if !showSettings && (branching || line != nil) {
+                Button("Return to game") { go(ply) }.keyboardShortcut(.cancelAction).hidden()
+            }
+        }
         .workspaceDestination(isPresented: $inspecting) {
             if let index = decisionIndex { AnyView(MaterialDetail(library: library, item: item, ply: index)) }
         }
@@ -180,11 +224,6 @@ struct GameReview: View {
         .overlay(alignment: .trailing) {
             if !branching && !focused { SparringLink(item: item, ply: ply) }
         }
-        .background {
-            if branching && !showSettings {
-                Button("Return to game") { go(ply) }.keyboardShortcut(.cancelAction).hidden()
-            }
-        }
     }
 
     private var reviewHeader: some View {
@@ -192,7 +231,7 @@ struct GameReview: View {
         let ready = report.hasReview
         return VStack(spacing: 10) {
             HStack {
-                WorkspaceBackButton(backTitle, escape: !showSettings && !branching) { back() }
+                WorkspaceBackButton(backTitle, escape: !showSettings && !branching && line == nil) { back() }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.system(size: 15, weight: .semibold)).help(item.title)
                     let side = item.side.rawValue.capitalized
@@ -228,7 +267,7 @@ struct GameReview: View {
             }
             // A fresh game should not pay for a second row of empty controls.
             let choices = alternatives
-            if job?.state == .queued || job?.state == .paused || !choices.isEmpty {
+            if job?.state == .queued || job?.state == .paused || !choices.isEmpty || plan?.decisions.isEmpty == false {
                 HStack(spacing: 12) {
                     if let job, job.state != .idle {
                         Text(job.progress(in: item)).font(.callout).foregroundStyle(Desk.muted)
@@ -237,6 +276,13 @@ struct GameReview: View {
                             .frame(maxWidth: 160).accessibilityHidden(true)
                     }
                     Spacer(minLength: 0)
+                    if let plan, !plan.decisions.isEmpty {
+                        Button("Practice this game (\(plan.decisions.count))", systemImage: "play.fill") {
+                            practice()
+                        }
+                        .buttonStyle(QuietButton())
+                        .help("Try up to three decisions in a shuffled set. Your answers count toward practice.")
+                    }
                     if let first = choices.first {
                         Button("Next alternative (\(choices.count))") {
                             go((choices.first { $0 + 1 > ply } ?? first) + 1)
@@ -253,7 +299,7 @@ struct GameReview: View {
     @ViewBuilder private func inspector(preview: Replay?, focused: Bool) -> some View {
         if reportMode {
             GameReportView(library: library, item: item, ply: ply, go: go, line: $line, step: $step,
-                           blind: $blind, whyNot: $whyNot)
+                           blind: $blind, whyNot: $whyNot, plan: plan, punish: { practice($0) })
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if !library.showsOpeningNames {
@@ -299,6 +345,9 @@ struct GameReview: View {
                 if line != nil { Button("Back to game") { line = nil } }
                 if branching, let tree {
                     VariationReplies(tree: tree) { move in self.tree?.play(move) }
+                    if library.showsOpeningNames {
+                        ScheduleReviewLine(library: library, item: item, tree: tree).id(tree.currentID)
+                    }
                 }
                 if library.showsOpeningNames {
                     if !branching && !analyzing, let index = selectedIndex {
@@ -363,6 +412,9 @@ struct GameReview: View {
             }
             if ply != index || line != nil {
                 GameCommentary(item: item, library: library, index: index)
+            }
+            if let episode = job?.episode(at: index) {
+                ReviewEpisode(library: library, episode: episode, plan: plan, punish: { practice($0) })
             }
             ThreatControls()
             if !fromEvidence, let review = result.material, !review.targets.isEmpty {
@@ -545,5 +597,42 @@ private struct EndgameLabel: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
+    }
+}
+
+/// Observe the live set in the workspace. Pause and Done both return to the
+/// reviewed game and move. Resume uses the ordinary saved-session route.
+private struct ReviewPracticeSession: View {
+    let library: Library
+    @Environment(\.closeWorkspace) private var close
+
+    var body: some View {
+        if let session = library.practice.active {
+            SessionView(library: library, session: session, close: close)
+        } else {
+            Color.clear.onAppear { close() }
+        }
+    }
+}
+
+struct ReviewEpisode: View {
+    let library: Library
+    let episode: MistakeEpisode
+    let plan: GamePractice?
+    let punish: (MistakeEpisode) -> Void
+
+    var body: some View {
+        if !library.practice.pairDisputed(episode.prevent) {
+            if episode.effect == .missed {
+                Label("Your opponent missed the reply.", systemImage: "eye.slash")
+                    .font(.callout.weight(.medium)).foregroundStyle(Desk.accent)
+            }
+            if plan?.punishments.contains(episode.ply) == true {
+                Button("Punish my mistakes", systemImage: "arrow.uturn.forward") { punish(episode) }
+                    .buttonStyle(DeskButton(wide: true))
+                    .help("Find the reply from your opponent’s side. Your answer counts toward practice.")
+            }
+        }
+        EpisodeButton(library: library, episode: episode)
     }
 }

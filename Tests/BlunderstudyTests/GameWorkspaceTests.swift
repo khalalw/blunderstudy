@@ -1473,6 +1473,29 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func escapeReturnsFromReportPreviewsBeforeClosingTheGame() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        var closed = false
+        let review = GameReview(item: item, library: library, startPly: 3) { closed = true }
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            try await press(window, "Game report")
+            try await press(window, "Best, e4 Nf6")
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(!closed && whyNotControl("g4, White Pawn", in: host) != nil)
+            try await select("Decisions", in: window)
+            let second = try #require(host.visibleControls { $0.hasPrefix("2.") && $0.contains("Compare moves") }.first)
+            try #require(second.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("Back to All decisions", in: host) != nil }
+            #expect(whyNotControl("g2, White Pawn", in: host) != nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(!closed && whyNotControl("g4, White Pawn", in: host) != nil)
+            #expect(whyNotControl("Back to All decisions", in: host) == nil)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(closed)
+        }
+    }
+
     @Test func reportAndAnalysisPreserveTheSelectedMove() async throws {
         let (library, item) = try gameWithSavedMiss()
         let version = try #require(library.analysisVersion(for: item.id))
@@ -1723,6 +1746,79 @@ struct GameWorkspaceTests {
             #expect(library.analysisVersion(for: item.id) == version)
             #expect(library.practice.attempts.isEmpty)
             #expect(library.practice.dueDate(decision) == due)
+        }
+    }
+
+    @Test func scheduleReviewLineKeepsTheWholeSelectedVariationAndItsDates() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let review = GameReview(item: item, library: library, startPly: 2, back: {})
+        try await mounted(review, library: library) { window in
+            let host = try #require(window.contentView)
+            let action = "Schedule this line"
+            #expect(whyNotControl(action, in: host) == nil)
+            try await play("b1", to: "c3", in: window)
+            try await play("b8", to: "c6", in: window)
+            try await play("d2", to: "d4", in: window)
+            try #require(try await key(window, "\u{f702}", code: 123))
+            try #require(try await key(window, "\u{f702}", code: 123))
+            try await press(window, action)
+            let saved = try #require(library.practice.studies.first)
+            #expect(saved.path == ["b1c3"])
+            #expect(saved.mainLine == ["b1c3", "b8c6", "d2d4"])
+            let cards = try #require(library.practice.studyCards)
+            #expect(cards.map(\.decision.answers) == [["b1c3"], ["d2d4"]])
+            try await press(window, action)
+            #expect(library.practice.studyCards == cards)
+            #expect(library.games.first?.game.raw == item.game.raw)
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl(action, in: host) == nil)
+        }
+    }
+
+    @Test func gamePracticeReturnsToTheDecisionAndKeepsFeedbackSeparateFromSparring() async throws {
+        let (library, item) = try gameWithSavedMiss()
+        let assessment = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                                    verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                    witness: SearchWitness(discovery: "e2e4", best: ["e2e4"], played: ["g2g4", "d8h4"]),
+                                    scores: MatchedScores(earlyBest: 1100, earlyPlayed: 800, best: 1100, played: 800, agreed: true))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: assessment, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "sparring.maia")
+        defaults.set(ReplaySpeed.off.rawValue, forKey: "replaySpeed")
+        let review = GameReview(item: item, library: library, startPly: 3, backTitle: "Games", back: {})
+            .workspaceHost(WorkspaceNavigation())
+        try await mounted(review, library: library, storage: defaults) { window in
+            let host = try #require(window.contentView)
+            window.setContentSize(NSSize(width: 1210, height: 1080))
+            let start = "Practice this game (1)"
+            let spar = "Play this out against Maia"
+            try await host.waitForUI { whyNotControl(start, in: host) != nil }
+            try await press(window, "Best, e4")
+            try #require(try await key(window, "\u{1b}", code: 53))
+            #expect(whyNotControl("g4, White Pawn", in: host) != nil)
+            try await press(window, start)
+            try await host.waitForUI { whyNotControl("e2, White Pawn", in: host) != nil && !library.showsOpeningNames }
+            #expect(!accessiblePracticeText(host).contains("Alpha"))
+            #expect(whyNotControl(spar, in: host) == nil)
+            try await play("e2", to: "e4", in: window)
+            try await host.waitForUI { whyNotControl(spar, in: host) != nil }
+            let attempts = library.practice.attempts
+            #expect(attempts.map(\.score) == [.sound])
+            try await press(window, spar)
+            try await host.waitForUI { whyNotControl("Back to feedback", in: host) != nil }
+            #expect(whyNotControl("e2, White Pawn", in: host) != nil)
+            #expect(whyNotControl("g2, White Pawn", in: host) != nil)
+            #expect(!defaults.bool(forKey: "sparring.maia"))
+            try #require(try await key(window, "\u{1b}", code: 53))
+            try await host.waitForUI { whyNotControl(spar, in: host) != nil }
+            #expect(library.practice.attempts == attempts)
+            try #require(library.finishPracticeSet())
+            try await host.waitForUI { whyNotControl("g4, White Pawn", in: host) != nil }
+            #expect(library.practice.attempts == attempts)
         }
     }
 

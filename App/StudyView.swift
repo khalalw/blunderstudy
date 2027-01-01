@@ -21,6 +21,10 @@ extension Library {
     }
 
     func reviewStudy(_ item: LibraryGame, variation tree: AnalysisBoard) throws -> Study {
+        try reviewLine(item, variation: tree).study
+    }
+
+    func reviewLine(_ item: LibraryGame, variation tree: AnalysisBoard) throws -> (study: Study, moves: [String]) {
         guard let fork = tree.gameFork, var study = gameStudy(item, at: fork),
               let line = tree.variations(after: fork).first(where: { steps in
                   steps.contains { $0.id == tree.currentID }
@@ -29,7 +33,53 @@ extension Library {
         study.go([])
         try study.add(line.map(\.move), in: item)
         study.go(line.prefix(tree.ply - fork).map(\.move.uci))
-        return study
+        return (study, line.map(\.move.uci))
+    }
+}
+
+struct ScheduleReviewLine: View {
+    let library: Library
+    let item: LibraryGame
+    let tree: AnalysisBoard
+    @AppStorage(TodayOptions.includeStudiesKey) private var includeStudies = true
+    @State private var scheduled = false
+    @State private var issue: String?
+    @State private var confirm = false
+
+    var body: some View {
+        Button("Schedule this line", systemImage: "calendar.badge.plus") { schedule() }
+            .buttonStyle(DeskButton(wide: true))
+            .help("Save this variation to Studies and schedule your moves for recall.")
+            .alert("Replace saved replies?", isPresented: $confirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Replace and reschedule") { schedule(replace: true) }
+            } message: {
+                Text("Changed answers restart recall for those positions. Unchanged decisions keep their dates.")
+            }
+        if let issue { Text(issue).font(.callout).foregroundStyle(Desk.warning) }
+        if scheduled {
+            Text(includeStudies ? "Scheduled for Today. Existing reviews keep their dates." : "Saved to study reviews.")
+                .font(.callout).foregroundStyle(Desk.muted)
+            if !includeStudies { Toggle("Include scheduled study lines in Today", isOn: $includeStudies) }
+        }
+    }
+
+    private func schedule(replace: Bool = false) {
+        issue = nil
+        scheduled = false
+        do {
+            library.finishPendingWrite()
+            let (study, moves) = try library.reviewLine(item, variation: tree)
+            let drill = try StudyDrill(study: study, item: item, side: item.side, start: [], lines: [moves])
+            if !replace && library.practice.changedResponses(in: drill) > 0 { confirm = true; return }
+            guard library.showsOpeningNames, library.saveStudy(study, scheduling: drill) else {
+                issue = "Couldn’t schedule this line."
+                return
+            }
+            scheduled = true
+        } catch {
+            issue = error.localizedDescription
+        }
     }
 }
 

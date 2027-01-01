@@ -11,7 +11,6 @@ struct MomentView: View {
     @Environment(LocalEngine.self) private var engine
     @State private var pending: [Int] = []
     @State private var problem: String?
-    @State private var browsing = true
     @State private var filter = Filter.all
     private enum Filter { case all, narrow, center }
 
@@ -20,7 +19,6 @@ struct MomentView: View {
         go(index + 1)
         line = [game.moves[index].uci]
         step = 0
-        browsing = false
     }
 
     var body: some View {
@@ -44,8 +42,8 @@ struct MomentView: View {
                 }
             }
             if let problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
-            if !browsing && report.plies.contains(ply - 1) {
-                WorkspaceBackButton("All decisions", wide: true, escape: false) { browsing = true; line = nil }
+            if line != nil && report.plies.contains(ply - 1) {
+                WorkspaceBackButton("All decisions", wide: true, escape: false) { line = nil }
                 ScrollView {
                     detail(ply - 1, report: report)
                 }

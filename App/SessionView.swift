@@ -447,6 +447,9 @@ struct DecisionView: View {
                         }
                         if expanded { details(answer) }
                     }
+                    if solved || revealed {
+                        PracticeSparring(playback: $playback, decision: decision, library: library)
+                    }
                     if revealed || (answer.hint == nil && (history || !checking)) {
                         PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback,
                                          backTitle: history ? "Back to attempt" : "Back to practice")

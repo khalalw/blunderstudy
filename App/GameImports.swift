@@ -8,11 +8,33 @@ import TrainerCore
 final class GameImports: NSObject, NSApplicationDelegate {
     @ObservationIgnored weak var library: Library?
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         library?.finishPendingWrite()
     }
 
     private(set) var files = [URL]()
+    private(set) var sharedPGN: Data?
+    var hasIncomingGame: Bool { sharedPGN != nil || !files.isEmpty }
+
+    // The service receives just the selected text. Keep at most one pending
+    // selection and never route it through FEN or network link handling.
+    @objc func reviewPGN(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        guard sharedPGN == nil else {
+            error.pointee = "Finish reviewing the previous selection first."
+            return
+        }
+        guard let text = board.string(forType: .string), !text.isEmpty, text.utf8.count <= PGN.maximumBytes else {
+            error.pointee = "Select up to 16 MiB of PGN text."
+            return
+        }
+        sharedPGN = Data(text.utf8)
+        if NSApp.servicesProvider as? GameImports === self { NSApp.activate() }
+    }
+
     var position: Position?
     var offer: String?
     private(set) var task: Task<Void, Never>?
@@ -34,13 +56,16 @@ final class GameImports: NSObject, NSApplicationDelegate {
     }
 
     func reviewNext(in library: Library) {
-        guard let url = files.first, task == nil, library.ready, library.busy == nil,
+        guard hasIncomingGame, task == nil, library.ready, library.busy == nil,
               library.pending == nil, library.problem == nil else { return }
         task = Task {
             defer { task = nil }
-            await library.reviewImport(url)
-            if !Task.isCancelled, library.pending != nil || library.problem != nil {
-                files.removeFirst()
+            if let sharedPGN {
+                await library.reviewImport(sharedPGN)
+                if !Task.isCancelled, library.pending != nil || library.problem != nil { self.sharedPGN = nil }
+            } else if let url = files.first {
+                await library.reviewImport(url)
+                if !Task.isCancelled, library.pending != nil || library.problem != nil { files.removeFirst() }
             }
         }
     }
@@ -161,7 +186,7 @@ struct GameImportHost: ViewModifier {
                     return true
                 }
             }
-            .onChange(of: idle && !imports.files.isEmpty, initial: true) { openNext() }
+            .onChange(of: idle && imports.hasIncomingGame, initial: true) { openNext() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { _ in openNext() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in openNext() }
             .onChange(of: available) { if !available { imports.task?.cancel() } }

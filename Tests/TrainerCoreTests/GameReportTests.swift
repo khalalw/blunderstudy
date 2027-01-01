@@ -335,4 +335,31 @@ struct GameReportTests {
         }
         #expect(library.games.count == 1 && library.analyses[item.id] == nil && library.reportingGames.isEmpty)
     }
+
+    @Test @MainActor func reviewedGameMixesDecisionsWithoutDrawingFromAnotherGame() async throws {
+        let pgn = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 1-0"
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .black, imported: .distantPast)
+        var job = GameAnalysis(item)
+        for i in item.playerPlies {
+            let played = game.moves[i]
+            let missed = i == 5
+            let best = missed ? try #require(game.positions[i].legalMoves.first { $0 != played }) : played
+            try job.record(move(played: played.uci, best: best.uci, before: 1100, after: missed ? 600 : 1100),
+                           at: i, in: item)
+        }
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item, try example(side: .white)])
+        library.checkpoint([job])
+        let review = await GamePractice.prepare(item, revision: library.changeNumber, practice: library.practice,
+                                                games: library.games, analyses: library.analyses)
+        let plan = try #require(review)
+        #expect(plan.decisions == [5, 1, 9].map { .game(item.id, $0) })
+        try #require(library.beginGamePractice(plan))
+        #expect(library.practice.active?.skipOnly == true)
+        #expect(Set(library.practice.active?.items ?? []) == Set(plan.decisions))
+        #expect(!library.beginGamePractice(plan))
+        #expect(library.practice.attempts.isEmpty)
+    }
 }
