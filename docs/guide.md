@@ -273,7 +273,9 @@ In **Library → Repertoire**, click the trash button beside a chapter. Choose *
 
 For openings you actually face, use **Progress → Openings**. When you play a move from your games, the board updates immediately. You can choose the next reply once the game list refreshes. The game list shows a grade for your moves when available. For your opponent’s moves it shows the game result.
 
-Choose a side and open **Repertoire**. Play a reply to a gap and **Save** it. **Drill due** checks that exact move on a separate schedule.
+Choose a side and open **Repertoire**. You can also open it from an opening in **Insights** for the same color, game group and period. **Review my biggest gap** picks an eligible position outside your saved lines. Each game counts once per position and a verified miss adds the weight of two more games. Play a response and **Save** it. **Drill due** checks that exact move on a separate schedule. If at least two games with this position have a verified miss in your first three decisions after the opening, follow the link to review an example.
+
+In a completed game, jump to the first departure in the first ten moves. **Different from preparation** means you played another move. The record cannot tell whether you forgot the line. **Reply outside preparation** means there is no response saved here. Both use your current repertoire, including chapter branches and other move orders. A **Verified miss** requires separate evidence. Choose **Try another response** to return to the position before that move. To practice a response, select your move or try a variation from that decision and choose **Save … to repertoire**. Existing responses stay intact. Use **Beyond preparation** to continue after a saved response.
 
 ### Beyond preparation
 

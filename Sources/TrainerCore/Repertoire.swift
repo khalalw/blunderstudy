@@ -18,10 +18,18 @@ public struct OpeningEntry: Identifiable, Sendable {
     public let prepared: Move?
     public let due: Date?
     public let drill: GameMoment?
+    public internal(set) var misses = 0
+    public internal(set) var afterOpening = [GameMoment]()
+    var priority: Int { games.count + 2 * misses }
     public var example: GameMoment { games[0] }
     public var position: Position { example.position }
     public var path: [Move] { Array(example.item.game.moves.prefix(example.ply)) }
     public var notation: String { example.item.game.san.prefix(example.ply).joined(separator: " ") }
+
+    public func visibleProblems(hidden: Set<String>) -> [GameMoment] {
+        guard !hidden.isEmpty else { return afterOpening }
+        return afterOpening.filter { !hidden.contains($0.position.practiceKey) }
+    }
 
     public func ready(at date: Date) -> Bool {
         prepared != nil && drill != nil && (due ?? .distantPast) <= date
@@ -36,12 +44,21 @@ public struct OpeningCoverage: Sendable {
                 pool: MaterialPool, side: BoardPerspective, days: Int?, now: Date = .now) {
         var grouped = [OpeningID: [GameMoment]]()
         var seen = Set<String>()
+        var earlyMisses = [String: GameMoment]()
         for item in games where item.side == side && MaterialPool(item) == pool {
             if Task.isCancelled { break }
             guard item.game.positions.first == Position(), seen.insert(item.game.id).inserted else { continue }
             if let finish = item.game.playedAt {
                 guard finish <= now, days.map({ now.timeIntervalSince(finish) <= Double($0) * 86400 }) ?? true else { continue }
             } else if days != nil { continue }
+            // Count a game once even if several of its first three decisions
+            // beyond the opening went wrong. Keep the first link for review.
+            if let start = item.game.phases.openingEnd, let job = analyses[item.id], job.gameID == item.id,
+               let ply = item.playerPlies.lazy.filter({ $0 >= start }).prefix(3).first(where: {
+                   job.grade(at: $0) == .miss && !practice.insightDisputed(.game(item.id, $0))
+               }) {
+                earlyMisses[item.id] = GameMoment(item: item, ply: ply)
+            }
             var visited = Set<OpeningID>()
             for ply in item.game.moves.indices.prefix(20) where ply > 0 && item.game.positions[ply].turn == side {
                 let position = item.game.positions[ply]
@@ -58,10 +75,24 @@ public struct OpeningCoverage: Sendable {
             let candidate = ordered.first { row in
                 row.item.automaticPractice || manual[row.id]?.manual == true
             }
-            return OpeningEntry(id: id, games: ordered, prepared: saved.flatMap { rows[0].position.parse($0.move) },
-                                due: saved?.card?.due, drill: candidate)
+            var entry = OpeningEntry(id: id, games: ordered, prepared: saved.flatMap { rows[0].position.parse($0.move) },
+                                     due: saved?.card?.due, drill: candidate)
+            entry.misses = ordered.count { $0.grade(in: analyses) == .miss && !practice.insightDisputed($0.id) }
+            entry.afterOpening = ordered.compactMap { row in
+                guard let miss = earlyMisses[row.item.id], row.ply < (row.item.game.phases.openingEnd ?? 0) else { return nil }
+                return miss
+            }
+            return entry
         }.sorted {
             (-$0.games.count, $0.example.ply, $0.id.key) < (-$1.games.count, $1.example.ply, $1.id.key)
+        }
+    }
+
+    /// A miss adds the weight of two more encounters. Chapter replies
+    /// remain available to preview even without a separate drill response.
+    public func rankedGaps(hidden: Set<String>) -> [OpeningEntry] {
+        entries.filter { $0.prepared == nil && !$0.overlaps(hidden) }.sorted {
+            return (-$0.priority, -$0.misses, $0.example.ply, $0.id.key) < (-$1.priority, -$1.misses, $1.example.ply, $1.id.key)
         }
     }
 

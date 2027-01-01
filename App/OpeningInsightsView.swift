@@ -51,11 +51,15 @@ private struct OpeningBreakdown: View {
     @State private var exploring: OpeningInsights.Row?
     @State private var selected: GameMoment?
     @State private var beforeMove = false
+    @State private var repertoire: OpeningInsights.Row?
 
     var body: some View {
         ScrollViewReader { proxy in
             breakdown
                 .onChange(of: detailRequest) { proxy.scrollTo("opening-details", anchor: .top) }
+        }
+        .workspaceDestination(item: $repertoire) { row in
+            InsightRepertoire(library: library, scope: scope, side: row.side)
         }
         .workspaceDestination(item: $exploring) { row in
             VStack(alignment: .leading, spacing: 12) {
@@ -154,6 +158,9 @@ private struct OpeningBreakdown: View {
             Text(row.detailTitle).font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
             InsightPracticeButton(library: library, moments: row.decisions)
+            Button("Repertoire") { repertoire = row }
+                .buttonStyle(DeskButton())
+                .help("Review gaps as \(color) in this game group and period.")
             if !row.isAll {
                 Button("Explore line", systemImage: "arrow.triangle.branch") { exploring = row }
                     .buttonStyle(DeskButton())
@@ -217,5 +224,24 @@ private struct OpeningBreakdown: View {
         }
         .buttonStyle(.plain).disabled(review == nil)
         .accessibilityLabel("Review \(item.opponent), \(item.date), \(after ?? "No moves"), \(status), \(example.result.rawValue)")
+    }
+}
+
+private struct InsightRepertoire: View {
+    let library: Library
+    let scope: ReportScope
+    let side: BoardPerspective
+    @State private var path: [Move]?
+
+    var body: some View {
+        RepertoireView(library: library, scope: scope, side: side) { path = $0 }
+            .workspaceDestination(isPresented: Binding(get: { path != nil }, set: { if !$0 { path = nil } })) {
+                if let path {
+                    VStack(alignment: .leading, spacing: 12) {
+                        WorkspaceBackButton("Repertoire") { self.path = nil }
+                        OpeningsView(library: library, scope: scope, side: side, path: path)
+                    }.padding(20)
+                }
+            }
     }
 }
