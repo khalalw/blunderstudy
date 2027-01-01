@@ -152,7 +152,7 @@ struct UnfamiliarFollowUp: View {
     @State private var choosing = false
     @State private var invitation: ExampleInvitation?
     @State private var notice: String?
-    private var resources = TodayResources()
+    var resources = TodayResources()
 
     var body: some View {
         Button(choosing ? "Cancel" : "Try an unfamiliar position") { choosing.toggle() }
