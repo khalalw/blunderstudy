@@ -247,6 +247,9 @@ private struct PatternReview: View {
                         alternative.toggle()
                         step = 1
                     }
+                    if alternative, !contested {
+                        SimilarPracticeLink(library: library, exercise: row.id, playback: .constant(nil))
+                    }
                 }
                 if let episode = job?.episode(at: moment.ply) {
                     EpisodeButton(library: library, episode: episode)

@@ -446,6 +446,9 @@ struct DecisionView: View {
                             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                         }
                         if expanded { details(answer) }
+                        if case .game = exercise, solved || revealed || (history && answer.score != nil) {
+                            SimilarPracticeLink(library: library, exercise: exercise, playback: $playback)
+                        }
                     }
                     if revealed || (answer.hint == nil && (history || !checking)) {
                         PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback,

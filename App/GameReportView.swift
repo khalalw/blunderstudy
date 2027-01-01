@@ -541,6 +541,7 @@ struct BlindReportRetry: View {
     @State private var playback: UUID?
     let next: (() -> Void)?
     let close: () -> Void
+    var contrast: PatternContrast?
     @Environment(LocalEngine.self) private var engine
     @State private var submitted: Move?
     @State private var hint = false
@@ -656,7 +657,11 @@ struct BlindReportRetry: View {
                         }
                         .disabled(checking)
                     }
-                    if let next {
+                    if let contrast {
+                        if canReplay { contrast }
+                        Button(next == nil ? "Done" : "Next position", action: next ?? close)
+                            .keyboardShortcut(.defaultAction).buttonStyle(DeskButton(primary: true, wide: true))
+                    } else if let next {
                         Button("Next mistake", action: next).buttonStyle(DeskButton(primary: true, wide: true))
                     }
                 } else {
@@ -673,12 +678,15 @@ struct BlindReportRetry: View {
             }.buttonStyle(DeskButton())
         } header: {
             VStack(alignment: .leading, spacing: 14) {
-                WorkspaceBackButton("Back to report", wide: true) { close() }
+                WorkspaceBackButton(contrast == nil ? "Back to report" : "Back to feedback", wide: true) { close() }
                 Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.muted)
             }.padding(.top, 24)
         }
         .threatReview(replay.position, previous: replay.previous ?? decision.previous,
                       access: submitted == nil ? .hidden : .review, settled: revealed || answer?.grade == .sound)
+        .onChange(of: canReplay) {
+            if contrast != nil, canReplay, !revealed { reveal() }
+        }
         .task(id: lesson) {
             guard let lesson else { return }
             let idea = await Self.explanation(decision, solution, library.analyses, lesson)
