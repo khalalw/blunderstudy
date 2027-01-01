@@ -1,8 +1,33 @@
 import Foundation
 import Testing
-import TrainerCore
+@testable import TrainerCore
 
 struct PGNTests {
+    @Test func canceledReadNeverVisitsAPartialRecordAndCanRestart() async throws {
+        let game = Data("1.e4 e5 2.Nf3 1-0".utf8)
+        let check = Task {
+            #if os(macOS)
+            var reads = 0
+            do {
+                try PGN.stream(read: {
+                    reads += 1
+                    if reads > 1 { return nil }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return game
+                }, visit: { _ in Issue.record("A cancelled import published a replay") })
+                Issue.record("Expected cancellation")
+            } catch is CancellationError {}
+            #else
+            withUnsafeCurrentTask { $0?.cancel() }
+            #endif
+            let report = PGN.parse(Data())
+            #expect(report.games.isEmpty && report.errors == ["Import canceled."])
+        }
+        try await check.value
+        let restarted = PGN.parse(game)
+        #expect(restarted.games.map(\.raw) == [game] && restarted.errors.isEmpty)
+    }
+
     @Test func preservesSourceAndIgnoresAnnotatedVariations() throws {
         let pgn = #"""
         [Event "A \"quoted\" \\ game"]

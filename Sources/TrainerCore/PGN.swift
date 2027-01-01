@@ -104,6 +104,8 @@ public enum PGN {
         guard data.count <= maximumBytes else {
             return PGNReport(games: [], errors: ["Split this PGN into files of 16 MB or less."])
         }
+        let cancelled = PGNReport(games: [], errors: ["Import canceled."])
+        guard !Task.isCancelled else { return cancelled }
         var reader = Reader(bytes: Array(data))
         var games: [Game] = []
         var errors: [String] = []
@@ -112,7 +114,7 @@ public enum PGN {
         reader.skipSpaces()
         var start = 0
         while reader.index < reader.bytes.count {
-            if Task.isCancelled { return PGNReport(games: [], errors: ["Import canceled."]) }
+            if Task.isCancelled { return cancelled }
             let number = games.count + errors.count + 1
             guard number <= 5_000, plies < 150_000 else {
                 errors.append("Import stopped before game \(number). Split the remaining games into smaller files.")
@@ -124,11 +126,13 @@ public enum PGN {
                 plies += game.moves.count
                 games.append(game)
             } catch {
+                if Task.isCancelled { return cancelled }
                 errors.append("Game \(number) — \(error)")
                 reader.recover(after: start)
             }
             start = reader.index
         }
+        guard !Task.isCancelled else { return cancelled }
         if games.isEmpty && errors.isEmpty { errors.append("This file contains no games.") }
         return PGNReport(games: games, errors: errors)
     }
@@ -151,11 +155,17 @@ private struct Reader {
     }
 
     mutating func skipSpaces() {
-        while let byte = next, [9, 10, 11, 12, 13, 32].contains(byte) { index += 1 }
+        while let byte = next, [9, 10, 11, 12, 13, 32].contains(byte) {
+            index += 1
+            if index.isMultiple(of: 4096), Task.isCancelled { index = bytes.count; return }
+        }
     }
 
     private mutating func skipLine() {
-        while let byte = next, byte != 10, byte != 13 { index += 1 }
+        while let byte = next, byte != 10, byte != 13 {
+            index += 1
+            if index.isMultiple(of: 4096), Task.isCancelled { index = bytes.count; return }
+        }
         skipSpaces()
     }
 
@@ -190,8 +200,11 @@ private struct Reader {
             skipSpaces()
             let start = index
             while let c = next, (65...90).contains(c) || (97...122).contains(c)
-                || (48...57).contains(c) || c == 95 { index += 1 }
-            guard index > start, index - start < 100, tags.count < 512 else {
+                || (48...57).contains(c) || c == 95 {
+                index += 1
+                guard index - start < 100 else { throw Invalid("Invalid PGN tag.") }
+            }
+            guard index > start, tags.count < 512 else {
                 throw Invalid("Invalid PGN tag.")
             }
             let name = decode(bytes[start..<index])
@@ -313,6 +326,7 @@ private struct Reader {
         var depth = 0
         var result: String?
         while index < bytes.count {
+            try Task.checkCancellation()
             let beforeSpace = index
             skipSpaces()
             guard let c = next else { break }
@@ -344,7 +358,10 @@ private struct Reader {
             }
             if take(36) {
                 let nag = index
-                while let d = next, (48...57).contains(d) { index += 1 }
+                while let d = next, (48...57).contains(d) {
+                    index += 1
+                    if index.isMultiple(of: 4096) { try Task.checkCancellation() }
+                }
                 guard index > nag else { throw Invalid("Invalid annotation glyph.") }
                 continue
             }
@@ -361,6 +378,7 @@ private struct Reader {
             tokens.append(token.replacingOccurrences(of: "0", with: "O"))
             if keepClocks { clocks.append(nil) }
         }
+        try Task.checkCancellation()
         do {
             position = try replay(position, tokens)
         } catch let failure as RustBoard.InvalidPly {
@@ -452,6 +470,7 @@ extension PGN {
                 let game: ReferenceReplay?
                 do { game = try reader.readReference(start: start) }
                 catch {
+                    try Task.checkCancellation()
                     reader.recover(after: start)
                     game = nil
                 }
@@ -459,10 +478,12 @@ extension PGN {
                 // result at the end of a read may still have trailing garbage.
                 if !end && reader.index == pending.count { break }
                 guard reader.index > start else { throw StorageError("Cannot separate PGN records.") }
+                try Task.checkCancellation()
                 try visit(game)
                 start = reader.index
                 first = false
             }
+            try Task.checkCancellation()
             if end { return }
             pending = Array(pending.dropFirst(start))
             guard pending.count <= 16 * 1024 * 1024 else {

@@ -23,6 +23,8 @@ struct SettingsTopicTests {
             #expect(SettingsTopic.matches(topic.title).contains(topic))
             #expect(SettingsTopic.matches(topic.pane.title).contains(topic))
         }
+        #expect(SettingsTopic.matches("target per skill") == [.reserves])
+        #expect(SettingsTopic.matches("ready per skill") == [.reserves])
         #expect(SettingsTopic.matches("username") == [.chessCom, .lichess])
         #expect(SettingsTopic.matches("chesscom sync") == [.chessCom])
         #expect(SettingsTopic.matches("board dark") == [.appearance])

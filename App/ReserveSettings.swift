@@ -35,14 +35,17 @@ struct ReserveSettings: View {
                     get: { reserves.enabled }, set: { reserves.enabled = $0 }
                 )).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityLabel("Automatic puzzle preparation")
+                    .accessibilityHint("Let Stockfish prepare puzzles in the background when it is available.")
             }
-            Text("Stockfish prioritizes your recent misses and aims to fill half of each skill’s target with combinations.")
+            Text(reserves.enabled
+                 ? "Stockfish prepares puzzles for each skill, starting with recent misses. It aims for half combinations."
+                 : "Automatic preparation is off. You can still practice saved puzzles.")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             if reserves.enabled {
                 HStack {
-                    Text("Ready per skill").font(.headline)
+                    Text("Target per skill").font(.headline)
                     Spacer()
-                    SegmentedChoice(title: "Ready per skill", selection: preset,
+                    SegmentedChoice(title: "Target per skill", selection: preset,
                                     options: [("5", 5), ("10", 10), ("20", 20), ("Custom", 0)])
                         .fixedSize()
                 }
@@ -51,14 +54,14 @@ struct ReserveSettings: View {
                         ForEach(ExampleSkill.allCases) { skill in
                             let count = reserves.target(for: skill)
                             HStack(spacing: 12) {
-                                Text(skill.rawValue).frame(width: 112, alignment: .leading)
+                                Text(skill.rawValue).frame(width: 112, alignment: .leading).accessibilityHidden(true)
                                 Slider(value: Binding(
                                     get: { Double(reserves.target(for: skill)) },
                                     set: { reserves.setTarget(Int($0.rounded()), for: skill) }
-                                ), in: 0...50)
+                                ), in: 0...50, step: 1)
                                 .accessibilityLabel("\(skill.rawValue) puzzle target")
                                 .accessibilityValue(count == 0 ? "Off" : "\(count)")
-                                Text(count == 0 ? "Off" : "\(count)").monospacedDigit()
+                                Text(count == 0 ? "Off" : "\(count)").monospacedDigit().accessibilityHidden(true)
                                     .foregroundStyle(count == 0 ? Desk.muted : Desk.accent)
                                     .frame(width: 28, alignment: .trailing)
                             }

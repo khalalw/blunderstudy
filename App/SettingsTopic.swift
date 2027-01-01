@@ -76,7 +76,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
              self == .automatic ? "background local workers discovery" : "explore CPU threads candidate lines multipv"]
                 + AnalysisProfile.Preset.allCases.map(\.rawValue)
         case .reserves:
-            ["unfamiliar puzzles reserves ready per skill custom targets combinations"]
+            ["unfamiliar puzzles reserves ready per skill custom target targets combinations"]
                 + ExampleSkill.allCases.map(\.rawValue)
         case .range: ["CSV puzzles ratings minimum maximum difficulty reset"]
         case .confidence:
