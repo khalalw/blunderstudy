@@ -6,8 +6,7 @@ import Testing
 
 @MainActor
 struct SimilarPracticeTests {
-    @Test(arguments: [ColorScheme.light, .dark])
-    func blindReviewPreservesTheFirstAnswer(_ scheme: ColorScheme) async throws {
+    private func examples() throws -> (Library, [LibraryGame]) {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -38,6 +37,81 @@ struct SimilarPracticeTests {
         }
         library.confirmImport(games, analyze: false)
         library.checkpoint(jobs)
+        return (library, games)
+    }
+
+    enum Change { case unrelated, dispute, lostProof }
+
+    @Test(arguments: [Change.unrelated, .dispute, .lostProof])
+    func checkpointsKeepSimilarPositionsAvailableAndStartsCheckTheExamples(_ change: Change) async throws {
+        let (library, games) = try examples()
+        let original = Exercise.game(games[0].id, 0)
+        let other = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        let background = LibraryGame(game: other, side: .white, imported: .distantPast)
+        library.confirmImport([background])
+        var job = GameAnalysis(background)
+        let analysis = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["e2e4"],
+                                  verdict: "", detail: "", stable: true, grade: .sound)
+        try job.record(.init(assessment: analysis, engine: "Fixture", checked: .now), at: 0, in: background)
+
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let navigation = WorkspaceNavigation()
+        var playback: UUID? = UUID()
+        let link = SimilarPracticeLink(library: library, exercise: original,
+                                       playback: Binding(get: { playback }, set: { playback = $0 }))
+        let host = NSHostingView(rootView: link.workspaceHost(navigation).environment(library)
+            .defaultAppStorage(defaults).environment(LocalEngine(preferences: defaults))
+            .environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1070, height: 790),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+
+        // Publish before every check, including while the initial search runs.
+        func saving() -> AnyObject? {
+            library.checkpoint([job])
+            host.refreshHost()
+            return whyNotControl("Practice similar positions", in: host)
+        }
+        try await host.waitForUI { saving() != nil }
+        for _ in 0..<5 {
+            try #require(saving() != nil)
+            await Task.yield()
+        }
+        let button = try #require(saving())
+        switch change {
+        case .unrelated: break
+        case .dispute:
+            try #require(library.edit { $0.toggleFinding(.skill(.mate), at: original) })
+        case .lostProof:
+            // The move and its grade stay the same but a selected example loses its proof.
+            let item = games[2]
+            var updated = try #require(library.analyses[item.id])
+            var result = try #require(updated.results[0]?.assessment)
+            result.witness = nil
+            try updated.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 0, in: item)
+            library.checkpoint([updated])
+        }
+        // Press the rendered button before yielding to the replacement search.
+        try #require(button.accessibilityPerformPress?() == true)
+        switch change {
+        case .unrelated:
+            try await host.waitForUI { !navigation.isEmpty && whyNotControl("Back to feedback", in: host) != nil }
+            #expect(playback == nil)
+        case .dispute, .lostProof:
+            try await host.waitForUI {
+                if change == .dispute { return whyNotControl("Practice similar positions", in: host) == nil }
+                return accessiblePracticeText(host).contains("Checkmate · 2 games")
+            }
+            #expect(navigation.isEmpty && playback != nil)
+        }
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark])
+    func blindReviewPreservesTheFirstAnswer(_ scheme: ColorScheme) async throws {
+        let (library, games) = try examples()
         let original = Exercise.game(games[0].id, 0)
         try #require(library.beginDecisions([original], minutes: 0))
         library.displayExercise(original, rate: 0)

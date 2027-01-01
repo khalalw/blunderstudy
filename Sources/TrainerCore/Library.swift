@@ -80,6 +80,7 @@ public final class Library {
     public internal(set) var games: [LibraryGame] = [] {
         didSet {
             gamesByID = games.indexed
+            gamesChangeNumber += 1
             analysisSchedule.gamesChanged()
             #if os(macOS)
             if murphyWatchEnabled {
@@ -89,6 +90,7 @@ public final class Library {
             #endif
         }
     }
+    package private(set) var gamesChangeNumber = 0
     public private(set) var gamesByID: [String: LibraryGame] = [:]
     /// View lifetime only. Restoring a saved run never puts it on screen.
     package var labOnScreen = false

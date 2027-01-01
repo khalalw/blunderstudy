@@ -8,19 +8,28 @@ struct SimilarPracticeLink: View {
     let exercise: Exercise
     @Binding var playback: UUID?
     @Environment(\.isEnabled) private var enabled
-    @State private var prepared: (PracticeSnapshot, SimilarDecisions)?
+
+    private struct Search: Equatable {
+        let exercise: Exercise
+        let snapshot: PracticeSnapshot
+    }
+    @State private var running: Search?
+    @State private var prepared: SimilarDecisions?
     @State private var selected: SimilarDecisions?
 
     var body: some View {
-        let snapshot = library.practiceSnapshot
+        let request = Search(exercise: exercise, snapshot: library.practiceSnapshot)
+        // Finish one search during a burst of checkpoints, then pick up the
+        // latest revision. Switching exercises cancels immediately.
+        let active = running.flatMap { $0.exercise == exercise ? $0 : nil } ?? request
         VStack(alignment: .leading, spacing: 8) {
-            if let (revision, set) = prepared, revision == snapshot {
+            if let set = prepared, set.id == exercise {
                 Divider()
                 Text("\(set.title) · \(set.others.count + 1) games")
                     .font(.callout.weight(.semibold))
                 Button("Practice similar positions", systemImage: "square.stack") {
                     library.finishPendingWrite()
-                    guard revision == library.practiceSnapshot else { return }
+                    guard set.current(in: library) else { return }
                     playback = nil
                     selected = set
                 }
@@ -29,14 +38,16 @@ struct SimilarPracticeLink: View {
             }
         }
         .workspaceDestination(item: $selected) { SimilarPractice(library: library, set: $0) }
-        .task(id: enabled ? snapshot : nil) {
-            guard enabled else { return }
+        .task(id: enabled ? active : nil) {
+            guard enabled, !Task.isCancelled else { return }
+            running = request
+            defer { if running == request { running = nil } }
             let task = Task.detached(priority: .utility) {
                 [practice = library.practice, games = library.games, analyses = library.analyses, exercise] in
                 practice.similarDecisions(to: exercise, games: games, analyses: analyses)
             }
             let set = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            if !Task.isCancelled { prepared = set.map { (snapshot, $0) } }
+            if !Task.isCancelled { prepared = set }
         }
     }
 }
@@ -49,7 +60,7 @@ struct SimilarPractice: View {
 
     var body: some View {
         let example = set.others[index]
-        if valid(set.first), set.others.allSatisfy({ valid($0) }),
+        if set.current(in: library),
            let decision = Decision(example.id, library: library.gamesByID) {
             let next = index + 1
             let last = next == set.others.count
@@ -67,9 +78,14 @@ struct SimilarPractice: View {
             }
         }
     }
+}
 
-    private func valid(_ example: SimilarDecisions.Example) -> Bool {
-        set.current(example, games: library.gamesByID, analyses: library.analyses, practice: library.practice)
+private extension SimilarDecisions {
+    @MainActor func current(in library: Library) -> Bool {
+        func valid(_ example: Example) -> Bool {
+            current(example, games: library.gamesByID, analyses: library.analyses, practice: library.practice)
+        }
+        return valid(first) && others.allSatisfy { valid($0) }
     }
 }
 
@@ -128,8 +144,9 @@ private struct PositionContrast: View {
     }
 }
 
-private struct UnfamiliarFollowUp: View {
+struct UnfamiliarFollowUp: View {
     let skill: ExampleSkill
+    var store = ReferencePuzzleStore.shared
     @Environment(Library.self) private var library
     @Environment(\.isEnabled) private var enabled
     @State private var choosing = false
@@ -144,7 +161,7 @@ private struct UnfamiliarFollowUp: View {
             .workspaceDestination(item: $invitation) { turn in
                 ReferenceTurn(seed: turn.example.puzzle, sources: resources.shelf.sources, remaining: 1, directed: false,
                               reason: turn.skill.rawValue, leave: { invitation = nil }, next: { _ in invitation = nil },
-                              invitation: turn, singleInvitation: true)
+                              invitation: turn, singleInvitation: true, store: store)
                     .analysisHost("Back to practice")
             }
             .task(id: choosing && enabled) {
@@ -153,15 +170,14 @@ private struct UnfamiliarFollowUp: View {
                 do {
                     notice = nil
                     resources.shelf.load()
-                    let store = ReferencePuzzleStore.shared
-                    let snapshot = library.practiceSnapshot
+                    let inputs = (library.practiceChangeNumber, library.gamesChangeNumber)
                     let history = try await store.exposure(games: library.games, practice: library.practice)
-                    try Task.checkCancellation()
-                    guard snapshot == library.practiceSnapshot else { throw LabError.changed }
+                    guard choosing, !Task.isCancelled else { return }
+                    guard inputs == (library.practiceChangeNumber, library.gamesChangeNumber) else { throw LabError.changed }
                     let turn = try await store.invite(skill, focus: nil, excluding: history, source: .all,
                                                       range: resources.range, linked: resources.linked, requiringProof: true)
-                    try Task.checkCancellation()
-                    guard snapshot == library.practiceSnapshot else { throw LabError.changed }
+                    // invite already marked the puzzle as seen. Later saves must not discard it.
+                    guard choosing, !Task.isCancelled else { return }
                     invitation = turn
                     if turn == nil { notice = "No unfamiliar puzzles are ready for this theme." }
                 } catch {
