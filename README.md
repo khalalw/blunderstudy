@@ -1,6 +1,8 @@
 # Blunderstudy
 
-Blunderstudy is a free, open source Mac app that turns the mistakes in your own chess games into daily practice. Add your games, and the positions you got wrong come back as puzzles.
+**Turn your games into your training.**
+
+Blunderstudy is a free, open-source chess trainer for Mac. Learn from your mistakes, build your opening repertoire and practice what to play when your opponent surprises you.
 
 <a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
 Apple silicon · macOS 15 or later · Free
@@ -12,17 +14,21 @@ Apple silicon · macOS 15 or later · Free
 
 *In this sample, Nb4 saves the knight. Ne7+ saves it with check and wins the queen after Kh8 and Nxc8.*
 
-## Why Blunderstudy
+## Why Blunderstudy?
+
+The move you missed last night can be your first puzzle today. The opening you prepared for tomorrow can be part of the same session.
+
+- **Learn from your games.** Stockfish checks your completed games and turns missed opportunities into puzzles.
+- **Build your repertoire.** Save opening lines, explore alternatives and rehearse your side of the board.
+- **Go beyond preparation.** Face a reply from a completed game that takes you past the end of your saved line.
+- **Remember what you learn.** Spaced repetition brings back puzzles and opening moves for review.
+- **Spar with Maia.** [Play out a position from your game](docs/guide.md#sparring) against an opponent that imitates human moves at a level you choose.
+- **Keep your games private.** Analysis, practice and sparring work offline. No Blunderstudy account is required.
+
+### What’s a Blunderstudy?
 
 > **understudy** *(noun)* An actor who learns another actor’s lines in case they need to step in.<br>
 > **blunderstudy** *(noun)* A chess player who learns the right line one game too late.
-
-Lichess and Chess.com are great for playing and analyzing. The hard part is knowing what to practice next. Blunderstudy takes care of that and works alongside them.
-
-- **It starts with your games.** Stockfish finds your mistakes, and they become your practice.
-- **It brings them back.** Scheduled reviews let you try the same position again days later.
-- **It picks the rest.** When there’s enough evidence, extra puzzles focus on themes you miss more than usual.
-- **It explains the move.** Explanations come from the position, Stockfish’s lines and published puzzle solutions. No chatbot is involved.
 
 ## Download
 
@@ -34,9 +40,40 @@ This is an early version. If something goes wrong, [report a problem](https://gi
 
 ## How it works
 
-1. Choose **Add my games** to import completed games from a PGN file or sync with Chess.com or Lichess. Only rated rapid and blitz games from sync enter automatic practice.
-2. Press **Return** on **Today** for reviews and new positions. To start offline without games, choose **Try a puzzle first** on the welcome screen.
-3. Play your move before you see the theme, source or evaluation. Compare your line with the suggested move, then retry without changing your first result.
+Choose **Add my games** to import completed games from a PGN file or [sync with Chess.com or Lichess](docs/guide.md#sync-completed-games). Only rated rapid and blitz games from sync enter automatic practice. To start offline without games, choose **Try a puzzle first**.
+
+### Review yesterday’s mistakes
+
+Press **Return** on [Today](docs/guide.md#your-daily-session). Your pieces stay at the bottom. The source, theme and evaluation stay hidden until you play. After you see the solution, choose [Compare a move](docs/guide.md#read-the-feedback) to try another idea without changing your first result.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-practice-dark.png">
+  <img src="docs/images/readme-practice-light.png" alt="Black’s view after cxd4. An arrow shows the white rook’s path from c1 to c8 for checkmate.">
+</picture>
+
+*Both pawns can take the knight. After …cxd4, White has Rxc8#. Taking with …exd4 keeps the c-file blocked.*
+
+### Prepare for tomorrow’s openings
+
+Open [Library → Repertoire](docs/guide.md#repertoire) and choose **New opening**. Add moves and notes, then choose **Train this line**. Rehearse without a score or schedule your replies for Today.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-repertoire-dark.png">
+  <img src="docs/images/readme-repertoire-light.png" alt="Italian Game line map with 5.d4 selected for White and a second branch ending in 5.O-O.">
+</picture>
+
+*In this Italian Game chapter, White prepares 5.d4 with 4.c3. The other branch takes a quieter route with 4.d3 and 5.O-O.*
+
+### Practice what happens next
+
+In a chapter where a branch ends with your move, choose [Train → Beyond preparation](docs/guide.md#beyond-preparation). You’ll face an unfamiliar reply from a completed game. Stockfish checks your move locally before you see the game continuation. Your opening review dates stay the same.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-beyond-dark.png">
+  <img src="docs/images/readme-beyond-light.png" alt="Beyond preparation accepts 6.cxd4 after Black’s 5…exd4 and shows 6.e5 as the game example.">
+</picture>
+
+*The saved line ended at 5.d4. After 5…exd4, White played 6.e5 in the example game. Stockfish accepts our 6.cxd4.*
 
 ## Privacy
 
