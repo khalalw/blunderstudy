@@ -288,6 +288,9 @@ struct PuzzlePlayer: View {
                     PracticeSparring(playback: $playback, decision: decision, library: library)
                 }
                 if let retrying, library.practice.answer?.id == retrying, feedback, !takingBack {
+                    if case .game = exercise, solution != nil || solved {
+                        SimilarPracticeLink(library: library, exercise: exercise, playback: $playback)
+                    }
                     PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback)
                 }
             }

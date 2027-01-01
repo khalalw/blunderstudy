@@ -279,6 +279,7 @@ struct ReferenceTurn: View {
     let leave: () -> Void
     let next: (PreviousPuzzle?) -> Void
     var invitation: ExampleInvitation? = nil
+    var singleInvitation = false
     var cancelWait: (() -> Void)? = nil
     var nextNotice: String? = nil
     var daily: DailyReference? = nil
@@ -330,6 +331,7 @@ struct ReferenceTurn: View {
     private var completedSet: Bool { invitation == nil && remaining == 1 && review }
     private var advanceTitle: String {
         if daily != nil { return "Next" }
+        if singleInvitation { return "Done" }
         if invitation != nil { return "Next puzzle" }
         return remaining == 1 ? (review ? "Done" : "Skip retry") : "Next position"
     }
@@ -480,7 +482,9 @@ struct ReferenceTurn: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                         }
                     }
-                    if focused || (invitation == nil && daily == nil && !completedSet) {
+                    if singleInvitation {
+                        WorkspaceBackButton("Back to practice", wide: true) { leave() }.disabled(locked)
+                    } else if focused || (invitation == nil && daily == nil && !completedSet) {
                         Spacer(minLength: 12)
                         Divider()
                         FinishSessionButton(finish: requestFinish)

@@ -439,7 +439,7 @@ extension ReferencePuzzleStore {
     public func invite(_ skill: ExampleSkill?, focus: ExampleFocus?, excluding history: ReferenceExposure,
                        source: ExampleSource, range: ClosedRange<Int>, combinationsOnly: Bool = false,
                        turnID: UUID? = nil, linked: Set<String>? = nil,
-                       prepared: ExampleCandidates? = nil) throws -> ExampleInvitation? {
+                       prepared: ExampleCandidates? = nil, requiringProof: Bool = false) throws -> ExampleInvitation? {
         try access { db -> ExampleInvitation? in
             try Task.checkCancellation()
             if let turnID, let existing = try restoreTurn(turnID, in: db) { return existing.invitation }
@@ -452,6 +452,16 @@ extension ReferencePuzzleStore {
             } else {
                 _ = try selectExamples(db, excluding: history, source: source, range: range,
                                        combinationsOnly: combinationsOnly, linked: linked, onReady: { rows.append($0) })
+            }
+            // Published tags alone cannot establish the same opportunity as a game review.
+            if requiringProof {
+                rows.removeAll { candidate in
+                    let puzzle = candidate.example.puzzle
+                    guard let skill, candidate.skills.contains(skill), let proof = puzzle.proof?.choices.first else { return true }
+                    if skill == .defense { return candidate.example.attack?.current != true }
+                    guard let motif = skill.motif, motif.materialTactic else { return false }
+                    return TacticalOpportunity.confirmed(motif, history: puzzle.line, assessment: proof) == nil
+                }
             }
             let available = ExampleSkill.allCases.filter { label in rows.contains { $0.skills.contains(label) } }
             guard let label = skill ?? focus?.select(from: available) ?? available.randomElement() else { return nil }
