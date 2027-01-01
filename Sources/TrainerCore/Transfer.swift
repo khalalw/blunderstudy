@@ -118,6 +118,8 @@ public struct TransferPeriod: Sendable {
 /// A descriptive ledger, deliberately without a causal or directional estimate.
 public struct TransferReport: Sendable {
     private(set) var method: Int?
+    private(set) var source: GameMoment?
+    private(set) var answerID: UUID?
     public var includesLabViews: Bool { method == 2 }
     public private(set) var before = TransferPeriod()
     public private(set) var later = TransferPeriod()
@@ -141,37 +143,18 @@ public struct TransferReport: Sendable {
               anchor.method == nil || (original.assessment.searchProfile == anchor.profile &&
                 original.assessment.comparisonBudgets == anchor.budgets),
               original.assessment.material?.resolved == true, original.assessment.material?.detector == anchor.detector,
-              games.contains(where: { $0.id == source && $0.transferEligible && MaterialPool($0) == pool })
+              !practice.insightDisputed(anchor.source),
+              let item = games.first(where: { $0.id == source && $0.transferEligible && MaterialPool($0) == pool }),
+              item.game.moves.indices.contains(ply), item.game.positions[ply].turn == item.side
         else { invalidated = true; return }
 
-        // Track the first known exposure across clocks, practice and imported games.
-        // Backfilled older games cannot enter the locked baseline.
-        var firstSeen = [String: Date]()
+        self.source = GameMoment(item: item, ply: ply)
+        answerID = anchor.attemptID
+        let byID = games.indexed
+        var history = TransferExposure(games: byID, practice: practice, includesLabViews: includesLabViews)
         var excluded = Set<String>()
-        let byID = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let changedAt = practice.changedVisits.first?.displayed
-        for observation in practice.measurements?.records ?? [] {
-            guard let at = observation.events.first(where: { $0.kind == .displayed })?.at else { continue }
-            firstSeen[observation.board] = min(firstSeen[observation.board] ?? .distantFuture, at)
-        }
-        for view in practice.measurements?.studyViews ?? [] {
-            firstSeen[view.board] = min(firstSeen[view.board] ?? .distantFuture, view.at)
-        }
-        if includesLabViews {
-            for view in practice.lab.views ?? [] {
-                if Task.isCancelled { return }
-                guard let key = view.practiceKey else { continue }
-                firstSeen[key] = min(firstSeen[key] ?? .distantFuture, view.at)
-            }
-        }
-        for reveal in practice.measurements?.reveals ?? [] {
-            firstSeen[reveal.board] = min(firstSeen[reveal.board] ?? .distantFuture, reveal.at)
-        }
         for attempt in practice.attempts {
             if Task.isCancelled { return }
-            guard let decision = Decision(attempt.exercise, library: byID) else { continue }
-            let key = decision.position.practiceKey
-            firstSeen[key] = min(firstSeen[key] ?? .distantFuture, attempt.submitted)
             if case let .game(id, index) = attempt.exercise, let game = byID[id], MaterialPool(game) == pool,
                attempt.submitted >= anchor.feedback || attempt.id == anchor.attemptID,
                let review = analyses[id]?.results[index]?.assessment.material,
@@ -181,7 +164,7 @@ public struct TransferReport: Sendable {
         let cutoff = anchor.feedback.addingTimeInterval(90 * 86400)
         windowComplete = now >= cutoff && laterWindow == nil
         var visited = Set<String>()
-        for item in games.sorted(by: { ($0.game.startedAt ?? $0.imported, $0.id) < ($1.game.startedAt ?? $1.imported, $1.id) }) {
+        for item in games.sorted(by: TransferExposure.earlier) {
             if Task.isCancelled { return }
             guard visited.insert(item.game.id).inserted else { continue }
             let end = item.game.finishedAt ?? item.imported
@@ -197,20 +180,20 @@ public struct TransferReport: Sendable {
             var prior = Set<String>()
             let analysis = analyses[item.id]
             var checks = 0
+            let knownAt = !anchor.known.contains(item.id) && end <= anchor.feedback ? item.imported : end
             for index in item.playerPlies {
-                let key = item.game.positions[index].practiceKey
-                let related = changedAt.map { $0 <= start && item.game.positions[index].needsTables &&
-                    ChangedPosition.families.contains(item.game.positions[index].labFamily) } ?? false
-                let familiar = related || (firstSeen[key] ?? .distantFuture) <= start || !prior.insert(key).inserted
-                let knownAt = !anchor.known.contains(item.id) && end <= anchor.feedback ? item.imported : end
-                firstSeen[key] = min(firstSeen[key] ?? .distantFuture, knownAt)
+                let familiar = history.record(item.game.positions[index], start: start, knownAt: knownAt, prior: &prior)
                 guard eligible, let result = analysis?.results[index], result.engine == anchor.engine,
                       anchor.method == nil || (result.assessment.searchProfile == anchor.profile &&
                         result.assessment.comparisonBudgets == anchor.budgets),
                       let review = result.assessment.material, review.detector == anchor.detector else { continue }
                 checks += 1
                 guard !review.targets.isEmpty, review.outcome != .neutral else { continue }
-                if analysis?.disputed(index) == true || review.example == nil { period.excluded += 1; continue }
+                if analysis?.disputed(index) == true || review.example == nil ||
+                    practice.insightDisputed(.game(item.id, index)) {
+                    period.excluded += 1
+                    continue
+                }
                 let row = MaterialRow(item: item, ply: index, review: review, disputed: false)
                 if familiar { period.repeats.append(row) } else { period.rows.append(row) }
             }
@@ -234,5 +217,51 @@ private extension TransferPeriod {
         rows += game.rows
         repeats += game.repeats
         excluded += game.excluded
+    }
+}
+
+struct TransferExposure {
+    private var firstSeen = [String: Date]()
+    private let changedAt: Date?
+
+    static func earlier(_ lhs: LibraryGame, _ rhs: LibraryGame) -> Bool {
+        (lhs.game.startedAt ?? lhs.imported, lhs.id) < (rhs.game.startedAt ?? rhs.imported, rhs.id)
+    }
+
+    init(games byID: [String: LibraryGame], practice: Practice, includesLabViews: Bool) {
+        // Track the first known exposure across clocks, practice and imported games.
+        changedAt = practice.changedVisits.first?.displayed
+        for observation in practice.measurements?.records ?? [] {
+            guard let at = observation.events.first(where: { $0.kind == .displayed })?.at else { continue }
+            firstSeen[observation.board] = min(firstSeen[observation.board] ?? .distantFuture, at)
+        }
+        for view in practice.measurements?.studyViews ?? [] {
+            firstSeen[view.board] = min(firstSeen[view.board] ?? .distantFuture, view.at)
+        }
+        if includesLabViews {
+            for view in practice.lab.views ?? [] {
+                if Task.isCancelled { return }
+                guard let key = view.practiceKey else { continue }
+                firstSeen[key] = min(firstSeen[key] ?? .distantFuture, view.at)
+            }
+        }
+        for reveal in practice.measurements?.reveals ?? [] {
+            firstSeen[reveal.board] = min(firstSeen[reveal.board] ?? .distantFuture, reveal.at)
+        }
+        for attempt in practice.attempts {
+            if Task.isCancelled { return }
+            guard let decision = Decision(attempt.exercise, library: byID) else { continue }
+            let key = decision.position.practiceKey
+            firstSeen[key] = min(firstSeen[key] ?? .distantFuture, attempt.submitted)
+        }
+    }
+
+    mutating func record(_ board: Position, start: Date, knownAt: Date, prior: inout Set<String>) -> Bool {
+        let key = board.practiceKey
+        let related = changedAt.map { $0 <= start && board.needsTables &&
+            ChangedPosition.families.contains(board.labFamily) } ?? false
+        let familiar = related || (firstSeen[key] ?? .distantFuture) <= start || !prior.insert(key).inserted
+        firstSeen[key] = min(firstSeen[key] ?? .distantFuture, knownAt)
+        return familiar
     }
 }

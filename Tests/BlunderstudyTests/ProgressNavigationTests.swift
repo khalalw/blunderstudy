@@ -74,6 +74,13 @@ struct ProgressNavigationTests {
                 if let element = find(label, in: host.accessibilityChildren() ?? []) { return element }
                 // SwiftUI can expose buttons inside a scroll view only through hit testing.
                 if let element = whyNotControl(label, in: host) { return element }
+                // Scroll content exposes static text as a value, without a button label.
+                for y in stride(from: CGFloat(4), to: host.bounds.height, by: 9) {
+                    let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 40, y: y), to: nil))
+                    if let hit = host.accessibilityHitTest(point) as AnyObject?,
+                       hit.accessibilityRole?() == .staticText,
+                       let value: String = hit.accessibilityValue?(), value == label { return hit }
+                }
                 try await Task.sleep(for: .milliseconds(10))
             }
             throw MissingElement(label: label)
@@ -168,6 +175,12 @@ struct ProgressNavigationTests {
         try await press("Reports")
         if withGames {
             _ = try await require("No dated games in this period. Try a different week or month.")
+            _ = try await require("Weekly training review")
+            try await select("In later games")
+            _ = try await require("In later games · Experimental")
+            try await select("Practice")
+            _ = try await require("No graded first tries in this period.")
+            try await select("Training review")
             try await chooseReport("Transfer · Experimental")
             _ = try await require("Defense in later games")
             // The empty state should track the whole pane below the header,
@@ -190,6 +203,7 @@ struct ProgressNavigationTests {
             try await press("Today")
             #expect(find("Today", in: host.accessibilityChildren() ?? []) == nil)
             try await select("Monthly")
+            _ = try await require("Monthly training review")
             try await press("Previous period")
             try await press("Next period")
             #expect(find("Today", in: host.accessibilityChildren() ?? []) == nil)
@@ -210,6 +224,9 @@ struct ProgressNavigationTests {
 
         if let game = library.games.first {
             try #require(library.edit { $0.start(items: [.game(game.id, 0)], minutes: 0) })
+            try await press("Reports")
+            _ = try await require("Reports hidden")
+            #expect(find("Weekly training review", in: host.accessibilityChildren() ?? []) == nil)
             try await press("Openings")
             // Even a path with no opening name gets the same practice notice.
             _ = try await require("Starting position")

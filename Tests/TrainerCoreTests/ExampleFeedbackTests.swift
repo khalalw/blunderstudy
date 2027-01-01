@@ -49,6 +49,8 @@ struct ExampleFeedbackTests {
     @Test func onlyDisplayedFeedbackCountsAcrossDailyResumeAndCSVRemoval() async throws {
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let store = ReferencePuzzleStore(file: file)
+        let window = DateInterval(start: submitted, duration: 60)
+        #expect(try store.exampleResults(in: window).results.isEmpty)
         #expect(try await store.pendingExampleFeedback().isEmpty)
         try await store.acknowledgeExampleFeedback(UUID())
         #expect(!FileManager.default.fileExists(atPath: file.path))
@@ -57,6 +59,7 @@ struct ExampleFeedbackTests {
         #expect(try await store.recordExampleFeedback(turn) == nil)
         #expect(try await store.playExample(turn, at: 0, move: puzzle.solution, now: submitted) == .reply)
         #expect(try await store.recordExampleFeedback(turn) == nil)
+        #expect(try store.exampleResults(in: window).results.isEmpty)
         let board = try #require(puzzle.board.replay(["e6g8", "f8g8"])?.last?.position)
         let mate = try #require(board.parse("h6f7"))
         #expect(try await store.playExample(turn, at: 2, move: mate, now: submitted) == .solved)
@@ -78,6 +81,10 @@ struct ExampleFeedbackTests {
         try await opened.removeImportedExamples()
         #expect(try await store.pendingExampleFeedback() == [event])
         #expect(try await store.exampleResults().results[.mate]?.solved == 1)
+        #expect(try opened.exampleResults(in: window).results[.mate]?.solved == 1)
+        #expect(try opened.exampleResults(in: window, now: submitted.addingTimeInterval(-1)).results.isEmpty)
+        let earlier = DateInterval(start: submitted.addingTimeInterval(-60), end: submitted)
+        #expect(try opened.exampleResults(in: earlier).results.isEmpty)
     }
 
     @Test(arguments: [true, false])
@@ -90,6 +97,7 @@ struct ExampleFeedbackTests {
         let event = try #require(try await store.recordExampleFeedback(turn))
         #expect(!event.fromCSV && !event.qualifies && event.hint == hint)
         #expect(event.grade == (hint ? .miss : nil))
+        #expect(try store.exampleResults(in: DateInterval(start: submitted, duration: 60)).results.isEmpty)
         let opened = ReferencePuzzleStore(file: file)
         #expect(try await opened.recordExampleFeedback(turn) == nil)
         #expect(try await opened.pendingExampleFeedback().isEmpty)
