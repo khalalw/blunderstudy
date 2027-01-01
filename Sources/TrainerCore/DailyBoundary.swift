@@ -66,7 +66,8 @@ extension Library {
             busy = "Choosing positions…"
             let refresh = await todayPlan(minutes: plan.minutes, unlimited: plan.unlimited, samples: plan.samples,
                                           linked: resources.linked, range: resources.range, store: resources.store,
-                                          now: now, includeStudies: resources.includeStudies, firstOnly: resources.firstOnly)
+                                          now: now, includeStudies: resources.includeStudies, firstOnly: resources.firstOnly,
+                                          emphasis: resources.emphasis)
             busy = nil
             guard let refresh else { return false }
             current = refresh
@@ -74,7 +75,7 @@ extension Library {
         guard let first = current.daily, !Task.isCancelled, current.revision == changeNumber,
               !practice.hasSavedSession else { return false }
         let session = DailySession(minutes: current.unlimited ? 0 : current.minutes, count: current.count,
-                                   samples: current.samples, seed: first.seed)
+                                   samples: current.samples, seed: first.seed, emphasis: first.resources.emphasis)
         return install(first.first, session: session, now: now)
     }
 

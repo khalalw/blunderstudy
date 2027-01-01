@@ -57,19 +57,19 @@ def build(folder):
     def before(name, line, marker):
         replace(name, line, marker + "\n        " + line, core)
 
-    before("DailyPlanner", "let seed = session.seed", """PlanningProbe.add("requests")
+    before("DailyPlanner", "starterLinks = nil", """PlanningProbe.add("requests")
         let started = PlanningProbe.ms
         defer {
             PlanningProbe.add("plannerMS", PlanningProbe.ms - started)
             if Task.isCancelled { PlanningProbe.add("cancelledRequests") }
         }""")
-    before("DailyPlanner", "let weaknesses = ExampleFocus", "let focusing = PlanningProbe.ms")
-    before("DailyPlanner", "func add(_ item: Exercise", 'PlanningProbe.add("focusMS", PlanningProbe.ms - focusing)')
-    before("DailyPlanner", "var pool = practice.queue", "let queueStart = PlanningProbe.ms")
-    before("DailyPlanner", "let queued = Set(pool)", 'PlanningProbe.add("queueMS", PlanningProbe.ms - queueStart)')
-    before("DailyPlanner", "let puzzles = PersonalPuzzles", "let decks = PlanningProbe.ms")
-    before("DailyPlanner", "var offered = Set<Exercise>()", 'PlanningProbe.add("decksMS", PlanningProbe.ms - decks)')
-    before("DailyPlanner", "var pool = choices.shuffled", """let selection = PlanningProbe.ms
+    before("DailyPlanner", "weaknesses = ExampleFocus", "let focusing = PlanningProbe.ms")
+    before("DailyPlanner", "let reviews = due.filter", 'PlanningProbe.add("focusMS", PlanningProbe.ms - focusing)')
+    before("DailyPlanner", "let queued = practice.queue", "let queueStart = PlanningProbe.ms")
+    before("DailyPlanner", "let selected = Set(queued)", 'PlanningProbe.add("queueMS", PlanningProbe.ms - queueStart)')
+    before("DailyPlanner", "puzzles = PersonalPuzzles", """let decks = PlanningProbe.ms
+        defer { PlanningProbe.add("decksMS", PlanningProbe.ms - decks) }""")
+    before("DailyPlanner", "var pool = ", """let selection = PlanningProbe.ms
         defer { PlanningProbe.add("selectMS", PlanningProbe.ms - selection) }""")
     before("PracticeSelection", "var recommendations = [", """let recommending = PlanningProbe.ms
         defer { PlanningProbe.add("recommendationsMS", PlanningProbe.ms - recommending) }""")
@@ -89,15 +89,16 @@ def build(folder):
     replace("BlunderstudyApp", "attemptedOpen = true", 'StartupProbe.mark("feedback"); attemptedOpen = true')
     replace("BlunderstudyApp", "await connection.restore()", 'await connection.restore(); StartupProbe.mark("engine")')
     replace("BackgroundAnalysis", "summary = result", 'summary = result; if library.ready { StartupProbe.mark("queue") }')
-    replace("TodayStart", "if request == .start(.daily) {",
-            'if request == .start(.daily) { StartupProbe.mark("startPlan")')
+    replace("TodayStart", "if request == .start(.daily)",
+            'if request == .start(.daily) { StartupProbe.mark("startPlan") }\n            if request == .start(.daily)')
     replace("TodayStart", "await library.beginToday(selection), !Task.isCancelled {",
             'await library.beginToday(selection), !Task.isCancelled { StartupProbe.mark("daily")')
     replace("StartView", "let width = min(460,",
             'let _ = StartupProbe.count("layouts")\n            let width = min(460,')
-    replace("StartView", "{ latestPly = $0 }", '{ latestPly = $0 }.onAppear { StartupProbe.mark("appeared") }')
-    replace("ReviewBadges", "studies: due.studies.count).replacing(badge)",
-            'studies: due.studies.count).replacing(badge)\n                if let badge { StartupProbe.badge(badge.count) }')
+    replace("StartView", ".padding(.horizontal, 18).padding(.vertical, 22)",
+            '.onAppear { StartupProbe.mark("appeared") }.padding(.horizontal, 18).padding(.vertical, 22)')
+    replace("ReviewBadges", ").replacing(badge)",
+            ').replacing(badge)\n                if let badge { StartupProbe.badge(badge.count) }')
     replace("TodayHabit", "habit = result", 'habit = result; StartupProbe.mark("habit")')
     replace("TodayStart", "let selection = await library.todayPlan",
             'if case .preview = request { StartupProbe.count("plans") }\n            let selection = await library.todayPlan')
