@@ -44,6 +44,10 @@ struct UnfamiliarFollowUpTests {
         defer { window.contentView = nil }
         let label = "Try an unfamiliar position"
         try await host.waitForUI { whyNotControl(label, in: host) != nil }
+        // On macOS 15 the button can be accessible before its initial task has run.
+        // Let the host finish mounting before starting the reservation.
+        await Task.yield()
+        host.refreshHost()
         try #require(whyNotControl(label, in: host)?.accessibilityPerformPress?() == true)
 
         // SQLite blocks new readers when the write is ready to commit.
