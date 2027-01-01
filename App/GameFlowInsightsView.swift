@@ -90,10 +90,7 @@ private struct FlowBreakdown: View {
                     request += 1
                 } label: {
                     HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opening.name).fontWeight(opening.isAll ? .bold : .medium).fixedSize(horizontal: false, vertical: true)
-                            Text("As \(opening.side.rawValue.capitalized)").font(.caption).foregroundStyle(Desk.muted)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        opening.summaryLabel
                         Text("\(opening.games)").frame(width: 50, alignment: .trailing)
                         metric(opening.betterRate, opening.better, opening.evaluated).frame(width: 86, alignment: .trailing)
                         metric(row.winRate, row.winsFromBetter, opening.better).frame(width: 115, alignment: .trailing)
@@ -104,7 +101,7 @@ private struct FlowBreakdown: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .modifier(DeskSelection(selected: active))
                 }.buttonStyle(.plain)
-                .accessibilityLabel("\(opening.name) as \(opening.side.rawValue), \(opening.games) games, left better in \(opening.better) of \(opening.evaluated), won \(row.winsFromBetter) of those, missed \(row.misses) of \(row.graded) middlegame decisions")
+                .accessibilityLabel("\(opening.spokenName), \(opening.games) games, left better in \(opening.better) of \(opening.evaluated), won \(row.winsFromBetter) of those, missed \(row.misses) of \(row.graded) middlegame decisions")
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
             Divider().padding(.vertical, 4)
@@ -123,7 +120,7 @@ private struct FlowBreakdown: View {
 
     @ViewBuilder private func details(_ row: GameFlowInsights.Row) -> some View {
         let opening = row.opening
-        Text("\(opening.name) · \(opening.side.rawValue.capitalized)").font(.title3.weight(.semibold))
+        Text(opening.detailTitle).font(.title3.weight(.semibold))
             .accessibilityAddTraits(.isHeader).id("flow-details")
         VStack(alignment: .leading, spacing: 5) {
             Text("After opening   \(opening.better) better · \(opening.equal) equal · \(opening.worse) worse · \(opening.games - opening.evaluated - opening.short) unconfirmed · \(opening.short) ended early")

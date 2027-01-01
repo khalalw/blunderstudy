@@ -1,6 +1,19 @@
 import SwiftUI
 import TrainerCore
 
+extension OpeningInsights.Row {
+    var summaryLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).fontWeight(isAll ? .bold : .medium).fixedSize(horizontal: false, vertical: true)
+            Text(isAll ? "Across openings" : "As \(side.rawValue.capitalized)")
+                .font(.caption).foregroundStyle(Desk.muted)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var detailTitle: String { isAll ? name : "\(name) · \(side.rawValue.capitalized)" }
+    var spokenName: String { isAll ? "\(name) across openings" : "\(name) as \(side.rawValue.capitalized)" }
+}
+
 struct OpeningInsightsView: View {
     let library: Library
     let scope: ReportScope
@@ -86,7 +99,6 @@ private struct OpeningBreakdown: View {
     }
 
     private func summary(_ row: OpeningInsights.Row, active: Bool) -> some View {
-        let color = row.side.rawValue.capitalized
         let points = (Double(row.wins) + Double(row.draws) / 2).formatted(.number.precision(.fractionLength(0...1)))
         let score = rate(row.score) ?? (row.wins * 2 + row.draws == 2 ? "1 pt" : "\(points) pts")
         let better = "\(row.better) of \(row.evaluated)"
@@ -99,10 +111,7 @@ private struct OpeningBreakdown: View {
             detailRequest += 1
         } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.name).fontWeight(row.isAll ? .bold : .medium).fixedSize(horizontal: false, vertical: true)
-                    Text("As \(color)").font(.caption).foregroundStyle(Desk.muted)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                row.summaryLabel
                 Text("\(row.games)").frame(width: 55, alignment: .trailing)
                 Text(score).fontWeight(.semibold).frame(width: 75, alignment: .trailing)
                 metric(row.betterRate, counts: better).frame(width: 90, alignment: .trailing)
@@ -115,8 +124,8 @@ private struct OpeningBreakdown: View {
             .modifier(DeskSelection(selected: active))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(row.name) as \(color), \(Desk.count(row.games, "game")), score \(score), \(row.evaluated) evaluated after the opening, \(balance), missed \(miss) graded opening choices\(spokenRate(row.missRate))")
-        .accessibilityHint("Show this opening’s results and games")
+        .accessibilityLabel("\(row.spokenName), \(Desk.count(row.games, "game")), score \(score), \(row.evaluated) evaluated after the opening, \(balance), missed \(miss) graded opening choices\(spokenRate(row.missRate))")
+        .accessibilityHint("Show results and games for this row")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -142,7 +151,7 @@ private struct OpeningBreakdown: View {
     @ViewBuilder private func details(_ row: OpeningInsights.Row) -> some View {
         let color = row.side.rawValue.capitalized
         HStack {
-            Text("\(row.name) · \(color)").font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(row.detailTitle).font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
             InsightPracticeButton(library: library, moments: row.decisions)
             if !row.isAll {

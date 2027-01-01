@@ -55,6 +55,7 @@ struct GameFlowInsightsTests {
         }
         let both = await report(side: nil)
         #expect(both.prefix(2).map(\.opening.side) == [.white, .black])
+        #expect(both.prefix(2).map(\.opening.name) == ["White total", "Black total"])
         #expect(both.prefix(2).allSatisfy { $0.opening.isAll })
         let black = await report(side: .black)
         #expect(black.first?.examples.map(\.id) == [items[10].id])

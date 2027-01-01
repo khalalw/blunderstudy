@@ -107,7 +107,8 @@ public struct OpeningInsights: Sendable {
             let game = item.game
             let (name, path) = Self.opening(game)
             let family = Row(name: name, side: item.side, path: path, isAll: false)
-            let all = Row(name: "All openings", side: item.side, path: [], isAll: true)
+            let all = Row(name: item.side == .white ? "White total" : "Black total",
+                          side: item.side, path: [], isAll: true)
             let job = analyses[item.id].flatMap { $0.gameID == item.id ? $0 : nil }
             let balance = job.flatMap { Self.balance(item, $0, practice, at: game.phases.openingEnd) }
             let example = Example(item: item, result: result, balance: balance, familyID: family.id)

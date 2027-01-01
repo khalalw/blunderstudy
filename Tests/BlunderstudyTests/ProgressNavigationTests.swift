@@ -258,8 +258,9 @@ struct ProgressNavigationTests {
                 host.visibleControls { $0.hasPrefix("Explore ") && $0.contains("as White") }.first
             }
             #expect(explore() == nil)
+            #expect(!host.visibleControls { $0.hasPrefix("White total across openings, 1 game, score") }.isEmpty)
             let family = try #require(host.visibleControls {
-                $0.contains("as White, 1 game, score") && !$0.hasPrefix("All openings")
+                $0.contains("as White, 1 game, score")
             }.first)
             try #require(family.accessibilityPerformPress?() == true)
             try await host.waitForUI { explore() != nil }
@@ -295,7 +296,7 @@ struct ProgressNavigationTests {
             window.setContentSize(NSSize(width: 760, height: 1000))
             func summary() -> AnyObject? {
                 host.visibleControls {
-                    !$0.hasPrefix("All openings") && $0.contains("3 evaluated after the opening, 1 better, 1 equal, 1 worse") &&
+                    $0.contains("as White,") && $0.contains("3 evaluated after the opening, 1 better, 1 equal, 1 worse") &&
                         $0.contains("missed 3 of 3 graded opening choices")
                 }.first
             }
@@ -329,6 +330,7 @@ struct ProgressNavigationTests {
             try await select("Game flow")
             let transition = "Review Opening after 4. e5 against Gamma, Better"
             _ = try await require(transition)
+            #expect(!host.visibleControls { $0.hasPrefix("White total across openings,") }.isEmpty)
             try await select("Lost edges")
             try await host.waitForUI { host.visibleControls(named: transition).isEmpty }
             try await select("Games")
