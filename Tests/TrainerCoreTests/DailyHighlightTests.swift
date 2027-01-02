@@ -84,6 +84,9 @@ struct DailyHighlightTests {
         #expect(await recap().reasons.isEmpty)
         practice.daily?.finished = true
         let summary = await recap()
+        #expect(summary.personal.attempts == 2 && summary.personal.successes == 2 && summary.personal.assisted == 1)
+        #expect(summary.reviews.attempts == 1 && summary.reviews.successes == 1)
+        #expect(summary.unfamiliar.attempts == 0 && summary.recall.attempts == 0)
         #expect(summary.reasons.map(\.number) == [1, 2, 3])
         #expect(summary.reasons.map(\.text) == ["Scheduled", "Recurring", "A mistake from your game"])
         #expect(summary.explanations.isEmpty)
@@ -99,6 +102,36 @@ struct DailyHighlightTests {
         #expect(await recap().reasons.last?.text == "A position from your game.")
         practice.daily?.results[2].review = nil
         #expect(await recap().reasons.map(\.number) == [1, 2])
+    }
+
+    @Test func aQuestionAboutAnAllowedCheckRequiresTheRevealedMiss() async throws {
+        let item = try GameReportTests().example(side: .white)
+        let library = Library()
+        library.useTemporaryLibrary()
+        library.confirmImport([item])
+        let exercise = Exercise.game(item.id, 2)
+        try #require(library.edit {
+            $0.start(items: [exercise], minutes: 0, games: [item])
+            $0.daily = DailySession(minutes: 10, count: 1, samples: false, seed: 1)
+            if let set = $0.active?.observationID { $0.daily?.current = .personal(set) }
+            $0.daily?.slot = DailySlot(kind: .decision, due: false, reason: "", use: DailyUse(game: item.id))
+        })
+        library.displayExercise(exercise, rate: 0)
+        try #require(library.edit { $0.submit(item.game.moves[2], library: [item]) })
+        let id = try #require(library.practice.answer?.id)
+        let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                              verdict: "Missed", detail: "", stable: true, grade: .miss)
+        try #require(library.edit { $0.record(miss, for: id, library: [item]) })
+        library.displayedFeedback(id)
+        library.displayedFeedback(id, solution: true)
+        let session = try #require(library.practice.daily)
+        try #require(library.advanceToday(session, seconds: 3, finish: true))
+        let summary = await library.practice.dailySummary(games: [item.id: item], analyses: [:], store: store)
+        let highlight = try #require(summary.highlights.first)
+        #expect(highlight.nextGameQuestion == "Before pushing a pawn near your king, what check would it allow?")
+        #expect(highlight.cardIdea?.contains("Qh4#") == true)
+        #expect(summary.personal.attempts == 1 && summary.personal.successes == 0)
+        #expect(summary.nextReview == library.practice.dueDate(exercise))
     }
 
     @Test func twoMissesTakePrecedenceAndLinksNeverFallBackToOtherAttempts() async throws {
@@ -165,10 +198,13 @@ struct DailyHighlightTests {
         let practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(library.practice))
         let summary = await practice.dailySummary(games: [:], analyses: [:], store: store)
         #expect(summary.sound == 1 && summary.graded == 3 && summary.ungraded == [4])
+        #expect(summary.samples.attempts == 3 && summary.samples.successes == 1)
+        #expect(summary.personal.attempts == 0 && summary.unfamiliar.attempts == 0)
         try #require(summary.highlights.count == 2)
         let cards = summary.highlights
         #expect(cards[0].idea != nil && cards[0].cardIdea == nil)
         #expect(cards[1].cardIdea != nil && cards[1].cardIdea == cards[1].idea)
+        #expect(cards[0].nextGameQuestion == nil && cards[1].nextGameQuestion != nil)
     }
 
     @Test(arguments: ["c5", "d5", nil])
@@ -190,6 +226,9 @@ struct DailyHighlightTests {
         var practice = try JSONDecoder().decode(Practice.self, from: JSONEncoder().encode(library.practice))
         let summary = await practice.dailySummary(games: [:], analyses: [:], store: store)
         #expect(summary.graded == 0 && summary.studies == 1 && summary.ungraded.isEmpty)
+        #expect(summary.recall.successes == (response == "c5" ? 1 : 0))
+        #expect(summary.recall.attempts == (response == nil ? 0 : 1))
+        #expect(summary.recall.assisted == (response == nil ? 1 : 0))
         let item = try #require(summary.highlights.first)
         #expect(item.root.board.turn == .black && item.played == [move?.uci].compactMap { $0 })
         #expect(item.savedReplies.map(\.uci) == ["e7e5", "c7c5"])
@@ -303,6 +342,9 @@ struct DailyHighlightTests {
         #expect(item.cardIdea == nil)
         let summary = await practice.dailySummary(games: [:], analyses: [:], shownReferences: [id], store: store)
         #expect(summary.graded == 1 && summary.sound == 0 && summary.ungraded.isEmpty)
+        #expect(summary.unfamiliar.attempts == 1 && summary.unfamiliar.successes == 0)
+        #expect(summary.personal.attempts == 0 && summary.reviews.attempts == 0)
+        #expect(summary.highlights.first?.nextGameQuestion != nil)
         #expect(summary.highlights.first?.cardIdea ==
                 "Nf7# is smothered mate. The knight on f7 checks the king, boxed in by Black’s own pieces.")
         let unshown = await practice.dailySummary(games: [:], analyses: [:], store: store)

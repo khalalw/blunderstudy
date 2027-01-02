@@ -7,6 +7,7 @@ private extension GameDashboard {
 
 struct DashboardView: View {
     let library: Library
+    var onFilterChange: () -> Void = {}
     @Environment(GameImports.self) private var imports: GameImports?
     @State private var scope = GameDashboard.Scope.all
     @State private var days = 0
@@ -36,6 +37,9 @@ struct DashboardView: View {
         } content: { data in
             dashboard(scopes: data.0, current: data.1, report: data.2)
         }
+        .onChange(of: input, onFilterChange)
+        .onChange(of: focus, onFilterChange)
+        .onChange(of: showDefended, onFilterChange)
     }
 
     @ViewBuilder private func dashboard(scopes: [GameDashboard.Scope], current: GameDashboard.Scope?, report: GameDashboard?) -> some View {

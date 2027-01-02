@@ -60,6 +60,7 @@ struct ExampleSettings: View {
 
 struct ExampleResults: View {
     var standalone = false
+    var store = ReferencePuzzleStore.shared
     @State private var report: ExampleSummary?
     @State private var failed = false
 
@@ -76,24 +77,26 @@ struct ExampleResults: View {
             }
         }
         .task {
-            do { report = try await ReferencePuzzleStore.shared.exampleResults() }
-            catch { failed = true }
+            do { report = try await store.savedExampleResults() }
+            catch { if !Task.isCancelled { failed = true } }
         }
     }
 
     private var scores: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Unfamiliar examples").font(.headline)
-            Text("First try · solved / graded attempts · all time, separate from personal games")
+            Text("First tries · All groups · All time · Hints count as misses")
                 .foregroundStyle(Desk.muted)
             if let report {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 114), spacing: 16)], spacing: 12) {
-                    ForEach(ExampleSkill.allCases) { item in
+                    ForEach(ExampleSkill.allCases.filter { report.results[$0]?.attempted ?? 0 > 0 }) { item in
                         let row = report.results[item]
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.rawValue).foregroundStyle(Desk.muted)
                             Text("\(row?.solved ?? 0) / \(row?.attempted ?? 0)").font(.title3.monospacedDigit())
                         }.frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(item.rawValue), \(row?.solved ?? 0) of \(row?.attempted ?? 0) solved")
                     }
                 }
                 if report.previousFirstMoves > 0 {
@@ -129,6 +132,7 @@ enum PuzzleWait: Equatable {
 }
 
 private enum FocusedPractice: String, CaseIterable {
+    case mix = "Mix everything"
     case skill = "By skill"
     case mixed = "Mixed decisions"
     case personal = "Personal puzzles"
@@ -142,7 +146,7 @@ struct PuzzleSetup<BySkill: View>: View {
     let startSet: (Int, Bool) -> Void
     var backToPractice: (@MainActor () -> Void)?
     @ViewBuilder let bySkill: () -> BySkill
-    @State private var choice = FocusedPractice.skill
+    @State private var choice = FocusedPractice.mix
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -152,32 +156,33 @@ struct PuzzleSetup<BySkill: View>: View {
                 Spacer()
                 TrainingInputMenu()
             }
-            HStack(spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Mix everything", systemImage: "shuffle").font(.title3.bold())
-                    Text(library.practice.active == nil
-                         ? "Play from your games, Lichess and scanned collections. No clues about the goal."
-                         : "End your current session to start a mix.")
-                        .foregroundStyle(Desk.muted)
-                }
-                Spacer()
-                Button("Start mix", action: startMix)
-                    .buttonStyle(DeskButton(primary: true))
-                    .disabled(busy || library.practice.active != nil)
-                    .keyboardShortcut(.defaultAction)
-            }.deskPanel(16)
-            HStack {
-                Text("Focused practice").font(.headline)
-                Spacer()
-                SegmentedChoice(title: "Focused practice", selection: $choice,
-                                options: FocusedPractice.allCases.map { ($0.rawValue, $0) })
-                    .fixedSize().disabled(busy)
-            }
+            SegmentedChoice(title: "Puzzle mode", selection: $choice,
+                            options: FocusedPractice.allCases.map { ($0.rawValue, $0) })
+                .disabled(busy)
             if choice == .skill {
                 bySkill()
             } else if library.practice.active != nil {
-                Text("End your current session to start a set.")
-                    .foregroundStyle(Desk.muted).deskPanel()
+                PracticeHold(library: library, title: "Practice in progress",
+                             explanation: "Finish practice before starting a new set. You can still try unfamiliar puzzles by skill.",
+                             includesLab: false)
+                    .padding(.top, 20)
+            } else if choice == .mix {
+                HStack(spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Find your move", systemImage: "shuffle").font(.trainingTitle)
+                        Text(library.games.isEmpty
+                             ? "Try unfamiliar positions from the included puzzles or your local collections. No setup needed."
+                             : "Mix eligible decisions from your games with unfamiliar puzzles. You won’t know the goal in advance.")
+                            .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Start mix") {
+                        guard !busy, !library.practice.hasSavedSession else { return }
+                        startMix()
+                    }
+                    .buttonStyle(DeskButton(primary: true)).disabled(busy)
+                    .keyboardShortcut(.defaultAction)
+                }.deskPanel()
             } else {
                 TimelineView(.periodic(from: .now, by: 60)) { clock in
                     if choice == .mixed {
@@ -423,25 +428,33 @@ struct ExampleHub: View {
                     if skill == nil, let focus, focus.ranked.isEmpty {
                         Text(focus.emptyMessage)
                     }
-                    Text("Match my misses looks for a higher miss rate than on your other graded moves, with a gap unlikely to occur by chance. In your last 60 eligible games, a skill needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
-                        .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                     if source == nil && library.practice.active != nil {
                         Text("End your current session before starting personal puzzles.").foregroundStyle(Desk.muted)
                     }
                     Button(!ready && canPrepare ? "Prepare and start" : "Start puzzles", action: start)
-                        .buttonStyle(DeskButton(wide: true))
+                        .buttonStyle(DeskButton(primary: true, wide: true))
+                        .keyboardShortcut(.defaultAction)
                         .disabled(busy || focus == nil || (!ready && !canPrepare) || (source == nil && library.practice.active != nil))
+                    if skill == nil {
+                        DisclosureGroup("How Match my misses works") {
+                            Text("A skill gets priority when its miss rate is higher than for your other graded moves and the gap is unlikely to occur by chance. In your last 60 eligible games, it needs 10 chances and 4 misses across at least 3 games, including one in the last 20. Otherwise, you get a varied mix.")
+                                .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }.deskPanel()
                 VStack(alignment: .leading, spacing: 16) {
                     if let source {
-                        if source != .collection { csvPanel }
-                        if source != .lichess && !combinationsOnly {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Game databases").font(.headline)
-                                Text("Use Puzzles in Reference games to scan a page. Check candidates here to sort saved puzzles by skill.")
-                                    .foregroundStyle(Desk.muted)
-                                ReferenceLink().disabled(busy)
+                        DisclosureGroup(partial && source != .collection ? "Puzzle sources · Import paused" : "Puzzle sources") {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if source != .collection { csvPanel }
+                                if source != .lichess && !combinationsOnly {
+                                    Text("Game databases").font(.headline)
+                                    Text("Use Puzzles in Reference games to scan a page. Check candidates here to sort saved puzzles by skill.")
+                                        .foregroundStyle(Desk.muted)
+                                    ReferenceLink().disabled(busy)
+                                }
                             }
+                            .padding(.top, 8)
                         }
                         Divider()
                         if wait != .idle {

@@ -40,6 +40,7 @@ public struct DailyHighlight: Identifiable, Sendable {
     public internal(set) var answerID: UUID?
     public internal(set) var idea: String?
     public internal(set) var focus: DecisionContext?
+    fileprivate var allowsCheck = false
     fileprivate var sawSolution = false
     fileprivate var retired = false
 
@@ -48,11 +49,60 @@ public struct DailyHighlight: Identifiable, Sendable {
     public var cardIdea: String? {
         outcome == .sound || (outcome == .miss && sawSolution) ? idea : nil
     }
+
+    /// Only ask about a decision whose lesson the player has seen. In
+    /// particular, a published-line mismatch does not prove a losing move.
+    public var nextGameQuestion: String? {
+        guard let cardIdea, !cardIdea.isEmpty else { return nil }
+        if allowsCheck, let move = played.first.flatMap(root.board.parse) {
+            let board = root.board
+            if board.pieces[move.from].lowercased() == "p",
+               let king = board.pieces.firstIndex(of: board.turn == .white ? "K" : "k"),
+               abs(king % 8 - move.from % 8) <= 2, abs(king / 8 - move.from / 8) <= 1 {
+                return "Before pushing a pawn near your king, what check would it allow?"
+            }
+            return "After your move, what checks would your opponent have?"
+        }
+        switch focus {
+        case .skill(.check): return "Can you take the checking piece or block the check before moving your king?"
+        case .skill(.opening): return "Before developing, what does your opponent’s last move threaten?"
+        case .skill(.middle): return "What’s the most forcing reply to your plan?"
+        case .skill(.end): return "If you trade, which king arrives first?"
+        case .conversion: return "If you simplify, can you still win the ending?"
+        case .holding: return "Before trading, how could you hold the ending?"
+        default: break
+        }
+        let line = outcome == .sound ? played : comparison
+        let ply = max(0, played.count - 1)
+        guard let frames = root.board.replay(line), frames.indices.contains(ply) else { return nil }
+        let board = ply == 0 ? root.board : frames[ply - 1].position
+        if board.inCheck { return "Can you capture, block or move out of check?" }
+        if frames[ply].position.inCheck { return "Which of your checks gives your opponent the fewest replies?" }
+        if frames[ply].san.contains("x") { return "If you capture, what can your opponent take back?" }
+        return "After your candidate move, what is your opponent’s strongest reply?"
+    }
 }
 
 /// Count all resolved first results, independently of the two replay cards.
 /// Study recall and Lab have different objectives from move soundness.
 public struct DailySummary: Sendable {
+    /// A hint is recorded separately here even though scheduling treats it
+    /// as a miss. Never combine line recall and puzzle solves with move grades.
+    public struct Tally: Sendable {
+        public fileprivate(set) var successes = 0, attempts = 0, assisted = 0
+
+        fileprivate mutating func add(_ outcome: DailyHighlight.Outcome) {
+            switch outcome {
+            case .hint, .revealed: assisted += 1
+            case .sound, .recalled: successes += 1; attempts += 1
+            case .miss, .different: attempts += 1
+            case .ungraded, .ending, .lostGoal: break
+            }
+        }
+    }
+
+    public private(set) var personal = Tally(), reviews = Tally(), unfamiliar = Tally()
+    public private(set) var puzzleReviews = Tally(), samples = Tally(), recall = Tally()
     public fileprivate(set) var highlights = [DailyHighlight]()
     /// Use the reason frozen at selection, even if more games have since been analyzed.
     public fileprivate(set) var picks = [Int: String]()
@@ -70,7 +120,18 @@ public struct DailySummary: Sendable {
         }
     }
 
-    fileprivate mutating func include(_ item: DailyHighlight) {
+    fileprivate mutating func include(_ item: DailyHighlight, result: DailyResult) {
+        switch result.kind {
+        case .study: recall.add(item.outcome)
+        case .sample: samples.add(item.outcome)
+        case .reference:
+            if result.due { puzzleReviews.add(item.outcome) }
+            else { unfamiliar.add(item.outcome) }
+        case .decision, .puzzle, .practical:
+            if result.due { reviews.add(item.outcome) }
+            else { personal.add(item.outcome) }
+        case .ending: break
+        }
         switch item.outcome {
         case .miss, .hint: graded += 1
         case .sound: sound += 1; graded += 1
@@ -149,7 +210,7 @@ extension Practice {
             }
             if result.kind == .reference, !result.due { reason = summary.picks[number] }
             if let reason, !reason.isEmpty { summary.reasons.append((number, reason)) }
-            if let item { summary.include(item) }
+            if let item { summary.include(item, result: result) }
         }
         for index in summary.highlights.indices {
             guard let id = summary.highlights[index].answerID, let attempt = answers[id],
@@ -196,6 +257,12 @@ extension Practice {
             item.comparison = [decision.example.uci]
         } else if outcome == .sound || outcome == .miss {
             item.idea = PracticeLesson.idea(for: attempt, decision: decision, analyses: analyses)
+            if outcome == .miss, attempt.moves.count == 1, let line = checked?.playedLine,
+               line.first == attempt.moves.first, line.count >= 2,
+               checked?.witness?.played.starts(with: line.prefix(2)) != false,
+               let frames = root.board.replay(Array(line.prefix(2))) {
+                item.allowsCheck = frames[1].position.inCheck
+            }
         }
         // Only the daily planner's already-qualified, recurring focus can
         // supply a habit. Never infer one from the player's practice grade.

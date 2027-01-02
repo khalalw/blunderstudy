@@ -69,7 +69,7 @@ struct WhyNotReportTests {
         #expect(control("Show threats") != nil)
         let explanation = try #require(game.reviewExplanation(at: 2, analysis: analysis))
         try await checkExplanationOrder(explanation, in: host)
-        try await press("Compare a move")
+        try await press("Try another move")
         #expect(control("g2, White Pawn") != nil)
         #expect(control("f3, White Pawn") != nil)
         try await press("Show threats")
@@ -78,7 +78,7 @@ struct WhyNotReportTests {
         #expect(defaults.bool(forKey: "showThreats"))
         try await press("Learn from mistakes (1)")
         #expect(control("e2, White Pawn") != nil)
-        #expect(control("Compare a move") == nil)
+        #expect(control("Try another move") == nil)
         #expect(control("Show threats") == nil)
         #expect(!accessiblePracticeText(host).contains("Qh4#"))
 

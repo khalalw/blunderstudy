@@ -400,13 +400,9 @@ struct DecisionView: View {
                         Text("Retries are unscored.")
                             .font(.callout).foregroundStyle(Desk.muted)
                         replay.controls($step, playback: $playback)
-                        PuzzleMissActions(retry: { tryAgain(answer) }, show: { showSolution(answer) },
-                                          nextTitle: lastItem ? "Done" : "Next", next: next) {
-                            analysisLink(answer, at: replay.current)
-                        }
                     } else {
                         let isSolution = (line ?? answer.moves) == answer.puzzle?.run.line
-                        feedback(answer, replay: replay, solved: solved, canExplore: replyTree?.canPlay == true)
+                        feedback(answer, replay: replay)
                         if !history, !unscored, let reason = library.personalPickReason() {
                             Text(reason).foregroundStyle(Desk.muted)
                         }
@@ -419,39 +415,30 @@ struct DecisionView: View {
                                 whyNot = question.offeringCommon(in: library, for: exercise, excluding: [answer.moves.first])
                             }
                         }
-                        ThreatControls()
                         if missed && !unscored {
-                            Divider()
                             PracticeReflection(library: library, answer: answer)
                             if exercise.gameID != nil, let due = library.practice.dueDate(exercise) {
                                 Text("Due \(due.formatted(date: .abbreviated, time: .omitted))")
                                     .font(.callout).foregroundStyle(Desk.muted)
                             }
                         }
-                        if !history {
-                            HStack(spacing: 8) {
-                                if missed {
-                                    Button("Try again") { tryAgain(answer) }.buttonStyle(DeskButton(wide: true))
-                                        .practiceKey("r") { tryAgain(answer) }.help("Try again (R)")
-                                }
-                                advanceButton(answer)
+                        PracticeExplore {
+                            analysisLink(answer, at: replay.current).disabled(playback != nil)
+                            if replyTree?.canPlay == true {
+                                Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
+                            }
+                            if solved || revealed {
+                                PracticeSparring(playback: $playback, decision: decision, library: library)
                             }
                         }
-                        HStack {
-                            if !solved { analysisLink(answer, at: replay.current) }
-                            Spacer()
-                            Button("Details", systemImage: expanded ? "chevron.up" : "chevron.down") {
-                                expanded.toggle()
-                            }.buttonStyle(.plain).foregroundStyle(Desk.muted)
+                        Button("Details", systemImage: expanded ? "chevron.up" : "chevron.down") {
+                            expanded.toggle()
+                        }.buttonStyle(.plain).foregroundStyle(Desk.muted)
                             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        }
                         if expanded { details(answer) }
                         if case .game = exercise, solved || revealed || (history && answer.score != nil) {
                             SimilarPracticeLink(library: library, exercise: exercise, playback: $playback)
                         }
-                    }
-                    if solved || revealed {
-                        PracticeSparring(playback: $playback, decision: decision, library: library)
                     }
                     if revealed || (answer.hint == nil && (history || !checking)) {
                         PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback,
@@ -479,6 +466,25 @@ struct DecisionView: View {
                     PreviousPuzzleButton(position: position)
                 }
             }.buttonStyle(DeskButton()).disabled(takingBack)
+        } footer: {
+            if !history, let answer, let replay, !takingBack {
+                FeedbackActions {
+                    if answer.score == .miss && !revealed {
+                        PuzzleMissActions(retry: { tryAgain(answer) }, show: { showSolution(answer) },
+                                          nextTitle: lastItem ? "Done" : "Next", next: next) {
+                            analysisLink(answer, at: replay.current)
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            if answer.score == .miss {
+                                Button("Try again") { tryAgain(answer) }.buttonStyle(DeskButton(wide: true))
+                                    .practiceKey("r") { tryAgain(answer) }.help("Try again (R)")
+                            }
+                            advanceButton(answer)
+                        }
+                    }
+                }
+            }
         }
         .threatReview(visible, previous: replay?.previous ?? decision.previous, access: threatAccess, settled: settled)
         .whyNot($whyNot, physical: history ? nil : physical, threatAccess: threatAccess)
@@ -629,9 +635,9 @@ struct DecisionView: View {
             show(moves)
             step = 0
             comparisonFrom = 0
-        } else if let puzzle = answer.puzzle { playSolution(puzzle.run.line, from: puzzle.run.ply) }
-        else if let hint = answer.hint { playSolution([hint]) }
-        else if let moves = answer.assessment?.bestLine { playSolution(moves) }
+        } else if let puzzle = answer.puzzle { selectSolution(puzzle.run.line, from: puzzle.run.ply) }
+        else if let hint = answer.hint { selectSolution([hint]) }
+        else if let moves = answer.assessment?.bestLine { selectSolution(moves) }
     }
 
     private func question(after attempt: Attempt, at step: Int) -> WhyNotQuestion? {
@@ -678,7 +684,7 @@ struct DecisionView: View {
         engine.url != nil && ((!history && attempt.puzzle == nil) || retry > 0)
     }
 
-    @ViewBuilder private func feedback(_ attempt: Attempt, replay: Replay, solved: Bool, canExplore: Bool) -> some View {
+    @ViewBuilder private func feedback(_ attempt: Attempt, replay: Replay) -> some View {
         if let prior = library.practice.previousForecast(for: attempt.id) {
             Text("Earlier miss · \(prior)% confident").font(.callout).foregroundStyle(Desk.muted)
         }
@@ -700,8 +706,8 @@ struct DecisionView: View {
         }
         if let hint = attempt.hint {
             Text(attempt.pair?.guided == true || unscored ? "Hint used" : "Missed · Hint used").font(.title2.bold())
-            if attempt.puzzle == nil {
-                Button("Show solution") { playSolution([hint]) }.buttonStyle(DeskButton(wide: true))
+            if attempt.puzzle == nil, line != [hint] {
+                Button("Show solution") { selectSolution([hint]) }.buttonStyle(DeskButton(wide: true))
             }
         } else if let result = attempt.assessment {
             HStack(alignment: .firstTextBaseline) {
@@ -728,19 +734,13 @@ struct DecisionView: View {
             }
             let alternative = alternative(for: attempt, result: result)
             if let alternative {
-                CompareMoves(move: alternative.san) {
-                    playSolution(result.bestLine, from: alternative.ply)
+                CompareMoves(move: alternative.san, showingBest: line == result.bestLine) {
+                    selectSolution(result.bestLine, from: alternative.ply)
                     comparisonFrom = alternative.ply
                 } yourLine: {
                     show(result.playedLine)
                     comparisonFrom = alternative.ply
                     step = attempt.moves.count
-                }
-            }
-            if solved {
-                analysisLink(attempt, at: replay.current).disabled(playback != nil)
-                if canExplore {
-                    Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
                 }
             }
             if alternative == nil, attempt.puzzle == nil,
@@ -804,10 +804,10 @@ struct DecisionView: View {
             if let mixed = attempt.mixed {
                 if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise),
                    let best = mixed.proof.choices.first?.bestLine {
-                    Button("Show solution") { playSolution(best) }.buttonStyle(DeskButton(wide: true))
+                    Button("Show solution") { selectSolution(best) }.buttonStyle(DeskButton(wide: true))
                 }
             } else if let saved = decision.savedReview(in: library.analyses) {
-                Button("Show solution") { playSolution(saved.bestLine) }.buttonStyle(DeskButton(wide: true))
+                Button("Show solution") { selectSolution(saved.bestLine) }.buttonStyle(DeskButton(wide: true))
             }
         }
         if !history && unscored {
@@ -908,10 +908,15 @@ struct DecisionView: View {
 
     private var lastItem: Bool { !blindMix && library.practiceSetAnswered }
 
-    private func playSolution(_ moves: [String], from ply: Int = 0) {
+    private func selectSolution(_ moves: [String], from ply: Int = 0) {
         solutionRevealed = true
         show(moves)
-        step = ply
+        step = ply + 1
+    }
+
+    private func playSolution(_ moves: [String]) {
+        selectSolution(moves)
+        step = 0
         playback = UUID()
     }
 
@@ -994,6 +999,8 @@ extension LineBoard {
 
 struct HistoryView: View {
     let library: Library
+    var showTrainingReview: (() -> Void)?
+    @State private var reports = false
     @State private var selected: Attempt?
     @State private var showingMix = false
     @State private var showingThinking = false
@@ -1033,9 +1040,12 @@ struct HistoryView: View {
                     }
                 }
             }
-            if !attempts.isEmpty {
-                Text("For decisions in later games, see Reports → … → Transfer · Experimental.")
-                    .foregroundStyle(.secondary)
+            if library.showsOpeningNames {
+                Button("Training review", systemImage: "chart.bar") {
+                    if let showTrainingReview { showTrainingReview() } else { reports = true }
+                }
+                .buttonStyle(QuietButton())
+                .help("See first tries, scheduled reviews, unfamiliar puzzles and later games separately")
             }
             if attempts.contains(where: { $0.puzzleSet != nil }) {
                 Text("Puzzle sets · first attempts").font(.headline)
@@ -1045,8 +1055,8 @@ struct HistoryView: View {
                 EmptyPane("Guided decisions saved", systemImage: "hourglass",
                     description: Text("Open Thinking history to revisit them. Daily practice and puzzles appear here."))
             } else if attempts.isEmpty {
-                EmptyPane("No moves recorded yet", systemImage: "clock",
-                    description: Text("Start a session in Today to see your decisions here."))
+                EmptyPane("No practice decisions yet", systemImage: "clock",
+                    description: Text("Start a session on Today. Unfamiliar puzzle results appear in Training review."))
             } else {
                 List(attempts.reversed()) { attempt in
                     Button {
@@ -1071,6 +1081,13 @@ struct HistoryView: View {
             }
         }
         .padding(28)
+        .workspaceDestination(isPresented: $reports) {
+            VStack(alignment: .leading, spacing: 0) {
+                WorkspaceBackButton("Practice history") { reports = false }.padding(16)
+                Divider()
+                ProgressPage(library: library, initialTab: .reports)
+            }
+        }
         .sheet(isPresented: $showingMix) { MixedResults(library: library) }
         .workspaceDestination(item: $selected) { AttemptReview(library: library, id: $0.id) }
     }

@@ -14,7 +14,7 @@ struct CompareMoves: View {
             Button("Compare \(move)", systemImage: "arrow.left.arrow.right", action: compare)
                 .buttonStyle(LineButton(emphasized: showingBest ?? true))
                 .accessibilityAddTraits(showingBest == true ? .isSelected : [])
-                .help("Play the line starting with \(move)")
+                .help("Show the line starting with \(move)")
             Button("Your line", action: yourLine)
                 .buttonStyle(LineButton(emphasized: showingBest == false)).fixedSize()
                 .accessibilityAddTraits(showingBest == false ? .isSelected : [])

@@ -77,7 +77,8 @@ struct PuzzleCard: View {
                     Button("Start puzzle set (\(min(count, deck.items.count)))") {
                         start(count, combinationsOnly)
                     }
-                    .buttonStyle(DeskButton(wide: true)).disabled(library.busy != nil || library.practice.daily != nil)
+                    .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
+                    .disabled(library.busy != nil || library.practice.hasSavedSession)
                 }
             }
         }

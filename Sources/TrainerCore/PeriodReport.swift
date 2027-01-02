@@ -19,6 +19,7 @@ public struct PeriodReport: Sendable {
     public let retention: [Attempt]
     public let later: [LaterDecisions]
     public let transfer: TransferReport
+    package let comparison: LaterComparison?
 
     public init(games all: [LibraryGame], analyses: [String: GameAnalysis], practice: Practice,
                 pool: MaterialPool, window: DateInterval, now: Date = .now, confirmedEndings: Set<Exercise> = []) {
@@ -61,6 +62,8 @@ public struct PeriodReport: Sendable {
             LaterDecisions.checks(games: all, analyses: analyses, practice: practice,
                                   pool: pool, window: window, now: now)
         ].compactMap { $0 }
+        comparison = later.compactMap { LaterComparison($0, practice: practice, analyses: analyses) }
+            .max { $0.finished < $1.finished }
     }
 
     /// Give the player one next step. A small number of examples can be

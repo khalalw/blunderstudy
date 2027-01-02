@@ -7,23 +7,18 @@ enum ResourceDestination {
     case referenceGames, puzzles
 }
 
-struct ResourcesSettingsLink<Label: View>: View {
-    @Environment(\.showSettingsPage) private var showSettings
-    @ViewBuilder let label: () -> Label
-
-    var body: some View {
-        Button { showSettings(.resources) } label: { label() }
-        .help("Open Settings → Resources")
-    }
-}
-
 struct AnalysisSettingsLink<Label: View>: View {
+    var topic = SettingsTopic.installStockfish
     @Environment(\.showSettingsPage) private var showSettings
+    @Environment(\.showSettingsTopic) private var showTopic
     @ViewBuilder let label: () -> Label
 
     var body: some View {
-        Button { showSettings(.analysis) } label: { label() }
-        .help("Open Settings → Analysis")
+        Button {
+            if let showTopic { showTopic(topic) }
+            else { showSettings(topic.pane) }
+        } label: { label() }
+        .help("Open Settings → \(topic.pane.title) → \(topic.title)")
     }
 }
 
@@ -83,6 +78,9 @@ struct EngineSettings: View {
                     } else {
                         connectionControls
                     }
+                    AnalysisSettingsLink(topic: .automatic) {
+                        Label("Configure automatic analysis", systemImage: "arrow.right")
+                    }.buttonStyle(QuietButton())
                 }
             }
         }
@@ -249,10 +247,12 @@ struct EngineSettings: View {
                 }
                 Spacer()
                 if !connection.checking {
-                    if AppPaths.includesEngines || connection.engine.url != nil || connection.remembered {
+                    if pane == .analysis {
+                        AnalysisSettingsLink {
+                            Label("Check Stockfish in Resources", systemImage: "arrow.right")
+                        }.buttonStyle(QuietButton())
+                    } else if AppPaths.includesEngines || connection.engine.url != nil || connection.remembered {
                         manageEngine
-                    } else if pane == .analysis {
-                        chooseEngine.fixedSize()
                     }
                 }
             }

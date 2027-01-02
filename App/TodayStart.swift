@@ -243,8 +243,8 @@ struct TodayStart: View {
                 if !ready, let plan, plan.count > 0 { Text("You can practice while you wait.") }
             } else if queue.backfill.moves.player > 0 {
                 Text("Some of your moves haven’t been checked. Start analysis in Games.")
-            } else if !ready && plan != nil {
-                Text("No positions ready from these games yet.")
+            } else if !ready, let plan, plan.count > 0, plan.due == 0, nextReview == nil {
+                Text("No new positions from your games right now. You can still practice.")
             }
             if let page, hasWork || library.analysisProblem != nil {
                 Button("Open Games") { page.wrappedValue = .games }.buttonStyle(.link)

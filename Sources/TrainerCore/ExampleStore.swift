@@ -235,11 +235,21 @@ extension ReferencePuzzleStore {
 
     /// Period reports are read only. No invitation, database creation or migrations.
     public nonisolated func exampleResults(in window: DateInterval, now: Date = .now) throws -> ExampleSummary {
+        try savedResults(in: window, now: now)
+    }
+
+    private nonisolated func savedResults(in window: DateInterval?, now: Date) throws -> ExampleSummary {
         try readExamples { db in
             var summary = ExampleSummary()
             if let db { try addResults(db, summary: &summary, window: window, now: now) }
             return summary
         }
+    }
+
+    /// Read-only access for views. The all-time summary includes hints
+    /// as misses, while the period summary counts blind unaided tries only.
+    package func savedExampleResults(in window: DateInterval? = nil) throws -> ExampleSummary {
+        try savedResults(in: window, now: .now)
     }
 
     public func exampleResults() throws -> ExampleSummary {

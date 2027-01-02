@@ -461,20 +461,11 @@ struct ReferenceTurn: View {
                         }
                         PreviousPuzzleButton(position: board, current: history.frame().position)
                     }
-                    ThreatControls()
                     if let notice { Text(notice).foregroundStyle(Desk.accent) }
                     // Hints and source-game lookups run without the move-check row.
                     if work != nil, submitted == nil || review { ProgressView().controlSize(.small) }
                     if daily == nil, invitation != nil, !blindMix || review || retry {
                         if let nextNotice { Text(nextNotice).foregroundStyle(Desk.muted) }
-                    }
-                    if review {
-                        Button(advanceTitle, action: advance)
-                            .buttonStyle(DeskButton(primary: true, wide: true))
-                            .keyboardShortcut(.defaultAction)
-                            .practiceKey("n", action: advance)
-                            .help(advanceTitle + " (N)")
-                            .disabled(locked)
                     }
                     if review, !leading, !rewind.locked {
                         DisclosureGroup("Details") {
@@ -496,6 +487,17 @@ struct ReferenceTurn: View {
             }
             .buttonStyle(DeskButton())
             .disabled(!review && submitted != nil && cancelWait == nil)
+        } footer: {
+            if active && review {
+                FeedbackActions {
+                    Button(advanceTitle, action: advance)
+                        .buttonStyle(DeskButton(primary: true, wide: true))
+                        .keyboardShortcut(.defaultAction)
+                        .practiceKey("n", action: advance)
+                        .help(advanceTitle + " (N)")
+                        .disabled(locked)
+                }
+            }
         }
         .navigationTitle(original == nil ? "Practice" : "Source game")
         .onChange(of: retry && !review && submitted == nil) { _, unfinished in retrying?(unfinished) }
@@ -738,8 +740,10 @@ struct ReferenceTurn: View {
         notice = nil
         played = false
         review = true
-        step = ply
-        playback = UUID()
+        // The published continuation can be many moves long. Stop on the
+        // first move at this decision, including a late miss in a combination.
+        step = ply + 1
+        playback = nil
     }
 
     private func commit(_ move: Move?, resuming: Bool = false) {
@@ -867,23 +871,24 @@ struct ReferenceTurn: View {
             Text("Ungraded").font(.title3.bold())
             Text("There was no verified comparison for this move.").foregroundStyle(Desk.muted)
         }
+        if let comparison {
+            CompareMoves(move: comparison, showingBest: !played) {
+                played = false
+                step = ply + 1
+                playback = nil
+            } yourLine: {
+                played = true
+                step = ply + 1
+                playback = nil
+            }
+        }
+        replay.controls($step, playback: $playback)
         if let savedIdea, savedIdea.turn == lessonTurn {
             ExplanationText(savedIdea.text, at: board, lines: [reviewLine])
                 .fixedSize(horizontal: false, vertical: true)
                 .onAppear {
                     if retry, !played, solvedLine == nil || solvedLine == solution { solutionShown?() }
                 }
-        }
-        if let comparison {
-            CompareMoves(move: comparison) {
-                played = false
-                step = ply
-                playback = UUID()
-            } yourLine: {
-                played = true
-                step = ply + 1
-                playback = nil
-            }
         }
         // An alternate mate can end a published combination early.
         let shown = solvedLine ?? solution
@@ -895,34 +900,34 @@ struct ReferenceTurn: View {
                 whyNot = question
             }.disabled(locked)
         }
-        AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
-            try analysis(at: replay)
-        }
-        .disabled(locked || playback != nil)
-        if canExplore {
-            Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
-        }
-        if review && (solved || !played || comparison != nil) {
-            PracticeSparring(playback: $playback, line: puzzle.line).disabled(locked)
+        PracticeExplore {
+            AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
+                try analysis(at: replay)
+            }
+            .disabled(locked || playback != nil)
+            if canExplore {
+                Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
+            }
+            if solved || !played || comparison != nil {
+                PracticeSparring(playback: $playback, line: puzzle.line).disabled(locked)
+            }
         }
         if retry && solvedLine == nil && solved { Text("Unscored retry · first miss kept") }
         if puzzle.retired { Text("Another move works. This position has left the set.") }
+        if invitation != nil, let reason {
+            Text(reason).foregroundStyle(Desk.muted)
+        }
+    }
+
+    @ViewBuilder private var sourceDetails: some View {
         if solution != nil, reviewLine.count > 1, let frames = board.replay(reviewLine) {
             Text(frames.map(\.san).joined(separator: "  ")).font(.headline)
-        } else if solution == nil {
-            if let best = puzzle.solution { Text("Solution · \(board.san(best))").font(.headline) }
         }
+        if solution == nil, let best = puzzle.solution { Text("Solution · \(board.san(best))").font(.headline) }
         if solution == nil, let attempt, attempt.uci != puzzle.best,
            checked?.grade != .miss, checked?.practiceFeedback != .stillWinning {
             Text("Your move · \(board.san(attempt))")
         }
-        if invitation != nil, let reason {
-            Text(reason).foregroundStyle(Desk.muted)
-        }
-        replay.controls($step, playback: $playback)
-    }
-
-    @ViewBuilder private var sourceDetails: some View {
         if invitation == nil, let reason {
             Text("Why this position").font(.headline)
             Text(reason).foregroundStyle(Desk.muted)

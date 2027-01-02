@@ -210,6 +210,35 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func recordedReplyStaysDistinctFromTheEngineLine() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Nc6 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        library.confirmImport([item])
+        let result = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
+                                verdict: "Miss", detail: "", stable: true, grade: .miss,
+                                witness: .init(discovery: "e2e4", best: ["e2e4"], played: ["g2g4", "d8h4"]))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: result, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        let view = GameReview(item: item, library: library, startPly: 3, backTitle: "Games", back: {})
+        try await mounted(view, library: library) { window in
+            let host = try #require(window.contentView)
+            await refresh(window)
+            #expect(accessiblePracticeText(host).contains("In the game · g4 Nc6"))
+            try await press(window, "Played, g4 Qh4#")
+            #expect(labels(host).contains { $0.contains("Stockfish line") })
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["h4, Black Queen"] != nil)
+            try await press(window, "Back to game")
+            #expect(labels(host).contains { $0.contains("Recorded moves") })
+            try #require(try await key(window, "\u{f703}", code: 124))
+            #expect(controls(window)["c6, Black Knight"] != nil)
+            #expect(library.practice.attempts.isEmpty)
+        }
+    }
+
     @Test(arguments: [BoardPerspective.white, .black])
     func opponentReplayFollowsTheSelectedMoveThroughTheFinalTurn(side: BoardPerspective) async throws {
         let library = Library()
@@ -255,7 +284,7 @@ struct GameWorkspaceTests {
                 #expect(controls(window)[white ? "e7, Black Pawn" : "f2, White Pawn"] != nil)
                 try await choose("Back to game")
                 #expect(controls(window)[white ? "e5, Black Pawn" : "f3, White Pawn"] != nil)
-                #expect(whyNotControl("Compare a move", in: host) == nil)
+                #expect(whyNotControl("Try another move", in: host) == nil)
                 #expect(!labels(host).contains("Save for review"))
                 try await press(window, mode)
             }
@@ -773,6 +802,38 @@ struct GameWorkspaceTests {
         try await checkBoard(settled: true)
     }
 
+    @Test(arguments: [false, true])
+    func recapKeepsDoneAndNextDateEvenWithoutARevealedLesson(dark: Bool) async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let exercise = Exercise.sample(Sample.all[0].id)
+        try #require(library.edit {
+            $0.start(items: [exercise], minutes: 0)
+            $0.daily = DailySession(minutes: 5, count: 1, samples: true, seed: 1)
+            if let set = $0.active?.observationID { $0.daily?.current = .personal(set) }
+            $0.daily?.slot = DailySlot(kind: .sample, due: false, reason: "Sample")
+            _ = $0.requestHint(for: exercise, expectedPly: 0, library: [], analyses: [:])
+        })
+        let due = try #require(library.practice.dueDate(exercise))
+        let session = try #require(library.practice.daily)
+        try #require(library.advanceToday(session, seconds: 15, finish: true))
+        let completed = try #require(library.practice.daily)
+        var closed = false
+        let recap = DailyRecap(library: library, session: completed, close: { closed = true }, shownReferences: [])
+        try await mounted(recap, library: library) { window in
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.setContentSize(NSSize(width: 860, height: 570))
+            let host = try #require(window.contentView)
+            try await host.waitForUI { accessiblePracticeText(host).contains(DailyRecap.nextReview(due)) }
+            #expect(!accessiblePracticeText(host).contains("For your next game"))
+            #expect(whyNotControl("Compare a later game", in: host) == nil)
+            let button = try #require(whyNotControl("Done", in: host))
+            #expect(window.frame.contains(try #require(button.accessibilityFrame?())))
+            try #require(try await key(window, "\r", code: 36))
+            #expect(closed && library.practice.daily == nil && library.practice.dueDate(exercise) == due)
+        }
+    }
+
     @Test func firstSyncContinuesOnlyAfterConfirmedAccountIsSaved() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -944,7 +1005,7 @@ struct GameWorkspaceTests {
             #expect(!text.contains { $0.contains("Recurring themes") || $0.contains("Due reviews passed") ||
                                      $0.contains("Unfamiliar defenses") || $0.contains("Checking moves") })
             try await press(window, "Connect Stockfish")
-            #expect(settings == .analysis)
+            #expect(settings == .resources)
         }
     }
 
@@ -1959,6 +2020,9 @@ struct GameWorkspaceTests {
             #expect(!accessiblePracticeText(host).contains("Alpha"))
             #expect(whyNotControl(spar, in: host) == nil)
             try await play("e2", to: "e4", in: window)
+            try await host.waitForUI { whyNotControl("Explore", in: host) != nil }
+            #expect(whyNotControl(spar, in: host) == nil)
+            try await press(window, "Explore")
             try await host.waitForUI { whyNotControl(spar, in: host) != nil }
             let attempts = library.practice.attempts
             #expect(attempts.map(\.score) == [.sound])
@@ -2130,6 +2194,8 @@ struct GameWorkspaceTests {
             // Keep the linked inspector accessible on macOS 15 and vary only
             // width so the board changes from height-limited to width-limited.
             window.setContentSize(NSSize(width: 1200, height: 820))
+            try await host.waitForUI { whyNotControl("Explore", in: host) != nil }
+            try await press(window, "Explore")
             try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
             let frame = try boardFrame(in: host)
             let link = try #require(whyNotControl("Analyze from here", in: host))

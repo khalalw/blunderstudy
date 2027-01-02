@@ -34,7 +34,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .replay: "Replay speed"
         case .chessnut: "Chessnut"
         case .evaluationBar: "Evaluation bar"
-        case .stockfish: "Stockfish on this Mac"
+        case .stockfish: "Stockfish connection"
         case .worker: "Private worker"
         case .automatic: "Automatic analysis"
         case .interactive: "Interactive analysis"
@@ -43,7 +43,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .confidence: "Move confidence"
         case .storage: "Storage"
         case .updates: "Updates"
-        case .installStockfish: "Stockfish"
+        case .installStockfish: "Stockfish setup"
         case .maia: "Maia-3 5M"
         case .syzygy: "Syzygy endgames"
         case .referenceGames: "Lichess reference games"
@@ -67,7 +67,7 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
         case .coordinates: ["labels ranks files numbers letters inside outside"]
         case .appearance: ["window system light dark mode theme"]
         case .replay: ["animation reduce motion moves"] + ReplaySpeed.allCases.map(\.rawValue)
-        case .stockfish: ["local engine choose executable manage trust reconnect run once disconnect forget"]
+        case .stockfish: ["local engine on this Mac status trust"]
         case .worker:
             ["remote SSH server network configuration choose change auto-reconnect",
              "connection & privacy public puzzle scans use this Mac"]
@@ -85,7 +85,8 @@ enum SettingsTopic: CaseIterable, Hashable, Identifiable {
             ["library disk space history cleanup compact delete backups files caches indexes references endgame tables tools other",
              "back up encrypted password restore export transfer move new Mac migration .blunderstudy"]
         case .updates: ["check for new versions once a day daily automatic GitHub releases"]
-        case .installStockfish: [AppPaths.includesEngines ? "included engine manage" : "install setup engine Homebrew terminal copy"]
+        case .installStockfish: ["engine check verify choose executable manage trust reconnect run once disconnect forget",
+                                 AppPaths.includesEngines ? "included" : "install Homebrew terminal copy"]
         case .maia: ["maia3 test model sparring opponent human moves Core ML repair", AppPaths.includesEngines ? "included" : "install download"]
         case .syzygy: ["tablebases tables endings download install verify local folder"]
         case .referenceGames: ["open import PGN download collections database"]

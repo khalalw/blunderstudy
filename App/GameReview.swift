@@ -272,12 +272,14 @@ struct GameReview: View {
                 }
                 Divider().frame(height: 18)
                 GameAnalysisActions(primary: !ready && !reportMode, item: item, library: library)
-                let title = library.showsOpeningNames && !report.turningPoints.isEmpty ? "Key moments" : "Game report"
+                let count = library.showsOpeningNames ? report.turningPoints.count : 0
+                let title = count > 0 ? "Game report (\(count))" : "Game report"
                 Button(reportMode ? "Move list" : title, systemImage: reportMode ? "list.bullet" : "chart.xyaxis.line") {
                     go(ply)
                     reportMode.toggle()
                 }.buttonStyle(DeskButton(primary: ready && !reportMode))
-                .help("Open the game report to review turning points, time use and decisions")
+                .help(reportMode ? "Return to the recorded moves" : "Review key moments for both sides, time use and decisions")
+                .accessibilityValue(reportMode || count == 0 ? "" : Desk.count(count, "key moment") + " for both sides")
                 .accessibilityLabel(reportMode ? "Move list" : "Game report")
             }
             // A fresh game should not pay for a second row of empty controls.
@@ -296,7 +298,8 @@ struct GameReview: View {
                             practice(plan)
                         }
                         .buttonStyle(QuietButton())
-                        .help("Try up to three decisions in a shuffled set. Your answers count toward practice.")
+                        .help("Practice up to three of your eligible decisions. Your answers count toward practice.")
+                        .accessibilityHint("A scored set of your eligible decisions")
                     }
                     if let first = choices.first {
                         Button("Next alternative (\(choices.count))") {
@@ -355,9 +358,16 @@ struct GameReview: View {
                 if !branching, library.showsOpeningNames, line == nil, game.positions[ply].smallEnding {
                     EndgameLabel(item: item, ply: ply).id(ply)
                 }
-                Divider()
+                HStack {
+                    Text(branching ? "Temporary variation" : line != nil ? "Stockfish line" : "Recorded moves")
+                        .font(.callout.weight(.semibold)).foregroundStyle(Desk.muted)
+                    Spacer()
+                    if branching || line != nil {
+                        Button("Back to game") { go(ply) }.buttonStyle(QuietButton())
+                            .help("Return to the recorded position  Esc")
+                    }
+                }
                 moveList.frame(minHeight: 84)
-                if line != nil { Button("Back to game") { line = nil } }
                 if branching, let tree {
                     VariationReplies(tree: tree) { move in self.tree?.play(move) }
                     if library.showsOpeningNames {
@@ -645,7 +655,9 @@ struct ReviewEpisode: View {
             if plan?.punishments.contains(episode.ply) == true {
                 Button("Punish my mistakes", systemImage: "arrow.uturn.forward") { punish(episode) }
                     .buttonStyle(DeskButton(wide: true))
+                    .accessibilityHint("Find your opponent’s reply for a practice score")
                     .help("Find the reply from your opponent’s side. Your answer counts toward practice.")
+                Text("Play the opponent’s reply · Scored").font(.callout).foregroundStyle(Desk.muted)
             }
         }
         EpisodeButton(library: library, episode: episode)

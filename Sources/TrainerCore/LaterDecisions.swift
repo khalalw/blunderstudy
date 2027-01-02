@@ -45,7 +45,10 @@ public struct LaterDecisions: Identifiable, Sendable {
     }
 
     static func defense(_ ledger: TransferReport, practice: Practice, through end: Date) -> Self? {
-        guard let feedback = ledger.feedback, feedback < end, !ledger.invalidated,
+        // The original ledger matched only the engine. One later move with
+        // the same search settings cannot establish a match for the totals.
+        guard ledger.method == 1 || ledger.method == 2,
+              let feedback = ledger.feedback, feedback < end, !ledger.invalidated,
               let source = ledger.source, let answer = ledger.answerID else { return nil }
         var result = Self(.material, feedback: feedback, source: source, answer: answer,
                           practice: practice, through: end)
@@ -128,5 +131,79 @@ private extension SkillBaseline {
         guard let profile, let budgets, budgets.count == 2 else { return false }
         return !row.stale && row.engine == engine && row.assessment.searchProfile == profile &&
             row.assessment.comparisonBudgets == budgets
+    }
+}
+
+/// A single example within one skill's denominator. The review may be a
+/// miss. It must belong to the same exercise and predate the game's start.
+package struct LaterComparison: Sendable {
+    package let skill: LaterDecisions
+    package let original: Attempt
+    package let review: Attempt?
+    package let later: LaterDecisions.Choice
+    package let finished: Date
+
+    init?(_ skill: LaterDecisions, practice: Practice, analyses: [String: GameAnalysis],
+          involving exercises: Set<Exercise>? = nil) {
+        guard let original = skill.original, original.score != nil, original.submitted <= skill.feedback,
+              let end = skill.source.item.game.finishedAt, end <= skill.feedback,
+              let source = analyses[skill.source.item.id]?.results[skill.source.ply], !source.stale,
+              let profile = source.assessment.searchProfile,
+              let budgets = source.assessment.comparisonBudgets, budgets.count == 2 else { return nil }
+        for choice in skill.choices where choice.grade != nil {
+            guard !Task.isCancelled else { return nil }
+            let moment = choice.moment
+            if let exercises, !exercises.contains(skill.source.id), !exercises.contains(moment.id) { continue }
+            guard let start = moment.item.game.startedAt, start > skill.feedback,
+                  let finish = moment.item.game.finishedAt,
+                  moment.position.legalMoves.count > 1,
+                  let row = analyses[moment.item.id]?.results[moment.ply], !row.stale,
+                  row.engine == source.engine, row.assessment.searchProfile == profile,
+                  row.assessment.comparisonBudgets == budgets else { continue }
+            self.skill = skill
+            self.original = original
+            self.later = choice
+            self.finished = finish
+            self.review = practice.attempts.last {
+                $0.exercise == skill.source.id && $0.wasDueReview == true && $0.puzzle?.retry != true &&
+                    $0.score != nil && $0.submitted > skill.feedback && $0.submitted < start
+            }
+            return
+        }
+        return nil
+    }
+}
+
+extension Practice {
+    /// A recap can point to a pre-existing comparison. Never treat games
+    /// played before the just-finished session as evidence of its effect.
+    package func laterComparison(for session: DailySession, games: [LibraryGame],
+                                 analyses: [String: GameAnalysis], now: Date = .now) -> LaterComparison? {
+        guard session.finished, !games.isEmpty else { return nil }
+        let ids = Set(session.results.compactMap { result -> UUID? in
+            guard result.completed, case .attempt(let id, _) = result.review else { return nil }
+            return id
+        })
+        guard !ids.isEmpty else { return nil }
+        let index = games.indexed
+        let exercises = Set(attempts.lazy.filter { ids.contains($0.id) && $0.score != nil }.map(\.exercise))
+        let pools = Set(exercises.compactMap { $0.gameID.flatMap { index[$0] }.map(MaterialPool.init) })
+        let window = DateInterval(start: .distantPast, end: now)
+        for pool in pools.sorted(by: { $0.label < $1.label }) {
+            guard !Task.isCancelled else { return nil }
+            if hasBaseline(pool) {
+                let report = TransferReport(games: games, analyses: analyses, practice: self, pool: pool, now: now)
+                if let defense = LaterDecisions.defense(report, practice: self, through: now),
+                   let example = LaterComparison(defense, practice: self, analyses: analyses, involving: exercises) {
+                    return example
+                }
+            }
+            if let checks = LaterDecisions.checks(games: games, analyses: analyses, practice: self,
+                                                  pool: pool, window: window, now: now),
+               let example = LaterComparison(checks, practice: self, analyses: analyses, involving: exercises) {
+                return example
+            }
+        }
+        return nil
     }
 }

@@ -6,6 +6,43 @@ import Testing
 
 @MainActor
 struct InsightPracticeViewTests {
+    @Test func aStaleSelectionStaysVisibleAndCannotStartPractice() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        library.confirmImport([item], analyze: false)
+        let move = game.moves[2].uci
+        let answer = Assessment(best: move, bestLine: [move], playedLine: [move], verdict: "", detail: "",
+            stable: true, grade: .sound, witness: SearchWitness(discovery: move, best: [move], played: [move]),
+            scores: MatchedScores(earlyBest: 1100, earlyPlayed: 1100, best: 1100, played: 1100, agreed: true))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: answer, engine: "Fixture", checked: .now), at: 2, in: item)
+        library.checkpoint([job])
+        let moment = GameMoment(item: item, ply: 2)
+        func view(_ revision: Int) -> some View {
+            InsightPracticeButton(library: library, moments: [moment])
+                .environment(\.reportRevision, revision).environment(\.accessibilityEnabled, true)
+        }
+        let host = NSHostingView(rootView: view(library.changeNumber))
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 260, height: 120),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let start = "Practice 1 position"
+        try await host.waitForUI { whyNotControl(start, in: host) != nil }
+        let prior = try #require(whyNotControl(start, in: host))
+        try #require(library.edit { $0.scheduleReview(moment.id, days: 7) })
+        try await host.waitForUI { whyNotControl("Checking eligible positions", in: host) != nil }
+        #expect(whyNotControl(start, in: host) == nil)
+        _ = prior.accessibilityPerformPress?()
+        #expect(library.practice.active == nil)
+        host.rootView = view(library.changeNumber)
+        try await host.waitForUI { whyNotControl("Why no positions are ready", in: host) != nil }
+        #expect(whyNotControl(start, in: host) == nil)
+    }
+
     @Test(arguments: [false, true])
     func compareStartsPracticeOnlyFromTheSelectedSampleOrPeriod(trends: Bool) async throws {
         _ = NSApplication.shared

@@ -308,7 +308,7 @@ struct StudyLineOptions: View {
             }
         }
         if let drill {
-            Text("\(Desk.count(drill.decisions.count, "decision")) · All selected replies count for recall.")
+            Text("\(Desk.count(drill.decisions.count, "decision")) · Rehearsal is unscored. Schedule reviews to recall any selected reply.")
                 .font(.callout).foregroundStyle(Desk.muted)
             HStack {
                 Button("Rehearse") { running = drill }.buttonStyle(DeskButton(wide: true))

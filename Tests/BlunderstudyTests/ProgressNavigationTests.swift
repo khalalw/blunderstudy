@@ -6,6 +6,202 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct ProgressNavigationTests {
+    @Test func recapComparisonRefreshesAfterReviewingTheLaterGame() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let feedback = Date.now.addingTimeInterval(-86_400)
+        let profile = AnalysisProfile(.quick)
+        let budgets = [40_000, 120_000]
+
+        func synced(_ moves: String, id: Int, end: Date) throws -> LibraryGame {
+            let link = "https://www.chess.com/game/live/\(id)"
+            let text = """
+            [Link "\(link)"]
+            [White "Student"]
+            [Black "Opponent"]
+            [TimeControl "600+5"]
+
+            \(moves) 1-0
+            """
+            var game = try #require(PGN.parse(Data(text.utf8)).games.first)
+            let epoch = Int(end.timeIntervalSince1970)
+            let archive = ChessArchiveRecord(url: link, uuid: nil, white: .init(username: "Student", result: "win"),
+                black: .init(username: "Opponent", result: "resigned"), rules: "chess", time_control: "600+5",
+                rated: true, time_class: "rapid", end_time: epoch, start_time: epoch - 600, fen: nil,
+                status: nil, game_status: nil)
+            game.archive = archive
+            game.sync = SyncLink(archive: archive, raw: game.raw, received: end, hasFile: false)
+            return LibraryGame(game: game, side: .white, imported: end)
+        }
+        func analysis(_ game: LibraryGame, ply: Int, sound: Bool) throws -> GameAnalysis {
+            var job = GameAnalysis(game)
+            let played = game.game.moves[ply].uci
+            let best = sound ? played : "c1d2"
+            let result = Assessment(best: best, bestLine: [best], playedLine: [played], verdict: "", detail: "",
+                stable: true, grade: sound ? .sound : .miss, material: MaterialReview([], .clear, ""),
+                witness: SearchWitness(discovery: best, best: [best], played: [played]),
+                searchProfile: profile, comparisonBudgets: budgets)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: game.imported), at: ply, in: game)
+            return job
+        }
+
+        let first = try synced("1.d4 e6 2.c4 Bb4+ 3.Qd2", id: 1, end: feedback.addingTimeInterval(-3600))
+        let later = try synced("1.d4 e6 2.c4 d5 3.e3 Bb4+ 4.Qd2", id: 2, end: feedback.addingTimeInterval(3600))
+        library.confirmImport([first, later])
+        let original = try analysis(first, ply: 4, sound: false)
+        library.checkpoint([original, try analysis(later, ply: 6, sound: false)])
+        let attempt = Attempt(id: UUID(), exercise: .game(first.id, 4), submitted: feedback, uci: "d1d2",
+                              san: "Qd2", assessment: original.results[4]?.assessment)
+        var session = DailySession(minutes: 5, count: 1, samples: false, seed: 1)
+        session.finished = true
+        session.results = [DailyResult(kind: .decision, due: false, reason: "", seconds: 9, completed: true,
+                                       review: .attempt(attempt.id, nil))]
+        try #require(library.edit {
+            $0.daily = session
+            $0.attempts = [attempt]
+            $0.skillBaselines = [SkillBaseline(pool: MaterialPool(first), skills: [.skill(.check)],
+                source: .personal(attempt.exercise, attempt.id), feedback: feedback, policy: SkillBaseline.method,
+                detector: MaterialReview.version, rules: ReviewedMove.rulesVersion, engine: "Fixture",
+                profile: profile, budgets: budgets, games: [first.id])]
+        })
+        let workspace = WorkspaceNavigation()
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1040, height: 700),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: LaterDecisionLink(library: library, session: session)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceHost(workspace)
+            .environment(LocalEngine()).environment(library).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func press(_ label: String) async throws {
+            try await host.waitForUI { whyNotControl(label, in: host) != nil }
+            try #require(whyNotControl(label, in: host)?.accessibilityPerformPress?() == true)
+        }
+        try await press("Compare a later game")
+        try await host.waitForUI { accessiblePracticeText(host).contains("Sound replies in 0 of 1") }
+        try await press("Later game")
+        try await host.waitForUI { whyNotControl("Back to Comparison", in: host) != nil }
+        library.checkpoint([try analysis(later, ply: 6, sound: true)])
+        try await press("Back to Comparison")
+        try await host.waitForUI { accessiblePracticeText(host).contains("Sound replies in 1 of 1") }
+        try await press("Later game")
+        try await host.waitForUI { whyNotControl("Back to Comparison", in: host) != nil }
+        try #require(library.edit { $0.toggleFinding(.skill(.check), at: .game(later.id, 6)) })
+        try await press("Back to Comparison")
+        try await host.waitForUI { accessiblePracticeText(host).contains("This comparison is no longer available.") }
+        #expect(whyNotControl("Later game", in: host) == nil)
+        try await press("Back to Session summary")
+        try await host.waitForUI { workspace.isEmpty }
+        #expect(whyNotControl("Compare a later game", in: host) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func delayedPuzzleResultsKeepDashboardSelection(openReport: Bool) async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("library.sqlite"))
+        _ = try importTimedGame(into: library)
+        let workspace = WorkspaceNavigation()
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        var page = ProgressPage(library: library, store: store)
+        var gate: CheckedContinuation<Void, Never>?
+        var returned = false
+        page.hasExampleResults = { _ in
+            await withCheckedContinuation { gate = $0 }
+            returned = true
+            return true
+        }
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: page.workspaceHost(workspace)
+            .environment(LocalEngine()).environment(library).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { gate?.resume(); window.contentView = nil }
+        let report = "Full report for attacked pieces"
+        try await host.waitForUI { gate != nil && whyNotControl(report, in: host) != nil }
+        if openReport {
+            try #require(whyNotControl(report, in: host)?.accessibilityPerformPress?() == true)
+            try await host.waitForUI { whyNotControl("Back to Dashboard", in: host) != nil }
+        } else {
+            let option = try #require(host.visibleControls { $0.hasPrefix("Uncertain ·") }.first)
+            try #require(option.accessibilityPerformPress?() == true)
+            host.refreshHost()
+            await Task.yield()
+        }
+        gate?.resume()
+        gate = nil
+        try await host.waitForUI { returned }
+        await Task.yield()
+        host.refreshHost()
+        if openReport {
+            #expect(!workspace.isEmpty)
+            try #require(whyNotControl("Back to Dashboard", in: host)?.accessibilityPerformPress?() == true)
+        }
+        try await host.waitForUI { workspace.isEmpty && whyNotControl(report, in: host) != nil }
+        #expect(whyNotControl("Dashboard", in: host)?.isAccessibilitySelected?() == true)
+    }
+
+    @Test func opponentRepliesOpenHistoryInsteadOfPersonalReports() async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try importTimedGame(into: library)
+        let result = Assessment(best: "d8h4", bestLine: ["d8h4"], playedLine: ["d8h4"],
+                                verdict: "Best", detail: "", stable: true, grade: .sound)
+        let answer = Attempt(id: UUID(), exercise: .punish(game.id, 2), submitted: .now,
+                             uci: "d8h4", san: "Qh4#", assessment: result)
+        try #require(library.edit { $0.attempts = [answer] })
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 960, height: 660),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: ProgressPage(library: library)
+            .environment(LocalEngine()).environment(library).environment(\.accessibilityEnabled, true))
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { whyNotControl("Practice history", in: host)?.isAccessibilitySelected?() == true }
+    }
+
+    @Test func oneUnfamiliarAttemptOpensTrainingReviewWithoutGames() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = Library()
+        await library.open(file: folder.appendingPathComponent("library.sqlite"))
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"), includeStarters: true)
+        let history = try ReferenceExposure(games: [], practice: Practice())
+        let visit = try #require(try await store.invite(nil, focus: nil, excluding: history,
+            source: .lichess, range: 1000...1600))
+        try #require(try await store.playExample(visit, at: 0, move: nil) == .missed)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: ProgressPage(library: library, store: store)
+            .environment(LocalEngine()).environment(library).environment(\.accessibilityEnabled, true))
+        host.sizingOptions = []
+        window.contentView = host
+        // The scores live in a lazy grid inside the report's scroll area.
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        let tally = "\(visit.skill.rawValue), 0 of 1 solved"
+        // Short labels such as Pin fit between the standard hit-test columns.
+        func showsTally() -> Bool {
+            for y in stride(from: CGFloat(4), to: host.bounds.height, by: 8) {
+                let point = window.convertPoint(toScreen: host.convert(CGPoint(x: 44, y: y), to: nil))
+                if let hit = host.accessibilityHitTest(point) as AnyObject?, hit.accessibilityLabel?() == tally { return true }
+            }
+            return whyNotControl(tally, in: host) != nil
+        }
+        try await host.waitForUI { whyNotControl("Reports", in: host)?.isAccessibilitySelected?() == true }
+        try await host.waitForUI { showsTally() }
+        try #require(whyNotControl("Practice history", in: host)?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("Training review", in: host) != nil }
+        try #require(whyNotControl("Training review", in: host)?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { showsTally() }
+        try #require(whyNotControl("Open Dashboard", in: host)?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("Import games…", in: host) != nil }
+        #expect(library.games.isEmpty && library.practice.attempts.isEmpty)
+    }
+
     @Test(arguments: [BoardPerspective.white, .black])
     func openingGamesShowGradesOnlyForOurMoves(side: BoardPerspective) throws {
         let game = try #require(PGN.parse(Data("[Result \"0-1\"]\n\n1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
@@ -156,9 +352,7 @@ struct ProgressNavigationTests {
             try await press("Findings")
             try await press("Back to Dashboard")
         } else {
-            // A new library starts on the empty Decisions page.
-            _ = try await require("No moves recorded yet")
-            try await press("Dashboard")
+            // A new library starts with coverage and a route to import.
             _ = try await require("No completed games")
             _ = try await require("Import games…")
             try await press("Openings")
@@ -176,7 +370,8 @@ struct ProgressNavigationTests {
         try await select("Decisions")
         try await press("Reports")
         if withGames {
-            _ = try await require("No dated games in this period. Try a different week or month.")
+            _ = try await require("No games with a confirmed finish time in this period. Use All time to include games with a date only.")
+            _ = try await require("Dashboard · All time")
             _ = try await require("Weekly training review")
             try await select("In later games")
             _ = try await require("In later games · Experimental")

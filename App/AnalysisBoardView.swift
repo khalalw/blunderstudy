@@ -209,14 +209,6 @@ struct AnalysisBoardView: View {
                 }
             } inspector: {
                 VStack(alignment: .leading, spacing: 8) {
-                    if perspective != nil {
-                        HStack {
-                            back
-                            Spacer()
-                            CopyFEN(position: tree.position).buttonStyle(DeskButton())
-                        }
-                        navigation(moves)
-                    }
                     HStack {
                         Text(tree.turnStatus).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
@@ -236,7 +228,30 @@ struct AnalysisBoardView: View {
                         AnalysisMoveIdea(before: before, move: move)
                     }
                     moveList(moves)
-                    ThreatControls()
+                    if perspective == nil { ThreatControls() }
+                }
+            } header: {
+                if perspective != nil {
+                    VStack(spacing: 8) {
+                        HStack {
+                            back
+                            Spacer()
+                            CopyFEN(position: tree.position).buttonStyle(DeskButton())
+                        }
+                        navigation(moves)
+                    }.padding(.top, 14)
+                }
+            } footer: {
+                if perspective != nil {
+                    // Keep the toggle reachable while the move list scrolls.
+                    // Long inspections still need room for the board controls.
+                    ViewThatFits(in: .vertical) {
+                        ThreatControls().fixedSize(horizontal: false, vertical: true)
+                        ScrollView { ThreatControls() }.frame(height: 220)
+                    }
+                    .frame(maxHeight: 220, alignment: .bottom)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 14)
                 }
             }
             .threatReview(tree.position, previous: tree.history.boards.dropLast().last, access: threatAccess)

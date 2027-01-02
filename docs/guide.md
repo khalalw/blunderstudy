@@ -13,7 +13,7 @@
 | ⌘7 | [Puzzles](#practice-by-skill) | Solve a mix or focus on one skill. |
 | ⌘8 | [Choose practice](#choose-practice) | Revisit a mistake, train a skill or open saved reviews. |
 
-Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. **⌘,** opens Settings. Use **⌘F** to find a setting.
+Press **⌘K** to search commands, including **Training review**, **Insights**, **Repertoire**, **Endgame Lab** and **Saved reviews**. These commands also appear in **Navigate**. Select one with ↑ or ↓ and press Return. **⌘,** opens Settings. Use **⌘F** to find a setting.
 
 ## First session
 
@@ -27,7 +27,7 @@ The daily update checkbox starts on. Change it with **⌘U**. Trying the example
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
 3. Hold a piece to see legal moves. Dots mark quiet moves and shaded corners mark captures. By default, click the piece and destination or drag between them. You can [choose one method](#customize-the-board). For promotion, choose a piece or press **Q**, **R**, **B** or **N**. Escape cancels a selection or promotion.
 4. Watch the piece you moved. A white ✓ in a green circle stays for 300 milliseconds before the opponent replies. On the final correct move it stays until you advance, even if you pause and resume. A white × in a red circle marks a miss for 300 milliseconds while the sidebar stays in place. The piece slides back and any captured piece reappears. With Reduce Motion on or replay speed set to **Off**, the board resets in one step.
-5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. The recap gives you one idea to take into your next game and shows the earliest scheduled review from the session, when available. Choose **Worth revisiting** to replay a position, or expand **Why these positions?** to see how it was picked.
+5. Choose **Next**, press **⌘P** to pause or choose **End session**. Return on Today reopens a saved session or summary after a restart. The recap separates decisions from your games, due reviews, unfamiliar puzzles and saved lines. It shows a question based on a disclosed lesson when one is available, plus the next scheduled return if there is one. Choose **Replay** to revisit a position, or expand **Why these positions?** to see how it was picked.
 
 ### Read the feedback
 
@@ -52,7 +52,7 @@ Choose **Show reply** to revisit your miss without revealing the solution. An ar
 
 </details>
 
-After solving or choosing **Show solution**, step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
+After a miss, **Show solution** opens at the decision to compare. Step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
 
 Choose **Practice similar positions** after solving or revealing a decision from your games. When there’s a match, play up to three shuffled positions from other games on screen. You may have played well in some of them. Solve each one or choose **Show solution** to see **Compare positions**. The two boards show what changed and what you played in each game. **Escape** takes you back one step.
 
@@ -68,7 +68,7 @@ After you finish a puzzle from your games or choose **Show solution**, **From yo
 
 After solving or revealing a solution, choose **Play this out against Maia** to start a separate local game at the original decision. You can choose a level, switch sides or change opponents. **Back to feedback** or Escape closes setup. Finishing the game returns to the same feedback. Your practice result and review date stay the same.
 
-Once the solution is visible in Today, Puzzles or a finished game report, choose **Compare a move** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
+Once the solution is visible in Today, Puzzles or a finished game report, choose **Try another move…** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
 
 ![Compare a move with Show threats on. The explanation and pink reply arrow show how cxd5 allows Rxc1#. The threat list labels the capture Checkmate.](images/why-not-threats.png)
 
@@ -96,7 +96,7 @@ Verified personal misses normally return the next day. If you solve a game mista
 
 ## Practice by skill
 
-In **Puzzles**, press Return for **Start mix** across your games, Lichess and scanned collections. To narrow the selection, open **Focused practice**.
+In **Puzzles**, **Mix everything** draws from your games, Lichess and scanned collections. Press Return for **Start mix** or select a different mode. Return starts the selected mode when it’s available.
 
 - In **By skill → Match options**, pick a source or enable **Multi-move only**. Choose **Hanging pieces** to take an opponent’s loose piece or **Attacked pieces** to save your own. **Next puzzle** keeps the filters.
 - **Match my misses** checks your last 60 eligible games against people. It compares each skill with your other moves in similar games. A skill needs at least 10 chances, 4 misses across at least 3 games and a miss in your last 20 eligible games. A skill only gets priority if you miss it more often than usual and the difference is unlikely to be due to chance. Skills that cost you more win chance get priority. If none qualify, you get a varied mix.
@@ -109,7 +109,7 @@ While you review an answer, Blunderstudy can prepare the next position. Choose *
 
 First attempts adjust difficulty within the range in **Settings → Training**. Widen it to use more of the 1,966 included puzzles. For more, download the database from **Settings → Resources → Lichess puzzles**.
 
-In **Puzzles → By skill → Match options → Lichess → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. The app checks that the published moves are legal. Import, practice and **Show reply** work offline without Stockfish. Choose **Settings → Training → Target per skill** to set how many puzzles Stockfish should prepare. Choose **Custom** to adjust each target with the arrow keys. Turning preparation off keeps saved puzzles available.
+In **Puzzles → By skill → Puzzle sources → Import or resume**, select the downloaded `.csv.zst` file or a plain `.csv`. Compressed imports need temporary disk space for the expanded CSV, up to 4 GiB. Resume with the same export and range in either format. Reimport after widening the range. The app checks that the published moves are legal. Import, practice and **Show reply** work offline without Stockfish. Choose **Settings → Training → Target per skill** to set how many puzzles Stockfish should prepare. Choose **Custom** to adjust each target with the arrow keys. Turning preparation off keeps saved puzzles available.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/reserve-settings-dark-after.png">
@@ -185,11 +185,11 @@ Personal puzzle checks wait for the ten newest queued games, reports and manual 
 
 If an unanswered practice turn still needs an older evaluation, the queue skips that move and works on the others. It picks the move up again when the answer is graded.
 
-Open **Key moments** or **Game report**. Games and Today count the same mistakes by both sides that appear in **Key moments**. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
+Open **Game report**. Its count is the number of **Key moments** for both sides. **Practice this game** counts only your eligible decisions, up to three. Each row shows the move’s label, such as **Blunder**, or **Mistake** if there’s no label. A move with no agreed score still appears in the list and leaves a gap in the graph.
 
 **Missed win** means both checks found a winning advantage that slipped to an equal or worse position. This is an engine estimate. **Missed mate** identifies a missed checkmate. **Missed draw** needs a concrete drawing resource, such as a legal draw claim or a tablebase result. A broader **Missed opportunity** can mean you could have punished an earlier mistake. These descriptions leave your practice grades unchanged.
 
-Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. The game may have continued differently. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** or Escape to return to the selected move. Your pieces stay at the bottom. The evaluation beside the lines is from White’s perspective.
+Select a move by either side to read what it did. In the move list or report, select **Played** to replay the game move followed by Stockfish’s suggested continuation. If the reply differed, **In the game** shows the two recorded moves. **Best** starts with the engine’s alternative. If the move was best, the two lines share a row and **Next best** may be available. Use ← and → to step through the line and **Back to game** or Escape to return to the selected move. Your pieces stay at the bottom. The evaluations beside Stockfish lines in Games and Analyze are from White’s perspective. The report graph shows your expected score.
 
 Choose **Check** or **Recheck** in the move list for a fresh local comparison of that move. Only your own moves count toward personal practice and statistics.
 
@@ -233,7 +233,7 @@ Use the circular arrow to recheck a move. If a report is running for that game, 
 
 ### Free analysis
 
-**Show threats** remembers your choice across Analyze, game reports, Compare a move and practice feedback. In practice, it appears below the explanation when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
+**Show threats** remembers your choice across Analyze, game reports, **Try another move…** and practice feedback. In practice, open **Explore** for threats, analysis and sparring when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
 
 Arrows and rings appear together once the pieces settle. A rose ring with a dot marks a new threat. A plain gold ring marks an existing one. For en passant, the ring marks the pawn that can be taken and the arrow points to the empty landing square.
 
@@ -362,11 +362,11 @@ In **Reference games → Position**, start with **Local** or choose **Masters**,
 - **Practice from Insights** starts a shuffled set of up to five positions from your selection. For example, choose **Compare → Two samples**, select B, turn on **Misses only**, then choose **Practice**. The number on the button is the size of the set. Without a misses filter, a set may include sound choices.
   - In **Time**, select a clock range. In **Conversion**, select a question. In **Tactics**, practice your reply to an opponent’s mistake or your own move before their reply. In **Opening stats**, practice your decisions in the selected opening and color. In **Trends**, choose a period and a move measure. In **Game flow**, practice the confirmed moves in **Better, no win**, **Lost edges** or **Middlegame choices**. Held and unknown games have no confirmed move to practice.
   - Each set uses a different game and board for each position. Only eligible moves with a verified answer can appear. A disputed position, a reserved board or a review due later stays out. If no positions are ready, you can still review the examples. Starting a set leaves your previous attempts and due dates intact. **Skip position** moves on without adding a position from outside the selection.
-- **Practice history** separates decisions and endings. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → … → Confidence**.
-- Open **Reports → Training review** to look back over a calendar week or month. Choose a group of games and use the arrows to change periods. **Today** returns to the current period.
+- **Practice history** separates decisions and endings. Choose **Training review** to see unfamiliar puzzles. Before you add games, this shows all-time first attempts with hints counted as misses. Once you have games, the weekly and monthly summaries count unaided first attempts. To compare confidence with outcomes, enable **Settings → Training → Move confidence → Edit rates**. Answer before feedback or skip with Escape. Check **Reports → … → Confidence**.
+- Open **Reports → Training review** to look back over a calendar week or month. Choose a group of games and use the arrows to change periods. Games with just a PGN date and no confirmed finish time are available in **Dashboard · All time**. **Today** returns to the current period.
   - **First tries** counts graded, unaided answers to new positions from your games. **Due reviews** counts graded returns to scheduled positions, with hints counted as misses. Open **Practice** to revisit an answer. Early returns and retries stay out of both counts.
   - **Unfamiliar puzzles** counts first attempts without hints across all groups. Published puzzles use the published solution. A first miss stays a miss even if you solve the puzzle on a retry.
-  - **In later games** links the original exercise to new decisions about attacked pieces or getting out of check. Open **Original exercise**, then select a move from a later game. If you passed a scheduled review, you can see how often you missed a similar decision in games that started afterward.
+  - When a match is available, the summary shows the original feedback, any qualifying review and one later decision. An example cannot establish the effect of practice. **In later games** links the original exercise to new decisions about attacked pieces or getting out of check. Open **Original exercise**, then select a move from a later game. If you passed a scheduled review, you can see how often you missed a similar decision in games that started afterward.
   - Each skill starts with its own graded feedback. Only synced rated rapid or blitz games on the same site, account and exact clock qualify. A game must start after feedback and finish within 90 days. Forced replies to check, familiar boards and disputed decisions stay out. The same position can involve both skills.
   - **Practice next** offers up to five eligible moves. It starts with misses after a passed review, then looks for a recurring theme or other moves you missed. If a position isn’t ready for practice, choose **Review a move**.
   - **… → Transfer · Experimental** compares attacked-piece defense before and after feedback. It shows repeats separately and needs a full 90 days of follow-up for a range. These examples and counts can’t tell you whether practice caused a change.
@@ -406,13 +406,13 @@ For [hardware check alerts](architecture.md#chessnut-sound) in local Sparring, c
 
 ## Resources
 
-Open **Settings → Resources** to check installed tools. Choose **Refresh** after installing one.
+Open **Settings → Resources** to check installed tools. Expand **Stockfish** to manage the connection. Use **Settings → Analysis** for automatic and interactive analysis settings. Choose **Refresh** after installing one.
 
 ### Stockfish
 
 The downloaded app verifies and connects the included Stockfish on launch unless you saved another copy or disconnected. **Settings → Resources** shows the engine name and **Included**. If verification fails, reinstall Blunderstudy or choose another trusted copy.
 
-Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. When game analysis is idle, it can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Compare a move** keep using your regular engine.
+Full Stockfish chooses the saved solution for puzzles from your games. Playing that move gets immediate credit. For a new move, **Stockfish 19 SmallNet** uses a smaller neural network to compare your answer with the saved move locally. When game analysis is idle, it can start scoring the saved move while you think. A good alternative earns credit and leaves the solution unchanged. The original attempt identifies the checker when you review the result. SmallNet can disagree with full Stockfish in subtle positions. If it is unavailable, the connected Stockfish handles the check. Game analysis, puzzle creation and **Try another move…** keep using your regular engine.
 
 Use **Settings → Analysis → Manage** to disconnect or switch engines. Blunderstudy remembers a disconnect. **Use included Stockfish** restores automatic connection and follows app updates. It replaces a saved engine choice only after verification. If you use a private worker, enable it again separately.
 

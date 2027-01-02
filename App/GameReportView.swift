@@ -112,13 +112,19 @@ struct ReviewLines: View {
         let same = result.best == result.playedLine.first
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Engine lines")
+                Text("Stockfish lines")
                 Spacer()
                 if let change = result.replayComparison(mover: mover) {
-                    Text("White \(change)").monospacedDigit()
+                    Text("White’s score \(change)").monospacedDigit()
                         .accessibilityLabel("White evaluation \(change)")
                 }
             }.font(Desk.caption).foregroundStyle(.secondary)
+            let reply = index + 1
+            if item.game.moves.indices.contains(reply), result.playedLine.count > 1,
+               item.game.moves[reply].uci != result.playedLine[1] {
+                Text("In the game · \(item.game.san[index]) \(item.game.san[reply])")
+                    .font(.callout.weight(.medium))
+            }
             row(same ? "Played · best" : "Played", moves: result.playedLine)
                 .help("The move from the game followed by Stockfish’s suggested continuation")
             if !same {
@@ -154,7 +160,8 @@ struct ReviewLines: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(title), \(san)")
-            .accessibilityHint("Replay this engine line using the arrow keys")
+            .accessibilityHint(moves == review.assessment.playedLine ?
+                "Game move followed by Stockfish’s suggested replies" : "Replay this alternative from Stockfish")
             .accessibilityAddTraits(line == moves ? .isSelected : [])
         }
     }
@@ -189,7 +196,9 @@ struct GameReportView: View {
             HStack {
                 Text("Game report").font(.headline)
                 Spacer()
-                Text("\(report.measured) / \(game.moves.count) scored").monospacedDigit().foregroundStyle(.secondary)
+                if library.showsOpeningNames {
+                    Text("\(report.measured) / \(game.moves.count) scored").monospacedDigit().foregroundStyle(.secondary)
+                }
             }
             if !library.showsOpeningNames {
                 HiddenOpening(library: library)
@@ -258,8 +267,9 @@ struct GameReportView: View {
                     line = nil
                     blind = mistakes
                 }
-                .buttonStyle(DeskButton(primary: true, wide: true))
+                .buttonStyle(DeskButton(primary: plan?.decisions.isEmpty != false, wide: true))
                 .disabled(request != nil)
+                .accessibilityHint("Replay your mistakes without a score")
             }
             ScoreGraph(points: graph.points, provisional: graph.provisional, phases: phaseMarkers,
                        ply: ply, go: go, selectBoard: selectBoard)
@@ -308,11 +318,13 @@ struct GameReportView: View {
                         }
                         let manual = library.practice.dueDate(.game(item.id, index)) != nil
                         if myMistake || item.automaticPractice || manual, report.canPractice(index, item: item) {
-                            Button("Retry blind") {
+                            Button("Retry blind · Unscored") {
                                 request = nil
                                 line = nil
                                 blind = [index]
                             }.buttonStyle(DeskButton(wide: true))
+                            .accessibilityLabel("Retry blind")
+                            .accessibilityHint("Unscored. Keeps your review date.")
                         }
                     } else {
                         Text("Select a move on the graph or use ← and → to replay.").foregroundStyle(.secondary)
@@ -325,7 +337,9 @@ struct GameReportView: View {
                             Button(moveLabel(index)) { selectBoard(index + 1) }.buttonStyle(.plain)
                         }
                     }
-                    Text("Key moments (\(report.turningPoints.count))").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("Key moments (\(report.turningPoints.count)) · Both sides")
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                        .help("Practice draws only from your eligible decisions.")
                     if report.turningPoints.isEmpty {
                         Text("No mistakes found in the moves checked so far.").foregroundStyle(.secondary)
                     }

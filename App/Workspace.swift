@@ -438,7 +438,7 @@ struct WorkspaceStatus: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            AnalysisSettingsLink {
+            AnalysisSettingsLink(topic: engine.url == nil ? .installStockfish : .stockfish) {
                 HStack(spacing: 6) {
                     Circle().fill(engine.name == nil ? Color.secondary : Color.green).frame(width: 7, height: 7)
                     Text(engine.name ?? (connection?.checking == true ? "Checking Stockfish…" : "Stockfish disconnected"))

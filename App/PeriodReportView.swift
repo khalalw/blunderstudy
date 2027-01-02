@@ -52,6 +52,8 @@ private struct ConfidenceReport: View {
 struct PeriodReportView: View {
     let library: Library
     let pool: MaterialPool
+    var store = ReferencePuzzleStore.shared
+    var showDashboard: (() -> Void)?
     @Environment(LocalEngine.self) private var engine
     @Environment(\.analysisHold) private var hold
     @State private var period = ReportPeriod.week
@@ -79,13 +81,13 @@ struct PeriodReportView: View {
             }
             ReportSnapshot(revision: library.changeNumber, filter: Load(window: window, pool: pool),
                            loading: "Checking this period…") {
-                [games = library.games, analyses = library.analyses, practice = library.practice, temporary = library.temporary, pool, window] in
+                [games = library.games, analyses = library.analyses, practice = library.practice, temporary = library.temporary, pool, window, store] in
                 let items = games.filter { item in
                     MaterialPool(item) == pool && item.game.playedAt.map { $0 >= window.start && $0 < window.end } == true
                 }
                 let exact = await EndgameTables.shared.confirmedChoices(items: items, analyses: analyses)
                 let now = Date.now
-                let examples = temporary ? nil : try? ReferencePuzzleStore.shared.exampleResults(in: window, now: now)
+                let examples = temporary ? nil : try? store.exampleResults(in: window, now: now)
                 let report = PeriodReport(games: games, analyses: analyses, practice: practice, pool: pool, window: window,
                                           now: now, confirmedEndings: exact)
                 return (report, examples)
@@ -143,7 +145,11 @@ struct PeriodReportView: View {
             HStack {
                 Text("\(Desk.count(report.games.count, "game"))  ·  \(report.skills.checked) of \(report.skills.total) moves checked  ·  \(report.skills.disputed) disputed")
                 Spacer()
-                if report.undated > 0 { Text("\(Desk.count(report.undated, "undated game")) excluded") }
+                if report.undated > 0 {
+                    Text(report.undated == 1 ? "1 game lacks a confirmed finish time" :
+                         "\(report.undated) games lack a confirmed finish time")
+                    if let showDashboard { Button("Dashboard · All time", action: showDashboard).buttonStyle(.link) }
+                }
             }.font(.callout).foregroundStyle(Desk.muted)
         }
     }
@@ -163,7 +169,7 @@ struct PeriodReportView: View {
             tally("Unfamiliar puzzles", sound: puzzles?.reduce(0) { $0 + $1.solved } ?? 0,
                   total: puzzles?.reduce(0) { $0 + $1.attempted } ?? 0,
                   detail: examples == nil ? "Results unavailable" :
-                    examples?.unreadable != 0 ? "Results incomplete" : "Solved · All groups")
+                    examples?.unreadable != 0 ? "All groups · Incomplete" : "Solved unaided · All groups")
         }
         if let next = report.nextPractice, let first = next.moments.first {
             HStack {
@@ -209,7 +215,11 @@ struct PeriodReportView: View {
     @ViewBuilder private func analysisStatus(_ data: PeriodReport) -> some View {
         let games = data.games.count == 1 ? "this game" : "these \(data.games.count) games"
         if data.games.isEmpty {
-            Text("No dated games in this period. Try a different week or month.")
+            if data.undated > 0 {
+                Text("No games with a confirmed finish time in this period. Use All time to include games with a date only.")
+            } else {
+                Text("No completed games in this period. Try a different week or month.")
+            }
         } else if data.skills.total == 0 {
             Text("You made no moves in \(games).")
         } else if engine.url == nil {
@@ -293,8 +303,10 @@ struct PeriodReportView: View {
         if report.transfer.invalidated {
             Text("The original defense is disputed or no longer verifiable.")
         }
-        if report.later.isEmpty {
-            Text("Practice a defense or a reply to check from synced rated rapid or blitz games. After feedback, look here for similar decisions in your next 90 days of play.")
+        if !details, let example = report.comparison {
+            LaterDecisionExample(example: example, attempt: $attempt, game: $selected)
+        } else if report.later.isEmpty {
+            Text("Comparisons need a graded defense or reply to check from synced rated rapid or blitz games. Later games must match the account, site, clock and analysis settings within 90 days of feedback.")
                 .foregroundStyle(Desk.muted)
         } else {
             ForEach(report.later) { skill in
@@ -315,7 +327,7 @@ struct PeriodReportView: View {
                              "You protected the piece in \(skill.sound) of \(skill.graded) new positions." :
                              "You found a sound reply in \(skill.sound) of \(skill.graded) new positions.")
                     } else {
-                        Text("No graded choices in new positions during this period.")
+                        Text("No graded choices in new positions during this period. \(skill.repeats) repeats · \(skill.excluded) excluded · \(skill.choices.count) unresolved.")
                     }
                     if let recall = skill.recall, !skill.missesAfterRecall.isEmpty {
                         let count = Desk.count(Set(skill.missesAfterRecall.map { $0.item.id }).count, "game")
@@ -362,5 +374,119 @@ struct PeriodReportView: View {
                 Image(systemName: "chevron.right").foregroundStyle(.secondary)
             }.padding(.vertical, 7).contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// One skill and one period. Never combine the two opportunity sets.
+private struct LaterDecisionExample: View {
+    let example: LaterComparison
+    @Binding var attempt: Attempt?
+    @Binding var game: GameMoment?
+
+    var body: some View {
+        let skill = example.skill
+        let defense = skill.id == .material
+        let moment = example.later.moment
+        let outcome = defense ? (example.later.grade == .sound ? "Protected" : "Left exposed") :
+            (example.later.grade == .sound ? "Sound reply" : "Missed")
+        VStack(alignment: .leading, spacing: 9) {
+            Text(skill.id.title).font(.headline)
+            Text(MaterialPool(moment.item).label).font(.callout).foregroundStyle(Desk.muted)
+            step("First feedback", date: skill.feedback, value: answer(example.original)) {
+                attempt = example.original
+            }
+            if let review = example.review {
+                step("Due review", date: review.submitted, value: answer(review)) { attempt = review }
+            }
+            step("Later game", date: example.finished, value: "\(moment.san) · \(outcome)") { game = moment }
+            Text(defense ? "Protected the piece in \(skill.sound) of \(skill.graded) graded new positions." :
+                 "Sound replies in \(skill.sound) of \(skill.graded) graded new positions.")
+            Text("\(skill.complete) of \(skill.games) games fully checked · \(skill.repeats) repeats · \(skill.excluded) excluded · \(skill.choices.count - skill.graded) unresolved")
+                .font(.callout).foregroundStyle(Desk.muted)
+            Text("A review tests the same position. A different game can’t show whether practice helped.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        }.deskPanel(14)
+    }
+
+    private func answer(_ attempt: Attempt) -> String {
+        if attempt.hint != nil { return "Hint used · Missed" }
+        return attempt.san + (attempt.score == .sound ? " · Sound" : " · Missed")
+    }
+
+    private func step(_ title: String, date: Date, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.headline)
+                Text(date, format: .dateTime.month().day().year().hour().minute()).foregroundStyle(Desk.muted)
+                Spacer()
+                Text(value)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }.padding(.vertical, 4).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct LaterDecisionLink: View {
+    let library: Library
+    let session: DailySession
+    @State private var ready: (revision: Int, example: LaterComparison?)?
+    @State private var selected = false
+    @State private var attempt: Attempt?
+    @State private var game: GameMoment?
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let revision = library.changeNumber
+        // One read serves both the link and its destination. Wait until a
+        // covered comparison is back on screen before scanning newer games.
+        let visible = enabled || (selected && attempt == nil && game == nil)
+        let eligible = library.showsOpeningNames && session.finished && library.practice.daily?.id == session.id
+        VStack(alignment: .leading, spacing: 0) {
+            if eligible, ready?.revision == revision, ready?.example != nil {
+                Button("Compare a later game") { selected = true }.buttonStyle(QuietButton())
+            }
+        }
+        .task(id: visible && eligible ? revision : nil) {
+            guard visible, eligible, ready?.revision != revision else { return }
+            let worker = Task.detached(priority: .utility) { [session, games = library.games,
+                analyses = library.analyses, practice = library.practice] in
+                practice.laterComparison(for: session, games: games, analyses: analyses)
+            }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, library.changeNumber == revision else { return }
+            ready = (revision, result)
+        }
+        .workspaceDestination(isPresented: $selected) {
+            RecapComparison(library: library, sessionID: session.id, ready: $ready, attempt: $attempt, game: $game)
+        }
+        .workspaceDestination(item: $attempt) { AttemptReview(library: library, id: $0.id) }
+        .workspaceDestination(item: $game) { MomentReview(library: library, moment: $0, title: "Comparison") }
+    }
+}
+
+private struct RecapComparison: View {
+    let library: Library
+    let sessionID: UUID
+    @Binding var ready: (revision: Int, example: LaterComparison?)?
+    @Binding var attempt: Attempt?
+    @Binding var game: GameMoment?
+    @Environment(\.closeWorkspace) private var dismiss
+
+    var body: some View {
+        let eligible = library.showsOpeningNames && library.practice.daily?.id == sessionID
+        VStack(alignment: .leading, spacing: 14) {
+            WorkspaceBackButton("Session summary", action: dismiss)
+            Text("In later games · Experimental").font(.displayTitle)
+            Text("Within 90 days of first feedback, independent of today’s session.").foregroundStyle(Desk.muted)
+            if eligible, ready?.revision != library.changeNumber {
+                ProgressView("Checking later games…")
+            } else if eligible, let example = ready?.example {
+                LaterDecisionExample(example: example, attempt: $attempt, game: $game)
+            } else {
+                Text("This comparison is no longer available.")
+            }
+            Spacer()
+        }
+        .padding(22)
     }
 }

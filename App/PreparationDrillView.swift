@@ -34,6 +34,8 @@ struct PreparationLink: View {
             .workspaceDestination(isPresented: Binding(get: { drill != nil }, set: { if !$0 { drill = nil } })) {
                 if let drill { PreparationDrillView(drill: drill) }
             }
+            Text("Practice the next decision after a real reply. Recall dates stay the same.")
+                .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 

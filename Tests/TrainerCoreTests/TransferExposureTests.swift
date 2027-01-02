@@ -50,6 +50,46 @@ struct TransferExposureTests {
         #expect(TransferReport(games: [item], analyses: [item.id: job], practice: practice, pool: pool).feedback == later)
     }
 
+    @Test func legacyDefenseTotalsCannotSupplyALaterComparison() throws {
+        let feedback = Date(timeIntervalSince1970: 1_800_000_000)
+        let fixture = InsightsTests()
+        let source = try fixture.game("1.e4 e5 2.Qh5 Nf6 3.Nc3", id: 1, end: feedback.addingTimeInterval(-3_000))
+        let matched = try fixture.game("1.e3 e5 2.Qh5 Nf6 3.Nc3", id: 2, end: feedback.addingTimeInterval(1_500))
+        let changed = try fixture.game("1.e4 e5 2.a3 a6 3.Qh5 Nf6 4.Nc3", id: 3, end: feedback.addingTimeInterval(3_000))
+        let material = MaterialTests()
+        let trial = material.search(material.neglected, loss: true)
+        var jobs = [String: GameAnalysis]()
+        for item in [source, matched, changed] {
+            let ply = item.game.moves.count - 1
+            let decision = try #require(Decision(.game(item.id, ply), library: [item]))
+            let probe = MaterialProbe(position: decision.position, previous: decision.previous)
+            var result = trial.assessment
+            result.material = probe.scoreAttack(probe.confirm(trial), played: trial, decision: decision)
+            result.searchProfile = AnalysisProfile(.quick)
+            result.comparisonBudgets = item.id == changed.id ? [120_000, 240_000] : [40_000, 120_000]
+            var job = GameAnalysis(item)
+            try job.record(.init(assessment: result, engine: "Fixture", checked: item.imported), at: ply, in: item)
+            jobs[item.id] = job
+        }
+        var practice = Practice()
+        practice.start(items: [.game(source.id, 4)], minutes: 10)
+        practice.submit(source.game.moves[4], library: [source], now: feedback)
+        let id = try #require(practice.answer?.id)
+        practice.record(trial.assessment, for: id, library: [source])
+        practice.sawFeedback(id, games: [source], analyses: jobs, now: feedback)
+        func report() -> PeriodReport {
+            PeriodReport(games: [source, matched, changed], analyses: jobs, practice: practice,
+                         pool: MaterialPool(source), window: DateInterval(start: feedback, duration: 4_000),
+                         now: feedback.addingTimeInterval(4_000))
+        }
+        let current = try #require(report().comparison)
+        #expect(current.later.moment.item.id == matched.id && current.skill.graded == 1)
+        practice.registrations?[0].method = nil
+        let legacy = report()
+        #expect(legacy.transfer.later.resolved == 2)
+        #expect(legacy.later.isEmpty && legacy.comparison == nil)
+    }
+
     @MainActor @Test func labViewsOnlyAffectNewRegistrationsAndSubsequentGames() throws {
         let feedback = Date(timeIntervalSince1970: 1_800_000_000)
         let games = InsightsTests()

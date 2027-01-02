@@ -74,41 +74,46 @@ struct FocusedPracticeTests {
         }
     }
 
-    @Test func focusDoesNotRedirectReturnOrReplacePausedPractice() async throws {
+    @Test func returnOnlyStartsTheSelectedModeAndCannotReplacePausedPractice() async throws {
         let library = Library()
         library.useTemporaryLibrary()
         var mixes = 0
+        var skills = 0
         let setup = PuzzleSetup(library: library, busy: false, startMix: { mixes += 1 },
                                 startPersonal: { Issue.record("Unexpected set") },
                                 startSet: { _, _ in Issue.record("Unexpected set") }) {
-            Button("Start puzzles") { Issue.record("Unexpected skill practice") }
+            Button("Start puzzles") { skills += 1 }.keyboardShortcut(.defaultAction)
         }
         try await mount(setup) { window, defaults in
             let event = try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
                 isARepeat: false, keyCode: 36))
-            #expect(control(window, "Start puzzles") != nil)
+            #expect(control(window, "Start puzzles") == nil)
             #expect(window.performKeyEquivalent(with: event))
+            try await select("By skill", in: window)
+            #expect(control(window, "Start mix") == nil)
+            #expect(window.performKeyEquivalent(with: event))
+            #expect(skills == 1 && mixes == 1)
             try await select("Mixed decisions", in: window)
             try await select("Precision", in: window)
             #expect(defaults.string(forKey: "mixed.mode") == "Precision")
             try await select("Practical", in: window)
             #expect(defaults.string(forKey: "mixed.mode") == "Practical")
-            #expect(window.performKeyEquivalent(with: event))
+            _ = window.performKeyEquivalent(with: event)
             try await select("Personal puzzles", in: window)
             let multi = try #require(control(window, "Multi-move puzzles only"))
             try #require(multi.accessibilityPerformPress?() == true)
             await Task.yield()
             #expect(defaults.bool(forKey: "combinationsOnly"))
-            #expect(window.performKeyEquivalent(with: event))
-            #expect(mixes == 3)
+            _ = window.performKeyEquivalent(with: event)
+            #expect(mixes == 1 && skills == 1)
             try #require(library.edit { $0.start(items: [.sample("sample-01")], minutes: 5) })
             window.contentView?.layoutSubtreeIfNeeded()
             await Task.yield()
             window.contentView?.layoutSubtreeIfNeeded()
             _ = window.performKeyEquivalent(with: event)
-            #expect(mixes == 3)
+            #expect(mixes == 1 && skills == 1)
             #expect(library.practice.active?.current == .sample("sample-01"))
         }
     }

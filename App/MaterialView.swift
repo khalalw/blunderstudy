@@ -15,18 +15,37 @@ struct ProgressPage: View {
 
     let library: Library
     @Environment(\.workspace) private var workspace
-    @State private var section: ProgressTab
+    @State private var chosen: ProgressTab?
+    @State private var landing: ProgressTab
+    private let store: ReferencePuzzleStore
+    var hasExampleResults: @MainActor (DateInterval?) async -> Bool
+    private var section: ProgressTab { chosen ?? landing }
     @State private var history = HistorySection.decisions
 
-    init(library: Library) {
+    init(library: Library, initialTab: ProgressTab? = nil, store: ReferencePuzzleStore = .shared) {
         self.library = library
-        _section = State(initialValue: library.games.isEmpty ? .practiceHistory : .dashboard)
+        self.store = store
+        hasExampleResults = { period in
+            let results = try? await store.savedExampleResults(in: period)
+            return results?.results.isEmpty == false
+        }
+        _chosen = State(initialValue: initialTab)
+        let attempts = library.practice.attempts
+        let hasPractice = !attempts.isEmpty || !library.practice.thoughts.isEmpty
+        let personal = attempts.last {
+            guard case .game(let id, _) = $0.exercise, $0.score != nil else { return false }
+            return library.gamesByID[id] != nil
+        }
+        // Decide once on arrival. A background checkpoint must never change tabs.
+        let training = personal != nil
+        _landing = State(initialValue: training ? .reports : hasPractice ? .practiceHistory : .dashboard)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                DeskTabs(title: "Progress", options: ProgressTab.allCases, selection: $section, label: \.rawValue)
+                DeskTabs(title: "Progress", options: ProgressTab.allCases,
+                         selection: Binding(get: { section }, set: { chosen = $0 }), label: \.rawValue)
                 Spacer()
                 if section == .practiceHistory, library.showsOpeningNames {
                     SegmentedChoice(title: "Practice history section", selection: $history,
@@ -54,7 +73,7 @@ struct ProgressPage: View {
             } else {
                 switch section {
                 case .dashboard:
-                    DashboardView(library: library)
+                    DashboardView(library: library) { chosen = .dashboard }
                 case .openings:
                     ReportsView(library: library, section: .openings)
                 case .skills:
@@ -63,15 +82,26 @@ struct ProgressPage: View {
                     ReportsView(library: library, section: .insights)
                 case .practiceHistory:
                     switch history {
-                    case .decisions: HistoryView(library: library)
+                    case .decisions: HistoryView(library: library, showTrainingReview: { chosen = .reports })
                     case .endgames: LabProgress(book: library.lab)
                     }
                 case .reports:
-                    ReportsView(library: library, section: .reports)
+                    ReportsView(library: library, section: .reports, store: store, showDashboard: { chosen = .dashboard })
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task {
+            // Unfamiliar attempts live in a separate local store. Never read
+            // it for a temporary library or override an explicit tab choice.
+            guard chosen == nil, landing != .reports, library.showsOpeningNames, !library.temporary else { return }
+            let period = library.games.isEmpty ? nil : ReportPeriod.week.interval(containing: .now)
+            // Replacing the source would also dismiss a game or attempt
+            // opened while the puzzle store was busy.
+            guard await hasExampleResults(period), !Task.isCancelled, chosen == nil,
+                  workspace?.isEmpty != false, history == .decisions, library.showsOpeningNames else { return }
+            landing = .reports
+        }
     }
 }
 
