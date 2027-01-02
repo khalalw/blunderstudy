@@ -94,19 +94,50 @@ struct GameImportTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data(pgn.utf8).write(to: second)
-        try #require(imports.enqueue([first, second]))
+        try #require(imports.enqueue([first], from: .welcome))
+        try #require(imports.enqueue([second]))
         imports.reviewNext(in: library)
         imports.cancelCurrent()
         await imports.task?.value
         #expect(imports.files == [second] && library.pending == nil && library.problem == nil)
-        imports.paste(pgn, in: library, pgnOnly: true)
+        imports.paste(pgn, in: library, fromWelcome: true)
         imports.cancelCurrent()
         await imports.task?.value
         #expect(library.pending == nil && library.busy == nil && imports.files == [second])
         imports.reviewNext(in: library)
         await imports.task?.value
-        #expect(library.pending?.games.first?.raw == Data(pgn.utf8) && imports.files.isEmpty)
+        let batch = try #require(library.pending)
+        #expect(!imports.isWelcomeImport(batch))
+        #expect(batch.games.first?.raw == Data(pgn.utf8) && imports.files.isEmpty)
         #expect(library.games.isEmpty && library.analyses.isEmpty)
+    }
+
+    @Test func onlyTheWelcomeSelectionCarriesTheUpdateChoice() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let imports = GameImports()
+        let file = folder.appendingPathComponent("game.pgn")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data(pgn.utf8).write(to: file)
+        // Even the same PGN can be queued independently from different places.
+        try #require(imports.enqueue([file]))
+        try #require(imports.enqueue([file], from: .welcome))
+        try #require(imports.enqueue([file], from: .panel))
+        for expected in [false, true, false] {
+            imports.reviewNext(in: library)
+            await imports.task?.value
+            let batch = try #require(library.pending)
+            #expect(imports.isWelcomeImport(batch) == expected)
+            library.pending = nil
+        }
+        for fromWelcome in [true, false] {
+            imports.paste(pgn, in: library, fromWelcome: fromWelcome)
+            await imports.task?.value
+            let batch = try #require(library.pending)
+            #expect(imports.isWelcomeImport(batch) == fromWelcome)
+            library.pending = nil
+        }
     }
 
     @Test func welcomePasteDoesNotOpenLinksOrPositions() async throws {
@@ -114,7 +145,7 @@ struct GameImportTests {
         library.useTemporaryLibrary()
         let imports = GameImports()
         for text in ["https://lichess.org/Ab12Cd34", "8/k1P5/2K5/8/8/8/8/8 w - - 0 1"] {
-            imports.paste(text, in: library, pgnOnly: true)
+            imports.paste(text, in: library, fromWelcome: true)
             await imports.task?.value
             #expect(imports.offer == nil && imports.position == nil && library.lichessProgress == nil)
             #expect(library.pending?.games.isEmpty == true)
@@ -200,7 +231,9 @@ struct GameImportTests {
         library.useTemporaryLibrary()
         imports.reviewNext(in: library)
         await imports.task?.value
-        #expect(library.pending?.games.map(\.raw) == [Data(pgn.utf8)])
+        let batch = try #require(library.pending)
+        #expect(!imports.isWelcomeImport(batch))
+        #expect(batch.games.map(\.raw) == [Data(pgn.utf8)])
         #expect(!imports.hasIncomingGame && library.games.isEmpty)
         library.pending = nil
         for value in ["1.e4 e5 *", "https://lichess.org/Ab12Cd34"] {

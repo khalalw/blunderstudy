@@ -485,7 +485,7 @@ struct RootView: View {
         }
         .sheet(item: $library.pending) { batch in
             ImportView(batch: batch, library: library) {
-                if welcomeAddingGames { updates?.choose(welcomeDaily) }
+                if welcomeAddingGames, imports.isWelcomeImport(batch) { updates?.choose(welcomeDaily) }
             }
         }
         .alert("Blunderstudy", isPresented: Binding(

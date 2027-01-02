@@ -59,7 +59,7 @@ struct WelcomeView: View {
         .sheet(item: $provider) { site in
             VStack(alignment: .leading, spacing: 16) {
                 Text("Sync with \(site.rawValue)").font(.title2.bold())
-                Text("Blunderstudy sends your username to \(site.rawValue). Rated rapid and blitz games can enter automatic practice. Your analysis stays on this Mac.")
+                Text("Blunderstudy sends your username to \(site.rawValue). Rated rapid and blitz games can enter automatic practice. Sync doesn’t send your analysis to \(site.rawValue).")
                 SyncSetup(library: library, site: site, saved: nil, cancel: { provider = nil },
                           onConnect: { updates.choose(daily) })
             }
@@ -91,11 +91,11 @@ struct WelcomeView: View {
             Text("Add my games").font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text("Review completed games before saving them on this Mac.").foregroundStyle(Desk.muted)
             HStack {
-                Button("Import PGN…") { imports.chooseFile(in: library) }
+                Button("Import PGN…") { imports.chooseFile(in: library, fromWelcome: true) }
                     .buttonStyle(DeskButton(primary: true, wide: true))
                     .keyboardShortcut(.defaultAction)
                 Button("Paste PGN") {
-                    imports.paste(NSPasteboard.general.string(forType: .string) ?? "", in: library, pgnOnly: true)
+                    imports.paste(NSPasteboard.general.string(forType: .string) ?? "", in: library, fromWelcome: true)
                 }
                 .buttonStyle(DeskButton(wide: true))
             }

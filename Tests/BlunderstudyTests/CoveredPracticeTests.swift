@@ -24,6 +24,26 @@ struct CoveredPracticeTests {
         }
     }
 
+    @Test func deletionWarningDoesNotIdentifyThePausedGame() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let games = try ["1.e4 e5 2.Nf3 1-0", "1.d4 d5 2.c4 1-0"].map { moves in
+            let pgn = "[White \"Alpha\"]\n[Black \"Beta\"]\n\n" + moves
+            let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+            return LibraryGame(game: game, side: .white, imported: .distantPast)
+        }
+        library.confirmImport(games)
+        let original = library.deletion(of: games[0]).message(in: library)
+        try #require(library.edit { $0.start(items: [.game(games[0].id, 2)], minutes: 0) })
+        let linked = library.deletion(of: games[0])
+        let unrelated = library.deletion(of: games[1])
+        try #require(linked.endsSet && !unrelated.endsSet)
+        #expect(linked.message(in: library) == unrelated.message(in: library))
+        #expect(linked.message(in: library) != original)
+        try #require(library.edit { $0.finish() })
+        #expect(library.deletion(of: games[0]).message(in: library) == original)
+    }
+
     @Test func rehearsalResumesThePendingReplyOnce() async throws {
         let library = Library()
         library.useTemporaryLibrary()

@@ -223,8 +223,8 @@ struct TodayStartTests {
         #expect(whyNotControl("Import games…", in: host) == nil)
     }
 
-    @Test(arguments: [false, true])
-    func quickStartsKeepDueOrderAndUseOnlyTheRequestedOverride(catchUp: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func quickStartsSurviveAPlanRefreshButCancelWhenCovered(catchUp: Bool, covered: Bool) async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -235,19 +235,49 @@ struct TodayStartTests {
         })
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var started = false
+        var gate: CheckedContinuation<Void, Never>?
+        var calls = 0
+        var cancelled: Bool?
         let options = TodayOptions(minutes: 10, unlimited: true, samples: false, emphasis: .variety)
         let view = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
                               training: Binding(get: { started }, set: { started = $0 }),
-                              store: ReferencePuzzleStore(file: file)) { [] }
+                              store: ReferencePuzzleStore(file: file)) {
+            calls += 1
+            if calls == 2 {
+                await withCheckedContinuation { gate = $0 }
+                cancelled = Task.isCancelled
+            }
+            return []
+        }
             .environment(\.accessibilityEnabled, true)
             .environment(\.reviewBadge, ReviewBadge(decisions: reviews.count))
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: view.disabled(false))
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 300, height: 440),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
-        defer { window.contentView = nil }
+        defer { gate?.resume(); window.contentView = nil }
+        try await host.waitForUI { calls == 1 }
         let button = try #require(whyNotControl(catchUp ? "Review up to three" : "5 minutes today", in: host))
         try #require(button.accessibilityPerformPress?() == true)
+        try await host.waitForUI { gate != nil }
+        // Simulate the host disabling Today during a redraw or while another
+        // workspace is on top. Both leave the view and its task mounted.
+        if !covered { library.busy = "Choosing positions…" }
+        host.rootView = view.disabled(true)
+        host.refreshHost()
+        await Task.yield()
+        if covered { try await host.waitForUI { calls == 3 } }
+        library.busy = nil
+        host.rootView = view.disabled(false)
+        host.refreshHost()
+        gate?.resume()
+        gate = nil
+        try await host.waitForUI { cancelled != nil }
+        #expect(cancelled == covered)
+        if covered {
+            #expect(!started && library.practice.daily == nil)
+            return
+        }
         try await host.waitForUI { started }
         let daily = try #require(library.practice.daily)
         #expect(daily.minutes == (catchUp ? 0 : 5))

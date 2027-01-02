@@ -17,9 +17,16 @@ final class GameImports: NSObject, NSApplicationDelegate {
         library?.finishPendingWrite()
     }
 
-    private(set) var files = [URL]()
+    enum FileSource { case finder, panel, welcome }
+    private var queuedFiles = [(url: URL, source: FileSource)]()
+    var files: [URL] { queuedFiles.map(\.url) }
     private(set) var sharedPGN: Data?
-    var hasIncomingGame: Bool { sharedPGN != nil || !files.isEmpty }
+    var hasIncomingGame: Bool { sharedPGN != nil || !queuedFiles.isEmpty }
+
+    // A Finder drop or Services selection can arrive while Welcome is open.
+    // Only the batch started by its own buttons can save the update choice.
+    @ObservationIgnored private var welcomeBatchID: UUID?
+    func isWelcomeImport(_ batch: ImportBatch) -> Bool { batch.id == welcomeBatchID }
 
     // The service receives just the selected text. Keep at most one pending
     // selection and never route it through FEN or network link handling.
@@ -49,7 +56,7 @@ final class GameImports: NSObject, NSApplicationDelegate {
         task.cancel()
     }
 
-    func chooseFile(in library: Library) {
+    func chooseFile(in library: Library, fromWelcome: Bool = false) {
         guard task == nil, library.ready, library.busy == nil, library.pending == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "Import completed games"
@@ -59,7 +66,7 @@ final class GameImports: NSObject, NSApplicationDelegate {
         if panel.runModal() == .OK, let file = panel.url {
             // The panel can also authorize a local archive. Use the same
             // availability and cancellation checks as Finder and drops.
-            files.append(file)
+            enqueue([file], from: fromWelcome ? .welcome : .panel)
         }
     }
 
@@ -70,12 +77,12 @@ final class GameImports: NSObject, NSApplicationDelegate {
     }
 
     @discardableResult
-    func enqueue(_ urls: [URL]) -> Bool {
+    func enqueue(_ urls: [URL], from source: FileSource = .finder) -> Bool {
         guard !urls.isEmpty, urls.allSatisfy({ url in
             url.isFileURL && ["", "localhost"].contains(url.host?.lowercased() ?? "") &&
-                url.pathExtension.lowercased() == "pgn"
+                (source != .finder || url.pathExtension.lowercased() == "pgn")
         }) else { return false }
-        files.append(contentsOf: urls)
+        queuedFiles.append(contentsOf: urls.map { (url: $0, source: source) })
         return true
     }
 
@@ -87,26 +94,27 @@ final class GameImports: NSObject, NSApplicationDelegate {
             defer { task = nil }
             if let sharedPGN {
                 await library.reviewImport(sharedPGN)
-            } else if let url = files.first {
-                await library.reviewImport(url)
+            } else if let file = queuedFiles.first {
+                await library.reviewImport(file.url)
+                if file.source == .welcome, !Task.isCancelled { welcomeBatchID = library.pending?.id }
             }
             guard discardCurrent || (!Task.isCancelled && (library.pending != nil || library.problem != nil)) else { return }
             if sharedPGN != nil { self.sharedPGN = nil }
-            else { files.removeFirst() }
+            else { queuedFiles.removeFirst() }
         }
     }
 
-    func paste(_ text: String, in library: Library, pgnOnly: Bool = false) {
-        guard task == nil else { return }
+    func paste(_ text: String, in library: Library, fromWelcome: Bool = false) {
+        guard task == nil, library.pending == nil else { return }
         guard text.utf8.count <= PGN.maximumBytes else {
             library.problem = "Paste up to 16 MiB of PGN at a time."
             return
         }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = value.prefix(6).lowercased()
-        if !pgnOnly, let board = try? Position(fen: value) {
+        if !fromWelcome, let board = try? Position(fen: value) {
             position = board
-        } else if !pgnOnly && (prefix == "https:" || prefix.hasPrefix("http:")) {
+        } else if !fromWelcome && (prefix == "https:" || prefix.hasPrefix("http:")) {
             guard !value.contains(where: \.isWhitespace), let url = URLComponents(string: value),
                   let host = url.host?.lowercased() else {
                 library.problem = Self.pasteHelp
@@ -124,9 +132,10 @@ final class GameImports: NSObject, NSApplicationDelegate {
             task = Task {
                 defer { task = nil }
                 await library.reviewImport(Data(text.utf8))
+                if fromWelcome, !Task.isCancelled { welcomeBatchID = library.pending?.id }
             }
         } else {
-            library.problem = pgnOnly ? "Copy a completed game in PGN format, then paste again." : Self.pasteHelp
+            library.problem = fromWelcome ? "Copy a completed game in PGN format, then paste again." : Self.pasteHelp
         }
     }
 

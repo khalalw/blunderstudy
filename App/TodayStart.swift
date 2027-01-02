@@ -40,6 +40,10 @@ struct TodayStart: View {
     @State private var round: DuePuzzleRound?
     @State private var notice: String?
     private var starting: Bool { launch != nil }
+    private var checkingReview: Bool {
+        if case .review = launch { return true }
+        return false
+    }
 
     private enum Launch: Equatable {
         case daily, fiveMinutes, catchUp
@@ -83,7 +87,7 @@ struct TodayStart: View {
             if let notice {
                 Text(notice).font(.callout).foregroundStyle(Desk.muted)
             }
-            if case .review = launch {
+            if checkingReview {
                 Button("Cancel practice check") { launch = nil }
                     .buttonStyle(DeskButton(wide: true)).keyboardShortcut(.cancelAction)
             } else {
@@ -136,8 +140,9 @@ struct TodayStart: View {
             }
         }
         .onChange(of: enabled) {
-            // Today stays mounted when the player opens a game over it.
-            if !enabled, launch != .daily { launch = nil }
+            // A covered Today stays mounted. A daily start can also disable
+            // itself while beginToday redraws a stale plan, including shortcuts.
+            if !enabled, checkingReview || library.busy == nil { launch = nil }
         }
         .workspaceDestination(item: $round) { DuePuzzlePlayer(round: $0) }
         // Refresh periodically without starving the request on every analysis write.

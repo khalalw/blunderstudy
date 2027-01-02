@@ -269,13 +269,13 @@ struct GamesView: View {
             Button("Delete", role: .destructive) { library.remove(request) }
             Button("Cancel", role: .cancel) {}
         } message: { request in
-            Text(request.message)
+            Text(request.message(in: library))
         }
     }
 }
 
 extension Library.GameDeletion {
-    var message: String {
+    @MainActor func message(in library: Library) -> String {
         var lines = ["Remove \(item.title) and its analysis from this Mac?"]
         var linked = [String]()
         if studies > 0 { linked.append(Desk.count(studies, "study", plural: "studies") + " with notes and lines") }
@@ -285,9 +285,11 @@ extension Library.GameDeletion {
         if endings > 0 { linked.append(Desk.count(endings, "endgame position")) }
         if endgameRuns > 0 { linked.append(Desk.count(endgameRuns, "endgame attempt")) }
         if !linked.isEmpty { lines.append("Also deletes " + linked.joined(separator: ", ") + ".") }
-        if replansToday { lines.append("Today will skip the current position and keep the session.") }
-        if endsSet { lines.append("Your current practice set will end.") }
-        if endsLab { lines.append("Your current endgame will end.") }
+        // A game-specific warning would identify an unanswered position even
+        // if the player cancels. Show the same possible effects for every game.
+        if !library.showsOpeningNames {
+            lines.append("If this game is part of your practice, deleting it can end a set or endgame, or skip the current position on Today.")
+        }
         if suppressesSync { lines.append("Sync won’t download this game again.") }
         if item.hasFile && !item.isSparring { lines.append("The original file is unaffected.") }
         return lines.joined(separator: "\n\n")
