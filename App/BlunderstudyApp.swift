@@ -521,12 +521,16 @@ struct RootView: View {
                 if welcomeAddingGames, imports.isWelcomeImport(batch) { updates?.choose(welcomeDaily) }
             }
         }
-        .alert("Blunderstudy", isPresented: Binding(
-            get: { library.problem != nil && library.pending == nil },
-            set: { if !$0 { library.problem = nil } }
-        )) {
+        .alert("Blunderstudy", isPresented: showingProblem) {
             Button("OK") { library.problem = nil }
         } message: { Text(library.problem ?? "") }
+    }
+
+    private var showingProblem: Binding<Bool> {
+        Binding(
+            get: { library.problem != nil && library.pending == nil },
+            set: { if !$0 { library.problem = nil } }
+        )
     }
 
     private func open() async {
