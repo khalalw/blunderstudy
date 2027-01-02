@@ -27,7 +27,7 @@ struct UnfamiliarFollowUpTests {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        let library = Library(preferences: defaults)
+        let library = Library()
         library.useTemporaryLibrary()
         let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 1-0".utf8)).games.first)
         let item = LibraryGame(game: game, side: .white, imported: .distantPast)

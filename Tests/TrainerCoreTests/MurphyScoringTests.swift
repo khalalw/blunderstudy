@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import TrainerCore
 
-struct MurphyWatchTests {
+struct MurphyScoringTests {
     private func game(black: Int = 1600, move: String = "Nxd5", side: BoardPerspective = .white,
-                      start: String = "1.d4 d5 2.c4 e6", extra: String = "") throws -> LibraryGame {
+                      start: String = "1.d4 d5 2.c4 e6", reply: String = "Nbd7", extra: String = "") throws -> LibraryGame {
         let pgn = """
         [White "Alpha"]
         [Black "Beta"]
@@ -14,7 +14,7 @@ struct MurphyWatchTests {
         [TimeControl "300+0"]
         [Result "0-1"]
         \(extra)
-        \(start) 3.Nc3 Nf6 4.Bg5 Nbd7 5.cxd5 exd5 6.\(move) 0-1
+        \(start) 3.Nc3 Nf6 4.Bg5 \(reply) 5.cxd5 exd5 6.\(move) 0-1
         """
         let parsed = try #require(PGN.parse(Data(pgn.utf8)).games.first)
         return LibraryGame(game: parsed, side: side, imported: .distantPast)
@@ -44,10 +44,10 @@ struct MurphyWatchTests {
         for before in [10.0, 90.0] {
             try cache.save(.init(date: .now, before: before, forecast: 0.4), for: "score")
         }
-        #expect(throws: Murphy1.PredictionError.invalidScore) {
+        #expect(throws: MurphyTrees.PredictionError.invalidScore) {
             try cache.save(.init(date: .now, before: 90.01, forecast: 0.3), for: "score")
         }
-        #expect(throws: Murphy1.PredictionError.invalidScore) {
+        #expect(throws: MurphyTrees.PredictionError.invalidScore) {
             try cache.save(.init(date: .now, before: 10, forecast: nil), for: "skipped")
         }
         try cache.save(.init(date: .now, before: 9.99, forecast: nil), for: "skipped")
@@ -63,7 +63,7 @@ struct MurphyWatchTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let store = try LocalStore(file: file)
         let original = try Data(contentsOf: file)
-        #expect(throws: Murphy1.PredictionError.unsupportedFormat) { try MurphyCache(file: file) }
+        #expect(throws: MurphyTrees.PredictionError.unsupportedFormat) { try MurphyCache(file: file) }
         #expect(try store.read().revision == 0)
         #expect(try Data(contentsOf: file) == original)
     }
@@ -78,9 +78,9 @@ struct MurphyWatchTests {
         defer { for url in [file, executable] { try? FileManager.default.removeItem(at: url) } }
         let engine = try await MurphyEngine(executable: executable)
         let item = try game()
-        let stats = try await MurphyWatch.run(games: [item], engine: engine, model: file, file: file)
+        let stats = try await MurphyScoring.run(games: [item], engine: engine, model: file, file: file)
         #expect(stats.skipped == 1 && stats.scored == 0)
-        let warm = try await MurphyWatch.run(games: [item], engine: engine, model: file, file: file)
+        let warm = try await MurphyScoring.run(games: [item], engine: engine, model: file, file: file)
         #expect(warm.reused == 1 && warm.skipped == 0)
     }
 
@@ -103,19 +103,19 @@ struct MurphyWatchTests {
         let engine = try await MurphyEngine(executable: executable)
         let items = try (1600...1606).map { try game(black: $0) }
         let order = [0, 0, 1, 2, 3, 2, 4, 5, 6].map { items[$0] }
-        let first = try await MurphyWatch.run(games: order, engine: engine, file: file)
+        let first = try await MurphyScoring.run(games: order, engine: engine, file: file)
         #expect(first.stopped && first.failed.count == 5 && first.skipped == 1 && first.reused == 1)
         #expect(try Data(contentsOf: attempts).count == 6)
         let saved = try MurphyCache(file: file)
         let key = try #require(MurphyPosition(items[2])).key(at: 10, engine: engine.digest)
         #expect(saved.scores.count == 1 && saved.scores[key] != nil)
 
-        let second = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        let second = try await MurphyScoring.run(games: items, engine: engine, file: file)
         #expect(!second.stopped && second.failed.isEmpty && second.skipped == 6 && second.reused == 1)
         #expect(try MurphyCache(file: file).scores.count == 7)
     }
 
-    @Test func failedDeepCheckKeepsTheRetryAndContinuesToTheNextPosition() async throws {
+    @Test func failedDeepCheckKeepsTheFirstAnswerAndContinuesToTheNextPosition() async throws {
         let executable = try MurphyEngineTests().fixture(go: """
             [ "$line" = "go nodes 200000" ] || exit 1
             case "$position" in
@@ -134,25 +134,28 @@ struct MurphyWatchTests {
         let engine = try await MurphyEngine(executable: executable)
         let items = try [game(), game(start: "1.c4 e6 2.d4 d5")]
         var cache = try MurphyCache(file: file)
+        var submissions = [MurphySubmission]()
         for item in items {
             let key = try #require(MurphyPosition(item)).key(at: 10, engine: engine.digest)
             try cache.save(.init(date: .distantPast, before: 75, forecast: 0.6), for: key)
-            let retry = MurphySubmission(id: UUID(), exercise: .game(item.id, 10), move: "c3d5",
-                committed: .now, first: false, appGrade: .miss, firstMoveGrade: .miss)
-            try MurphyCache.enqueue(retry, file: file)
+            let first = MurphySubmission(id: UUID(), exercise: .game(item.id, 10), move: "c3d5",
+                committed: .now, first: true, appGrade: .miss, firstMoveGrade: .miss)
+            submissions.append(first)
         }
-        let first = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        var first = MurphyScoring.Stats()
+        try await cache.observe(submissions, games: items.indexed, practice: Practice(), analyses: [:], engine: engine, stats: &first)
         #expect(first.failed.count == 1 && !first.stopped)
         #expect(try cache.answers().count == 1)
-        let second = try await MurphyWatch.run(games: items, engine: engine, file: file)
+        var second = MurphyScoring.Stats()
+        try await cache.observe(submissions, games: items.indexed, practice: Practice(), analyses: [:], engine: engine, stats: &second)
         #expect(second.failed.isEmpty)
         let answers = try cache.answers()
         #expect(answers.count == 2)
-        #expect(answers.values.allSatisfy { !$0.miss && !$0.first && $0.appGrade == .miss })
+        #expect(answers.values.allSatisfy { !$0.miss && $0.first && $0.appGrade == .miss })
     }
 
     @Test func cancellationAndLostEngineTrustStopImmediately() async throws {
-        var stats = MurphyWatch.Stats()
+        var stats = MurphyScoring.Stats()
         await #expect(throws: CancellationError.self) {
             _ = try await stats.evaluate("one") { throw CancellationError() }
         }
@@ -164,52 +167,100 @@ struct MurphyWatchTests {
         #expect(stats.failed.isEmpty)
     }
 
-    @MainActor private func makeLibrary(watching: Bool? = nil) throws -> Library {
-        let suite = UUID().uuidString
-        let preferences = try #require(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
-        if let watching { preferences.set(watching, forKey: "murphy.watch") }
-        return Library(preferences: preferences)
+    @Test func upgradeKeepsTheTrialTablesAndNeverReusesTheirScores() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let legacy = try JSONEncoder().encode(MurphyCache.Score(date: .distantPast, before: 50, forecast: 0.6))
+        let tables = ["forecasts", "answers", "retries"]
+        try Connection.transaction(path: file.path) { db in
+            try db.run("PRAGMA application_id = 0x4D555231")
+            for table in tables {
+                try db.run("CREATE TABLE \(table) (key TEXT PRIMARY KEY, record BLOB NOT NULL)")
+                try db.run("INSERT INTO \(table) VALUES (?,?)", key: "saved", data: legacy)
+            }
+        }
+        var cache = try MurphyCache(file: file)
+        #expect(cache.scores.isEmpty)
+        #expect(try cache.answers().isEmpty)
+        try cache.save(.init(date: .now, before: 70, forecast: 0.3), for: "saved")
+        try Connection.transaction(path: file.path) { db in
+            for table in tables {
+                #expect(try db.number("SELECT count(*) FROM \(table)") == 1)
+                try db.records("SELECT key, record FROM \(table)") { key, bytes in
+                    #expect(key == "saved" && bytes == legacy)
+                }
+            }
+        }
     }
 
-    @MainActor @Test func disabledWatchNeverStartsAnEngineOrTouchesTheCache() async throws {
+    @MainActor @Test func dailyDrawSurvivesRelaunchAndOnlyJoinsItsOwnFirstMove() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let file = folder.appendingPathComponent("Library.sqlite")
-        let cacheFile = MurphyCache.location(for: file)
-        let executable = try MurphyEngineTests().fixture(onLaunch: #"touch "$0.launched""#, go: """
-            echo "info depth 8 score mate 5 pv e2e3"
-            echo "bestmove e2e3"
+        let executable = try MurphyEngineTests().fixture(go: """
+            [ "$line" = "go nodes 200000" ] || exit 1
+            case "$position" in
+                *" w KQkq "*) move=e2e3 ;;
+                *" b KQkq "*) move=h7h6 ;;
+                *) exit 1 ;;
+            esac
+            echo "info depth 8 score cp 0 pv $move"
+            echo "bestmove $move"
             """)
-        let marker = executable.appendingPathExtension("launched")
-        defer { for url in [folder, executable, marker] { try? FileManager.default.removeItem(at: url) } }
+        defer { for url in [folder, executable] { try? FileManager.default.removeItem(at: url) } }
         let engine = LocalEngine()
         try await engine.connect(executable)
-        try FileManager.default.removeItem(at: marker) // Exclude the normal connection probe.
-
-        let library = try makeLibrary()
+        let digest = try await engine.murphyEngine().digest
+        let library = Library()
+        let file = folder.appendingPathComponent("Library.sqlite")
         await library.open(file: file)
-        library.confirmImport([try game()])
-        try #require(!library.games.isEmpty)
+        let items = try [game(move: "e3"), game(move: "e3", reply: "Be7")]
+        library.confirmImport(items)
+        library.checkpoint(try items.map { try confirmedPracticeAnalysis($0, at: 10) })
+        var cache = try MurphyCache(file: MurphyCache.location(for: file))
+        for (item, probability) in zip(items, [0.1, 0.7]) {
+            let key = try #require(MurphyPosition(item)).key(at: 10, engine: digest)
+            try cache.save(.init(date: .distantPast, before: 50, forecast: probability), for: key)
+        }
+        let store = ReferencePuzzleStore(file: folder.appendingPathComponent("puzzles"))
+        func plan(previous: TodayPlan? = nil) async throws -> TodayPlan {
+            try #require(await library.todayPlan(minutes: 10, unlimited: false, samples: false, linked: [],
+                range: 1000...1600, store: store, firstOnly: true, previous: previous))
+        }
+        let fallback = try await plan()
+        #expect(fallback.daily?.first.murphyPick == nil)
         await library.refreshMurphy(using: engine)
-        #expect(!FileManager.default.fileExists(atPath: marker.path))
-        #expect(!FileManager.default.fileExists(atPath: cacheFile.path))
-
-        var cache = try MurphyCache(file: cacheFile)
-        try cache.save(.init(date: .distantPast, before: 50, forecast: 0.6), for: "saved")
-        let original = try Data(contentsOf: cacheFile)
-        let disabled = try makeLibrary(watching: false)
-        await disabled.open(file: file)
-        await disabled.refreshMurphy(using: engine)
-        #expect(!FileManager.default.fileExists(atPath: marker.path))
-        #expect(try Data(contentsOf: cacheFile) == original)
-
-        let enabled = try makeLibrary(watching: true)
-        await enabled.open(file: file)
-        await enabled.refreshMurphy(using: engine)
-        #expect(FileManager.default.fileExists(atPath: marker.path))
-        let reopened = try MurphyCache(file: cacheFile)
-        #expect(reopened.scores["saved"]?.forecast == 0.6)
-        #expect(reopened.scores.count == 2)
+        try #require(library.murphyScores.count == 2)
+        let preview = try await plan(previous: fallback)
+        let pick = try #require(preview.daily?.first.murphyPick)
+        let exercise = try #require(preview.daily?.first.exercise)
+        #expect(library.murphyScores[exercise] == pick.forecast)
+        if pick.arm == .murphy { #expect(pick.forecast.probability == 0.7) }
+        let count = try Connection.transaction(path: cache.file.path) { db in
+            try db.number("SELECT count(*) FROM picks2")
+        }
+        #expect(count == 0)
+        try #require(await library.beginToday(preview))
+        let observation = try #require(library.practice.measurements?.records.last?.id)
+        let encoded = String(decoding: try JSONEncoder().encode(library.practice), as: UTF8.self)
+        #expect(!encoded.contains("murphy") && !encoded.contains("forecast"))
+        #expect(try cache.answers().isEmpty)
+        await library.pickWrite?.value
+        let restored = Library()
+        await restored.open(file: file)
+        #expect(restored.practice.active?.current == exercise)
+        restored.displayExercise(exercise, rate: 0)
+        let decision = try #require(Decision(exercise, library: restored.gamesByID))
+        try #require(restored.edit {
+            _ = $0.submit(decision.example, library: restored.gamesByID, analyses: restored.analyses)
+        })
+        let practice = restored.practice
+        await restored.refreshMurphy(using: engine)
+        let answers = try cache.answers()
+        let answer = try #require(answers[observation.uuidString])
+        #expect(answers.count == 1 && answer.first && !answer.miss && answer.original == .sound)
+        #expect(answer.arm == pick.arm && answer.forecast == pick.forecast.probability && answer.key == pick.forecast.key)
+        #expect(restored.practice == practice)
+        restored.remove(items[0])
+        #expect(restored.murphyScores.isEmpty)
     }
 
     @MainActor @Test func deepAnswerChecksAreSeparateAndNeverRetroactive() async throws {
@@ -225,7 +276,7 @@ struct MurphyWatchTests {
             echo "bestmove $move"
             """)
         defer { for url in [folder, executable] { try? FileManager.default.removeItem(at: url) } }
-        let library = try makeLibrary(watching: true)
+        let library = Library()
         let file = folder.appendingPathComponent("Library.sqlite")
         let cacheFile = folder.appendingPathComponent("Library.murphy.sqlite")
         await library.open(file: file)
@@ -260,7 +311,7 @@ struct MurphyWatchTests {
         let old = MurphyAnswer(key: key, nodes: 5000, forecast: 0.6, appGrade: nil, firstMoveGrade: nil,
                                miss: false, first: true, original: .miss)
         try Connection.transaction(path: cacheFile.path) { db in
-            try db.run("INSERT INTO answers VALUES (?,?)", key: observation.id.uuidString, data: JSONEncoder().encode(old))
+            try db.run("INSERT INTO answers2 VALUES (?,?)", key: observation.id.uuidString, data: JSONEncoder().encode(old))
         }
         #expect(try cache.answers().isEmpty)
         await library.refreshMurphy(using: engine)
@@ -283,10 +334,8 @@ struct MurphyWatchTests {
         #expect(library.edit { _ = $0.playRetry(solution, attempt: id, expectedPly: 0, library: [item]) })
         await library.refreshMurphy(using: engine)
         let retried = try cache.answers()
-        #expect(retried.count == 2)
-        #expect(retried.values.filter(\.first).count == 1)
-        #expect(retried.values.first { !$0.first }?.appGrade == .sound)
-        #expect(retried.values.first { !$0.first }?.miss == true)
+        #expect(retried == results)
+        #expect(retried.values.first?.arm == nil)
         #expect(library.practice.answer?.score == .miss)
 
         let prior = library.murphyRevision
@@ -300,24 +349,28 @@ struct MurphyWatchTests {
         #expect(try cache.answers().values.first { $0.first }?.original == .sound)
     }
 
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MURPHY"] != nil &&
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["VERIFY_MURPHY2"] != nil &&
                               ProcessInfo.processInfo.environment["VERIFY_MAIA"] == "1"))
     func completedGameThroughConnectedEngine() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let root = try #require(ProcessInfo.processInfo.environment["VERIFY_MURPHY2"])
+        let fast = URL(fileURLWithPath: root).appendingPathComponent("MurphyFast.mlmodelc")
+        try #require(MurphyPredictor.verified(fastModel: fast))
         let engine = LocalEngine()
         let executable = try #require(ProcessInfo.processInfo.environment["VERIFY_STOCKFISH"])
         try await engine.connect(URL(fileURLWithPath: executable))
-        let library = try makeLibrary(watching: true)
+        let library = Library()
         let file = folder.appendingPathComponent("Library.sqlite")
         await library.open(file: file)
         let item = try game(black: 1500)
         library.confirmImport([item])
         let original = try Data(contentsOf: file)
-        await library.refreshMurphy(using: engine)
+        await library.refreshMurphy(using: engine, fastModel: fast)
         let cache = try MurphyCache(file: MurphyCache.location(for: file))
         let risk = try #require(cache.scores.values.first?.forecast)
-        #expect(cache.scores.count == 1 && abs(risk - 0.6065184541505064) < 0.00005)
+        #expect(cache.scores.count == 1 && abs(risk - 0.5580602530617078) < 0.00005)
+        #expect(library.murphyScores[.game(item.id, 10)]?.probability == risk)
         #expect(try Data(contentsOf: file) == original)
         #expect(library.analyses.isEmpty && library.practice == Practice())
         #expect(library.maiaScores.isEmpty && library.problem == nil)
@@ -326,7 +379,7 @@ struct MurphyWatchTests {
         library.displayExercise(exercise, rate: 0)
         #expect(library.edit { _ = $0.submit(item.game.moves[10], library: [item]) })
         let unchanged = library.practice
-        await library.refreshMurphy(using: engine)
+        await library.refreshMurphy(using: engine, fastModel: fast)
         let answer = try #require(cache.answers().values.first)
         #expect(answer.forecast == risk && answer.miss && answer.first && answer.nodes == 200_000)
         #expect(library.practice == unchanged && library.problem == nil)

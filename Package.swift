@@ -10,7 +10,7 @@ var targets: [Target] = [
     .systemLibrary(name: "CBlunderstudy"),
     .target(name: "TrainerCore", dependencies: ["CSQLite", "CBlunderstudy", .product(name: "FSRS", package: "swift-fsrs")],
             resources: [.copy("OpeningNames.txt"), .copy("StarterPuzzles.txt"),
-                        .copy("murphy-1.json"), .copy("murphy-2.json"), .copy("murphy-fast.json")],
+                        .copy("murphy-2.json"), .copy("murphy-fast.json")],
             linkerSettings: [.unsafeFlags(["-L", corePath])]),
     .testTarget(name: "TrainerCoreTests", dependencies: ["TrainerCore", "CSQLite", "CBlunderstudy"], resources: [.copy("Fixtures")])
 ]

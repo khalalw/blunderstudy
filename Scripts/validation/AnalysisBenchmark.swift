@@ -78,7 +78,7 @@ func require<T>(_ value: T?) throws -> T {
             try await engine.connect(stockfish)
         }
         if libraryRun {
-            try await measureLibrary(mode, engine: engine, defaults: defaults, root: root)
+            try await measureLibrary(mode, engine: engine, root: root)
             return
         }
         let batch = mode == "import50" ? importGames : games
@@ -87,7 +87,7 @@ func require<T>(_ value: T?) throws -> T {
             return LibraryGame(game: game, side: number.isMultiple(of: 2) ? .black : .white,
                                imported: Date(timeIntervalSince1970: Double(100 - number)))
         }
-        let library = Library(preferences: defaults)
+        let library = Library()
         await library.open(file: root.appendingPathComponent("Bench.sqlite"))
         library.confirmImport(items, analyze: mode != "report")
         guard library.games.count == items.count else { throw BenchmarkError.failed }
@@ -241,7 +241,7 @@ extension AnalysisBenchmark {
         guard library.analyses.count == jobs.count else { throw BenchmarkError.failed }
     }
 
-    static func measureLibrary(_ mode: String, engine: LocalEngine, defaults: UserDefaults, root: URL) async throws {
+    static func measureLibrary(_ mode: String, engine: LocalEngine, root: URL) async throws {
         let env = ProcessInfo.processInfo.environment
         let remoteSlots = engine.screeningWorker?.slots ?? 0
         let items = try (mode == "D" ? longer : short).enumerated().map { index, pgn in
@@ -250,7 +250,7 @@ extension AnalysisBenchmark {
                                imported: Date(timeIntervalSince1970: Double(100 - index)))
         }
         guard items.count == (mode == "D" ? 3 : 50) else { throw BenchmarkError.failed }
-        let library = Library(preferences: defaults)
+        let library = Library()
         await library.open(file: root.appendingPathComponent("Bench.sqlite"))
         let backfill = mode == "A" || mode == "C"
         if backfill {

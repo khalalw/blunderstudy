@@ -90,7 +90,7 @@ struct WorkspaceRestructureTests {
         let id = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: id))
         defer { defaults.removePersistentDomain(forName: id) }
-        let library = Library(preferences: defaults)
+        let library = Library()
         library.useTemporaryLibrary()
         let route = Route()
         route.page = .play

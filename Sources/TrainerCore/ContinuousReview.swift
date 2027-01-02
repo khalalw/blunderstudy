@@ -18,7 +18,8 @@ struct ContinuousReview: Codable, Sendable, Equatable {
 extension Practice {
     nonisolated func reviewBatch(_ pool: ReviewPool, games: [LibraryGame],
                                   analyses: [String: GameAnalysis], now: Date = .now,
-                                  dealtBoards: Set<String> = [], prior: StudyAttempts? = nil) async -> PracticeSet? {
+                                  dealtBoards: Set<String> = [], prior: StudyAttempts? = nil,
+                                  onPeers: ((Exercise, [Exercise]) -> Void)? = nil) async -> PracticeSet? {
         guard !Task.isCancelled, active == nil || active?.needsMore == true else { return nil }
         var review = active?.continuous ?? ContinuousReview(pool: pool)
         guard review.pool == pool else { return nil }
@@ -95,16 +96,24 @@ extension Practice {
                 for item in games.shuffled() where item.automaticPractice && !gamesUsed.contains(item.id) {
                     if Task.isCancelled { return [] }
                     guard let analysis = analyses[item.id] else { continue }
-                    for ply in item.playerPlies.shuffled() where ply >= 2 {
+                    let plies = item.playerPlies.shuffled()
+                    func eligible(_ ply: Int) -> Bool {
                         let exercise = Exercise.game(item.id, ply)
-                        guard let result = analysis.results[ply]?.assessment, result.trainingGrade != nil, !analysis.disputed(ply),
-                              exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed?[exercise]),
-                              result.material?.current != false, result.material?.outcome != .uncertain, available(exercise),
-                              item.game.positions[ply].legalMoves.count > 1,
-                              hasDecisionAnswer(exercise, in: byID, analyses: analyses) else { continue }
+                        guard ply >= 2, let result = analysis.results[ply]?.assessment, result.trainingGrade != nil,
+                              !analysis.disputed(ply) else { return false }
+                        return exercise.eligibleForStudy(in: byID, analyses: analyses, prior: assessed?[exercise]) &&
+                            result.material?.current != false && result.material?.outcome != .uncertain && available(exercise) &&
+                            item.game.positions[ply].legalMoves.count > 1 &&
+                            hasDecisionAnswer(exercise, in: byID, analyses: analyses)
+                    }
+                    if let ply = plies.first(where: eligible) {
+                        let exercise = Exercise.game(item.id, ply)
+                        if let onPeers, !review.repeating {
+                            let peers = analysis.soundPeers(in: item, at: ply, from: plies, available: eligible)
+                            if !peers.isEmpty { onPeers(exercise, peers) }
+                        }
                         blocked.insert(item.game.positions[ply].practiceKey)
                         items.append(exercise)
-                        break
                     }
                     if items.count == limit { break }
                 }

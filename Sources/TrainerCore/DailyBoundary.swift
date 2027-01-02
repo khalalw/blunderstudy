@@ -26,6 +26,7 @@ import Foundation
         snapshot = library.practiceSnapshot
         started = now
         let reports = DailyReports(library)
+        let includePeers = !library.murphyScores.isEmpty
         worker = Task.detached(priority: .utility) { [practice = library.practice, games = library.games, analyses = library.analyses] in
             var draft = practice
             draft.closeDailyTurn(completed: true, finish: false, now: now)
@@ -35,7 +36,7 @@ import Foundation
             let prior = StudyAttempts(draft.attempts)
             let due = draft.studyReviews(in: games, analyses: analyses, now: now, prior: prior)
             var decks = DailyDecks(practice: draft, games: games, analyses: analyses, session: next, now: now,
-                                   prior: prior, due: due, endings: exact, reports: reports)
+                                   prior: prior, due: due, endings: exact, reports: reports, includePeers: includePeers)
             guard !Task.isCancelled else { return nil }
             decks.history = try? ReferenceExposure(games: games, practice: draft)
             return (decks, draft.nextReviewChange(after: now))
@@ -111,10 +112,12 @@ extension Library {
         }
         draft.daily = daily
         // A pending analysis write can finish between planning and this save.
-        return edit {
+        let saved = edit {
             $0 = draft
             $0.recheckDecisionAnswers(in: gamesByID, analyses: analyses)
         }
+        if saved, let item = choice.exercise, let pick = choice.murphyPick { recordMurphyPicks([item: pick]) }
+        return saved
     }
 
     public func beginStudyReviews(minutes: Int, group: StudyReviewGroup? = nil, now: Date = .now) -> Bool {
@@ -145,8 +148,8 @@ extension Library {
             busy = "Choosing a position…"
             let decks = await lookahead?.take(self, now: now)
             let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
-                                       now: now, session: live, maia: availableMaiaScores, reports: DailyReports(self),
-                                       prepared: decks)
+                                       now: now, session: live, maia: availableMaiaScores, murphy: murphyScores,
+                                       reports: DailyReports(self), prepared: decks)
             var links: ReferenceLinks?
             let choices = await planner.choices(starterLinks: &links, examples: &examples)
             busy = nil

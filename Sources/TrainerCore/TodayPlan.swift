@@ -27,6 +27,7 @@ public struct TodayPlan: Sendable {
         let practice: Int
         let analyses: Int
         let scores: [Exercise: MaiaScore]
+        let murphyGeneration: Int
     }
 }
 
@@ -90,7 +91,7 @@ public extension Library {
         guard ready, !practice.hasSavedSession, !Task.isCancelled else { return nil }
         let revision = changeNumber
         let evidence = TodayPlan.Evidence(practice: practiceChangeNumber, analyses: analysisChangeNumber,
-                                          scores: availableMaiaScores)
+                                          scores: availableMaiaScores, murphyGeneration: murphyGeneration)
         // Only the caller's last completed draw can be reused. Recheck all
         // inputs even on a minute tick and renew the short commit window.
         if referencesMatch, var plan = previous, let prior = plan.daily?.resources,
@@ -107,7 +108,8 @@ public extension Library {
         let session = DailySession(minutes: unlimited ? 0 : minutes, count: 1, samples: samples, seed: .random(in: .min ... .max),
                                    emphasis: emphasis)
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
-                                   now: now, session: session, maia: evidence.scores, reports: DailyReports(self))
+                                   now: now, session: session, maia: evidence.scores, murphy: murphyScores,
+                                   reports: DailyReports(self))
         var starterLinks: ReferenceLinks?
         let (choices, personal) = await planner.preview(starterLinks: &starterLinks)
         guard !Task.isCancelled else { return nil }

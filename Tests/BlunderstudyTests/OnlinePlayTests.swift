@@ -391,7 +391,7 @@ struct OnlinePlayTests {
     @Test func deferredUpdateWaitsForProviderConfirmationBeforeShowingInstallOnQuit() async throws {
         server.state.withLock { $0.active = ["test0009"] }
         try await session { play, defaults in
-            let library = Library(preferences: defaults)
+            let library = Library()
             library.useTemporaryLibrary()
             let updates = AppUpdates(defaults: defaults)
             try await until { server.snapshot.frames != nil }
@@ -469,7 +469,7 @@ struct OnlinePlayTests {
 
     private func checkFinishedGameTabs(_ play: OnlinePlay, defaults: UserDefaults) async throws {
         _ = NSApplication.shared
-        let library = Library(preferences: defaults)
+        let library = Library()
         library.useTemporaryLibrary()
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 570),
                               styleMask: .borderless, backing: .buffered, defer: false)

@@ -1,8 +1,7 @@
-"""Generate local parity and timing inputs with the Murphy v1.0 or v2.0 CLI.
+"""Generate local parity and timing inputs with the Murphy v2.0 CLI.
 
 Put the pinned Lichess prefix from docs/architecture.md in
 .build/murphy2/lichess-prefix.zst and run from the repo root.
-For the previous trial use .build/murphy and --branch v1.0 instead.
 
     cd .build/murphy2
     git clone --branch v2.0 --depth 1 https://github.com/khalalw/murphy-chess reference
@@ -11,7 +10,7 @@ For the previous trial use .build/murphy and --branch v1.0 instead.
     PYTHONPATH=reference .venv/bin/python ../../Scripts/validation/murphy_reference.py
 """
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -95,7 +94,7 @@ def observe_networks(row):
 
 def reference(request):
     # Observe the CLI's actual legal policy, raw root scores and tree inputs.
-    moves, white, black, v2 = request
+    moves, white, black = request
     row = dict(moves=moves, white=white, black=black, searches=[])
     analyse, maia = chess.engine.UciProtocol.analyse, predict._maia
 
@@ -118,32 +117,30 @@ def reference(request):
         patch.object(chess.engine.UciProtocol, "analyse", search),
         patch.object(predict, "_maia", distribution),
         patch.object(frozen, "predict", wraps=frozen.predict) as classifier,
-        observe_networks(row) if v2 else nullcontext(),
+        observe_networks(row),
     ):
         row["forecast"] = predict.predict(board.fen(), ratings[board.turn], ratings[not board.turn], moves=moves)
-    features = frozen.FEATURES_V2 if v2 else frozen.FEATURES
-    row["inputs"] = classifier.call_args.args[1][features].iloc[0].tolist()
+    row["inputs"] = classifier.call_args.args[1][frozen.FEATURES_V2].iloc[0].tolist()
     return row
 
 
 def main():
     revision = subprocess.check_output(["git", "-C", predict.ROOT, "rev-parse", "HEAD"], text=True)
-    v2 = revision.strip() == "1548dd179e87cb66590ab055e04431dba9975d9e"
-    if not v2 and revision.strip() != "e779dc59abe0146a5b84497fca30f4ea84040fcb":
-        raise ValueError("Expected Murphy v1.0 or v2.0")
+    if revision.strip() != "1548dd179e87cb66590ab055e04431dba9975d9e":
+        raise ValueError("Expected Murphy v2.0")
     subprocess.run(["git", "-C", predict.ROOT, "diff", "--exit-code", "--quiet", "HEAD"], check=True)
     prefix = Path("lichess-prefix.zst")
     if hashlib.sha256(prefix.read_bytes()).hexdigest() != CHECKSUM:
         raise ValueError("Expected the January 2025 Lichess CC0 prefix")
     config = tomllib.loads((predict.ROOT / "config.toml").read_text())
     with zstandard.open(prefix, "rb") as stream:
-        games = list(samples(io.BufferedReader(stream), config, 500 if v2 else 100))
+        games = list(samples(io.BufferedReader(stream), config, 500))
     with open("games.jsonl", "w") as output:
         for game, _ in games:
             print(json.dumps(game), file=output)
     with open("reference.jsonl", "w") as output:
-        requests = [(ELEPHANT, r, r, v2) for r in (1000, 1500, 2000)]
-        requests.extend((g["moves"][:ply], g["white"], g["black"], v2)
+        requests = [(ELEPHANT, r, r) for r in (1000, 1500, 2000)]
+        requests.extend((g["moves"][:ply], g["white"], g["black"])
                         for g, plies in games for ply in plies)
         with ProcessPoolExecutor(max_workers=3) as pool:
             for index, row in enumerate(pool.map(reference, requests)):

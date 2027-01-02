@@ -32,6 +32,8 @@ struct DailyChoice: Sendable {
     var weaknessReason: String?
     var practicalChoice = false
     var mistakePriority = 1 // Unscored decisions stay with ranks 4–8.
+    var threat: MaterialReview.Outcome?
+    var murphyPick: MurphyPick?
 }
 
 struct DailyPreview: Sendable {
@@ -47,6 +49,7 @@ struct DailyDecks: Sendable {
     let puzzles: PersonalPuzzles
     let practical: MixedDeck
     let decisions: [Exercise]
+    let peers: [Exercise: [Exercise]]
     let focus: [Exercise: DecisionContext]
     let endings: Set<Exercise>
     let random: DailyRandom
@@ -54,7 +57,7 @@ struct DailyDecks: Sendable {
 
     init(practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],
          session: DailySession, now: Date, prior: StudyAttempts?, due: [Exercise],
-         endings: Set<Exercise>, reports: DailyReports?) {
+         endings: Set<Exercise>, reports: DailyReports?, includePeers: Bool) {
         let seed = session.seed &+ UInt64(session.results.count)
         var random = DailyRandom(state: seed)
         let minutes = session.unlimited ? 45 : max(10, session.minutes)
@@ -63,9 +66,11 @@ struct DailyDecks: Sendable {
         weaknesses = ExampleFocus(games: games, analyses: analyses, practice: practice)
         let index = games.indexed
         let reviews = due.filter { $0.gameID != nil && practice.hasDecisionAnswer($0, in: index, analyses: analyses) }
+        var peers = [Exercise: [Exercise]]()
+        let collect: ((Exercise, [Exercise]) -> Void)? = includePeers ? { peers[$0] = $1 } : nil
         let queued = practice.queue(personal: true, library: games, minutes: minutes, now: now, analyses: analyses,
                                     confirmedEndings: endings, prior: prior, dueReviews: reviews, reports: reports,
-                                    using: &random) { patterns in
+                                    onPeers: collect, using: &random) { patterns in
             for pattern in patterns where pattern.eligibleForFocus {
                 for row in pattern.examples where !row.disputed && row.grade == .miss && focus[row.id] == nil {
                     focus[row.id] = pattern.id
@@ -76,6 +81,7 @@ struct DailyDecks: Sendable {
         let selected = Set(queued)
         decisions = queued + reviews.filter { !selected.contains($0) }
         self.focus = focus
+        self.peers = peers
         self.random = random
         puzzles = PersonalPuzzles(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
         practical = MixedDeck(games: games, analyses: analyses, practice: practice, now: now, seed: seed)
@@ -90,6 +96,7 @@ struct DailyPlanner: Sendable {
     let now: Date
     let session: DailySession
     var maia: [Exercise: MaiaScore] = [:]
+    var murphy: [Exercise: MurphyForecast] = [:]
     var reports: DailyReports?
     var prepared: DailyDecks?
 
@@ -191,13 +198,14 @@ struct DailyPlanner: Sendable {
                 decks = prepared
             } else {
                 decks = DailyDecks(practice: practice, games: games, analyses: analyses, session: session, now: now,
-                                   prior: assessed, due: due, endings: exact, reports: reports)
+                                   prior: assessed, due: due, endings: exact, reports: reports, includePeers: !murphy.isEmpty)
             }
         }
         let weaknesses = decks?.weaknesses ?? ExampleFocus(games: [], analyses: analyses, practice: practice)
         guard !Task.isCancelled else { return ([], false) }
 
-        func add(_ item: Exercise, kind: DailyKind) {
+        var alternatives = [Exercise: [DailyChoice]]()
+        func add(_ item: Exercise, kind: DailyKind, alternativeTo original: Exercise? = nil) {
             let due = schedule[item]?.due
             guard let board = Decision(item, library: index)?.position, available(board, due: due) else { return }
             let alias = linkedGame(item.gameID)
@@ -235,6 +243,15 @@ struct DailyPlanner: Sendable {
                         (!board.captures(best) && best.promotion == nil && !board.playing(best).inCheck)
                 }
                 if choice.original == nil, analyses[id]?.results[ply]?.assessment.hasTrainingScores == true { return }
+                if choice.original == .sound, murphy[item] != nil {
+                    // Match the attacked-piece groups in PracticeSelection, including
+                    // the fallback for a move without a material review.
+                    if let material = analyses[id]?.results[ply]?.assessment.material {
+                        if material.resolved { choice.threat = material.outcome }
+                    } else if ply > 0, board.newlyAttacked(after: game.game.positions[ply - 1]) {
+                        choice.threat = .uncertain
+                    }
+                }
                 if choice.original == .miss, let score = maia[item],
                    analyses[id]?.results[ply]?.assessment.best == score.best {
                     // A plausible alternative makes a better challenge than
@@ -253,7 +270,8 @@ struct DailyPlanner: Sendable {
                     }
                 }
             }
-            candidates.append(choice)
+            if let original { alternatives[original, default: []].append(choice) }
+            else { candidates.append(choice) }
         }
 
         if let decks {
@@ -287,6 +305,11 @@ struct DailyPlanner: Sendable {
                    let game = index[id], let ply = item.sourcePly,
                    GameMoment(item: game, ply: ply).grade(in: analyses) == nil { continue }
                 add(item, kind: .decision)
+                if murphy[item] != nil {
+                    for peer in decks.peers[item] ?? [] where murphy[peer] != nil && !offered.contains(peer) {
+                        add(peer, kind: .decision, alternativeTo: item)
+                    }
+                }
             }
             guard !Task.isCancelled else { return ([], false) }
             if await !resources.store.hasExamples {
@@ -354,7 +377,7 @@ struct DailyPlanner: Sendable {
                   game.automaticPractice, !game.isSparring, !choice.slot.replay else { return false }
             return choice.slot.due || choice.original != nil
         }
-        return (select(candidates, using: &random), personal)
+        return (select(candidates, using: &random, alternatives: alternatives), personal)
     }
 
     private func referenceHistory(sources: Set<String>) async throws -> ReferenceExposure {
@@ -387,7 +410,10 @@ extension DailyPlanner {
         return (0..<block).shuffled(using: &random)[offset % block]
     }
 
-    func select(_ choices: [DailyChoice], using rng: inout DailyRandom) -> [DailyChoice] {
+    func select(_ choices: [DailyChoice], using rng: inout DailyRandom,
+                alternatives: [Exercise: [DailyChoice]] = [:]) -> [DailyChoice] {
+        lazy var shown = practice.previouslyShown(in: games.indexed)
+        lazy var occupied = Set(choices.flatMap { [$0.slot.use.board, $0.slot.use.sibling].compactMap { $0 } })
         let emphasis = session.emphasis ?? .balanced
         let catchingUp = emphasis == .catchUp
         var pool = (catchingUp ? choices.filter(\.slot.due) : choices).shuffled(using: &rng)
@@ -438,17 +464,17 @@ extension DailyPlanner {
                 let a = pool[$0].due ?? .distantFuture, b = pool[$1].due ?? .distantFuture
                 return a == b ? rank($0) < rank($1) : a < b
             }
+            // Compare originals only within game decisions.
+            lazy var wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
+            func gameRank(_ i: Int) -> (Int, Int, Int, Int, Int) {
+                let choice = pool[i]
+                // Defer a sibling continuation or the very next decision
+                // from another game. Keep it available in a small library.
+                let related = choice.slot.use.precedingBoard.map { previousBoards.contains($0) || previousStarts.contains($0) } == true
+                let grade = choice.original.map { $0 == wanted ? 0 : 1 } ?? 2
+                return (related ? 1 : 0, grade, choice.mistakePriority, choice.weakness, choice.practicalChoice ? 0 : 1)
+            }
             func freshChoice() -> Int? {
-                // Compare originals only within game decisions.
-                let wanted: Assessment.Grade = draw(own, block: 5, seed: ~session.seed) == 0 ? .sound : .miss
-                func gameRank(_ i: Int) -> (Int, Int, Int, Int, Int) {
-                    let choice = pool[i]
-                    // Defer a sibling continuation or the very next decision
-                    // from another game. Keep it available in a small library.
-                    let related = choice.slot.use.precedingBoard.map { previousBoards.contains($0) || previousStarts.contains($0) } == true
-                    let grade = choice.original.map { $0 == wanted ? 0 : 1 } ?? 2
-                    return (related ? 1 : 0, grade, choice.mistakePriority, choice.weakness, choice.practicalChoice ? 0 : 1)
-                }
                 let game = pool.indices.filter { personal(pool[$0].slot.kind) }.min {
                     let a = gameRank($0), b = gameRank($1)
                     return a == b ? rank($0) < rank($1) : a < b
@@ -479,6 +505,32 @@ extension DailyPlanner {
                 }.min { rank($0) < rank($1) }
             }
             guard let i = review ?? freshChoice() else { break }
+            let draw = pool[i]
+            if draw.original == .sound, !draw.slot.due, !draw.slot.replay,
+               let item = draw.exercise, murphy[item] != nil {
+                // One ticket per game. Compare same-game alternatives only
+                // after the normal draw has decided which kind of turn to give.
+                let count = pool.count
+                for peer in alternatives[item] ?? [] {
+                    guard let key = peer.slot.use.board, !occupied.contains(key), !previousBoards.contains(key) else { continue }
+                    pool.append(peer)
+                }
+                let pick = MurphyPick.choose(i, among: pool.indices, seed: session.seed &+ UInt64(own)) { j in
+                    let peer = pool[j]
+                    guard peer.original == .sound, !peer.slot.due, !peer.slot.replay,
+                          peer.slot.kind == draw.slot.kind, peer.threat == draw.threat,
+                          case let .game(id, ply) = peer.exercise, analyses[id]?.episode(at: ply) == nil,
+                          peer.slot.use.board.map(shown.contains) != true,
+                          gameRank(j) == gameRank(i), rank(j) == rank(i) else { return nil }
+                    return murphy[.game(id, ply)]
+                }
+                if let (winner, pick) = pick {
+                    // Keep the displaced choice in its peer's place in the preview.
+                    pool.swapAt(i, winner)
+                    pool[i].murphyPick = pick
+                }
+                pool.removeSubrange(count...)
+            }
             // Unlimited shows no total. Next draws again from live eligibility.
             if practice.daily != nil || resources.firstOnly { return [pool[i]] }
             let choice = pool.remove(at: i)

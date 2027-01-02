@@ -193,7 +193,7 @@ struct AppUpdatesTests {
         await updates.check(manual: false, locked: false)
         let version = try #require(updates.notice)
         let online = OnlinePlay(defaults: defaults)
-        let library = Library(preferences: defaults)
+        let library = Library()
         let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
         library.pending = ImportBatch(game: game, existing: [])
         #expect(!updates.shouldRelaunch(online: online, library: library))

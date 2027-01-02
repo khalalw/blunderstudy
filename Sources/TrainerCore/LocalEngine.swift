@@ -247,7 +247,7 @@ public final class LocalEngine {
     }
 
     #if os(macOS)
-    // A watch pass may only fork the currently trusted engine. A failed
+    // A scoring pass may only fork the currently trusted engine. A failed
     // background check must never change the user's connection.
     func murphyEngine() async throws -> MurphyEngine {
         guard name == "Stockfish 19", let url, let signature else { throw EngineProbe.Failure.wrongEngine }

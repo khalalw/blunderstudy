@@ -86,10 +86,8 @@ public final class Library {
             gamesChangeNumber += 1
             analysisSchedule.gamesChanged()
             #if os(macOS)
-            if murphyWatchEnabled {
-                murphyScannedEngine = nil
-                murphyInputs += 1
-            }
+            clearMurphyScores()
+            observedPlies.removeAll()
             #endif
         }
     }
@@ -106,15 +104,6 @@ public final class Library {
                 reviewSources = practice.reviewSources
             }
             practiceChangeNumber += 1
-            #if os(macOS)
-            if murphyWatchEnabled, let store, let retry = MurphySubmission.retry(from: oldValue, to: practice) {
-                let file = MurphyCache.location(for: store.file)
-                retryWrite = Task.detached(priority: .background) { [previous = retryWrite] in
-                    await previous?.value
-                    try? MurphyCache.enqueue(retry, file: file)
-                }
-            }
-            #endif
         }
     }
     /// Practice observers need not restart on every background analysis checkpoint.
@@ -194,35 +183,70 @@ public final class Library {
     public private(set) var maiaRevision = 0
     @ObservationIgnored var maiaCache: MaiaScoreCache?
     @ObservationIgnored var maiaScores = [Exercise: MaiaScore]()
-    public let murphyWatchEnabled: Bool
     private var murphyInputs = 0
-    @ObservationIgnored private var retryWrite: Task<Void, Never>?
+    @ObservationIgnored private(set) var pickWrite: Task<Void, Never>?
     @ObservationIgnored private var murphyScannedEngine: String?
     @ObservationIgnored private var observedPlies = [String: Set<Int>]()
     public var murphyRevision: Int { murphyInputs + practiceChangeNumber }
 
-    public func refreshMurphy(using engine: LocalEngine) async {
-        guard murphyWatchEnabled, ready, !temporary, let store, !games.isEmpty, !Task.isCancelled else { return }
+    package func clearMurphyScores() {
+        murphyScores.removeAll()
+        murphyScannedEngine = nil
+        murphyInputs += 1
+    }
+
+    package func refreshMurphy(using engine: LocalEngine) async {
+        await refreshMurphy(using: engine, fastModel: MurphyFast.location)
+    }
+
+    func refreshMurphy(using engine: LocalEngine, fastModel: URL) async {
+        guard ready, !temporary, let store, !games.isEmpty, !Task.isCancelled else { return }
         let file = MurphyCache.location(for: store.file)
         let revision = murphyRevision
         do {
-            await retryWrite?.value
+            await pickWrite?.value
             try Task.checkCancellation()
             let worker = try await engine.murphyEngine()
             guard revision == murphyRevision else { return }
-            let stats = try await MurphyWatch.run(games: games, engine: worker, file: file,
-                practice: practice, analyses: analyses, scan: worker.digest != murphyScannedEngine) { plies in
-                guard !Task.isCancelled, revision == self.murphyRevision else { return }
-                self.observedPlies = plies
-            }
+            let stats = try await MurphyScoring.run(games: games, engine: worker, fastModel: fastModel, file: file,
+                practice: practice, analyses: analyses, scan: worker.digest != murphyScannedEngine,
+                publish: { scores in
+                    guard !Task.isCancelled, revision == self.murphyRevision else { return }
+                    self.murphyScores.merge(scores) { _, new in new }
+                }, observed: { plies in
+                    guard !Task.isCancelled, revision == self.murphyRevision else { return }
+                    self.observedPlies = plies
+                })
             if !Task.isCancelled, revision == murphyRevision, stats.failed.isEmpty {
                 murphyScannedEngine = worker.digest
             }
         } catch {
-            // Optional observation must never surface a failure or pause analysis.
+            // A missing or unusable forecast never blocks normal practice.
         }
     }
     #endif
+    @ObservationIgnored private(set) var murphyScores = [Exercise: MurphyForecast]() {
+        didSet { murphyGeneration += 1 }
+    }
+    @ObservationIgnored private(set) var murphyGeneration = 0
+
+    func recordMurphyPicks(_ picks: [Exercise: MurphyPick]) {
+        #if os(macOS)
+        guard !picks.isEmpty, let store, let set = practice.active, let log = practice.measurements else { return }
+        var records = [UUID: MurphyPick]()
+        for (exercise, pick) in picks {
+            if let i = log.index(set.observationID, .exercise(exercise)) { records[log.records[i].id] = pick }
+        }
+        guard !records.isEmpty else { return }
+        let file = MurphyCache.location(for: store.file)
+        // Never suspend the start action after publishing the active session.
+        pickWrite = Task.detached(priority: .utility) { [previous = pickWrite, records] in
+            await previous?.value
+            try? MurphyCache.record(records, file: file)
+        }
+        #endif
+    }
+
     @ObservationIgnored private var store: LocalStore?
     private let writer = DispatchQueue(label: "Blunderstudy.Library.writer", qos: .userInitiated)
     private var pendingWrite: (write: LibraryWrite, jobs: [GameAnalysis])?
@@ -233,11 +257,7 @@ public final class Library {
     public var changeNumber: Int { revision }
     @ObservationIgnored private var memoryOnly = false
 
-    public init(preferences: UserDefaults = .standard) {
-        #if os(macOS)
-        murphyWatchEnabled = preferences.bool(forKey: "murphy.watch")
-        #endif
-    }
+    public init() {}
 
     public func open(file: URL) async {
         guard !ready, busy == nil else { return }
@@ -701,14 +721,24 @@ public final class Library {
     public func begin(personal: Bool, minutes: Int) async -> Bool {
         guard ready, busy == nil, practice.active == nil, (1...180).contains(minutes) else { return false }
         busy = "Choosing positions…"
-        let items = await Self.select(practice, games: games, analyses: analyses, personal: personal, minutes: minutes)
+        let items: [Exercise]
+        var picks = [Exercise: MurphyPick]()
+        if personal && !murphyScores.isEmpty {
+            let draw = await practice.personalDraw(games: games, analyses: analyses, minutes: minutes, scores: murphyScores)
+            items = draw.0?.items ?? []
+            picks = draw.1
+        } else {
+            items = await Self.select(practice, games: games, analyses: analyses, personal: personal, minutes: minutes)
+        }
         busy = nil
         guard !Task.isCancelled else { return false }
         guard !items.isEmpty else {
             problem = "No eligible decisions right now. Marked positions return when due. Practice needs a choice of legal moves."
             return false
         }
-        return beginDecisions(items, minutes: minutes)
+        let saved = beginDecisions(items, minutes: minutes)
+        if saved { recordMurphyPicks(picks) }
+        return saved
     }
 
     /// Direct starts (saved cards, studies and reports) share the same check as
@@ -722,13 +752,15 @@ public final class Library {
         return installDecisions(set)
     }
 
-    private func installDecisions(_ set: PracticeSet) -> Bool {
+    private func installDecisions(_ set: PracticeSet, picks: [Exercise: MurphyPick] = [:]) -> Bool {
         finishPendingWrite()
         var draft = practice
         draft.active = set
         draft.recheckDecisionAnswers(in: gamesByID, analyses: analyses)
         guard let checked = draft.active, checked.current != nil else { return false }
-        return edit { $0.active = checked }
+        let saved = edit { $0.active = checked }
+        if saved { recordMurphyPicks(picks) }
+        return saved
     }
 
     public func personalPickReason(showingSolution: Bool = false) -> String? {
@@ -784,7 +816,12 @@ public final class Library {
     private func loadReviewBatch(_ pool: ReviewPool) async -> Bool {
         guard ready, busy == nil, !Task.isCancelled else { return false }
         busy = "Choosing positions…"
-        let set = await practice.reviewBatch(pool, games: games, analyses: analyses)
+        let (set, picks): (PracticeSet?, [Exercise: MurphyPick])
+        if pool == .personal && !murphyScores.isEmpty {
+            (set, picks) = await practice.personalDraw(games: games, analyses: analyses, minutes: 0, scores: murphyScores)
+        } else {
+            (set, picks) = (await practice.reviewBatch(pool, games: games, analyses: analyses), [:])
+        }
         busy = nil
         guard !Task.isCancelled else { return false }
         guard let set else {
@@ -794,7 +831,7 @@ public final class Library {
             }
             return edit { $0.finishUnlimited() }
         }
-        return installDecisions(set)
+        return installDecisions(set, picks: picks)
     }
 
     nonisolated static func select(_ practice: Practice, games: [LibraryGame], analyses: [String: GameAnalysis],
@@ -1052,7 +1089,7 @@ extension Library {
         for job in changes {
             if job.state == .idle { puzzleInputsRevision += 1 }
             #if os(macOS)
-            if murphyWatchEnabled, observedPlies[job.gameID]?.contains(where: {
+            if observedPlies[job.gameID]?.contains(where: {
                 analyses[job.gameID]?.grade(at: $0) != job.grade(at: $0)
             }) == true { murphyInputs += 1 }
             updateMaia(job.gameID, replacing: analyses[job.gameID], with: job)
