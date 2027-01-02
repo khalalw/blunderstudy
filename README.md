@@ -4,7 +4,7 @@
 
 Blunderstudy is a free, open-source chess trainer for Mac. Learn from your mistakes, build your opening repertoire and practice what to play when your opponent surprises you.
 
-<a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
+<a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
 Apple silicon · macOS 15 or later · Free
 
 <picture>
@@ -34,7 +34,7 @@ The move you missed last night can be your first puzzle today. The opening you p
 
 ## Download
 
-Blunderstudy runs on **Apple silicon and macOS 15 or later**. Open the DMG from the [latest release](https://github.com/khalalw/blunderstudy/releases/latest), drag **Blunderstudy** onto **Applications**, then open it from Applications. You can also [download the ZIP](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) and drag the unzipped app there. Stockfish and Maia are included.
+[Download the DMG](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg) for **Apple silicon and macOS 15 or later**. Open it, drag **Blunderstudy** onto **Applications**, then open the app from Applications. Stockfish and Maia are included.
 
 Choose **Blunderstudy → Check for Updates…** or **Update…** on Today if you’ve enabled [daily checks](docs/guide.md#app-updates). Choose **Install Update**, then **Install and Relaunch** when you’re ready. Older versions that only link to GitHub need one last manual replacement. Your games and reviews are kept.
 
