@@ -535,9 +535,10 @@ public final class Library {
         }
         package var studies: Int { before.studies.count - after.studies.count }
         package var reviews: Int {
-            before.schedule.count - after.schedule.count +
-                (before.studyCards?.count ?? 0) - (after.studyCards?.count ?? 0) +
-                before.lab.cards.count - after.lab.cards.count
+            let scheduled = before.schedule.count - after.schedule.count
+            let studyCards = (before.studyCards?.count ?? 0) - (after.studyCards?.count ?? 0)
+            let endgames = before.lab.cards.count - after.lab.cards.count
+            return scheduled + studyCards + endgames
         }
         package var preparations: Int { (before.repertoire?.count ?? 0) - (after.repertoire?.count ?? 0) }
         package var endings: Int {
