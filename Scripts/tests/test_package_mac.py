@@ -123,12 +123,21 @@ class MacPackageTests(unittest.TestCase):
             tool.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
             tool.chmod(0o755)
 
-        for name in ("spctl", "lipo", "shasum"):
+        for name in ("lipo", "shasum"):
             stub(name)
+        stub("spctl", """
+if [[ "$*" = *".dmg" ]]; then
+    [[ "$*" = *"--type open --context context:primary-signature "* ]] || exit 1
+    echo assess-dmg >> "$HOME/events"
+    [[ "$FAILURE" != gatekeeper ]]
+fi""")
         stub("codesign", """
 case "$*" in
     --force*"/Helpers/stockfish-19-smallnet") touch "$HOME/signed-smallnet" ;;
-    --force*"Blunderstudy.app") [[ -f "$HOME/signed-smallnet" ]] || exit 1 ;;
+    --force*"Blunderstudy.app")
+        [[ -f "$HOME/signed-smallnet" && -d "${!#}/Contents/Frameworks/Sparkle.framework" ]] || exit 1 ;;
+    --sign*".dmg") echo sign-dmg >> "$HOME/events" ;;
+    --verify*".dmg") echo verify-dmg >> "$HOME/events" ;;
 esac""")
         stub("env", """
 if [[ " $* " != *" make "* ]]; then exec /usr/bin/env "$@"; fi""")
@@ -143,6 +152,32 @@ chmod +x "$engine"
 [[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents/Resources/Maia.mlmodelc ]]
 mkdir "$2"
 if [[ "$FAILURE" = legacy ]]; then touch "$2/../libpython.dylib"; fi""")
+        stub("Scripts/package-sparkle.sh", """
+[[ "$2" = "$HOME/.build/public.12345678/sparkle" ]] || exit 1
+if [[ "$OUTCOME" = local ]]; then
+    [[ "$4" = - ]] || exit 1
+    zip=Blunderstudy-arm64-local.zip
+else
+    [[ "$4" = "Developer ID Application: Example" ]] || exit 1
+    zip=Blunderstudy-arm64.zip
+fi
+case "$1" in
+    embed)
+        [[ "$FAILURE" != key ]] || exit 1
+        mkdir -p "$3/Blunderstudy.app/Contents/Frameworks/Sparkle.framework" ;;
+    feed)
+        [[ "$5" = "$zip" && -e "$3/$zip" ]] || exit 1
+        mkdir "$3/feed"
+        touch "$3/feed/appcast.xml"
+        echo feed >> "$HOME/events"
+        [[ "$FAILURE" != feed ]] || exit 1 ;;
+    *) exit 1 ;;
+esac""")
+        stub("Scripts/create-dmg.sh", """
+[[ "$1" = */Blunderstudy.app && "$2" = *.dmg && -x "$1/Contents/Helpers/stockfish" ]] || exit 1
+[[ "$OUTCOME" = local || -e "$1/stapled" ]] || exit 1
+touch "$2"
+""")
         stub(self.app.parent / "PackageSmoke", """
 [[ $# = 1 && "$1" = "$HOME/Blunderstudy.app" && "$CFFIXED_USER_HOME" = "$HOME" ]] || exit 1
 [[ -f "$1/extracted" && -x "$1/Contents/Helpers/stockfish" && -d "$1/Contents/Resources/Maia.mlmodelc" ]] || exit 1
@@ -172,9 +207,15 @@ printf '#!/bin/sh\necho Stockfish 19 by the Stockfish developers\necho bestmove 
         stub("xcrun", """
 echo "$2" >> "$HOME/events"
 case "$2" in
-    submit) [[ "$OUTCOME" != no-id ]] || exit 1; echo test-id; [[ "$OUTCOME" != submit-error ]] ;;
-    wait) [[ "$OUTCOME" != wait-error ]] || exit 1; echo "$OUTCOME" ;;
-    log) [[ "$3" = test-id && "$4" = --keychain-profile && "$5" = profile ]]
+    submit) [[ "$OUTCOME" != no-id ]] || exit 1
+            if [[ "$3" = *.dmg ]]; then echo dmg-id; else echo test-id; fi
+            [[ "$OUTCOME" != submit-error ]] ;;
+    wait) [[ "$OUTCOME" != wait-error ]] || exit 1
+          if [[ "$3" = dmg-id && "$FAILURE" = dmg ]]; then echo Invalid; else echo "$OUTCOME"; fi ;;
+    staple) if [[ "$3" = *.app ]]; then touch "$3/stapled"; else [[ "$3" = *.dmg ]]; fi ;;
+    validate) [[ "$3" = *.dmg || -e "$3/stapled" ]] ;;
+    log) [[ "$4" = --keychain-profile && "$5" = profile ]] || exit 1
+         if [[ "$FAILURE" = dmg ]]; then [[ "$3" = dmg-id ]]; else [[ "$3" = test-id ]]; fi || exit 1
          echo 'Rejected Contents/Helpers/stockfish' ;;
 esac""")
         events = self.root / "events"
@@ -217,12 +258,37 @@ esac""")
                 else:
                     self.assertIn("Rejected Contents/Helpers/stockfish", result.stderr)
 
+    def test_image_rejection_blocks_both_downloads(self):
+        for failure in ("dmg", "gatekeeper"):
+            with self.subTest(failure=failure):
+                result, events = self.simulate("Accepted", failure=failure)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("sign-dmg", events)
+                self.assertEqual(events[-1], "log" if failure == "dmg" else "assess-dmg")
+                self.assertFalse(list((self.root / ".build").glob("distribution.*")))
+
+    def test_sparkle_key_or_feed_failure_blocks_distribution(self):
+        for failure in ("key", "feed"):
+            with self.subTest(failure=failure):
+                result, events = self.simulate("Accepted", failure=failure)
+                self.assertNotEqual(result.returncode, 0)
+                if failure == "key":
+                    self.assertEqual(events, [])
+                else:
+                    self.assertEqual(events[-2:], ["assess-dmg", "feed"])
+                self.assertFalse(list((self.root / ".build").glob("distribution.*")))
+
     def test_only_accepted_build_gets_the_public_filename(self):
-        for outcome, suffix, expected in [("local", "-local", []),
-                                          ("Accepted", "", ["submit", "wait", "staple", "validate"])]:
+        for outcome, suffix, expected in [("local", "-local", ["feed"]),
+                                          ("Accepted", "", ["submit", "wait", "staple", "validate", "sign-dmg",
+                                                            "submit", "wait", "staple", "verify-dmg", "validate",
+                                                            "assess-dmg", "feed"])]:
             with self.subTest(outcome=outcome):
                 result, events = self.simulate(outcome)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Checked extracted players", result.stdout)
                 self.assertEqual(events, expected)
-                self.assertTrue(result.stdout.strip().endswith(f"/Blunderstudy-arm64{suffix}.zip"))
+                name = f"Blunderstudy-arm64{suffix}"
+                download, = (self.root / ".build").glob(f"distribution.*/{name}.dmg")
+                self.assertEqual({file.name for file in download.parent.iterdir()},
+                                 {name + ".dmg", name + ".zip", "appcast.xml", "SHA256SUMS"})

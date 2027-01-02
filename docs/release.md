@@ -222,7 +222,7 @@ Ordinary `bash run-mac.sh` builds still honor the ignored `.local-bundle-id` and
 
 ### Rehearse offline
 
-Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step caches [Stockfish](../Scripts/release-inputs.txt), the [original Maia inputs](../Scripts/maia/downloads.txt), [compiled model](../Scripts/maia/model.txt), [conversion dependency sources](../Scripts/maia/conversion-sources.txt) and the pinned Swift revision in `~/Library/Caches/Blunderstudy-release/`. It fetches the locked Rust crates. Only the standalone developer conversion workflow needs uv.
+Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step caches [Stockfish and Sparkle](../Scripts/release-inputs.txt), the [original Maia inputs](../Scripts/maia/downloads.txt), [compiled model](../Scripts/maia/model.txt), [conversion dependency sources](../Scripts/maia/conversion-sources.txt) and the pinned Swift revision in `~/Library/Caches/Blunderstudy-release/`. It fetches the locked Rust crates. Only the standalone developer conversion workflow needs uv.
 
 ```sh
 bash Scripts/release.sh --prepare
@@ -233,11 +233,26 @@ The dry run uses cached inputs, checks the hashes and builds without a certifica
 
 After ZIP extraction the [Swift verifier](../Scripts/PackageSmoke/main.swift) runs outside the app in a fresh home. Look for `Verified automatic connection to packaged Stockfish 19 and Stockfish 19 SmallNet.` This requires the app to restore the full engine as its included default with SmallNet available. Stockfish 19 and Maia must then each give a legal reply to 1.e4.
 
-Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep Blunderstudy-arm64-local.zip for testing only.** Unzip and launch offline in a disposable account. Repeat the clean Mac checks below on the notarized download.
+Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep the local DMG, ZIP and appcast for testing only.** Open `Blunderstudy-arm64-local.dmg` in a disposable account. Check the arrow and Applications link, drag the app to Applications, eject the disk and launch offline. Repeat on the notarized download.
+
+The [Sparkle packager](../Scripts/package-sparkle.sh) verifies the pinned framework and tools. It signs the nested helpers before signing the outer app. Rehearsals use an ephemeral update key and omit hardened runtime on the ad hoc outer app so it can load the framework without a Team ID. A local app cannot verify production updates. Ordinary development builds omit Sparkle.
 
 ### Sign and release
 
-After merging, update local main. Use [GitHub CLI](https://cli.github.com/) with release access, a valid Developer ID Application certificate with its private key and an [Apple Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep credentials out of shell history, logs, CI and the checkout. This command **submits the signed app to Apple and creates a GitHub draft**. It prepares all inputs automatically.
+Include the DMG installation and in-app update instructions in the README with the first DMG version bump. Merge that release PR only when ready to publish. Keep the ZIP download button working while the merged commit goes through CI, signing and notarization.
+
+Before the **first** release with in-app updates, create the dedicated [Sparkle signing key](https://sparkle-project.org/documentation/#3-segue-for-security-concerns) on the release Mac. Run from a clean checkout. Skip this step for subsequent releases.
+
+```sh
+bash Scripts/release.sh --prepare
+tools="$(mktemp -d)"
+bash Scripts/package-sparkle.sh prepare "$tools/sparkle" "$HOME/Library/Caches/Blunderstudy-release"
+"$tools/sparkle/bin/generate_keys" --account io.github.khalalw.blunderstudy
+```
+
+Keep the private key in Keychain and back it up securely. Reuse the same key across releases. If changing Macs, restore the original key before building. A new key cannot sign updates for existing installations. The packager looks up the public key and stops if the key is missing. For releases after the first DMG, the script also verifies the previous signed feed with this key and requires a higher build number before notarization.
+
+After merging, update local main. Use [GitHub CLI](https://cli.github.com/) with release access, a valid Developer ID Application certificate with its private key and an [Apple Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep credentials out of shell history, logs, CI and the checkout. This command **submits the signed app and DMG to Apple and creates a GitHub draft**. It prepares all inputs automatically.
 
 ```sh
 git switch main
@@ -247,16 +262,17 @@ bash Scripts/release.sh --auto-identity blunderstudy
 
 The first argument selects the only valid Developer ID Application identity. If you have more than one, replace `--auto-identity` with the full quoted certificate name. The second argument is the Keychain profile name. The script requires clean main at both `origin/main` and GitHub’s current main commit. All current checks and commit statuses must succeed, including the four required Actions jobs. An existing release tag blocks the run.
 
-On rejection the script prints Apple’s log when a submission ID is available. After acceptance it staples the ticket and rechecks the extracted signature, ticket, Gatekeeper assessment and players. It requests [generated notes](https://cli.github.com/manual/gh_release_create) for the checked commit and leaves the release as a **draft**. It never pushes a tag or publishes. If upload fails, inspect any incomplete draft before retrying.
+On rejection the script prints Apple’s log when a submission ID is available. After app acceptance it staples the ticket and rechecks the extracted signature, ticket, Gatekeeper assessment and players. The [installer](../Scripts/create-dmg.sh) contains the same stapled app. The packager signs, notarizes, staples and checks the DMG separately. It generates and verifies a signed single-release feed for the ZIP. It requests [generated notes](https://cli.github.com/manual/gh_release_create) for the checked commit and leaves the release as a **draft**. It never pushes a tag or publishes. If upload fails, inspect any incomplete draft before retrying.
 
 Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), [Stockfish guidance](https://stockfishchess.org/about/) and these assets before publication.
 
-- `Blunderstudy-arm64.zip` keeps the README download link stable. `SHA256SUMS` covers every other attached file.
+- `Blunderstudy-arm64.dmg` is the drag-to-Applications installer. Keep `Blunderstudy-arm64.zip` for Sparkle and existing download links. `SHA256SUMS` covers every other attached file.
+- `appcast.xml` must have the correct build number and the tag-specific GitHub ZIP URL. Do not edit the signed file. Publish all three assets together as the latest stable release. Check `https://github.com/khalalw/blunderstudy/releases/latest/download/appcast.xml` against its checksum and verify **Check for Updates…** in a previous updater-enabled build. After the first DMG is live, switch the README download button from the ZIP to `Blunderstudy-arm64.dmg`.
 - `Blunderstudy-source.tar.gz` contains the exact source, build scripts, lockfiles and notices. `LICENSE` and `THIRD_PARTY_NOTICES.md` are also attached separately.
-- `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package and vendored Rust crates.
+- `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package, Sparkle source archive and vendored Rust crates.
 - Both Stockfish builds use `Stockfish-sf_19.tar.gz`. The full engine embeds `nn-1a298aa575a0.nnue`. To rebuild the SmallNet helper from the app source tree, put the Stockfish archive, `lichess-smallnet.patch` and `nn-61e7af4bb97d.nnue` together and run `bash Scripts/build-smallnet.sh /path/to/inputs /path/to/output/Contents`. The script verifies the inputs, applies the patch, updates the engine name and builds the native executable.
 - `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the Maia source, weights and model card.
-- `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside the ZIP.
+- `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside both downloads.
 
 ### Murphy verification
 

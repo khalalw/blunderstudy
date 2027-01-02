@@ -102,7 +102,9 @@ struct BlunderstudyApp: App {
             }
                 .environment(updates)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if let request = updates.manualRequest, !online.locked, !training {
+                    if !training, updates.showsInstallOnQuit(online: online) {
+                        InstallOnQuitNotice(updates: updates, library: library)
+                    } else if let request = updates.manualRequest, !online.locked, !training {
                         ManualUpdateResult(updates: updates, online: online).id(request)
                     }
                 }
@@ -136,6 +138,12 @@ struct BlunderstudyApp: App {
                 .tint(Desk.accent)
                 .onAppear {
                     imports.library = library
+                    #if canImport(Sparkle)
+                    if updates.installer == nil {
+                        let installer = UpdateInstaller(online: online, library: library, updates: updates)
+                        updates.installer = { installer.show() }
+                    }
+                    #endif
                     applyAppearance()
                     NSApplication.shared.setActivationPolicy(.regular)
                     if let icon = Self.appIcon { NSApplication.shared.applicationIconImage = icon }
@@ -149,7 +157,11 @@ struct BlunderstudyApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
                     openWindow(id: "main")
-                    if !updates.checking || updates.manualRequest == nil { updates.manualRequest = UUID() }
+                    if let showUpdate = updates.showUpdate {
+                        showUpdate()
+                    } else if !updates.checking || updates.manualRequest == nil {
+                        updates.manualRequest = UUID()
+                    }
                 }
                 .disabled(online.locked || training || showingPalette)
             }
