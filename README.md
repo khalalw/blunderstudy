@@ -34,7 +34,7 @@ The move you missed last night can be your first puzzle today. The opening you p
 
 ## Download
 
-Blunderstudy runs on **Apple silicon and macOS 15 or later**. Open the DMG from the [latest release](https://github.com/khalalw/blunderstudy/releases/latest), drag **Blunderstudy** onto **Applications**, then open it from Applications. You can also [download the ZIP](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) and drag the unzipped app there. Stockfish and Maia are included.
+[Download the DMG](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg) for **Apple silicon and macOS 15 or later**. Open it, drag **Blunderstudy** onto **Applications**, then open the app from Applications. Stockfish and Maia are included.
 
 Choose **Blunderstudy → Check for Updates…** or **Update…** on Today if you’ve enabled [daily checks](docs/guide.md#app-updates). Choose **Install Update**, then **Install and Relaunch** when you’re ready. Older versions that only link to GitHub need one last manual replacement. Your games and reviews are kept.
 
