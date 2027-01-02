@@ -53,9 +53,54 @@ public enum PracticeLesson {
         return step <= solution.count && solution.indices.contains(ply) ? ply : nil
     }
 
+    /// Even a retry with no saved analysis can show a legal mate in one.
+    /// Prefer the reply on the board when there are several ways to mate.
+    package static func allowedMate(from board: Position, moves: [String], at ply: Int) -> String? {
+        guard !Task.isCancelled, ply.isMultiple(of: 2), moves.indices.contains(ply) else { return nil }
+        let played = board.replayForDisplay(moves)
+        guard played.indices.contains(ply) else { return nil }
+        let step = played[ply]
+        let mate: String? = if played.indices.contains(ply + 1), played[ply + 1].san.hasSuffix("#") {
+            played[ply + 1].san
+        } else {
+            step.position.native.firstMate?.notation
+        }
+        guard let mate else { return nil }
+        return "After \(step.san), \(mate) is checkmate."
+    }
+
+    /// Longer mates need a verified comparison. Only name a reply agreed
+    /// upon by the searches, even when the displayed branch is the solution.
+    private static func allowedMate(from board: Position, result: Assessment, at ply: Int) -> String? {
+        if let mate = allowedMate(from: board, moves: result.playedLine, at: ply) { return mate }
+        guard !Task.isCancelled, result.puzzleFeedback == .allowsMate else { return nil }
+        let played = board.replayForDisplay(result.playedLine)
+        guard played.indices.contains(ply + 1), let earlier = result.witness?.played ?? result.replyLine,
+              earlier.starts(with: result.playedLine.prefix(ply + 2)) else {
+            return "Your opponent can force checkmate."
+        }
+        return "\(played[ply].san) allows forced mate starting with \(played[ply + 1].san)."
+    }
+
+    /// Lead with the consequence, then describe just the solution move.
+    /// Never use a saved tactic from a different continuation.
+    package static func mateLesson(_ mate: String, from board: Position, solution: [String], at ply: Int,
+                                   history: LabLine? = nil, proof: Assessment? = nil) -> String {
+        guard !Task.isCancelled, solution.indices.contains(ply), let frames = board.replay(solution),
+              frames[ply].position.native.firstMate == nil else { return mate }
+        let idea: String?
+        if let proof, proof.bestLine.starts(with: solution), let history, history.board == board,
+           let facts = MoveExplanation(history: history, assessment: proof, ply: ply) {
+            idea = reason(facts, through: 1)
+        } else {
+            idea = line(from: board, moves: Array(solution.prefix(ply + 1)), at: ply, history: history)
+        }
+        return [mate, idea].compactMap { $0 }.joined(separator: " ")
+    }
+
     public static func idea(for attempt: Attempt, decision: Decision,
                             analyses: [String: GameAnalysis], at turn: Int? = nil,
-                            showingSolution: Bool = false) -> String? {
+                            showingSolution: Bool = false, concise: Bool = false) -> String? {
         guard decision.exercise == attempt.exercise, !Task.isCancelled else { return nil }
         if let id = attempt.exercise.gameID, let ply = attempt.exercise.sourcePly,
            analyses[id]?.disputed(ply) == true { return nil }
@@ -83,7 +128,12 @@ public enum PracticeLesson {
               result.bestLine.prefix(submitted).elementsEqual(result.playedLine.prefix(submitted)),
               result.bestLine.indices.contains(ply) else { return nil }
 
+        let mate = grade == .miss && ply == submitted && result.playedLine[ply] != result.bestLine[ply]
+            ? allowedMate(from: board, result: result, at: ply) : nil
+        if !concise, let mate { return mate }
+
         if result.exactReview == true || attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true {
+            if let mate { return mate }
             let branch = showingSolution ? result.bestLine : result.playedLine
             guard branch.indices.contains(ply), let steps = board.replay(branch) else { return nil }
             let step = MoveComment(before: ply == 0 ? board : steps[ply - 1].position,
@@ -112,22 +162,25 @@ public enum PracticeLesson {
         // An instant match need not retain the saved witness. Use it only for
         // that same line and never in place of an exact table result.
         let solution = attempt.puzzle?.run.line ?? result.bestLine
-        guard solution.indices.contains(ply), result.bestLine.starts(with: solution) else { return nil }
+        guard solution.indices.contains(ply), result.bestLine.starts(with: solution) else { return mate }
         let saved = result.exactReview == true ? nil : decision.savedReview(in: analyses)
         let proof = result.witness != nil ? result : saved
+        if let mate {
+            return mateLesson(mate, from: board, solution: solution, at: ply,
+                              history: try? decision.replayLine(), proof: proof)
+        }
         if grade == .sound || showingSolution,
            let proof, proof.bestLine.starts(with: solution), let history = try? decision.replayLine(),
            let facts = MoveExplanation(history: history, assessment: proof, ply: ply) {
-            let idea = reason(facts, through: solution.count - ply, afterMiss: grade == .miss && submitted == ply)
-            if ply == 0, case let .game(id, index) = attempt.exercise,
-               let job = analyses[id], job.grade(at: index) == .miss, !job.hasEnding(at: index),
-               job.mixed?[index]?.qualified?.exact != true, job.episode(at: index)?.exact != true,
-               let saved, saved.bestLine.starts(with: solution),
+            let idea = reason(facts, through: solution.count - ply, afterMiss: !concise && grade == .miss && submitted == ply)
+            let includeGame = !concise || (grade == .sound && move != decision.example)
+            if includeGame, ply == 0, let saved,
+               matchesGameMistake(decision, solution: solution, saved: saved, analyses: analyses),
                let original = result.witness == nil ? facts : MoveExplanation(history: history, assessment: saved) {
                 return gameContext(original, idea: idea, solution: solution)
             }
             if showingSolution, grade == .miss, ply == submitted, proof.playedLine == result.playedLine,
-               let lesson = consequence(facts, idea: idea, inGame: false) {
+               let lesson = consequence(facts, idea: idea, inGame: false, concise: concise) {
                 return lesson
             }
             if let idea { return idea }
@@ -143,6 +196,26 @@ public enum PracticeLesson {
         if let pair = attempt.pair { return pair.episode.consequence }
         guard grade != .miss || attempt.puzzle != nil else { return nil }
         return lesson(solution)
+    }
+
+    private static func matchesGameMistake(_ decision: Decision, solution: [String], saved: Assessment,
+                                           analyses: [String: GameAnalysis]) -> Bool {
+        guard case let .game(id, index) = decision.exercise, let job = analyses[id],
+              job.grade(at: index) == .miss, !job.hasEnding(at: index),
+              job.mixed?[index]?.qualified?.exact != true, job.episode(at: index)?.exact != true else { return false }
+        return saved.bestLine.starts(with: solution) && saved.playedLine.first == decision.example.uci
+    }
+
+    /// A matched retry can use the original game's verified context even
+    /// though the saved attempt still records the first practice answer.
+    package static func solvedRetry(decision: Decision, solution: [String],
+                                    analyses: [String: GameAnalysis]) -> String? {
+        guard !Task.isCancelled, let move = solution.first, move != decision.example.uci,
+              let saved = decision.savedReview(in: analyses),
+              matchesGameMistake(decision, solution: solution, saved: saved, analyses: analyses),
+              let history = try? decision.replayLine(),
+              let original = MoveExplanation(history: history, assessment: saved) else { return nil }
+        return gameContext(original, idea: reason(original, through: solution.count), solution: solution)
     }
 
     /// Blind retry has no persisted attempt. The played branch can be a
@@ -189,7 +262,8 @@ public enum PracticeLesson {
 
     /// Cite a possibility from the saved searches, never a claim that
     /// the opponent played the reply or that a temporary gain survived.
-    private static func consequence(_ facts: MoveExplanation, idea: String?, inGame: Bool) -> String? {
+    private static func consequence(_ facts: MoveExplanation, idea: String?, inGame: Bool,
+                                    concise: Bool = false) -> String? {
         guard let tried = facts.played, let reply = tried.reply else { return nil }
         let source = inGame ? "In your game, you played" : "You played"
         let start = "\(source) \(tried.first.san), allowing \(reply.san)"
@@ -197,12 +271,21 @@ public enum PracticeLesson {
         if facts.allowsMate, reply.san.hasSuffix("#"),
            best.position.native.firstMate == nil {
             let reason = idea ?? "\(best.san) avoids immediate checkmate."
+            if concise { return "After \(tried.first.san), \(reply.san) is checkmate. \(reason)" }
             return "\(reason) \(start)."
         }
-        if facts.allowsMate, facts.forcedMate, let idea {
-            return "\(idea) \(source) \(tried.first.san), allowing forced mate starting with \(reply.san)."
+        if facts.allowsMate, facts.forcedMate {
+            if concise {
+                let mate = "\(tried.first.san) allows forced mate starting with \(reply.san)."
+                return [mate, idea].compactMap { $0 }.joined(separator: " ")
+            }
+            if let idea { return "\(idea) \(source) \(tried.first.san), allowing forced mate starting with \(reply.san)." }
         }
         if let fork = facts.allowedFork {
+            if concise {
+                let reason = fork.escape ?? idea ?? "After \(best.san), neither analyzed line continues with the \(reply.san) fork."
+                return "\(reason) \(fork.reason)"
+            }
             let context = inGame ? "In your game, " : ""
             return [context + fork.reason, fork.escape ?? idea].compactMap { $0 }.joined(separator: " ")
         }
@@ -262,14 +345,18 @@ public enum PracticeLesson {
     /// A published response can branch away from the engine line. In that
     /// case, describe what actually happens in the displayed variation.
     public static func idea(for puzzle: ReferencePuzzle, published: [String]?, at ply: Int,
-                            checked: Assessment?, afterMiss: Bool = false) -> String? {
+                            checked: Assessment?, missed: Move? = nil) -> String? {
         guard !Task.isCancelled, ply.isMultiple(of: 2) else { return nil }
         let answer = puzzle.proof?.choices.first
+        if let missed, let mate = revealedMiss(for: puzzle, published: published, at: ply,
+                                               move: missed, checked: checked, mateOnly: true) {
+            return mate
+        }
         if let published {
             guard published.indices.contains(ply) else { return nil }
             if let proof = answer, proof.stable, proof.grade == .sound, proof.bestLine.starts(with: published),
                let explanation = MoveExplanation(history: puzzle.line, assessment: proof, ply: ply),
-               let text = reason(explanation, through: published.count - ply, afterMiss: afterMiss) {
+               let text = reason(explanation, through: published.count - ply) {
                 return text
             }
             return line(from: puzzle.board, moves: published, at: ply, history: puzzle.line)
@@ -286,8 +373,8 @@ public enum PracticeLesson {
             }
             if grade == .miss, checked.best == proof.best, checked.bestLine == proof.bestLine,
                let facts = MoveExplanation(history: puzzle.line, assessment: checked) {
-                let text = reason(facts, through: checked.bestLine.count, afterMiss: true)
-                if let lesson = consequence(facts, idea: text, inGame: false) { return lesson }
+                let text = reason(facts, through: checked.bestLine.count)
+                if let lesson = consequence(facts, idea: text, inGame: false, concise: true) { return lesson }
                 if let text { return text }
             }
         }
@@ -297,33 +384,39 @@ public enum PracticeLesson {
             return [proof.detail, step.exactObservation.map(step.captureLead)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         }
         if let facts = MoveExplanation(history: puzzle.line, assessment: proof),
-           let text = reason(facts, through: proof.bestLine.count, afterMiss: afterMiss) { return text }
+           let text = reason(facts, through: proof.bestLine.count) { return text }
         if let checked, checked.grade == .miss, checked.best == proof.best,
            let text = miss(in: puzzle.line, result: checked, at: ply) { return text }
         return line(from: puzzle.board, moves: proof.bestLine, history: puzzle.line) ?? puzzle.explanation
     }
 
-    /// Your line after reveal. Only a check of the submitted move can
-    /// support an evaluation. A published line alone shows what was missed.
+    /// A mate allowed by the submitted move takes precedence on both
+    /// branches. Only the played branch needs the other comparisons.
     public static func revealedMiss(for puzzle: ReferencePuzzle, published: [String]?, at ply: Int,
-                                    move: Move, checked: Assessment?) -> String? {
+                                    move: Move, checked: Assessment?, mateOnly: Bool = false) -> String? {
         guard !Task.isCancelled, ply >= 0, ply.isMultiple(of: 2) else { return nil }
         let line = published ?? puzzle.proof?.choices.first?.bestLine ?? []
         guard line.indices.contains(ply), let frames = puzzle.board.replay(line),
               frames[ply].move != move else { return nil }
         let board = ply == 0 ? puzzle.board : frames[ply - 1].position
         guard board.legalMoves.contains(move) else { return nil }
+        func explain(_ mate: String) -> String {
+            guard puzzle.proof?.exact != true else { return mate }
+            return mateLesson(mate, from: puzzle.board, solution: line, at: ply,
+                              history: puzzle.line, proof: puzzle.proof?.choices.first)
+        }
         if ply == 0, let result = checked ?? puzzle.cached(move), result.stable, result.grade == .miss,
            result.best == line[0], Decision.validate(result, on: board, for: move) {
+            if let mate = allowedMate(from: board, result: result, at: ply) { return explain(mate) }
+            guard !mateOnly else { return nil }
             if puzzle.proof?.exact == true || result.exactReview == true { return result.detail }
             if let text = miss(in: puzzle.line, result: result, at: 0, published: published) { return text }
             if published == nil { return result.detail }
         }
         guard published != nil else { return nil }
+        if let mate = allowedMate(from: board, moves: [move.uci], at: 0) { return explain(mate) }
+        guard !mateOnly else { return nil }
         let note = MoveComment(before: board, move: move, after: board.playing(move))
-        if let mate = note.after.native.firstMate, frames[ply].position.native.firstMate == nil {
-            return note.captureLead("\(note.san) allows checkmate with \(mate.notation).")
-        }
         if frames[ply].san.hasSuffix("#") { return note.captureLead("You missed checkmate with \(frames[ply].san).") }
         let difference = "The published line uses \(frames[ply].san) instead of \(note.san)."
         if !board.captures(move), frames.indices.contains(ply + 2) {

@@ -312,6 +312,7 @@ struct ReferenceTurn: View {
     @State private var retry = false
     @State private var hinted = false
     @State private var review = false
+    @State private var expanded = false
     @State private var submitted: Move?
     @State private var attempt: Move?
     @State private var checked: Assessment?
@@ -402,7 +403,9 @@ struct ReferenceTurn: View {
         let active = blind != nil && original == nil && cancelWait == nil
         let checkingMove = submitted != nil && work != nil && solution == nil
         let retryPrompt = retry && !review && !checkingMove && !replying && blind != nil
-        TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true, physical: active ? physical : nil) {
+        let reviewing = active && result != nil
+        TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: true,
+                       physical: active ? physical : nil, feedback: reviewing) {
             if let original {
                 GameReplayBoard(reference: original, side: board.turn, ply: originalPly) {
                     originalPly = min(original.moves.count, originalPly + 1)
@@ -417,7 +420,7 @@ struct ReferenceTurn: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } inspector: {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: reviewing ? PracticeResult.spacing : 14) {
                 if let cancelWait {
                     HStack {
                         ProgressView().controlSize(.small)
@@ -431,7 +434,7 @@ struct ReferenceTurn: View {
                 } else if let original {
                     sourceControls(original)
                 } else {
-                    if invitation == nil && daily == nil { Text("\(remaining) remaining").foregroundStyle(Desk.muted) }
+                    if !review, invitation == nil && daily == nil { Text("\(remaining) remaining").foregroundStyle(Desk.muted) }
                     if leading {
                         Text("Opponent’s move").font(focused ? .displayTitle : .title3.bold())
                     } else if retryPrompt {
@@ -440,8 +443,8 @@ struct ReferenceTurn: View {
                         PuzzleHistoryHeading(rewind: rewind, count: history.count,
                                              font: focused ? .displayTitle : .title3.bold())
                         if !focused && ply > 0 { hintActions }
-                    } else if review {
-                        feedback
+                    } else if let result {
+                        feedback(result)
                     } else if checkingMove {
                         MoveCheckProgress()
                     } else if blindMix && ply == 0 && !retry {
@@ -467,15 +470,9 @@ struct ReferenceTurn: View {
                     if daily == nil, invitation != nil, !blindMix || review || retry {
                         if let nextNotice { Text(nextNotice).foregroundStyle(Desk.muted) }
                     }
-                    if review, !leading, !rewind.locked {
-                        DisclosureGroup("Details") {
-                            VStack(alignment: .leading, spacing: 10) { sourceDetails }
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                        }
-                    }
-                    if singleInvitation {
+                    if !review, singleInvitation {
                         WorkspaceBackButton("Back to practice", wide: true) { leave() }.disabled(locked)
-                    } else if focused || (invitation == nil && daily == nil && !completedSet) {
+                    } else if !review, focused || (invitation == nil && daily == nil) {
                         Spacer(minLength: 12)
                         Divider()
                         FinishSessionButton(finish: requestFinish)
@@ -489,19 +486,13 @@ struct ReferenceTurn: View {
             .disabled(!review && submitted != nil && cancelWait == nil)
         } footer: {
             if active && review {
-                FeedbackActions {
-                    Button(advanceTitle, action: advance)
-                        .buttonStyle(DeskButton(primary: true, wide: true))
-                        .keyboardShortcut(.defaultAction)
-                        .practiceKey("n", action: advance)
-                        .help(advanceTitle + " (N)")
-                        .disabled(locked)
-                }
+                feedbackActions
             }
         }
         .navigationTitle(original == nil ? "Practice" : "Source game")
         .onChange(of: retry && !review && submitted == nil) { _, unfinished in retrying?(unfinished) }
-        .practiceKey(.escape, when: completedSet && daily == nil && original == nil && !locked, action: leave)
+        .practiceKey(.escape, when: (completedSet || (review && singleInvitation)) &&
+                        daily == nil && original == nil && !locked, action: leave)
         .onChange(of: visibleOutcome, initial: true) { _, id in
             guard let id, let invitation, invitation.id == id else { return }
             // Capture display time here, even if the reference store is busy.
@@ -518,7 +509,9 @@ struct ReferenceTurn: View {
             }
         }
         .toolbar {
-            if daily == nil && blindMix && original == nil { MixFinish(disabled: locked, finish: requestFinish) }
+            if daily == nil, original == nil, blindMix || (review && cancelWait == nil && !singleInvitation && !completedSet) {
+                MixFinish(disabled: locked, finish: requestFinish)
+            }
         }
         .confirmSessionEnd(isPresented: $confirming, finish: leave)
         .threatReview(frame.position, previous: prior, access: access, settled: review, offlineOnly: solution != nil)
@@ -584,7 +577,7 @@ struct ReferenceTurn: View {
                                                move: missed, checked: turn.check)
         }
         return PracticeLesson.idea(for: puzzle, published: turn.published, at: turn.ply, checked: turn.check,
-                                   afterMiss: turn.missed != nil)
+                                   missed: turn.missed)
     }
 
     private func restore(_ state: ReferenceCursor) {
@@ -746,6 +739,20 @@ struct ReferenceTurn: View {
         playback = nil
     }
 
+    private var canRetry: Bool { retry && !solved && !puzzle.retired }
+
+    private func tryAgain() {
+        guard review, canRetry, !locked else { return }
+        playback = nil
+        expanded = false
+        played = false
+        submitted = nil
+        prepareRetry(attempt)
+        hinted = false
+        review = false
+        attemptID = UUID()
+    }
+
     private func commit(_ move: Move?, resuming: Bool = false) {
         guard let blind, !locked, !review, submitted == nil, original == nil, cancelWait == nil else { return }
         let context = resuming ? nil : trainingBoard?.interaction
@@ -824,24 +831,41 @@ struct ReferenceTurn: View {
         }
     }
 
-    private func missVerdict(_ move: Move) -> PuzzleVerdict {
-        let reason: PuzzleFeedback = solution == nil
-            ? .miss(checked?.puzzleFeedback)
-            : .publishedMiss(at: ply, cached: puzzle.cached(move))
-        return PuzzleVerdict(feedback: reason, san: history.frame().position.san(move), revealed: review)
+    private var resultTitle: String {
+        if solvedLine != nil { return retry ? "Solved on retry" : "Puzzle solved" }
+        if let attempt, retry, solution != nil || checked?.grade == .miss {
+            let reason: PuzzleFeedback = solution == nil
+                ? .miss(checked?.puzzleFeedback)
+                : .publishedMiss(at: ply, cached: puzzle.cached(attempt))
+            return reason == .differentSolution ? "Off the line" : reason.title
+        }
+        if checked?.practiceFeedback == .stillWinning { return PuzzleFeedback.stillWinning.title }
+        if solved { return attempt?.uci == puzzle.best ? "Best move" : PuzzleFeedback.goodAlternative.title }
+        return retry ? "First attempt missed" : "Ungraded"
     }
 
     // For an imported puzzle, compare at the missed decision. The saved
     // engine proof belongs to the root and may have a different reply.
-    private var comparison: String? {
-        guard let attempt, solvedLine == nil else { return nil }
+    private func comparison(playedSAN: String?) -> PracticeComparison? {
+        guard let attempt, let playedSAN, solvedLine == nil else { return nil }
+        let move: String
         if let solution {
             guard solution.indices.contains(ply), solution[ply] != attempt.uci,
                   let frames = board.replay(solution) else { return nil }
-            return frames[ply].san
+            move = frames[ply].san
+        } else {
+            guard let best = puzzle.solution, attempt != best, checked != nil else { return nil }
+            move = board.san(best)
         }
-        guard let best = puzzle.solution, attempt != best, checked != nil else { return nil }
-        return board.san(best)
+        return PracticeComparison(move: move, played: playedSAN, showingBest: !played, ply: ply) {
+            played = false
+            step = ply + 1
+            playback = nil
+        } yourLine: {
+            played = true
+            step = ply + 1
+            playback = nil
+        }
     }
 
     // A Lichess line can advance past the decision covered by the stored root proof.
@@ -851,93 +875,100 @@ struct ReferenceTurn: View {
                              revealed: revealed, replayStep: replayStep, solved: solved)
     }
 
-    @ViewBuilder private var feedback: some View {
-        if solvedLine != nil {
-            Text(retry ? "Solved on retry" : "Puzzle solved").font(.title3.bold())
-            if retry { Text("The first miss is saved.").foregroundStyle(Desk.muted) }
-        } else if let attempt, retry, solution != nil || checked?.grade == .miss {
-            missVerdict(attempt)
-        } else if let attempt, checked?.practiceFeedback == .stillWinning {
-            PuzzleVerdict(feedback: .stillWinning, san: board.san(attempt), graded: solved)
-        } else if solved {
-            Text(attempt?.uci == puzzle.best ? "Best move" : PuzzleFeedback.goodAlternative.title)
-                .font(.title3.bold())
-        } else if retry {
-            Text("First attempt missed").font(.title3.bold())
-            if let attempt, checked?.stable != true, solution == nil {
-                Text("Your retry \(board.san(attempt)) was ungraded.").foregroundStyle(Desk.muted)
-            }
-        } else {
-            Text("Ungraded").font(.title3.bold())
-            Text("There was no verified comparison for this move.").foregroundStyle(Desk.muted)
-        }
-        if let comparison {
-            CompareMoves(move: comparison, showingBest: !played) {
-                played = false
-                step = ply + 1
-                playback = nil
-            } yourLine: {
-                played = true
-                step = ply + 1
-                playback = nil
-            }
-        }
-        replay.controls($step, playback: $playback)
+    @ViewBuilder private func feedback(_ replay: Replay) -> some View {
+        // In a solved combination, attempt may still be the earlier miss.
+        let san = (solvedLine == nil ? attempt : submitted).map(history.frame().position.san)
+        let comparison = self.comparison(playedSAN: san)
+        PracticeResult(title: resultTitle, san: san)
         if let savedIdea, savedIdea.turn == lessonTurn {
             ExplanationText(savedIdea.text, at: board, lines: [reviewLine])
-                .fixedSize(horizontal: false, vertical: true)
+                .practiceExplanation()
+                .id(savedIdea.text)
                 .onAppear {
                     if retry, !played, solvedLine == nil || solvedLine == solution { solutionShown?() }
                 }
+        } else if checked?.practiceFeedback == .stillWinning, let detail = checked?.practiceDetail {
+            Text(detail).practiceExplanation()
+        } else if solution == nil, attempt != nil, checked?.grade == nil {
+            Text(retry ? "Your retry was ungraded." : "There was no verified comparison for this move.").practiceExplanation()
+        } else if solution != nil, retry, !solved {
+            Text("This puzzle checks the published line. Another move may also work.").practiceExplanation()
         }
+        replay.practiceControls($step, playback: $playback, comparison: comparison,
+                                played: replay.current == ply + 1 ? san : nil)
         // An alternate mate can end a published combination early.
         let shown = solvedLine ?? solution
-        if let question = Self.question(puzzle, published: shown, ply: ply,
-                                        revealed: review && (!played || comparison != nil || solvedLine != nil),
-                                        replayStep: reviewLine == shown ? step : nil, solved: solvedLine != nil) {
-            WhyNotButton {
-                playback = nil
-                whyNot = question
-            }.disabled(locked)
-        }
-        PracticeExplore {
-            AnalysisLink(title: "Analyze from here", side: board.turn, reference: true) {
+        let canSpar = solved || !played || comparison != nil
+        PracticeMore(sparring: canSpar ? PracticeSparring(playback: $playback, line: puzzle.line) : nil,
+                     expanded: $expanded) {
+            if let question = Self.question(puzzle, published: shown, ply: ply,
+                                            revealed: review && (!played || comparison != nil || solvedLine != nil),
+                                            replayStep: reviewLine == shown ? step : nil, solved: solvedLine != nil) {
+                WhyNotButton {
+                    playback = nil
+                    whyNot = question
+                }
+            }
+            AnalysisLink(title: "Analyze from here", side: board.turn, reference: true, style: .inherited) {
                 try analysis(at: replay)
             }
-            .disabled(locked || playback != nil)
+            .disabled(playback != nil)
+        }
+        .disabled(locked)
+        if expanded {
+            Divider()
             if canExplore {
                 Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
             }
-            if solved || !played || comparison != nil {
-                PracticeSparring(playback: $playback, line: puzzle.line).disabled(locked)
-            }
-        }
-        if retry && solvedLine == nil && solved { Text("Unscored retry · first miss kept") }
-        if puzzle.retired { Text("Another move works. This position has left the set.") }
-        if invitation != nil, let reason {
-            Text(reason).foregroundStyle(Desk.muted)
+            sourceDetails
         }
     }
 
+    private var feedbackActions: some View {
+        FeedbackActions {
+            VStack(alignment: .leading, spacing: 4) {
+                if retry && solved { Text("Unscored retry · first miss kept") }
+                if puzzle.retired { Text("Another move works. This position has left the set.") }
+                if let due = puzzle.due {
+                    Text("Next review · \(due.formatted(date: .abbreviated, time: .omitted))")
+                }
+                if let origin = mainOrigin { sourceLink(origin) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.callout).foregroundStyle(Desk.muted)
+            PracticeActions(retry: canRetry ? { tryAgain() } : nil, nextTitle: advanceTitle, next: advance)
+                .disabled(locked)
+        }
+    }
+
+    private var mainOrigin: ReferenceOrigin? {
+        puzzle.origins.first { origin in sources.contains { $0.id == origin.digest } } ?? puzzle.origins.first
+    }
+
     @ViewBuilder private var sourceDetails: some View {
+        if invitation == nil && daily == nil { Text("\(remaining) remaining").foregroundStyle(Desk.muted) }
         if solution != nil, reviewLine.count > 1, let frames = board.replay(reviewLine) {
             Text(frames.map(\.san).joined(separator: "  ")).font(.headline)
         }
-        if solution == nil, let best = puzzle.solution { Text("Solution · \(board.san(best))").font(.headline) }
-        if solution == nil, let attempt, attempt.uci != puzzle.best,
-           checked?.grade != .miss, checked?.practiceFeedback != .stillWinning {
-            Text("Your move · \(board.san(attempt))")
+        if solution == nil, played, checked == nil, let best = puzzle.solution {
+            Text("Solution · \(board.san(best))").font(.headline)
         }
-        if invitation == nil, let reason {
+        if let reason {
             Text("Why this position").font(.headline)
             Text(reason).foregroundStyle(Desk.muted)
         }
         Text(puzzle.proof?.exact == true ? "Local tables" : puzzle.engine).font(.caption).foregroundStyle(Desk.muted)
-        if invitation?.example.fromCSV == true { Text(puzzle.origins[0].label).foregroundStyle(Desk.muted) }
-        ForEach(invitation?.example.fromCSV == true ? [] : puzzle.origins, id: \.self) { origin in
-            let source = sources.first { $0.id == origin.digest }
+        let main = mainOrigin
+        ForEach(puzzle.origins.filter { $0 != main }, id: \.self) { origin in
+            sourceLink(origin)
+        }
+    }
+
+    @ViewBuilder private func sourceLink(_ origin: ReferenceOrigin) -> some View {
+        if invitation?.example.fromCSV == true {
+            Text(origin.label)
+        } else if let source = sources.first(where: { $0.id == origin.digest }) {
             Button {
-                guard let source else { return }
                 work = Task {
                     defer { work = nil }
                     do {
@@ -947,11 +978,20 @@ struct ReferenceTurn: View {
                     } catch { notice = error.localizedDescription }
                 }
             } label: {
-                VStack(alignment: .leading) {
-                    Text(origin.label)
-                    Text("\(source?.name ?? "Offline") · game \(origin.row) · ply \(origin.ply)").font(.caption)
+                HStack(spacing: 5) {
+                    // A transposition can come from a different move number.
+                    Text(origin == puzzle.origins.first ? "\(origin.label) · Move \(board.fullmoveNumber)" : origin.label)
+                        .lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                 }
-            }.disabled(source == nil || work != nil)
+                .foregroundStyle(Desk.segmentText)
+            }
+            .buttonStyle(BoardControlStyle())
+            .help("Open \(origin.label) · \(source.name) · game \(origin.row) · ply \(origin.ply)")
+            .disabled(work != nil)
+        } else {
+            Text("\(origin.label) · Offline").lineLimit(1)
+                .help("\(origin.label) · game \(origin.row) · ply \(origin.ply)")
         }
     }
 

@@ -93,6 +93,51 @@ extension NSView {
         try #require(option?.accessibilityPerformPress?() == true, "Could not select \(label)", sourceLocation: sourceLocation)
     }
 
+    private var moreButton: NSPopUpButton? {
+        if let button = self as? NSPopUpButton, button.accessibilityTitle() == "More", button.isEnabled {
+            return button
+        }
+        return subviews.lazy.compactMap { $0.moreButton }.first
+    }
+
+    var hasMoreMenu: Bool { moreButton != nil }
+
+    func moreMenuTitles(sourceLocation: SourceLocation = #_sourceLocation) async throws -> [String] {
+        try await withMoreMenu(sourceLocation: sourceLocation) { menu in
+            menu.items.filter { !$0.isHidden && !$0.isSeparatorItem && !$0.title.isEmpty }.map(\.title)
+        }
+    }
+
+    func chooseMore(_ title: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await withMoreMenu(sourceLocation: sourceLocation) { menu in
+            let item = try #require(menu.item(withTitle: title), "Missing \(title)", sourceLocation: sourceLocation)
+            try #require(item.isEnabled && !item.isHidden, sourceLocation: sourceLocation)
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        await Task.yield()
+        refreshHost()
+    }
+
+    private func withMoreMenu<Result>(sourceLocation: SourceLocation, _ action: (NSMenu) throws -> Result) async throws -> Result {
+        try await waitForUI({ hasMoreMenu }, sourceLocation: sourceLocation)
+        let button = try #require(moreButton, sourceLocation: sourceLocation)
+        let menu = try #require(button.menu, sourceLocation: sourceLocation)
+        // SwiftUI builds the menu lazily. macOS 15 needs the native tracking loop.
+        if #available(macOS 26, *) {
+            menu.delegate?.menuWillOpen?(menu)
+        } else {
+            menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil, afterDelay: 0, inModes: [.eventTracking])
+            button.performClick(nil)
+        }
+        defer {
+            if #available(macOS 26, *) { menu.delegate?.menuDidClose?(menu) }
+        }
+        try await waitForUI({
+            menu.items.contains { !$0.isHidden && !$0.title.isEmpty && $0.title != "More" }
+        }, sourceLocation: sourceLocation)
+        return try action(menu)
+    }
+
     // An offscreen SwiftUI host can defer observed changes until its next layout.
     // Flush the layout before dispatching another shortcut or reading accessibility.
     func refreshHost() {

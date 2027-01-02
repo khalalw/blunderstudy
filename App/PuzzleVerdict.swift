@@ -63,29 +63,53 @@ extension Assessment {
     var practiceDetail: String { practiceFeedback?.explanation(graded: grade != nil) ?? detail }
 }
 
+struct PracticeResult: View {
+    static let spacing: CGFloat = 20
+    let title: String
+    let san: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 22, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            if let san {
+                Text(san).font(.system(size: 18, weight: .bold).monospacedDigit()).foregroundStyle(Desk.accent)
+                    .fixedSize().accessibilityLabel("Your move \(san)")
+            }
+        }
+    }
+}
+
+extension View {
+    /// Short lessons take their natural height. Give the controls their space
+    /// first, then scroll only the text if it no longer fits above them.
+    func practiceExplanation() -> some View {
+        let text = font(.system(size: 16)).lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        return ViewThatFits(in: .vertical) {
+            text
+            ScrollView { text.padding(.trailing, 10) }
+                .scrollIndicatorsFlash(onAppear: true)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: 68)
+        }
+        .layoutPriority(-1)
+    }
+}
+
 /// Keep the submitted move visible without naming the solution or the reply.
 struct PuzzleVerdict: View {
     let feedback: PuzzleFeedback
     let san: String
     var graded = true
-    var revealed = false
+    var allowsMate = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(revealed && feedback == .differentSolution ? "Off the line" : feedback.title)
-                    .font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Text(san).font(.title3.monospacedDigit().bold()).foregroundStyle(Desk.accent)
-                    .fixedSize().accessibilityLabel("Your move \(san)")
-            }
-            if !revealed, let detail = feedback.retryQuestion ?? feedback.explanation(graded: graded) {
-                Text(detail).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-            } else if revealed && feedback == .differentSolution {
-                Text("This puzzle checks the published line. Another move may also work.")
-                    .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        PracticeResult(title: feedback.title, san: san)
+        Text(allowsMate ? "Your opponent can checkmate in one move." : feedback.explanation(graded: graded) ?? "Retries are unscored.")
+            .foregroundStyle(Desk.muted).practiceExplanation()
     }
 }
 
@@ -99,7 +123,7 @@ struct PracticeIdea: View {
     let ply: Int
     let showingSolution: Bool
 
-    private struct Turn: Equatable {
+    private struct Turn: Hashable {
         let id: UUID
         let ply: Int
         let solution: Bool
@@ -110,15 +134,16 @@ struct PracticeIdea: View {
     var body: some View {
         if library.isDisputed(answer.exercise) ||
             (answer.mixed != nil && library.practice.mixedDisputed(answer.exercise)) {
-            Text("This position was flagged for review.")
+            Text("This position was flagged for review.").practiceExplanation()
         } else if let result = answer.assessment, result.stable, answer.score != nil {
             let turn = Turn(id: answer.id, ply: ply, solution: showingSolution)
             let idea = savedIdea?.turn == turn ? savedIdea?.text : nil
             let lines = result.grade == .sound
-                ? [showingSolution ? result.bestLine : result.playedLine]
+                ? [showingSolution ? result.bestLine : result.playedLine] + [decision.recordedLine(in: library)].compactMap { $0 }
                 : [result.bestLine, result.playedLine]
             ExplanationText(idea ?? fallback, at: decision.position, lines: lines)
-                .fixedSize(horizontal: false, vertical: true)
+                .practiceExplanation()
+                .id(turn)
                 .task(id: turn) {
                     let note = await Self.lesson(answer, decision, library.analyses, turn)
                     guard !Task.isCancelled else { return }
@@ -130,63 +155,69 @@ struct PracticeIdea: View {
     private nonisolated static func lesson(_ answer: Attempt, _ decision: Decision,
                                            _ analyses: [String: GameAnalysis], _ turn: Turn) async -> String? {
         PracticeLesson.idea(for: answer, decision: decision, analyses: analyses, at: turn.ply,
-                            showingSolution: turn.solution)
+                            showingSolution: turn.solution, concise: true)
     }
 }
 
-struct PracticeReflection: View {
+@MainActor
+struct PracticeReflection {
     let library: Library
     let answer: Attempt
-    @Environment(\.practiceKeys) private var keys
-    @State private var hovered: PracticeReason?
-    @State private var expanded = false
 
-    var body: some View {
-        if let current = library.practice.answer, current.id == answer.id,
-           library.practice.active?.unscored != true, library.practice.confidencePrompt == nil {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Button("What happened?", systemImage: expanded ? "chevron.down" : "chevron.right") {
-                        expanded.toggle()
-                    }.buttonStyle(.plain).font(.headline)
-                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                    Spacer()
-                    if current.reflection == nil {
-                        Text("Optional · 1–4").font(.callout).foregroundStyle(Desk.muted)
-                    } else {
-                        Button("Clear") { save(nil) }
-                            .buttonStyle(QuietButton())
-                            .accessibilityLabel("Clear reflection")
-                    }
-                }
-                if let previous = current.reflection, !expanded || PracticeReason(rawValue: previous) == nil {
-                    Text(previous).font(.callout).foregroundStyle(Desk.muted)
-                }
-                if expanded {
-                    HStack(spacing: 6) {
-                        choice(.unseen, key: "1", selected: current.reflection)
-                        choice(.misjudged, key: "2", selected: current.reflection)
-                    }
-                    HStack(spacing: 6) {
-                        choice(.rushed, key: "3", selected: current.reflection)
-                        choice(.plan, key: "4", selected: current.reflection)
-                    }
-                }
-            }
-            .practiceKey("1") { choose(.unseen) }
-            .practiceKey("2") { choose(.misjudged) }
-            .practiceKey("3") { choose(.rushed) }
-            .practiceKey("4") { choose(.plan) }
-            .onChange(of: answer.id) { expanded = false }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Reflection")
-        }
+    init?(library: Library, answer: Attempt) {
+        guard library.practice.answer?.id == answer.id, answer.pair?.guided != true,
+              library.practice.active?.unscored != true, library.practice.confidencePrompt == nil else { return nil }
+        self.library = library
+        self.answer = answer
     }
 
-    private func choice(_ value: PracticeReason, key: Character, selected: String?) -> some View {
+    var selected: String? { library.practice.answer?.reflection }
+
+    func save(_ reason: PracticeReason?) {
+        guard library.practice.answer?.id == answer.id, selected != reason?.rawValue,
+              library.practice.active?.unscored != true, library.practice.confidencePrompt == nil else { return }
+        library.edit { $0.update(answer.id) { $0.reflection = reason?.rawValue } }
+    }
+}
+
+struct ReflectionChoices: View {
+    let selected: String?
+    let save: (PracticeReason?) -> Void
+    @Environment(\.practiceKeys) private var keys
+    @State private var hovered: PracticeReason?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Reflection").font(.headline)
+                Spacer()
+                if selected != nil {
+                    Button("Clear") { save(nil) }
+                        .buttonStyle(QuietButton())
+                        .accessibilityLabel("Clear reflection")
+                }
+            }
+            if let selected, PracticeReason(rawValue: selected) == nil {
+                Text(selected).font(.callout).foregroundStyle(Desk.muted)
+            }
+            HStack(spacing: 6) {
+                choice(.unseen, key: "1")
+                choice(.misjudged, key: "2")
+            }
+            HStack(spacing: 6) {
+                choice(.rushed, key: "3")
+                choice(.plan, key: "4")
+            }
+        }
+        .frame(width: TrainingInspector.practice)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reflection")
+    }
+
+    private func choice(_ value: PracticeReason, key: Character) -> some View {
         let reason = value.rawValue
         let chosen = selected == reason
-        return Button { save(reason) } label: {
+        return Button { save(value) } label: {
             HStack(spacing: 8) {
                 // Keep the key visible even when a held piece suspends shortcuts.
                 Group {
@@ -208,19 +239,9 @@ struct PracticeReflection: View {
             if inside { hovered = value }
             else if hovered == value { hovered = nil }
         }
+        .practiceKey(KeyEquivalent(key)) { save(value) }
         .accessibilityLabel(reason)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityHint(keys ? "Press \(String(key)) to choose" : "")
-    }
-
-    private func choose(_ reason: PracticeReason) {
-        expanded = true
-        save(reason.rawValue)
-    }
-
-    private func save(_ reason: String?) {
-        guard let current = library.practice.answer, current.id == answer.id,
-              current.reflection != reason, library.practice.confidencePrompt == nil else { return }
-        library.edit { $0.update(answer.id) { $0.reflection = reason } }
     }
 }

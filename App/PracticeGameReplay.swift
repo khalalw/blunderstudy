@@ -8,6 +8,38 @@ private extension LibraryGame {
     }
 }
 
+extension Decision {
+    /// The comparison uses the recorded move and reply, never a speculative
+    /// engine continuation. The footer links to the rest of the game.
+    @MainActor func recordedLine(in library: Library) -> [String]? {
+        guard case let .game(id, ply) = exercise, let game = library.gamesByID[id]?.game,
+              game.moves.indices.contains(ply), game.moves[ply] == example else { return nil }
+        return game.moves[ply...].prefix(2).map(\.uci)
+    }
+}
+
+struct PracticeContext: View {
+    let library: Library
+    let decision: Decision
+    @Binding var playback: UUID?
+
+    var body: some View {
+        let exercise = decision.exercise
+        let due = library.practice.dueDate(exercise)
+        if due != nil || exercise.gameID != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let due {
+                    Text("Next review · \(due.formatted(date: .abbreviated, time: .omitted))")
+                }
+                PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply,
+                                 playback: $playback, showsDetails: false)
+            }
+            .font(.callout).foregroundStyle(Desk.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// Review the game at the original decision, even when feedback is showing
 /// a later turn or a variation that never occurred in the game.
 struct PracticeGameLink: View {
@@ -16,34 +48,47 @@ struct PracticeGameLink: View {
     let ply: Int
     @Binding var playback: UUID?
     var backTitle = "Back to practice"
+    var showsDetails = true
     @State private var showing = false
 
     var body: some View {
         if let gameID, let item = library.gamesByID[gameID], item.game.positions.indices.contains(ply) {
             let position = item.game.positions[ply]
             let details = item.practiceDetails
-            Divider()
+            if showsDetails { Divider() }
             Button {
                 playback = nil
                 showing = true
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Text("From your game")
-                        Spacer()
-                        Text("Move \(position.fullmoveNumber) · \(position.turn.rawValue.capitalized)")
-                        Image(systemName: "chevron.right")
+                if showsDetails {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Text("From your game")
+                            Spacer()
+                            Text("Move \(position.fullmoveNumber) · \(position.turn.rawValue.capitalized)")
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.callout.weight(.semibold)).foregroundStyle(Desk.segmentText)
+                        Text(item.title).lineLimit(2).truncationMode(.middle)
+                        Text(details).font(.callout).foregroundStyle(Desk.muted)
                     }
-                    .font(.callout.weight(.semibold)).foregroundStyle(Desk.segmentText)
-                    Text(item.title).lineLimit(2).truncationMode(.middle)
-                    Text(details).font(.callout).foregroundStyle(Desk.muted)
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 4)
+                } else {
+                    HStack(spacing: 4) {
+                        Text("\(item.title) · Move \(position.fullmoveNumber)")
+                            .lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }
+                    .foregroundStyle(Desk.segmentText)
                 }
-                .multilineTextAlignment(.leading)
-                .padding(.vertical, 4)
             }
             .buttonStyle(BoardControlStyle())
-            .accessibilityLabel("Open game at move \(position.fullmoveNumber), \(position.turn.rawValue) to move, \(item.title), \(details)")
-            .help("Replay the game from this position")
+            .accessibilityLabel(showsDetails
+                ? "Open game at move \(position.fullmoveNumber), \(position.turn.rawValue) to move, \(item.title), \(details)"
+                : "Replay game from move \(position.fullmoveNumber), \(position.turn.rawValue) to move")
+            .accessibilityValue(showsDetails ? "" : "\(item.title), \(details)")
+            .help("Replay the game from this position · \(details)")
             .workspaceDestination(isPresented: $showing) {
                 PracticeGameReplay(item: item, startPly: ply, backTitle: backTitle)
             }

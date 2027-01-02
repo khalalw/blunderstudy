@@ -350,7 +350,7 @@ struct DecisionView: View {
         // initializes replay controls for a new answer.
         let replay = answer.map { answer in
             displayedAnswer == answer.id
-                ? Replay(position: position, line: line ?? answer.moves, step: step, limit: 255,
+                ? Replay(position: position, line: visibleLine(for: answer), step: step, limit: 255,
                          comparisonFrom: comparisonFrom)
                 : Replay(position: position, line: answer.moves, step: answer.moves.count)
         }
@@ -365,7 +365,7 @@ struct DecisionView: View {
         // hold the prompt when the submitted move and its timer are on screen.
         let boardFlash: PracticeFlash? = if let answer, let replay, playback == nil,
                                            replay.current == answer.moves.count,
-                                           (line ?? answer.moves).starts(with: answer.moves) {
+                                           visibleLine(for: answer).starts(with: answer.moves) {
             flash
         } else { nil }
         let takingBack = boardFlash?.mark == .miss
@@ -379,70 +379,69 @@ struct DecisionView: View {
                                     phase: answering ? .answer : answer == nil ? .leadIn : checking ? .checking : .feedback,
                                     previous: answering ? decision.previous : nil,
                                     lastMove: answering ? decision.previousMove : nil, play: action)
-        TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: !history, physical: history ? nil : physical) {
+        let reviewing = !history && answer != nil && !takingBack && !checking
+        TrainingLayout(inspectorWidth: TrainingInspector.practice, practice: !history,
+                       physical: history ? nil : physical, feedback: reviewing) {
             board(visible: visible, replay: replay, before: rewound, replyTree: replyTree, answerMove: action, boardFlash: boardFlash)
         } inspector: {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: reviewing ? PracticeResult.spacing : 14) {
                 if history {
                     WorkspaceBackButton(wide: true) { next() }
                 }
-                if unscored {
-                    Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.accent)
-                }
+                let status = Text("UNSCORED REVIEW").font(Desk.caption).foregroundStyle(Desk.accent)
+                if unscored && !reviewing { status }
                 if let answer, let replay, !takingBack {
                     let missed = !history && answer.score == .miss
                     if missed && !revealed {
                         if answer.hint != nil {
-                            Text(unscored ? "Hint used" : "Hint used · Missed").font(.title2.bold())
-                        } else if let san = position.replay(answer.moves)?.last?.san {
-                            PuzzleVerdict(feedback: .miss(answer.assessment?.puzzleFeedback), san: san)
+                            PracticeResult(title: unscored ? "Hint used" : "Hint used · Missed", san: nil)
+                        } else if let move = position.replay(answer.moves)?.last {
+                            PuzzleVerdict(feedback: .miss(answer.assessment?.puzzleFeedback), san: move.san,
+                                          allowsMate: move.position.hasMateInOne)
+                            replay.practiceControls($step, playback: $playback, played: move.san)
                         }
-                        Text("Retries are unscored.")
-                            .font(.callout).foregroundStyle(Desk.muted)
-                        replay.controls($step, playback: $playback)
+                        PracticeReveal(show: { showSolution(answer) }) {
+                            analysisLink(answer, at: replay.current)
+                        }
                     } else {
-                        let isSolution = (line ?? answer.moves) == answer.puzzle?.run.line
+                        let isSolution = visibleLine(for: answer) == answer.puzzle?.run.line
                         feedback(answer, replay: replay)
-                        if !history, !unscored, let reason = library.personalPickReason() {
-                            Text(reason).foregroundStyle(Desk.muted)
-                        }
-                        replay.controls($step, playback: $playback, onReplaySolution: isSolution ? {
+                        let played = replay.current == answer.moves.count ? position.replay(answer.moves)?.last?.san : nil
+                        replay.practiceControls($step, playback: $playback, comparison: comparison(for: answer),
+                                                played: played, onReplaySolution: isSolution ? {
                             library.displayedFeedback(answer.id, solution: true)
                         } : nil)
-                        if let question = question(after: answer, at: replay.current) {
-                            WhyNotButton {
-                                playback = nil
-                                whyNot = question.offeringCommon(in: library, for: exercise, excluding: [answer.moves.first])
+                        .onAppear {
+                            if let task = answer.pair, task.feedback == nil {
+                                library.edit { $0.sawPairFeedback(answer.id) }
                             }
                         }
-                        if missed && !unscored {
-                            PracticeReflection(library: library, answer: answer)
-                            if exercise.gameID != nil, let due = library.practice.dueDate(exercise) {
-                                Text("Due \(due.formatted(date: .abbreviated, time: .omitted))")
-                                    .font(.callout).foregroundStyle(Desk.muted)
+                        PracticeMore(sparring: solved || revealed
+                                     ? PracticeSparring(playback: $playback, decision: decision, library: library) : nil,
+                                     expanded: $expanded,
+                                     reflection: history ? nil : PracticeReflection(library: library, answer: answer)) {
+                            if let question = question(after: answer, at: replay.current) {
+                                WhyNotButton {
+                                    playback = nil
+                                    whyNot = question.offeringCommon(in: library, for: exercise, excluding: [answer.moves.first])
+                                }
                             }
-                        }
-                        PracticeExplore {
                             analysisLink(answer, at: replay.current).disabled(playback != nil)
+                        }
+                        if expanded {
                             if replyTree?.canPlay == true {
                                 Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
                             }
-                            if solved || revealed {
-                                PracticeSparring(playback: $playback, decision: decision, library: library)
+                            details(answer)
+                            if case .game = exercise, solved || revealed || (history && answer.score != nil) {
+                                SimilarPracticeLink(library: library, exercise: exercise, playback: $playback)
                             }
                         }
-                        Button("Details", systemImage: expanded ? "chevron.up" : "chevron.down") {
-                            expanded.toggle()
-                        }.buttonStyle(.plain).foregroundStyle(Desk.muted)
-                            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        if expanded { details(answer) }
-                        if case .game = exercise, solved || revealed || (history && answer.score != nil) {
-                            SimilarPracticeLink(library: library, exercise: exercise, playback: $playback)
-                        }
                     }
-                    if revealed || (answer.hint == nil && (history || !checking)) {
-                        PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply, playback: $playback,
-                                         backTitle: history ? "Back to attempt" : "Back to practice")
+                    if unscored && reviewing { status }
+                    if history, answer.hint == nil || revealed {
+                        PracticeGameLink(library: library, gameID: exercise.gameID, ply: decision.ply,
+                                         playback: $playback, backTitle: "Back to attempt")
                     }
                 } else if opening.active && !takingBack {
                     Text("Opponent’s move").font(.headline)
@@ -467,22 +466,16 @@ struct DecisionView: View {
                 }
             }.buttonStyle(DeskButton()).disabled(takingBack)
         } footer: {
-            if !history, let answer, let replay, !takingBack {
+            if !history, let answer, !takingBack {
                 FeedbackActions {
-                    if answer.score == .miss && !revealed {
-                        PuzzleMissActions(retry: { tryAgain(answer) }, show: { showSolution(answer) },
-                                          nextTitle: lastItem ? "Done" : "Next", next: next) {
-                            analysisLink(answer, at: replay.current)
-                        }
-                    } else {
-                        HStack(spacing: 8) {
-                            if answer.score == .miss {
-                                Button("Try again") { tryAgain(answer) }.buttonStyle(DeskButton(wide: true))
-                                    .practiceKey("r") { tryAgain(answer) }.help("Try again (R)")
-                            }
-                            advanceButton(answer)
-                        }
+                    if revealed || (answer.hint == nil && !checking) {
+                        PracticeContext(library: library, decision: decision, playback: $playback)
                     }
+                    let title = blindMix ? "Next" : lastItem ? "Done" : (answer.puzzleSet == nil ? "Next decision" : "Next puzzle")
+                    PracticeActions(retry: answer.score == .miss ? { tryAgain(answer) } : nil, nextTitle: title, next: next,
+                                    retryByDefault: answer.score == .miss && !revealed,
+                                    checking: answer.score == nil && answer.puzzleSet != nil && answer.puzzle == nil && engine.url != nil &&
+                                        answer.assessment == nil && analysisError == nil)
                 }
             }
         }
@@ -606,8 +599,16 @@ struct DecisionView: View {
         }
     }
 
+    /// Include the saved continuation in the arrows after a correct answer.
+    /// Before a miss is revealed, stop at the submitted move.
+    private func visibleLine(for answer: Attempt) -> [String] {
+        if let line { return line }
+        if answer.score == .sound, let result = answer.assessment { return result.playedLine }
+        return answer.moves
+    }
+
     private func analysis(_ answer: Attempt, at ply: Int) throws -> AnalysisBoard {
-        try AnalysisBoard(decision: decision, continuation: Array((line ?? answer.moves).prefix(ply)))
+        try AnalysisBoard(decision: decision, continuation: Array(visibleLine(for: answer).prefix(ply)))
     }
 
     private func explore(_ move: Move, tree: AnalysisBoard, answer: Attempt, replay: Replay) {
@@ -619,7 +620,7 @@ struct DecisionView: View {
     }
 
     private func analysisLink(_ attempt: Attempt, at ply: Int) -> some View {
-        AnalysisLink(title: "Analyze from here", side: position.turn, library: library, gameID: exercise.gameID, style: .inline) {
+        AnalysisLink(title: "Analyze from here", side: position.turn, library: library, gameID: exercise.gameID, style: .inherited) {
             playback = nil
             return try analysis(attempt, at: ply)
         }
@@ -645,7 +646,7 @@ struct DecisionView: View {
               !library.isDisputed(exercise),
               attempt.mixed == nil || !library.practice.mixedDisputed(exercise) else { return nil }
         if let run = attempt.puzzle?.run {
-            let onSolution = (line ?? attempt.moves) == run.line
+            let onSolution = visibleLine(for: attempt) == run.line
             return .after(line: root, solution: run.line, ply: run.ply,
                           revealed: attempt.score == .sound || solutionRevealed || history || line == run.line,
                           replayStep: onSolution ? step : nil, solved: attempt.score == .sound)
@@ -665,14 +666,45 @@ struct DecisionView: View {
         return .after(line: root, solution: solution, ply: 0, revealed: true)
     }
 
-    private func alternative(for attempt: Attempt, result: Assessment) -> (san: String, ply: Int)? {
+    private func gameLine(for attempt: Attempt) -> [String]? {
+        guard attempt.score == .sound, let result = attempt.assessment,
+              result.bestLine.starts(with: attempt.moves), result.best != decision.example.uci,
+              !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) else { return nil }
+        return decision.recordedLine(in: library)
+    }
+
+    private func comparison(for attempt: Attempt) -> PracticeComparison? {
         if attempt.mixed != nil, library.isDisputed(exercise) || library.practice.mixedDisputed(exercise) { return nil }
         let ply = attempt.puzzle?.run.ply ?? 0
-        guard attempt.moves.indices.contains(ply), result.bestLine.indices.contains(ply),
-              result.bestLine[ply] != attempt.moves[ply],
-              result.bestLine.prefix(ply).elementsEqual(attempt.moves.prefix(ply)),
-              let frames = position.replay(result.bestLine), frames.indices.contains(ply) else { return nil }
-        return (frames[ply].san, ply)
+        let best: [String]
+        if let result = attempt.assessment {
+            best = result.bestLine
+        } else if showsSampleExample(attempt) {
+            best = [decision.example.uci]
+        } else if let puzzle = attempt.puzzle, solutionRevealed || puzzle.run.pending == nil {
+            best = puzzle.run.line
+        } else { return nil }
+        if let game = gameLine(for: attempt), let first = best.first.flatMap(position.parse) {
+            return PracticeComparison(move: position.san(first), played: position.san(decision.example),
+                                      showingBest: line != game, kind: .game) {
+                selectSolution(best)
+            } yourLine: {
+                show(game)
+            }
+        }
+        guard attempt.moves.indices.contains(ply), best.indices.contains(ply),
+              best[ply] != attempt.moves[ply], best.prefix(ply).elementsEqual(attempt.moves.prefix(ply)),
+              let played = position.replay(attempt.moves)?.last?.san,
+              let frames = position.replay(best), frames.indices.contains(ply) else { return nil }
+        return PracticeComparison(move: frames[ply].san, played: played, showingBest: line == best, ply: ply,
+                                  kind: showsSampleExample(attempt) ? .example : .answer) {
+            selectSolution(best, from: ply)
+            comparisonFrom = ply
+        } yourLine: {
+            show(attempt.assessment?.playedLine ?? attempt.moves)
+            comparisonFrom = ply
+            step = attempt.moves.count
+        }
     }
 
     private func showsSampleExample(_ attempt: Attempt) -> Bool {
@@ -685,72 +717,22 @@ struct DecisionView: View {
     }
 
     @ViewBuilder private func feedback(_ attempt: Attempt, replay: Replay) -> some View {
-        if let prior = library.practice.previousForecast(for: attempt.id) {
-            Text("Earlier miss · \(prior)% confident").font(.callout).foregroundStyle(Desk.muted)
-        }
-        if let task = attempt.pair {
-            Text((exercise.isPunishment ? "Punishment" : "Prevention") + (task.guided ? " · Guided, unscored" : ""))
-                .font(.headline)
-                .onAppear {
-                    if task.feedback == nil { library.edit { $0.sawPairFeedback(attempt.id) } }
-                }
-        }
         if attempt.hint == nil && attempt.assessment == nil {
-            Text("Your move · \(attempt.san)").font(.headline)
+            PracticeResult(title: "Your move", san: attempt.san)
         }
-        if attempt.puzzle == nil, let uci = attempt.uci, let submitted = position.parse(uci) {
+        if attempt.puzzle == nil, attempt.assessment == nil, let uci = attempt.uci, let submitted = position.parse(uci) {
             let next = position.playing(submitted)
             if next.legalMoves.isEmpty {
                 Text(next.inCheck ? "Checkmate" : "Stalemate").font(.system(size: 16, weight: .semibold))
             }
         }
         if let hint = attempt.hint {
-            Text(attempt.pair?.guided == true || unscored ? "Hint used" : "Missed · Hint used").font(.title2.bold())
+            PracticeResult(title: attempt.pair?.guided == true || unscored ? "Hint used" : "Missed · Hint used", san: nil)
             if attempt.puzzle == nil, line != [hint] {
                 Button("Show solution") { selectSolution([hint]) }.buttonStyle(DeskButton(wide: true))
             }
         } else if let result = attempt.assessment {
-            HStack(alignment: .firstTextBaseline) {
-                Text(confirmedTactic?.title ?? result.practiceTitle).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if let san = position.replay(attempt.moves)?.last?.san {
-                    Text(confirmedTactic == nil ? san : "You played \(san)").font(.headline).foregroundStyle(Desk.accent)
-                        .accessibilityLabel("Your move \(san)")
-                }
-            }
-            if result.stable, result.grade != nil {
-                let run = attempt.puzzle?.run
-                let visible = line ?? attempt.moves
-                let solution = visible == result.bestLine || visible == run?.line
-                let frame = solution ? replay.current : min(replay.current, run?.ply ?? 0)
-                if line == nil || solution || line == result.playedLine || line == attempt.moves,
-                   let ply = PracticeLesson.turn(in: run?.line, step: frame, revealed: true) {
-                    PracticeIdea(library: library, decision: decision, answer: attempt,
-                                 fallback: solution ? confirmedTactic?.explanation ?? result.practiceDetail : result.practiceDetail,
-                                 ply: ply, showingSolution: solution)
-                }
-            } else if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
-                Text(result.practiceDetail)
-            }
-            let alternative = alternative(for: attempt, result: result)
-            if let alternative {
-                CompareMoves(move: alternative.san, showingBest: line == result.bestLine) {
-                    selectSolution(result.bestLine, from: alternative.ply)
-                    comparisonFrom = alternative.ply
-                } yourLine: {
-                    show(result.playedLine)
-                    comparisonFrom = alternative.ply
-                    step = attempt.moves.count
-                }
-            }
-            if alternative == nil, attempt.puzzle == nil,
-               attempt.mixed?.proof.examples.contains(where: { $0.playedLine == result.playedLine }) != true {
-                Button("Your line") { show(result.playedLine) }.buttonStyle(DeskButton(wide: true))
-            }
-            let exact = attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true
-            let checker = result.puzzleEngine.map { "Your move · \($0) estimate" } ?? "Stockfish estimate"
-            Text(exact ? "Exact · Local tables" : checker)
-                .font(.caption).foregroundStyle(.secondary)
+            PracticeResult(title: confirmedTactic?.title ?? result.practiceTitle, san: position.replay(attempt.moves)?.last?.san)
                 .onAppear {
                     guard !history, !unscored, attempt.pair?.guided != true, result.stable, case let .game(id, ply) = attempt.exercise,
                           let item = library.gamesByID[id], item.synced,
@@ -758,6 +740,22 @@ struct DecisionView: View {
                           !library.practice.hasBaseline(MaterialPool(item)) else { return }
                     library.edit { $0.sawFeedback(attempt.id, games: library.games, analyses: library.analyses) }
                 }
+            if history { evaluationSource(attempt, result: result) }
+            if result.stable, result.grade != nil {
+                let run = attempt.puzzle?.run
+                let visible = visibleLine(for: attempt)
+                let inGame = visible == gameLine(for: attempt)
+                let solution = inGame || visible == result.bestLine || visible == run?.line
+                let frame = inGame ? 0 : solution ? replay.current : min(replay.current, run?.ply ?? 0)
+                if line == nil || solution || line == result.playedLine || line == attempt.moves,
+                   let ply = PracticeLesson.turn(in: run?.line, step: frame, revealed: true) {
+                    PracticeIdea(library: library, decision: decision, answer: attempt,
+                                 fallback: solution ? confirmedTactic?.explanation ?? result.practiceDetail : result.practiceDetail,
+                                 ply: ply, showingSolution: solution)
+                }
+            } else if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
+                Text(result.practiceDetail).practiceExplanation()
+            }
         } else if let analysisError {
             if case .sample = exercise { sampleExample(attempt) }
             Text(analysisError).foregroundStyle(.secondary)
@@ -775,18 +773,19 @@ struct DecisionView: View {
             }
         }
         if let puzzle = attempt.puzzle {
-            let visible = line ?? attempt.moves
+            let visible = visibleLine(for: attempt)
             // The saved puzzle text can name a later move and the original
             // game's reply. An unchecked attempt isn't a solution reveal.
             if attempt.assessment == nil, line == puzzle.run.line,
                !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise),
                let ply = PracticeLesson.turn(in: visible, step: replay.current, revealed: solutionRevealed),
                let idea = PracticeLesson.line(from: position, moves: visible, at: ply) {
-                ExplanationText(idea, at: position, lines: [visible]).fixedSize(horizontal: false, vertical: true)
+                ExplanationText(idea, at: position, lines: [visible]).practiceExplanation()
             }
             let played = attempt.assessment?.playedLine ?? attempt.moves
             let canShowPlayed = !attempt.moves.isEmpty && attempt.moves != puzzle.run.line && visible != played
-            if (puzzle.run.pending == nil || attempt.assessment == nil || attempt.hint != nil) &&
+            if comparison(for: attempt) == nil,
+               (puzzle.run.pending == nil || attempt.assessment == nil || attempt.hint != nil) &&
                 (canShowPlayed || visible != puzzle.run.line) {
                 HStack(spacing: 8) {
                     if canShowPlayed {
@@ -810,6 +809,10 @@ struct DecisionView: View {
                 Button("Show solution") { selectSolution(saved.bestLine) }.buttonStyle(DeskButton(wide: true))
             }
         }
+        if attempt.pair?.guided == true {
+            Text((exercise.isPunishment ? "Punishment" : "Prevention") + " · Guided, unscored")
+                .font(.headline)
+        }
         if !history && unscored {
             Text("Your score and review date stay the same.").font(.callout).foregroundStyle(.secondary)
         } else if !history && attempt.hint == nil && attempt.puzzleSet == nil && engine.url != nil && attempt.assessment == nil && analysisError == nil {
@@ -822,19 +825,32 @@ struct DecisionView: View {
     @ViewBuilder private func sampleExample(_ attempt: Attempt) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("One example").font(.headline)
-            Text(decision.note).fixedSize(horizontal: false, vertical: true)
+            Text(decision.note).practiceExplanation()
         }
         .onAppear { library.displayedFeedback(attempt.id, solution: true) }
-        if attempt.uci != decision.example.uci {
-            CompareMoves(move: position.san(decision.example)) {
-                playSolution([decision.example.uci])
-            } yourLine: {
-                show(attempt.moves)
-            }
-        }
+    }
+
+    private func evaluationSource(_ attempt: Attempt, result: Assessment) -> some View {
+        let exact = attempt.pair?.episode.exact == true || attempt.mixed?.proof.exact == true || result.exactReview == true
+        let checker = result.puzzleEngine.map { "Your move · \($0) estimate" } ?? "Checked with Stockfish"
+        return Text(exact ? "Exact · Local tables" : checker)
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private func details(_ attempt: Attempt) -> some View {
+        Divider()
+        if let task = attempt.pair, !task.guided {
+            Text(exercise.isPunishment ? "Punishment" : "Prevention").font(.headline)
+        }
+        if !history, attempt.hint == nil, let result = attempt.assessment {
+            evaluationSource(attempt, result: result)
+        }
+        if !history, !unscored, let reason = library.personalPickReason() {
+            Text(reason).foregroundStyle(Desk.muted)
+        }
+        if let prior = library.practice.previousForecast(for: attempt.id) {
+            Text("Earlier miss · \(prior)% confident").font(.callout).foregroundStyle(Desk.muted)
+        }
         if let puzzle = attempt.puzzle {
             Text("\(puzzle.difficulty)  ·  \(Int(puzzle.run.seconds.rounded()))s\(puzzle.retry ? "  ·  Retry" : "")")
                 .font(Desk.caption).foregroundStyle(Desk.muted)
@@ -853,18 +869,19 @@ struct DecisionView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
-        Divider()
         if let task = attempt.pair {
             EpisodeButton(library: library, episode: task.episode, attempt: attempt)
         }
-        if !exercise.isPunishment {
+        let repeated = exercise.gameID != nil && (gameLine(for: attempt) != nil || decision.example.uci == attempt.moves.first ||
+            decision.example.uci == (attempt.assessment?.bestLine.first ?? attempt.puzzle?.run.line.first ?? attempt.hint))
+        if !exercise.isPunishment && !repeated {
             let label = exercise.gameID == nil ? "Example" : "In the game"
             Button("\(label)   \(position.san(decision.example))") { show([decision.example.uci]) }
         }
-        if line != nil && attempt.assessment == nil && attempt.puzzle == nil && attempt.hint == nil {
-            Button("Show my move") { show(attempt.moves) }
+        if let line, attempt.hint == nil, line != attempt.moves, comparison(for: attempt) == nil {
+            Button("Show my move") { show(attempt.assessment?.playedLine ?? attempt.moves) }
         }
-        if !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
+        if !repeated, !library.isDisputed(exercise), !library.practice.mixedDisputed(exercise) {
             Text(decision.note)
         }
         if attempt.puzzleSet != nil || attempt.puzzle != nil, case let .game(id, ply) = exercise,
@@ -890,20 +907,7 @@ struct DecisionView: View {
         }
         if case .sample = exercise { Text(decision.source).font(.callout).foregroundStyle(.secondary) }
         if !unscored && attempt.pair?.guided != true { ReviewMenu(library: library, exercise: exercise) }
-        if history {
-            if let reason = attempt.reflection { Text("Your reflection · \(reason)") }
-        } else if !unscored && attempt.score != .miss {
-            Divider()
-            PracticeReflection(library: library, answer: attempt)
-        }
-    }
-
-    private func advanceButton(_ attempt: Attempt) -> some View {
-        let title = blindMix ? "Next" : lastItem ? "Done" : (attempt.puzzleSet == nil ? "Next decision" : "Next puzzle")
-        return Button(title, action: next)
-            .practiceKey("n", action: next).help("\(title) (N)")
-            .disabled(attempt.puzzleSet != nil && attempt.puzzle == nil && engine.url != nil && attempt.assessment == nil && analysisError == nil)
-            .buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
+        if history, let reason = attempt.reflection { Text("Your reflection · \(reason)") }
     }
 
     private var lastItem: Bool { !blindMix && library.practiceSetAnswered }
@@ -939,6 +943,7 @@ struct Replay {
     let current: Int
     let count: Int
     let label: String
+    let currentSAN: String?
     let pause: ComparisonReplay?
     let previewEnd: Int
     let opponentComparison: Bool
@@ -969,6 +974,7 @@ struct Replay {
         highlight = frame?.move
         current = index
         count = steps.count
+        currentSAN = frame?.san
         label = frame.map { steps.count == 1 ? $0.san : "\(index) / \(steps.count)   ·   \($0.san)" } ?? "Decision"
     }
 

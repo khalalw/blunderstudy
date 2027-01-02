@@ -180,25 +180,36 @@ struct ThreatDisplay {
     }
 }
 
+struct ThreatMenuToggle: View {
+    @Environment(\.showThreats) private var toggle
+
+    var body: some View {
+        if let toggle { Toggle("Show threats", isOn: toggle) }
+    }
+}
+
 struct ThreatControls: View {
+    var showsToggle = true
     @Environment(\.showThreats) private var toggle
     @Environment(\.threatDisplay) private var display
     @AppStorage(PieceMovement.key) private var pieceMovement = PieceMovement.both
 
     var body: some View {
-        if let toggle {
+        if let toggle, showsToggle || toggle.wrappedValue {
             VStack(alignment: .leading, spacing: 9) {
-                Toggle("Show threats", isOn: toggle)
-                    .toggleStyle(.checkbox).tint(.teal)
-                    .font(.headline)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Show threats")
-                    .accessibilityValue(toggle.wrappedValue ? "On" : "Off")
-                    .accessibilityAddTraits(.isToggle)
-                    .accessibilityAction { toggle.wrappedValue.toggle() }
-                    .help(pieceMovement == .clickOnly
-                          ? "Show mate in one and immediate material gains. Choose Inspect a piece for details."
-                          : "Show mate in one and immediate material gains. Click a piece to inspect it. Drag to move.")
+                if showsToggle {
+                    Toggle("Show threats", isOn: toggle)
+                        .toggleStyle(.checkbox).tint(.teal)
+                        .font(.headline)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Show threats")
+                        .accessibilityValue(toggle.wrappedValue ? "On" : "Off")
+                        .accessibilityAddTraits(.isToggle)
+                        .accessibilityAction { toggle.wrappedValue.toggle() }
+                        .help(pieceMovement == .clickOnly
+                              ? "Show mate in one and immediate material gains. Choose Inspect a piece for details."
+                              : "Show mate in one and immediate material gains. Click a piece to inspect it. Drag to move.")
+                }
                 if let display {
                     details(display)
                 } else if toggle.wrappedValue {

@@ -199,9 +199,31 @@ struct PracticeLessonTests {
                                        verdict: "Missed", detail: "", stable: true, grade: .miss)
         #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:]) ==
                 "After g4, Qh4# is checkmate.")
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:], concise: true) ==
+                "After g4, Qh4# is checkmate. e4 controls d5 and opens a diagonal for the bishop on f1.")
         let other = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: "b1c3", san: "Nc3",
                             assessment: answer.assessment)
         #expect(PracticeLesson.idea(for: other, decision: decision, analyses: [:]) == nil)
+    }
+
+    @Test func publishedAndRetryFeedbackChecksTheSubmittedTurnForMate() throws {
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let board = game.positions[0]
+        let line = ["f2f3", "e7e5", "e2e4"]
+        let played = game.moves.prefix(3).map(\.uci)
+        let origin = ReferenceOrigin(digest: String(repeating: "a", count: 64), row: 1, ply: 0, label: "Fixture")
+        let puzzle = try ReferencePuzzle(published: line[0], line: LabLine(start: board), origin: origin)
+        let move = game.moves[2]
+        let mate = "After g4, Qh4# is checkmate."
+        let feedback = "\(mate) e4 controls d5 and opens a diagonal for the bishop on f1."
+        #expect(PracticeLesson.mateLesson(mate, from: board, solution: line, at: 2) == feedback)
+        #expect(PracticeLesson.mateLesson(mate, from: board, solution: played, at: 2) == mate)
+        #expect(PracticeLesson.idea(for: puzzle, published: line, at: 2, checked: nil, missed: move) == feedback)
+        #expect(PracticeLesson.revealedMiss(for: puzzle, published: line, at: 2, move: move, checked: nil) == feedback)
+        #expect(PracticeLesson.allowedMate(from: board, moves: played, at: 2) == mate)
+        #expect(PracticeLesson.allowedMate(from: board, moves: played, at: 0) == nil)
+        #expect(PracticeLesson.allowedMate(from: board, moves: line, at: 2) == nil)
+        #expect(PracticeLesson.allowedMate(from: board, moves: played + ["a1a8"], at: 2) == nil)
     }
 
     @Test func offlineExampleAndLaterDecisions() throws {
@@ -237,7 +259,7 @@ struct PracticeLessonTests {
 extension PracticeLessonTests {
     private func lesson(_ played: [String], best: [String], feedback: PuzzleFeedback? = nil,
                         fen: String? = nil, history: String = "1.Rd2 Ra1+ 2.Rd1 Rxd1# 0-1", stable: Bool = true,
-                        witnessed: Bool = false) throws -> String? {
+                        witnessed: Bool = false, sidebar: Bool = false) throws -> String? {
         let source = fen.map { "[SetUp \"1\"]\n[FEN \"\($0)\"]\n\n\(history)" } ?? "1.d4 d5 1-0"
         let game = try #require(PGN.parse(Data(source.utf8)).games.first)
         let item = LibraryGame(game: game, side: game.positions[0].turn, imported: .distantPast)
@@ -247,17 +269,43 @@ extension PracticeLessonTests {
                                 stable: stable, grade: .miss, puzzleFeedback: feedback)
         if witnessed { result.witness = SearchWitness(discovery: best[0], best: best, played: played) }
         let answer = Attempt(id: UUID(), exercise: exercise, submitted: .now, uci: played[0], san: "", assessment: result)
-        return PracticeLesson.idea(for: answer, decision: decision, analyses: [:])
+        return PracticeLesson.idea(for: answer, decision: decision, analyses: [:],
+                                   showingSolution: sidebar, concise: sidebar)
+    }
+
+    @Test func solutionSidebarExplainsTheMoveBeforeTheConsequence() throws {
+        let capture = try lesson(["d4d5", "a8a1"], best: ["a1a8", "b8a8"],
+                                 fen: "rk6/8/8/8/3P4/8/6K1/R7 w - - 0 1",
+                                 history: "1.d5 Rxa1 0-1", witnessed: true, sidebar: true)
+        #expect(capture == "Rxa8+ takes the rook with check. You played d5, allowing Rxa1 to take your rook.")
+
+        let fork = try lesson(["h7h6", "c3c4", "b5a3", "c4d5"], best: ["d5f3", "h2h3"],
+                              fen: "6k1/7p/8/1n1b4/8/1PP5/7P/6K1 b - - 0 1",
+                              history: "1...h6 2.c4 Na3 3.cxd5 1-0", witnessed: true, sidebar: true)
+        #expect(fork == "Bf3 moves the bishop away first. h6 allows c4, forking the knight on b5 and the bishop on d5.")
+
+        let exposure = try lesson(["f2f3", "d6c5"], best: ["b2b3"],
+                                  fen: "6k1/1p6/3b4/8/8/8/1P3P2/6K1 w - - 0 1",
+                                  history: "1.f3 Bc5+ 0-1", witnessed: true, sidebar: true)
+        #expect(exposure == "b3 keeps the pawn on f2. f3 opens the diagonal for Bc5+.")
     }
 
     @Test func namesOnlyTheFirstMateReply() throws {
         let fen = "r3k3/8/8/8/8/8/5PPP/3R2K1 w - - 0 1"
         let line = ["d1d2", "a8a1", "d2d1", "a1d1"]
+        #expect(try lesson(line, best: ["h2h3"], feedback: .allowsMate, fen: fen, witnessed: true) ==
+                "Rd2 allows forced mate starting with Ra1+.")
+        #expect(try lesson(Array(line.prefix(2)), best: ["h2h3"], feedback: .allowsMate, fen: fen, witnessed: true) ==
+                "Rd2 allows forced mate starting with Ra1+.")
         #expect(try lesson(line, best: ["h2h3"], feedback: .allowsMate, fen: fen) ==
-                "Rd2 allows forced mate starting with Ra1+.")
-        #expect(try lesson(Array(line.prefix(2)), best: ["h2h3"], feedback: .allowsMate, fen: fen) ==
-                "Rd2 allows forced mate starting with Ra1+.")
+                "Your opponent can force checkmate.")
         #expect(try lesson(line, best: ["h2h3"], fen: fen) == "Rd2 allows Ra1+, which gives check.")
+    }
+
+    @Test func checkmateTakesPriorityOverDescribingACapture() throws {
+        let fen = "3qk3/8/8/8/8/4n3/3PPP2/3QKB2 w - - 0 1"
+        #expect(try lesson(["f2e3", "d8h4"], best: ["d2d3"], fen: fen, history: "1.fxe3 Qh4# 0-1") ==
+                "After fxe3, Qh4# is checkmate.")
     }
 
     @Test func missedMatePrecedesAnOpposingPromotion() throws {

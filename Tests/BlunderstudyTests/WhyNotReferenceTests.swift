@@ -100,6 +100,7 @@ struct WhyNotReferenceTests {
             #expect((whyNotControl("Inspect a piece", in: host) != nil) == available)
         }
         try await checkThreats(false, waitingFor: "Analyze from here")
+        #expect(!host.hasMoreMenu)
         let hint = try #require(whyNotControl("Hint", in: host)?.accessibilityFrame?())
         let reveal = try #require(whyNotControl("Show solution", in: host)?.accessibilityFrame?())
         #expect(hint.size == reveal.size && hint.height >= 40)
@@ -134,15 +135,30 @@ struct WhyNotReferenceTests {
         #expect(!accessiblePracticeText(host).contains(expected))
         #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Show solution")
-        try await checkThreats(true, waitingFor: "Your line")
-        let first = Replay(position: puzzle.board, line: line, step: 1, limit: 255)
-        #expect(accessiblePracticeText(host).contains(first.label))
+        try await host.waitForUI { whyNotControl("Your line", in: host) != nil }
+        let first = try #require(puzzle.board.replay(line)?.first)
+        #expect(whyNotControl("Compare \(first.san)", in: host) != nil)
+        #expect(whyNotControl("Show threats", in: host) == nil)
+        #expect(whyNotControl("Analyze from here", in: host) == nil)
+        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
+        let titles = try await host.moreMenuTitles()
+        #expect(titles.contains("Analyze from here") && titles.contains("Show threats"))
+        #expect(!titles.contains("Try again"))
+        try await host.chooseMore("Show threats")
+        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) == nil }
+        #expect(!defaults.bool(forKey: "showThreats"))
+        try await host.chooseMore("Show threats")
+        try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
+        try await host.chooseMore("Try another move…")
+        try await host.waitForUI { whyNotControl("Back to feedback", in: host) != nil }
+        try await press("Back to feedback")
+        try await host.waitForUI { whyNotControl("Your line", in: host) != nil }
         #expect(whyNotControl("Stop replay", in: host) == nil)
         #expect(whyNotControl("Replay line", in: host) != nil)
-        let next = try #require(whyNotControl("Next", in: host)?.accessibilityFrame?())
+        let done = try #require(whyNotControl("Done", in: host)?.accessibilityFrame?())
         #expect(!accessiblePracticeText(host).contains("What would you try instead?"))
         try await press("Your line")
-        #expect(whyNotControl("Next", in: host)?.accessibilityFrame?() == next)
+        #expect(whyNotControl("Done", in: host)?.accessibilityFrame?() == done)
         for _ in 0..<30 {
             if accessiblePracticeText(host).contains(expected) { break }
             try await Task.sleep(for: .milliseconds(5))
@@ -151,6 +167,9 @@ struct WhyNotReferenceTests {
         #expect(text.contains(expected))
         #expect(!text.contains("What would you try instead?") && !text.contains("What’s your opponent’s best reply?"))
         #expect(defaults.bool(forKey: "showThreats"))
+        try await press("Try again")
+        try await checkThreats(false, waitingFor: "Show solution")
+        #expect(whyNotControl("Your line", in: host) == nil)
     }
 
     @Test func lichessCombinationUsesRevealedSolverStepAndPreservesTheFirstMiss() async throws {
@@ -212,6 +231,10 @@ struct WhyNotReferenceTests {
         window.contentView = host
         defer { window.contentView = nil }
         try await host.waitForUI { accessiblePracticeText(host).contains("Correct move") }
+        #expect(whyNotControl("Done", in: host) != nil)
+        #expect(whyNotControl("Try again", in: host) == nil)
+        let titles = try await host.moreMenuTitles()
+        #expect(!titles.contains("Try again"))
         #expect(try await store.difficulty().graded == 1)
     }
 }

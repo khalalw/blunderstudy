@@ -134,7 +134,7 @@ struct SimilarPracticeTests {
         window.alphaValue = 0.01
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.contentView = nil }
-        try await host.waitForUI { whyNotControl("Details", in: host) != nil }
+        try await host.chooseMore("Position details")
         func press(_ label: String, at line: SourceLocation = #_sourceLocation) async throws {
             try await host.waitForUI({ whyNotControl(label, in: host) != nil }, sourceLocation: line)
             let button = try #require(whyNotControl(label, in: host), "Missing \(label)")
