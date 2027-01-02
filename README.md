@@ -4,7 +4,7 @@
 
 Blunderstudy is a free, open-source chess trainer for Mac. Learn from your mistakes, build your opening repertoire and practice what to play when your opponent surprises you.
 
-<a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
+<a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
 Apple silicon · macOS 15 or later · Free
 
 <picture>
