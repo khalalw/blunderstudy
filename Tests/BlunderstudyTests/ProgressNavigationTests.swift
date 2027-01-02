@@ -44,10 +44,12 @@ struct ProgressNavigationTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = WorkspaceNavigation()
+        var openedLab = false
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 760, height: 510),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: withGames ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: ProgressPage(library: library).workspaceHost(workspace)
+            .environment(\.openLab, { openedLab = true })
             .defaultAppStorage(defaults).environment(LocalEngine(preferences: defaults)).environment(library).environment(\.accessibilityEnabled, true))
         window.contentView = host
         defer { window.contentView = nil }
@@ -231,6 +233,8 @@ struct ProgressNavigationTests {
             // Even a path with no opening name gets the same practice notice.
             _ = try await require("Starting position")
             _ = try await require("Opening hidden")
+            _ = try await require("Resume practice")
+            #expect(find("Repertoire", in: host.accessibilityChildren() ?? []) == nil)
             try #require(library.finishPracticeSet())
             await Task.yield()
             host.layoutSubtreeIfNeeded()
@@ -392,6 +396,30 @@ struct ProgressNavigationTests {
             #expect(position() == nil && example() == nil)
             #expect(host.segments(containing: "Opening stats") == nil)
             #expect(host.segments(containing: "Compare") == nil)
+            try await press("Skills")
+            _ = try await require("Skills hidden")
+            #expect(find("Explore decisions", in: host.accessibilityChildren() ?? []) == nil)
+            #expect(host.visibleControls { $0.contains("g4") }.isEmpty)
+            try await press("Dashboard")
+            _ = try await require("Move details hidden")
+            #expect(whyNotControl("Both sides", in: host) == nil)
+            #expect(whyNotControl("Full report for attacked pieces", in: host) == nil)
+            try await press("Practice history")
+            _ = try await require("Practice history hidden")
+            #expect(host.segments(containing: "Endgames") == nil)
+            let endgame = try Position(fen: "k7/8/PK6/8/8/8/8/8 b - - 0 1")
+            let seed = LabExercise(source: .study("Hidden source"), line: try LabLine(start: endgame),
+                                   goal: .draw, evidence: EndgameTables.catalog)
+            try #require(library.startLab(seed))
+            let paused = library.practice
+            _ = try await require("Resume practice")
+            try await press("Resume endgame")
+            #expect(openedLab && library.practice == paused)
+            try #require(library.finishPracticeSet())
+            try await host.waitForUI { whyNotControl("Resume practice", in: host) == nil }
+            _ = try await require("Practice history hidden")
+            _ = try await require("Resume endgame")
+            #expect(whyNotControl("Resume practice", in: host) == nil)
         }
     }
 

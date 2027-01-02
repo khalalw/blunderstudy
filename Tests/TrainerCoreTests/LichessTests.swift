@@ -171,6 +171,7 @@ struct LichessTests {
         }
         #expect(restored.games.count == 3 && restored.lichessState?.lastSuccess == now)
         let item = try #require(restored.games.first { $0.id == "lichess-Third003" })
+        #expect(restored.deletion(of: item).suppressesSync)
         restored.remove(item)
         let late = try stream([row("Late0001"), row("Third003")])
         await restored.refreshLichess(now: now.addingTimeInterval(day)) { request in

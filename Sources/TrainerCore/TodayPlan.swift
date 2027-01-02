@@ -1,7 +1,7 @@
 import Foundation
 
-/// A read-only preview. Only the aggregate budget and review count are
-/// available to the app before a practice set is committed.
+/// A read-only preview. The daily plan reports whether a checked choice
+/// from an imported game is available, never which position will be drawn.
 public struct TodayPlan: Sendable {
     public let personal: Bool
     public let count: Int
@@ -109,7 +109,7 @@ public extension Library {
         let planner = DailyPlanner(practice: practice, games: games, analyses: analyses, resources: resources,
                                    now: now, session: session, maia: evidence.scores, reports: DailyReports(self))
         var starterLinks: ReferenceLinks?
-        let choices = await planner.choices(starterLinks: &starterLinks)
+        let (choices, personal) = await planner.preview(starterLinks: &starterLinks)
         guard !Task.isCancelled else { return nil }
         let validity = await planner.previewValidity()
         guard !Task.isCancelled, !practice.hasSavedSession else { return nil }
@@ -117,7 +117,7 @@ public extension Library {
         let measured = choices.allSatisfy { (planner.practice.dailyCosts?[$0.slot.kind]?.count ?? 0) >= 3 }
         let estimate = !choices.isEmpty && !unlimited && measured
             ? max(1, Int((choices.reduce(0.0) { $0 + $1.seconds } / 60).rounded())) : nil
-        return TodayPlan(personal: daily?.first.slot.kind != .sample && daily != nil, count: choices.count,
+        return TodayPlan(personal: personal, count: choices.count,
                          due: choices.filter(\.slot.due).count, minutes: minutes, unlimited: unlimited,
                          estimatedMinutes: estimate, library: ObjectIdentifier(self), revision: revision, prepared: now,
                          nextChange: validity.next, samples: samples, set: nil, daily: daily,

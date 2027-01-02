@@ -28,6 +28,7 @@ struct AnalysisSettingsLink<Label: View>: View {
 }
 
 struct EngineSettings: View {
+    @Environment(GameImports.self) private var imports: GameImports?
     let connection: EngineConnection
     let library: Library
     @Binding var sync: SyncRequests
@@ -51,7 +52,7 @@ struct EngineSettings: View {
                 if canOpenResources && !library.temporary {
                     Button("Import a PGN file…", systemImage: "square.and.arrow.down") {
                         back()
-                        library.chooseFile()
+                        imports?.chooseFile(in: library)
                     }.buttonStyle(DeskButton())
                     Divider()
                 }

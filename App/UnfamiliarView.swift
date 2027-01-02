@@ -338,9 +338,9 @@ struct ExampleHub: View {
                 }.buttonStyle(DeskButton()).deskPanel()
                     .confirmSessionEnd(isPresented: $ending, finish: finish)
             } else if let daily = library.practice.daily {
-                EmptyPane("Puzzles", systemImage: "puzzlepiece.fill",
-                    description: Text(daily.finished ? "Close the session summary to start puzzles." :
-                        "Resume or end your session on Today to start puzzles."))
+                PracticeHold(library: library, title: "Puzzles",
+                             explanation: daily.finished ? "Close the session summary to start puzzles." :
+                                "Finish your daily session before starting puzzles.", includesLab: false)
             } else {
                 picker
             }

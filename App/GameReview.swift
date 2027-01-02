@@ -272,7 +272,7 @@ struct GameReview: View {
                 }
                 Divider().frame(height: 18)
                 GameAnalysisActions(primary: !ready && !reportMode, item: item, library: library)
-                let title = report.turningPoints.isEmpty ? "Game report" : "Key moments"
+                let title = library.showsOpeningNames && !report.turningPoints.isEmpty ? "Key moments" : "Game report"
                 Button(reportMode ? "Move list" : title, systemImage: reportMode ? "list.bullet" : "chart.xyaxis.line") {
                     go(ply)
                     reportMode.toggle()

@@ -224,6 +224,57 @@ struct TodayStartTests {
     }
 
     @Test(arguments: [false, true])
+    func quickStartsKeepDueOrderAndUseOnlyTheRequestedOverride(catchUp: Bool) async throws {
+        _ = NSApplication.shared
+        let library = Library()
+        library.useTemporaryLibrary()
+        let past = Date.now.addingTimeInterval(-86400 * 7)
+        let reviews = Sample.all.prefix(4).map { Exercise.sample($0.id) }
+        try #require(library.edit { practice in
+            for (index, item) in reviews.enumerated() { practice.scheduleReview(item, days: index + 1, now: past) }
+        })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var started = false
+        let options = TodayOptions(minutes: 10, unlimited: true, samples: false, emphasis: .variety)
+        let view = TodayStart(library: library, sync: .constant(SyncRequests()), options: options, now: .now,
+                              training: Binding(get: { started }, set: { started = $0 }),
+                              store: ReferencePuzzleStore(file: file)) { [] }
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.reviewBadge, ReviewBadge(decisions: reviews.count))
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 300, height: 440),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let button = try #require(whyNotControl(catchUp ? "Review up to three" : "5 minutes today", in: host))
+        try #require(button.accessibilityPerformPress?() == true)
+        try await host.waitForUI { started }
+        let daily = try #require(library.practice.daily)
+        #expect(daily.minutes == (catchUp ? 0 : 5))
+        #expect(daily.emphasis == (catchUp ? DailyEmphasis.catchUp : .variety))
+        #expect(library.practice.active?.current == reviews.first)
+        #expect(library.practice.reviewList == reviews && library.practice.attempts.isEmpty)
+    }
+
+    @Test func queueStatusExplainsPausesAndPowerHolds() throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let game = try #require(PGN.parse(Data("1.f3 e5 2.g4 Qh4# 0-1".utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .now)
+        var queue = QueueSummary()
+        #expect(queue.status(library: library, engineAvailable: true, hold: nil) == nil)
+        queue.paused = [item]
+        #expect(queue.status(library: library, engineAvailable: true, hold: nil) == "Analysis paused")
+        queue.paused = []
+        queue.queued = [item]
+        queue.phase = .players
+        #expect(queue.status(library: library, engineAvailable: true, hold: .hot) == AnalysisHold.hot.rawValue)
+        #expect(queue.status(library: library, engineAvailable: true, hold: .lowPower) == AnalysisHold.lowPower.rawValue)
+        #expect(queue.status(library: library, engineAvailable: false, hold: nil) == "Analysis queued")
+        #expect(queue.status(library: library, engineAvailable: true, hold: nil) == "Checking your moves")
+    }
+
+    @Test(arguments: [false, true])
     func studyChoicesStartOnlyTheSelectedGroup(selectNew: Bool) async throws {
         _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -26,7 +26,6 @@ struct StartView: View {
         case chooser, games, skills, saved, calculation, punish, coordinates
     }
     @State private var history = false
-    @State private var latestPly = 0
     @State private var review: Review?
 
     private struct Review: Identifiable {
@@ -56,7 +55,7 @@ struct StartView: View {
         GeometryReader { bounds in
             let width = min(460, max(344, bounds.size.width * 0.36))
             HStack(spacing: 0) {
-                RecentBoard(item: latest, library: library, onSeek: { latestPly = $0 }) { item, ply, move in
+                RecentBoard(item: latest, library: library) { item, ply, move in
                     review = Review(item: item, ply: ply, move: move)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 22)
@@ -74,10 +73,6 @@ struct StartView: View {
                             chooser
                         } else {
                             today
-                            if let latest {
-                                Spacer(minLength: 0)
-                                latestGame(latest)
-                            }
                         }
                     }
                     .padding(max(20, width * 0.075))
@@ -151,13 +146,14 @@ struct StartView: View {
                         .buttonStyle(QuietButton())
                 }.font(.callout)
             }
-            TodayStart(library: library, sync: $sync, options: options, now: now, training: $training)
+            TodayStart(library: library, sync: $sync, options: options, now: now, training: $training,
+                       page: $page)
                 .id(options)
                 .disabled(showingOptions)
         }
-        if !library.games.isEmpty { TodayHabit(library: library) }
+        if !samples && !library.games.isEmpty && library.showsOpeningNames { TodayHabit(library: library) }
         practiceLink
-        if let last = library.practice.attempts.last {
+        if library.showsOpeningNames, let last = library.practice.attempts.last {
             Button { history = true } label: {
                 HStack {
                     Label("Practice history", systemImage: "clock.arrow.circlepath")
@@ -165,25 +161,6 @@ struct StartView: View {
                     Text(last.submitted, format: .dateTime.month().day())
                 }.font(.callout).foregroundStyle(Desk.muted).contentShape(Rectangle())
             }.buttonStyle(.plain)
-        }
-    }
-
-    private func latestGame(_ item: LibraryGame) -> some View {
-        let report = GameReport(item: item, analysis: library.analyses[item.id])
-        let result = item.result == "1/2-1/2" ? "Draw" : item.result == (item.side == .white ? "1-0" : "0-1") ? "Win" : "Loss"
-        return VStack(spacing: 15) {
-            Divider()
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Latest game · \(result) · \(item.timeControl)").font(.headline)
-                    Text(library.showsOpeningNames && report.hasReview ? Desk.count(report.turningPoints.count, "key moment") : item.date)
-                        .font(.callout).foregroundStyle(Desk.muted)
-                }.fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Review") {
-                    review = Review(item: item, ply: min(latestPly, item.game.moves.count))
-                }.buttonStyle(DeskButton()).accessibilityLabel("Review game")
-            }
         }
     }
 

@@ -8,7 +8,9 @@ public struct ImportBatch: Sendable, Identifiable {
     public let issues: [String]
     public let duplicates: Int
 
-    public var names: [String] {
+    public let names: [String]
+
+    private static func playerNames(in games: [Game]) -> [String] {
         var counts = [String: Int]()
         for game in games {
             for key in ["White", "Black"] {
@@ -65,6 +67,7 @@ public struct ImportBatch: Sendable, Identifiable {
             }
         }
         self.games = games
+        self.names = Self.playerNames(in: games)
         self.issues = issues
         self.duplicates = duplicates
     }
@@ -488,7 +491,7 @@ public final class Library {
 
     private func reviewImport(_ read: @Sendable () throws -> PGNReport) async {
         guard ready, busy == nil, pending == nil, !Task.isCancelled else { return }
-        busy = "Checking moves…"
+        busy = "Checking completed games…"
         defer { busy = nil }
         do {
             let batch = try await Self.parseImport(read, existing: games)
@@ -517,13 +520,58 @@ public final class Library {
         pending = nil
     }
 
-    public func remove(_ item: LibraryGame) {
+    /// Preview the same cascade that will be committed, including reviews and
+    /// opening preparations shared by more than one game.
+    package struct GameDeletion {
+        package let item: LibraryGame
+        fileprivate let owner: ObjectIdentifier
+        fileprivate let gamesRevision: Int
+        fileprivate let before: Practice
+        fileprivate let after: Practice
+
+        package var attempts: Int {
+            before.attempts.count - after.attempts.count +
+                (before.thinkingHistory?.count ?? 0) - (after.thinkingHistory?.count ?? 0)
+        }
+        package var studies: Int { before.studies.count - after.studies.count }
+        package var reviews: Int {
+            before.schedule.count - after.schedule.count +
+                (before.studyCards?.count ?? 0) - (after.studyCards?.count ?? 0) +
+                before.lab.cards.count - after.lab.cards.count
+        }
+        package var preparations: Int { (before.repertoire?.count ?? 0) - (after.repertoire?.count ?? 0) }
+        package var endings: Int {
+            (before.lab.catalog?.entries.count ?? 0) - (after.lab.catalog?.entries.count ?? 0)
+        }
+        package var endgameRuns: Int { before.lab.history.count - after.lab.history.count }
+        package var endsSet: Bool { before.daily == nil && before.active != nil && after.active == nil }
+        package var endsLab: Bool { !before.dailyOwnsLab && before.lab.current != nil && after.lab.current == nil }
+        package var replansToday: Bool { before.daily?.current != nil && after.daily?.current == nil }
+        package var suppressesSync: Bool { item.game.id.hasPrefix("chesscom-") || item.game.id.hasPrefix("lichess-") }
+    }
+
+    package func deletion(of item: LibraryGame) -> GameDeletion {
         var next = practice
         next.removeGame(item.id)
         next.pruneRepertoire(in: games.filter { $0.id != item.id })
+        return GameDeletion(item: item, owner: ObjectIdentifier(self), gamesRevision: gamesChangeNumber,
+                            before: practice, after: next)
+    }
+
+    public func remove(_ item: LibraryGame) {
+        remove(deletion(of: item))
+    }
+
+    package func remove(_ deletion: GameDeletion) {
+        let item = deletion.item
+        guard deletion.owner == ObjectIdentifier(self), deletion.gamesRevision == gamesChangeNumber,
+              gamesByID[item.id] != nil, deletion.before == practice else {
+            problem = "The game or its linked practice changed. Review the deletion again."
+            return
+        }
         var state = accounts
-        if item.game.id.hasPrefix("chesscom-") || item.game.id.hasPrefix("lichess-") { state.deleted.insert(item.game.id) }
-        guard save(next, removing: [item.id], state: state) else { return }
+        if deletion.suppressesSync { state.deleted.insert(item.game.id) }
+        guard save(deletion.after, removing: [item.id], state: state) else { return }
         games.removeAll { $0.id == item.id }
         clearAnalysis(for: [item.id])
     }

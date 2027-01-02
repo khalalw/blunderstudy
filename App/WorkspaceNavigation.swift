@@ -37,7 +37,7 @@ final class WorkspaceNavigation {
 }
 
 extension EnvironmentValues {
-    @Entry fileprivate var workspace: WorkspaceNavigation?
+    @Entry var workspace: WorkspaceNavigation?
     @Entry var closeWorkspace: @MainActor () -> Void = {}
 }
 

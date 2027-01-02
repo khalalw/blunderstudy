@@ -85,6 +85,43 @@ struct GameImportTests {
         #expect(library.pending?.games.first?.raw == Data(pgn.utf8) && imports.files.isEmpty)
     }
 
+    @Test func explicitCancellationSkipsOneFileAndNeverPublishesThePaste() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let imports = GameImports()
+        let first = folder.appendingPathComponent("one.pgn")
+        let second = folder.appendingPathComponent("two.pgn")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data(pgn.utf8).write(to: second)
+        try #require(imports.enqueue([first, second]))
+        imports.reviewNext(in: library)
+        imports.cancelCurrent()
+        await imports.task?.value
+        #expect(imports.files == [second] && library.pending == nil && library.problem == nil)
+        imports.paste(pgn, in: library, pgnOnly: true)
+        imports.cancelCurrent()
+        await imports.task?.value
+        #expect(library.pending == nil && library.busy == nil && imports.files == [second])
+        imports.reviewNext(in: library)
+        await imports.task?.value
+        #expect(library.pending?.games.first?.raw == Data(pgn.utf8) && imports.files.isEmpty)
+        #expect(library.games.isEmpty && library.analyses.isEmpty)
+    }
+
+    @Test func welcomePasteDoesNotOpenLinksOrPositions() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let imports = GameImports()
+        for text in ["https://lichess.org/Ab12Cd34", "8/k1P5/2K5/8/8/8/8/8 w - - 0 1"] {
+            imports.paste(text, in: library, pgnOnly: true)
+            await imports.task?.value
+            #expect(imports.offer == nil && imports.position == nil && library.lichessProgress == nil)
+            #expect(library.pending?.games.isEmpty == true)
+            library.pending = nil
+        }
+    }
+
     @Test func queuedFilesWaitForLibraryAndBoardThenReviewOneAtATime() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

@@ -7,6 +7,7 @@ private extension GameDashboard {
 
 struct DashboardView: View {
     let library: Library
+    @Environment(GameImports.self) private var imports: GameImports?
     @State private var scope = GameDashboard.Scope.all
     @State private var days = 0
     @State private var focus = Focus.defense
@@ -54,14 +55,20 @@ struct DashboardView: View {
                         Text("All time").tag(0)
                         ForEach([7, 30, 90], id: \.self) { Text("\($0) days").tag($0) }
                     }.labelsHidden().fixedSize()
-                    Button("Both sides") { episodes = true }.buttonStyle(DeskButton())
+                    if library.showsOpeningNames {
+                        Button("Both sides") { episodes = true }.buttonStyle(DeskButton())
+                    }
                 }
                 if report.undated > 0 {
                     Text(days == 0 ? "Includes \(report.undated) without a finish date" :
                             "\(report.undated) without a finish date · included only in All time")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if report.items.isEmpty {
+                if !library.showsOpeningNames {
+                    Text("\(Desk.count(report.items.count, "game"))  ·  \(report.wins)W  \(report.draws)D  \(report.losses)L  ·  \(report.history.screened) of \(report.history.total) moves checked")
+                        .monospacedDigit().foregroundStyle(Desk.muted)
+                    PracticeHold(library: library, title: "Move details hidden")
+                } else if report.items.isEmpty {
                     EmptyPane("No games in this period", systemImage: "calendar") {
                         if days != 0 { Button("Show all time") { days = 0 } }
                     }
@@ -108,7 +115,7 @@ struct DashboardView: View {
         } else {
             EmptyPane("No completed games", systemImage: "chart.bar",
                 description: Text("Import a PGN or sync an account to see your results.")) {
-                Button("Import games…") { library.chooseFile() }
+                Button("Import games…") { imports?.chooseFile(in: library) }
                     .buttonStyle(DeskButton(primary: true))
             }
         }

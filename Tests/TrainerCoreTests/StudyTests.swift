@@ -119,7 +119,11 @@ struct StudyTests {
         await restored.open(file: file)
         let prior = try #require(restored.practice.studies.first)
         #expect(prior.returns == 1 && prior.note == "Try closing" && prior.path == study.path)
+        let deletion = restored.deletion(of: item)
+        #expect(deletion.studies == 1 && deletion.attempts == 0)
         restored.edit { $0.removeCollection("Opening") }
+        restored.remove(deletion)
+        #expect(restored.problem != nil)
         #expect(restored.practice.studies.first?.collection == "" && restored.games.count == 1)
         #expect(restored.practice.attempts.isEmpty && restored.practice.schedule.isEmpty)
         restored.remove(item)

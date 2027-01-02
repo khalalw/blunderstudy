@@ -61,11 +61,12 @@ extension LibraryGame {
 
 struct AddGameActions: View {
     @Environment(\.showSettingsPage) private var showSettings
+    @Environment(GameImports.self) private var imports: GameImports?
     let library: Library
     @Binding var sync: SyncRequests
 
     var body: some View {
-        Button("Import a file", systemImage: "square.and.arrow.down") { library.chooseFile() }
+        Button("Import a file", systemImage: "square.and.arrow.down") { imports?.chooseFile(in: library) }
         if library.chessAccounts.contains(where: \.authorized) || library.lichessAccounts.contains(where: \.connected) {
             Button("Sync now", systemImage: "arrow.triangle.2.circlepath") { sync.refresh(library) }
                 .disabled(!SyncProvider.allCases.contains { $0.refreshGeneration(in: library) != nil })
@@ -90,6 +91,46 @@ struct AddGamesMenu: View {
     }
 }
 
+// Searching date-only imports can involve thousands of localized date and
+// opening lookups. Keep that work off the main actor, independent of engine
+// checkpoints. Opening visibility belongs in the key, even for result counts.
+struct GameListSearch: Equatable, Sendable {
+    let revision: Int
+    let query: String
+    let color: BoardPerspective?
+    let filter: String
+    let showNames: Bool
+    let chessnutEnabled: Bool
+
+    var all: Bool {
+        color == nil && filter == "All games" && query.allSatisfy(\.isWhitespace)
+    }
+
+    func matching(in games: [LibraryGame]) async throws -> [LibraryGame] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let initial = Position()
+        return try games.filter { item in
+            try Task.checkCancellation()
+            guard color == nil || item.side == color else { return false }
+            if filter != "All games" && !item.source(showBoardInput: chessnutEnabled).hasPrefix(filter) { return false }
+            guard !terms.isEmpty else { return true }
+            let status = item.game.rated.map { $0 ? "rated" : "casual" } ?? ""
+            var fields = [item.title, item.date, item.timeControl, item.result, item.source(showBoardInput: chessnutEnabled),
+                          item.game.speed ?? "", status, item.sparringFinish ?? "",
+                          item.game.tags["Date"] ?? "", item.game.tags["UTCDate"] ?? ""]
+            if showNames {
+                fields.append(item.game.openingName ?? "")
+                if item.game.positions.first == initial {
+                    fields.append(item.game.tags["Opening"] ?? "")
+                    fields.append(item.game.tags["ECO"] ?? "")
+                }
+            }
+            let text = fields.joined(separator: " ")
+            return terms.allSatisfy { text.localizedStandardContains($0) }
+        }
+    }
+}
+
 struct GamesView: View {
     @Environment(\.queueSummary) private var queue
     @State private var backfill: Library.Backfill?
@@ -100,30 +141,13 @@ struct GamesView: View {
     @State private var color: BoardPerspective?
     @State private var filter = "All games"
     @State private var selected: LibraryGame?
-    @State private var deletion: LibraryGame?
+    @State private var deletion: Library.GameDeletion?
 
-    private func matching(showNames: Bool) -> [LibraryGame] {
-        let terms = query.split(whereSeparator: \.isWhitespace)
-        let color = color, filter = filter
-        if terms.isEmpty, color == nil, filter == "All games" { return library.games }
-        return library.games.filter { item in
-            guard color == nil || item.side == color else { return false }
-            if filter != "All games" && !item.source(showBoardInput: chessnutEnabled).hasPrefix(filter) { return false }
-            guard !terms.isEmpty else { return true }
-            let status = item.game.rated.map { $0 ? "rated" : "casual" } ?? ""
-            var fields = [item.title, item.date, item.timeControl, item.result, item.source(showBoardInput: chessnutEnabled),
-                          item.game.speed ?? "", status, item.sparringFinish ?? "",
-                          item.game.tags["Date"] ?? "", item.game.tags["UTCDate"] ?? ""]
-            if showNames {
-                fields.append(item.game.openingName ?? "")
-                if item.game.positions.first == Position() {
-                    fields.append(item.game.tags["Opening"] ?? "")
-                    fields.append(item.game.tags["ECO"] ?? "")
-                }
-            }
-            let text = fields.joined(separator: " ")
-            return terms.allSatisfy { text.localizedStandardContains(String($0)) }
-        }
+    @State private var results: (search: GameListSearch, games: [LibraryGame])?
+
+    private var search: GameListSearch {
+        GameListSearch(revision: library.gamesChangeNumber, query: query, color: color, filter: filter,
+                       showNames: library.showsOpeningNames, chessnutEnabled: chessnutEnabled)
     }
 
     var body: some View {
@@ -139,14 +163,16 @@ struct GamesView: View {
                     }
                 }
             } else {
-                let showNames = library.showsOpeningNames
-                let matching = matching(showNames: showNames)
+                let request = search
+                let showNames = request.showNames
+                let checking = !request.all && request != results?.search
+                let matching = request.all ? library.games : (checking ? [] : results?.games ?? [])
                 VStack(spacing: 14) {
                     HStack(alignment: .firstTextBaseline) {
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text("Games").font(.displayTitle)
-                                Text(Desk.count(matching.count, "game")).foregroundStyle(.secondary)
+                                if !checking { Text(Desk.count(matching.count, "game")).foregroundStyle(.secondary) }
                             }.fixedSize()
                             Text("Games").font(.displayTitle)
                         }
@@ -198,7 +224,9 @@ struct GamesView: View {
                     }
                     .background(Desk.surface)
                     .overlay {
-                        if matching.isEmpty {
+                        if checking {
+                            ProgressView("Searching games…").controlSize(.small)
+                        } else if matching.isEmpty {
                             EmptyPane("No matching games", systemImage: "magnifyingglass") {
                                 Button("Clear filters") {
                                     query = ""
@@ -208,6 +236,13 @@ struct GamesView: View {
                             }
                         }
                     }
+                }
+                .task(id: request) {
+                    guard !request.all else { results = nil; return }
+                    guard results?.search != request,
+                          let matches = try? await request.matching(in: library.games),
+                          !Task.isCancelled, search == request else { return }
+                    results = (request, matches)
                 }
             }
         }
@@ -230,13 +265,32 @@ struct GamesView: View {
         }
         .alert("Delete game?", isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }
-        ), presenting: deletion) { item in
-            Button("Delete", role: .destructive) { library.remove(item) }
+        ), presenting: deletion) { request in
+            Button("Delete", role: .destructive) { library.remove(request) }
             Button("Cancel", role: .cancel) {}
-        } message: { item in
-            let affected = library.practice.attempts.filter { $0.exercise.gameID == item.id }.count
-            Text("Remove \(item.title), its analysis, and \(affected) related attempts from this Mac? Any session containing the game will end. The original file is unaffected.")
+        } message: { request in
+            Text(request.message)
         }
+    }
+}
+
+extension Library.GameDeletion {
+    var message: String {
+        var lines = ["Remove \(item.title) and its analysis from this Mac?"]
+        var linked = [String]()
+        if studies > 0 { linked.append(Desk.count(studies, "study", plural: "studies") + " with notes and lines") }
+        if attempts > 0 { linked.append(Desk.count(attempts, "practice attempt")) }
+        if reviews > 0 { linked.append(Desk.count(reviews, "scheduled review")) }
+        if preparations > 0 { linked.append(Desk.count(preparations, "prepared reply", plural: "prepared replies")) }
+        if endings > 0 { linked.append(Desk.count(endings, "endgame position")) }
+        if endgameRuns > 0 { linked.append(Desk.count(endgameRuns, "endgame attempt")) }
+        if !linked.isEmpty { lines.append("Also deletes " + linked.joined(separator: ", ") + ".") }
+        if replansToday { lines.append("Today will skip the current position and keep the session.") }
+        if endsSet { lines.append("Your current practice set will end.") }
+        if endsLab { lines.append("Your current endgame will end.") }
+        if suppressesSync { lines.append("Sync won’t download this game again.") }
+        if item.hasFile && !item.isSparring { lines.append("The original file is unaffected.") }
+        return lines.joined(separator: "\n\n")
     }
 }
 
@@ -245,7 +299,7 @@ private struct GameListRow: View {
     let library: Library
     let showNames: Bool
     @Binding var selected: LibraryGame?
-    @Binding var deletion: LibraryGame?
+    @Binding var deletion: Library.GameDeletion?
     @Environment(\.chessnutEnabled) private var chessnutEnabled
 
     var body: some View {
@@ -282,7 +336,7 @@ private struct GameListRow: View {
             }.buttonStyle(.plain)
             Menu {
                 GameAnalysisActions(item: item, library: library)
-                Button("Delete game…", role: .destructive) { deletion = item }
+                Button("Delete game…", role: .destructive) { deletion = library.deletion(of: item) }
             } label: {
                 Image(systemName: "ellipsis.circle").foregroundStyle(Desk.muted)
                     .frame(width: 28, height: 28).contentShape(Rectangle())

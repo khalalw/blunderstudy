@@ -41,7 +41,7 @@ struct LegalMoveMarker: Shape {
 struct ChessBoard: View {
     private let position: Position?
     private let pick: ((Int) -> Void)?
-    private let illegal: (() -> Void)?
+    private var illegal: (() -> Void)?
     private let labels: Bool
     @AppStorage("boardCoordinatesInside") private var inside = false
     private let feedback: CoordinateFeedback?
@@ -82,9 +82,14 @@ struct ChessBoard: View {
         replay = replayPly.map { ReplayFrame(position: position, ply: $0, lastMove: highlight) }
         input = play != nil || inspectPieces ? BoardInput(position) : nil
         pick = nil
-        illegal = nil
         labels = showsCoordinates
         feedback = nil
+    }
+
+    func onIllegalMove(_ action: @escaping () -> Void) -> Self {
+        var board = self
+        board.illegal = action
+        return board
     }
 
     init(prompt: CoordinatePrompt, side: BoardPerspective, labels: Bool, feedback: CoordinateFeedback?,

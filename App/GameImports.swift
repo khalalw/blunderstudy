@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TrainerCore
+import UniformTypeIdentifiers
 
 /// File URLs can arrive before the library opens or while the online room
 /// owns the window. Keep them in memory, unread, until review is available.
@@ -38,6 +39,29 @@ final class GameImports: NSObject, NSApplicationDelegate {
     var position: Position?
     var offer: String?
     private(set) var task: Task<Void, Never>?
+    @ObservationIgnored private var discardCurrent = false
+
+    // Covering the window or starting online play suspends queued imports.
+    // An explicit Cancel skips just this selection or file instead.
+    func cancelCurrent() {
+        guard let task else { return }
+        discardCurrent = true
+        task.cancel()
+    }
+
+    func chooseFile(in library: Library) {
+        guard task == nil, library.ready, library.busy == nil, library.pending == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import completed games"
+        panel.message = "Choose a PGN or a Chess.com monthly archive (.json)."
+        panel.prompt = "Review"
+        panel.allowedContentTypes = [UTType(filenameExtension: "pgn") ?? .data, .plainText, .json]
+        if panel.runModal() == .OK, let file = panel.url {
+            // The panel can also authorize a local archive. Use the same
+            // availability and cancellation checks as Finder and drops.
+            files.append(file)
+        }
+    }
 
     // A single Finder event can carry several files. SwiftUI’s onOpenURL
     // delivered only the first one to our single Window at launch.
@@ -58,19 +82,21 @@ final class GameImports: NSObject, NSApplicationDelegate {
     func reviewNext(in library: Library) {
         guard hasIncomingGame, task == nil, library.ready, library.busy == nil,
               library.pending == nil, library.problem == nil else { return }
-        task = Task {
+        discardCurrent = false
+        task = Task { [sharedPGN] in
             defer { task = nil }
             if let sharedPGN {
                 await library.reviewImport(sharedPGN)
-                if !Task.isCancelled, library.pending != nil || library.problem != nil { self.sharedPGN = nil }
             } else if let url = files.first {
                 await library.reviewImport(url)
-                if !Task.isCancelled, library.pending != nil || library.problem != nil { files.removeFirst() }
             }
+            guard discardCurrent || (!Task.isCancelled && (library.pending != nil || library.problem != nil)) else { return }
+            if sharedPGN != nil { self.sharedPGN = nil }
+            else { files.removeFirst() }
         }
     }
 
-    func paste(_ text: String, in library: Library) {
+    func paste(_ text: String, in library: Library, pgnOnly: Bool = false) {
         guard task == nil else { return }
         guard text.utf8.count <= PGN.maximumBytes else {
             library.problem = "Paste up to 16 MiB of PGN at a time."
@@ -78,9 +104,9 @@ final class GameImports: NSObject, NSApplicationDelegate {
         }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = value.prefix(6).lowercased()
-        if let board = try? Position(fen: value) {
+        if !pgnOnly, let board = try? Position(fen: value) {
             position = board
-        } else if prefix == "https:" || prefix.hasPrefix("http:") {
+        } else if !pgnOnly && (prefix == "https:" || prefix.hasPrefix("http:")) {
             guard !value.contains(where: \.isWhitespace), let url = URLComponents(string: value),
                   let host = url.host?.lowercased() else {
                 library.problem = Self.pasteHelp
@@ -100,7 +126,7 @@ final class GameImports: NSObject, NSApplicationDelegate {
                 await library.reviewImport(Data(text.utf8))
             }
         } else {
-            library.problem = Self.pasteHelp
+            library.problem = pgnOnly ? "Copy a completed game in PGN format, then paste again." : Self.pasteHelp
         }
     }
 
@@ -171,10 +197,10 @@ struct GameImportHost: ViewModifier {
         content
             .disabled(imports.task != nil)
             .overlay {
-                if imports.task != nil, library.busy == nil, let progress = library.lichessProgress {
+                if imports.task != nil, let progress = library.busy ?? library.lichessProgress {
                     VStack(spacing: 12) {
                         ProgressView(progress)
-                        Button("Cancel") { imports.task?.cancel() }.keyboardShortcut(.cancelAction)
+                        Button("Cancel") { imports.cancelCurrent() }.keyboardShortcut(.cancelAction)
                     }.padding(24).background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
                 }
             }
