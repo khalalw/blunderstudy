@@ -130,6 +130,46 @@ struct WelcomeTests {
     }
 
     @Test(arguments: [false, true])
+    func busyLibraryDefersRelaunchUntilThePlayerRetries(dark: Bool) async throws {
+        _ = NSApplication.shared
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let online = OnlinePlay(defaults: defaults)
+        let library = Library(preferences: defaults)
+        let check = updates(defaults)
+        check.choose(false)
+        var opens = 0
+        check.installer = { opens += 1 }
+        library.busy = "Saving games…"
+        #expect(!check.shouldRelaunch(online: online, library: library))
+        #expect(check.showsInstallOnQuit(online: online))
+
+        let row = InstallOnQuitNotice(updates: check, library: library).environment(\.accessibilityEnabled, true)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 860, height: 48),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: row)
+        window.contentView = host
+        defer { window.contentView = nil }
+        let message = "The update is ready. It will install when you quit Blunderstudy."
+        #expect(accessiblePracticeText(host).contains(message))
+        let button = try #require(whyNotControl("Check for Updates…", in: host))
+        #expect(button.isAccessibilityEnabled?() == false)
+        library.busy = nil
+        await Task.yield()
+        host.refreshHost()
+        #expect(check.showsInstallOnQuit(online: online) && opens == 0)
+        let retry = try #require(whyNotControl("Check for Updates…", in: host))
+        #expect(retry.accessibilityPerformPress?() == true)
+        #expect(opens == 1)
+        let dismiss = try #require(whyNotControl("Dismiss update notice", in: host))
+        #expect(dismiss.accessibilityPerformPress?() == true)
+        #expect(!check.showsInstallOnQuit(online: online))
+        #expect(check.shouldRelaunch(online: online, library: library))
+    }
+
+    @Test(arguments: [false, true])
     func firstLaunchAtMinimumSize(dark: Bool) async throws {
         _ = NSApplication.shared
         let name = UUID().uuidString

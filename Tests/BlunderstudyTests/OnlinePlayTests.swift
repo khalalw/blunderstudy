@@ -388,6 +388,30 @@ struct OnlinePlayTests {
         }
     }
 
+    @Test func deferredUpdateWaitsForProviderConfirmationBeforeShowingInstallOnQuit() async throws {
+        server.state.withLock { $0.active = ["test0009"] }
+        try await session { play, defaults in
+            let library = Library(preferences: defaults)
+            library.useTemporaryLibrary()
+            let updates = AppUpdates(defaults: defaults)
+            try await until { server.snapshot.frames != nil }
+            let frames = try #require(server.snapshot.frames)
+            frames.yield(frame("e2e4 e7e5", full: true))
+            try await until { play.phase == .playing }
+
+            #expect(!updates.shouldRelaunch(online: play, library: library))
+            #expect(!updates.showsInstallOnQuit(online: play))
+            play.send(.resign)
+            try await until { server.snapshot.posts == ["test0009 resign"] }
+            #expect(!updates.showsInstallOnQuit(online: play))
+
+            frames.yield(frame("e2e4 e7e5", status: "resign"))
+            try await until { play.phase == .finished }
+            #expect(updates.showsInstallOnQuit(online: play))
+            #expect(updates.shouldRelaunch(online: play, library: library))
+        }
+    }
+
     @Test func pairedSearchFollowsOnlyOnceAndWaitsForServerConfirmation() async throws {
         try await session { play, defaults in
             try await until { play.canSearch }

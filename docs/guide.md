@@ -448,6 +448,10 @@ On **Today**, choose **Update…** to open the update window. **Skip this versio
 
 To check now, choose **Blunderstudy → Check for Updates…** or use the button beside your version in Settings. This works even with daily checks off. In the update window, choose **Install Update** to download the new app. You can cancel while it downloads. Choose **Install and Relaunch** when you’re ready. Your games and reviews stay on this Mac.
 
+If an online game is in progress, the library is busy or an import is awaiting review, Blunderstudy stays open. You’ll see “The update is ready. It will install when you quit Blunderstudy.” During an online game, the message waits until the game ends.
+
+You can dismiss the message and quit normally later. To install sooner, wait for the game or library work to finish and complete or cancel any import. Choose **Check for Updates…** in the message or the **Blunderstudy** menu, then **Install and Relaunch**.
+
 If your version only links to GitHub, quit Blunderstudy and open the new DMG. Drag **Blunderstudy** onto **Applications**, choose **Replace** and open it from Applications. Future updates can run inside the downloaded app. Source builds still use the release link and private builds only check manually.
 
 Before an update changes how the library is stored, Blunderstudy saves a copy of the library database. For an optional backup that includes puzzle collections and reference files, see [Backup and restore](#backup-and-restore).

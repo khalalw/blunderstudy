@@ -50,7 +50,7 @@ final class UpdateInstaller: NSObject, SPUUpdaterDelegate {
 
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         // A game or a library operation may have started during the download.
-        !online.locked && library.busy == nil && library.pending == nil
+        updates?.shouldRelaunch(online: online, library: library) ?? false
     }
 }
 #endif

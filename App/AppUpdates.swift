@@ -64,6 +64,8 @@ final class AppUpdates {
     private(set) var latest: AppVersion?
     private var skipped: String?
     private var lastAttempt: Date?
+    private enum Installation { case idle, onQuit, dismissed }
+    private var installation = Installation.idle
 
     init(defaults: UserDefaults = .standard, identifier: String? = Bundle.main.bundleIdentifier,
          version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -90,9 +92,24 @@ final class AppUpdates {
         return latest
     }
     var notice: AppVersion? {
-        guard automatic, let available, available.label != skipped else { return nil }
+        guard installation == .idle, automatic, let available, available.label != skipped else { return nil }
         if manualResult == .newer(available) { return nil }
         return available
+    }
+
+    // Sparkle keeps the prepared update until quit, even if the player dismisses the banner.
+    func shouldRelaunch(online: OnlinePlay, library: Library) -> Bool {
+        let allowed = !online.locked && library.busy == nil && library.pending == nil
+        installation = allowed ? .idle : .onQuit
+        return allowed
+    }
+
+    func showsInstallOnQuit(online: OnlinePlay) -> Bool {
+        installation == .onQuit && !online.locked
+    }
+
+    func dismissInstallOnQuit() {
+        installation = .dismissed
     }
 
     func choose(_ enabled: Bool) {
@@ -102,6 +119,7 @@ final class AppUpdates {
     }
 
     func skip(_ version: AppVersion) {
+        installation = .idle
         skipped = version.label
         defaults.set(skipped, forKey: "updates.skipped")
     }

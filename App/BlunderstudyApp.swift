@@ -102,7 +102,9 @@ struct BlunderstudyApp: App {
             }
                 .environment(updates)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if let request = updates.manualRequest, !online.locked, !training {
+                    if !training, updates.showsInstallOnQuit(online: online) {
+                        InstallOnQuitNotice(updates: updates, library: library)
+                    } else if let request = updates.manualRequest, !online.locked, !training {
                         ManualUpdateResult(updates: updates, online: online).id(request)
                     }
                 }

@@ -163,6 +163,30 @@ struct AppUpdatesTests {
         #expect(result == .failed && !updates.checking && updates.latest == nil)
     }
 
+    @Test func pendingImportDefersRelaunchWithoutRepeatingTheTodayOffer() async throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let updates = AppUpdates(defaults: defaults, identifier: identifier, version: "0.9.0") {
+            try simulated($0)
+        }
+        updates.choose(true)
+        await updates.check(manual: false, locked: false)
+        let version = try #require(updates.notice)
+        let online = OnlinePlay(defaults: defaults)
+        let library = Library(preferences: defaults)
+        let game = try #require(PGN.parse(Data("1.e4 e5 2.Nf3 Nc6 1-0".utf8)).games.first)
+        library.pending = ImportBatch(game: game, existing: [])
+        #expect(!updates.shouldRelaunch(online: online, library: library))
+        #expect(updates.showsInstallOnQuit(online: online) && updates.notice == nil)
+        updates.dismissInstallOnQuit()
+        #expect(!updates.showsInstallOnQuit(online: online) && updates.notice == nil)
+        #expect(!updates.shouldRelaunch(online: online, library: library))
+        #expect(updates.showsInstallOnQuit(online: online))
+        updates.skip(version)
+        #expect(!updates.showsInstallOnQuit(online: online) && updates.notice == nil)
+    }
+
     @Test func choiceBuildLockAndSkipping() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
