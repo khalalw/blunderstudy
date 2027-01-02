@@ -239,6 +239,8 @@ The [Sparkle packager](../Scripts/package-sparkle.sh) verifies the pinned framew
 
 ### Sign and release
 
+Include the DMG installation and in-app update instructions in the README with the first DMG version bump. Merge that release PR only when ready to publish. Keep the ZIP download button working while the merged commit goes through CI, signing and notarization.
+
 Before the **first** release with in-app updates, create the dedicated [Sparkle signing key](https://sparkle-project.org/documentation/#3-segue-for-security-concerns) on the release Mac. Run from a clean checkout. Skip this step for subsequent releases.
 
 ```sh
