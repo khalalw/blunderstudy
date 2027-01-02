@@ -34,9 +34,9 @@ The move you missed last night can be your first puzzle today. The opening you p
 
 ## Download
 
-[Download Blunderstudy for Mac](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) for **Apple silicon and macOS 15 or later**. Unzip it and drag **Blunderstudy** to **Applications**. Stockfish and Maia are included, so there’s nothing else to install for practice, analysis or sparring.
+Blunderstudy runs on **Apple silicon and macOS 15 or later**. Open the DMG from the [latest release](https://github.com/khalalw/blunderstudy/releases/latest), drag **Blunderstudy** onto **Applications**, then open it from Applications. You can also [download the ZIP](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.zip) and drag the unzipped app there. Stockfish and Maia are included.
 
-Use **Blunderstudy → Check for Updates…** or [daily checks](docs/guide.md#app-updates). To update, quit Blunderstudy, download and unzip the new version, replace the app in Applications and reopen it. Your games and reviews are kept.
+Choose **Blunderstudy → Check for Updates…** or **Update…** on Today if you’ve enabled [daily checks](docs/guide.md#app-updates). Choose **Install Update**, then **Install and Relaunch** when you’re ready. Older versions that only link to GitHub need one last manual replacement. Your games and reviews are kept.
 
 Blunderstudy is still growing. If something goes wrong, [report a problem](https://github.com/khalalw/blunderstudy/issues/new?template=bug_report.yml).
 
@@ -98,7 +98,7 @@ These optional features send data outside your Mac. Online services also see you
 - Importing a Lichess link sends that game’s ID to Lichess.
 - When you sign in and look up an opening, the explorer sends Lichess the position, filters and any player you search for.
 - Online play uses a separate Lichess sign-in and sends game settings, moves and actions such as resigning.
-- Update checks ask GitHub for the latest version number.
+- Update checks ask GitHub for release information. Choosing **Install Update** downloads the app from GitHub.
 - Reference game and endgame table downloads request files from Lichess servers.
 - A [private worker](docs/worker-setup.md), if you set one up, receives positions and move histories that could identify games.
 - Chessnut boards receive light and sound commands over Bluetooth.
