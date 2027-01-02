@@ -78,6 +78,12 @@ final class AppUpdates {
         latest = defaults.string(forKey: "updates.latest").flatMap(AppVersion.init)
     }
 
+    var installer: (@MainActor () -> Void)?
+    var showUpdate: (@MainActor () -> Void)? {
+        guard isPublic, choice != nil, current != nil else { return nil }
+        return installer
+    }
+
     var automatic: Bool { isPublic && choice == true }
     var available: AppVersion? {
         guard let current, let latest, latest > current else { return nil }

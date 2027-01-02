@@ -102,6 +102,7 @@ if [[ "$mode" = --prepare ]]; then echo "Prepared the offline release cache."; e
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$mirror.insteadOf" GIT_CONFIG_VALUE_0="$url"
 export CARGO_NET_OFFLINE=true
 (cd ChessCore && cargo vendor --quiet --locked --offline --versioned-dirs "$work/dependencies/crates" >/dev/null)
+cp "$work/inputs"/Sparkle-*-source.tar.gz "$work/dependencies/"
 COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -czf "$work/assets/Blunderstudy-dependencies.tar.gz" -C "$work" dependencies
 # Ship both helpers' inputs separately. The app source export contains the build scripts.
@@ -111,28 +112,41 @@ cp "$work/inputs/"{maia3-5m.pt,MODEL.md} \
     LICENSE Licenses/AGPL-3.0.txt THIRD_PARTY_NOTICES.md "$work/assets/"
 cp "$work/inputs/source.tar.gz" "$work/assets/Maia3-source.tar.gz"
 
-BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only
+BLUNDERSTUDY_RELEASE_INPUTS="$work/inputs" BLUNDERSTUDY_PUBLIC_BUILD=1 bash run-mac.sh --build-only
 # This source tree was freshly extracted and has exactly one public app.
 app=(.build/public.????????/Blunderstudy.app)
 [[ ${#app[@]} = 1 && -d "${app[0]}" ]] || fail "Expected one fresh public build."
 if [[ "$mode" = release ]]; then
     (cd "$root"; check_checkout; check_remote)
+    # v0.7.0 was the last ZIP-only release. Later builds must be able to
+    # verify the previous feed with the same key used for the new one.
+    previous="$(gh release view --repo "$repo" --json tagName --jq .tagName)"
+    [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Could not identify the previous stable release."
+    if [[ "$previous" != v0.7.0 ]]; then
+        gh release download "$previous" --repo "$repo" --pattern appcast.xml --dir "$work"
+        "$(dirname "${app[0]}")/sparkle/bin/sign_update" --account io.github.khalalw.blunderstudy \
+            --verify "$work/appcast.xml" || fail "The Sparkle key does not match the previous release."
+        old_build="$(xmllint --xpath 'string(/rss/channel/item/*[local-name()="version"])' "$work/appcast.xml")"
+        build="$(plutil -extract CFBundleVersion raw Packaging/Info.plist)"
+        [[ "$old_build" =~ ^[0-9]+$ && "$build" =~ ^[0-9]+$ && "$build" -gt "$old_build" ]] ||
+            fail "Increment CFBundleVersion for Sparkle."
+    fi
     bash Scripts/package-mac.sh "$work/inputs" "${app[0]}" --notarize "$identity" "$profile"
-    zip=Blunderstudy-arm64.zip
+    download=Blunderstudy-arm64
 else
     bash Scripts/package-mac.sh "$work/inputs" "${app[0]}"
-    zip=Blunderstudy-arm64-local.zip
+    download=Blunderstudy-arm64-local
 fi
-mv .build/distribution.????????/"$zip" "$work/assets/"
+mv .build/distribution.????????/{"$download".zip,"$download".dmg,appcast.xml} "$work/assets/"
 cd "$root"
 mkdir -p .build
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
-assets=("$zip" Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz "${stockfish[@]}"
+assets=("$download.dmg" "$download.zip" appcast.xml Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz "${stockfish[@]}"
         Maia3-source.tar.gz maia3-5m.pt MODEL.md Maia3-conversion-sources-v1.tar.gz
         LICENSE AGPL-3.0.txt THIRD_PARTY_NOTICES.md)
 (cd "$work/assets" && mv "${assets[@]}" "$output/")
 (cd "$output" && shasum -a 256 "${assets[@]}" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-echo "Verified $output/$zip"
+echo "Verified $output/$download.dmg"
 if [[ "$mode" = release ]]; then
     check_checkout
     check_remote

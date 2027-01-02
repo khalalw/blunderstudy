@@ -13,6 +13,7 @@ if [[ $# = 5 ]]; then
     [[ "$3" = --notarize && "$4" = 'Developer ID Application: '?* && -n "$5" && "$5" != -* ]] ||
         fail "Notarization requires an explicit Developer ID Application identity and Keychain profile."
     identity="$4"
+    profile="$5"
     timestamp=--timestamp
     suffix=
 fi
@@ -70,8 +71,15 @@ bash Scripts/package-maia.sh "$inputs" "$resources/Maia.mlmodelc"
 [[ -z "$(find "$contents" \( -iname '*python*' -o -iname '*torch*' -o -name '*.py' -o -name '*.pyc' \
     -o -name 'maia3-uci' -o -name 'venv' \) -print -quit)" ]] || fail "Unexpected legacy Maia runtime in app."
 
+sparkle="$(dirname "$base")/sparkle"
+bash Scripts/package-sparkle.sh embed "$sparkle" "$work" "$identity"
 for target in "$engine" "$smallnet" "$app"; do
-    codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
+    # Library validation requires a Team ID shared by the app and framework.
+    if [[ "$target" = "$app" && "$identity" = - ]]; then
+        codesign --force --sign - "$timestamp" "$target"
+    else
+        codesign --force --sign "$identity" --options runtime "$timestamp" "$target"
+    fi
     codesign --verify --strict --deep "$target"
 done
 # Test the embedded net away from the source and input directories.
@@ -82,24 +90,28 @@ grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smoke.txt"
 grep -q '^Stockfish 19 SmallNet by ' "$work/smallnet.txt"
 grep -q '^bestmove [a-h][1-8][a-h][1-8]' "$work/smallnet.txt"
 
-if [[ "$identity" != - ]]; then
-    ditto -c -k --keepParent "$app" "$work/submit.zip"
+notarize() {
+    local archive="$1" target="$2" submit_status=0 submission status
     # Keep the submission ID even if polling fails without a result.
-    submit_status=0
-    xcrun notarytool submit "$work/submit.zip" --keychain-profile "$5" --no-wait --output-format plist \
+    xcrun notarytool submit "$archive" --keychain-profile "$profile" --no-wait --output-format plist \
         > "$work/submission.plist" || submit_status=$?
     submission="$(plutil -extract id raw "$work/submission.plist" 2>/dev/null)" || submission=
     [[ -n "$submission" && "$submission" != -* ]] ||
         fail "Apple returned no submission ID. No notarization log is available."
     echo "Apple submission $submission"
     if [[ "$submit_status" != 0 ]] ||
-        ! xcrun notarytool wait "$submission" --keychain-profile "$5" --output-format plist > "$work/result.plist" ||
+        ! xcrun notarytool wait "$submission" --keychain-profile "$profile" --output-format plist > "$work/result.plist" ||
         ! status="$(plutil -extract status raw "$work/result.plist")" || [[ "$status" != Accepted ]]; then
-        xcrun notarytool log "$submission" --keychain-profile "$5" >&2 ||
+        xcrun notarytool log "$submission" --keychain-profile "$profile" >&2 ||
             echo "Could not retrieve Apple's log for $submission." >&2
         fail "Notarization did not complete successfully."
     fi
-    xcrun stapler staple "$app"
+    xcrun stapler staple "$target"
+}
+
+if [[ "$identity" != - ]]; then
+    ditto -c -k --keepParent "$app" "$work/submit.zip"
+    notarize "$work/submit.zip" "$app"
 fi
 
 zip="Blunderstudy-arm64$suffix.zip"
@@ -117,7 +129,20 @@ cd "$work/verify"
 env -i PATH=/usr/bin:/bin HOME="$work/verify" CFFIXED_USER_HOME="$work/verify" LANG=en_US.UTF-8 \
     "$(dirname "$base")/PackageSmoke" "$verified"
 )
+# Both downloads carry the same app, including its offline ticket.
+dmg="Blunderstudy-arm64$suffix.dmg"
+bash Scripts/create-dmg.sh "$app" "$work/$dmg"
+if [[ "$identity" != - ]]; then
+    codesign --sign "$identity" --timestamp "$work/$dmg"
+    notarize "$work/$dmg" "$work/$dmg"
+    codesign --verify --strict "$work/$dmg"
+    xcrun stapler validate "$work/$dmg"
+    spctl --assess --type open --context context:primary-signature "$work/$dmg"
+fi
+
+bash Scripts/package-sparkle.sh feed "$sparkle" "$work" "$identity" "$zip"
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
-mv "$work/$zip" "$output/"
-(cd "$output" && shasum -a 256 "$zip" > SHA256SUMS)
+mv "$work/$zip" "$work/$dmg" "$work/feed/appcast.xml" "$output/"
+(cd "$output" && shasum -a 256 "$zip" "$dmg" appcast.xml > SHA256SUMS)
+echo "Verified $output/$dmg"
 echo "Verified $output/$zip"

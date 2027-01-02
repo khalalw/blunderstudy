@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -13,7 +14,9 @@ IDENTITY = "Developer ID Application: Example (TEST)"
 MODEL = "Maia3-5M-CoreML-v1.tar.gz"
 CONVERSION = "Maia3-conversion-sources-v1.tar.gz"
 STOCKFISH = ("Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue", "lichess-smallnet.patch", "nn-61e7af4bb97d.nnue")
-ASSETS = {"Blunderstudy-source.tar.gz", "Blunderstudy-dependencies.tar.gz", "LICENSE",
+SPARKLE = "Sparkle-2.11.2.tar.xz"
+SPARKLE_SOURCE = "Sparkle-2.11.2-source.tar.gz"
+ASSETS = {"Blunderstudy-source.tar.gz", "Blunderstudy-dependencies.tar.gz", "LICENSE", "appcast.xml",
           "THIRD_PARTY_NOTICES.md", *STOCKFISH,
           "Maia3-source.tar.gz", "maia3-5m.pt", "MODEL.md", CONVERSION, "AGPL-3.0.txt", "SHA256SUMS"}
 
@@ -50,7 +53,7 @@ class ReleaseTests(unittest.TestCase):
             'import subprocess, sys\nsubprocess.check_call(["git", "archive", "--prefix=Blunderstudy/", '
             '"--format=tar.gz", "-o", sys.argv[2], "HEAD"])\n')
         for manifest, names in [
-            ("release-inputs.txt", STOCKFISH),
+            ("release-inputs.txt", [*STOCKFISH, SPARKLE, SPARKLE_SOURCE]),
             ("maia/downloads.txt", ["source.tar.gz", "maia3-5m.pt", "MODEL.md"]),
             ("maia/model.txt", [MODEL]),
             ("maia/conversion-sources.txt", [CONVERSION]),
@@ -59,11 +62,12 @@ class ReleaseTests(unittest.TestCase):
                 for name in names:
                     (self.cache / name).write_text(name)
                     file.write(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}  https://example.invalid\n")
-        (self.repo / "run-mac.sh").write_text("""
+        (self.repo / "run-mac.sh").write_text(f"""
 [[ "$BLUNDERSTUDY_PUBLIC_BUILD" = 1 && "$1" = --build-only && "$GIT_ALLOW_PROTOCOL" = file &&
-   "$CARGO_NET_OFFLINE" = true ]] || exit 1
-mkdir -p .build/public.12345678/Blunderstudy.app
-if [[ -n "${CHANGE:-}" ]]; then touch "$HOME/repo/changed"; fi
+   "$CARGO_NET_OFFLINE" = true && "$(cat "$BLUNDERSTUDY_RELEASE_INPUTS/{SPARKLE}")" = "{SPARKLE}" ]] || exit 1
+mkdir -p .build/public.12345678/{{Blunderstudy.app,sparkle/bin}}
+cp "$HOME/.cargo/bin/sign_update" .build/public.12345678/sparkle/bin/
+if [[ -n "${{CHANGE:-}}" ]]; then touch "$HOME/repo/changed"; fi
 """)
         (scripts / "package-mac.sh").write_text(f"""
 [[ "$(cat "$1/{MODEL}")" = "{MODEL}" && ! -e "$1/{CONVERSION}" ]] || exit 1
@@ -71,23 +75,36 @@ echo package >> "$HOME/events"
 dir=.build/distribution.12345678
 mkdir -p "$dir"
 if [[ $# = 2 ]]; then
-    touch "$dir/Blunderstudy-arm64-local.zip"
+    touch "$dir/Blunderstudy-arm64-local."{{zip,dmg}}
 else
     [[ "$3" = --notarize && "$4" = "$IDENTITY" && "$5" = test-profile ]] || exit 1
-    touch "$dir/Blunderstudy-arm64.zip"
+    touch "$dir/Blunderstudy-arm64."{{zip,dmg}}
 fi
+if [[ -z "${{NO_FEED:-}}" ]]; then echo signed > "$dir/appcast.xml"; fi
 """)
         self.git("add", ".")
         self.git("commit", "-qm", "test: prepare a synthetic checkout")
         self.sha = self.git("rev-parse", "HEAD")
         self.git("update-ref", "refs/remotes/origin/main", self.sha)
         (self.cache / "swift-fsrs-HEAD.git").symlink_to(self.repo / ".git")
-        self.stub("plutil", 'if [[ "$2" = CFBundleShortVersionString ]]; then echo 0.1.0; else echo HEAD; fi')
+        self.stub("plutil", """case "$2" in
+    CFBundleShortVersionString) echo 0.1.0 ;;
+    CFBundleVersion) echo 10 ;;
+    *) echo HEAD ;;
+esac""")
+        self.stub("sign_update", """[[ "$1" = --account && "$2" = io.github.khalalw.blunderstudy &&
+    "$3" = --verify && "$(cat "$4")" = valid ]] || exit 1""")
+        self.stub("xmllint", 'echo "${PRIOR_BUILD:-9}"')
         self.stub("uname", "echo Darwin arm64")
         self.stub("security", '''echo security >> "$HOME/events"; printf '"%s"\\n' "$IDENTITY"''')
         self.stub("gh", '''if [[ "$1" = api ]]; then
     echo api >> "$HOME/events"
     echo "${TAG:-}"
+elif [[ "$2" = view ]]; then
+    echo "${PREVIOUS:-v0.7.0}"
+elif [[ "$2" = download ]]; then
+    [[ "$3" = "$PREVIOUS" && "$7" = appcast.xml ]] || exit 1
+    echo "${FEED:-valid}" > "$9/appcast.xml"
 else
     printf '%s\\n' "$@" >> "$HOME/events"
 fi''')
@@ -148,14 +165,19 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), ["package"])
         output, = (self.repo / ".build").glob("distribution.*")
-        self.assertEqual({f.name for f in output.iterdir()}, ASSETS | {"Blunderstudy-arm64-local.zip"})
+        downloads = {"Blunderstudy-arm64-local.zip", "Blunderstudy-arm64-local.dmg"}
+        self.assertEqual({f.name for f in output.iterdir()}, ASSETS | downloads)
+        with tarfile.open(output / "Blunderstudy-dependencies.tar.gz") as deps:
+            self.assertEqual(deps.extractfile("dependencies/" + SPARKLE_SOURCE).read(), SPARKLE_SOURCE.encode())
+            self.assertNotIn("dependencies/" + SPARKLE, deps.getnames())
         self.assertEqual((output / CONVERSION).read_text(), CONVERSION)
         self.assertEqual((output / "AGPL-3.0.txt").read_text(), "license fixture")
         sums = (output / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual({line.split()[1] for line in sums}, (ASSETS | downloads) - {"SHA256SUMS"})
         for name in STOCKFISH:
             self.assertEqual((output / name).read_text(), name)
             self.assertIn(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}", sums)
-        for name in (*STOCKFISH, "maia3-5m.pt", MODEL, CONVERSION):
+        for name in (*STOCKFISH, SPARKLE, SPARKLE_SOURCE, "maia3-5m.pt", MODEL, CONVERSION):
             with self.subTest(name=name):
                 cached = self.cache / name
                 cached.write_bytes(b"bad")
@@ -171,6 +193,19 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertIn("Prepared the offline release cache", result.stdout)
         self.assertEqual(self.events.read_text(), "")
 
+    def test_rejects_changed_update_key_or_reused_build_before_notarization(self):
+        self.blocked("Sparkle key", PREVIOUS="v0.8.0", FEED="bad")
+        self.blocked("Increment CFBundleVersion", PREVIOUS="v0.8.0", PRIOR_BUILD="10")
+        result = self.release("--auto-identity", "test-profile", PREVIOUS="v0.8.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_missing_update_feed_blocks_draft(self):
+        result = self.release("--auto-identity", "test-profile", NO_FEED="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("appcast.xml", result.stderr)
+        self.assertNotIn("create", self.events.read_text())
+        self.assertFalse(list((self.repo / ".build").glob("distribution.*")))
+
     def test_draft_is_pinned_to_checked_commit_with_all_assets(self):
         result = self.release("--auto-identity", "test-profile")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -180,4 +215,5 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertEqual(args[args.index("--target") + 1], self.sha)
         self.assertEqual(args[args.index("--title") + 1], "v0.1.0")
         self.assertIn("--draft", args)
-        self.assertEqual(set(args[args.index("--generate-notes") + 1:]), ASSETS | {"Blunderstudy-arm64.zip"})
+        self.assertEqual(set(args[args.index("--generate-notes") + 1:]),
+                         ASSETS | {"Blunderstudy-arm64.zip", "Blunderstudy-arm64.dmg"})

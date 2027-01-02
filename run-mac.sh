@@ -45,6 +45,9 @@ if [[ "$public" = 1 ]]; then
     export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"$'\x1f'"--remap-path-prefix=$PWD=/src"
     mkdir -p "$output"
     output="$(mktemp -d "$output/public.XXXXXXXX")"
+    sparkle="$output/sparkle"
+    bash Scripts/package-sparkle.sh prepare "$sparkle" "${BLUNDERSTUDY_RELEASE_INPUTS:-$HOME/Library/Caches/Blunderstudy-release}"
+    build+=(-Xswiftc "-F$sparkle" -Xlinker "-F$sparkle" -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
     identity=-
 fi
 bash Scripts/build-core.sh

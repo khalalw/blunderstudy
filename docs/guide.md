@@ -442,13 +442,15 @@ Choose **Resources → Syzygy endgames → Download**. Allow 1.2 GB free for the
 
 ## App updates
 
-In **Settings → Resources**, search for **Updates** to see your version and change **Check for new versions once a day**. Public builds can ask GitHub while the app is open. Checks wait during online play. Nothing from your library is sent. Private builds only check manually.
+In **Settings → Resources**, search for **Updates** to see your version and change **Check for new versions once a day**. Daily checks ask GitHub for the latest version. They wait during online play and fail quietly when you’re offline. Nothing from your library is sent.
 
-Choose **Blunderstudy → Check for Updates…** to check now, even if daily checks are off. The menu waits for a check already in progress or reuses a result less than a minute old. Each request starts a new 24-hour wait for the next automatic check. Automatic checks fail silently. You can retry from the menu.
+On **Today**, choose **Update…** to open the update window. **Skip this version** hides only that version’s notice. **See what's new** opens the release notes in your browser.
 
-On **Today**, **Skip this version** hides only that notice. **See what's new** opens the release page in your browser. The app never downloads or installs an update.
+To check now, choose **Blunderstudy → Check for Updates…** or use the button beside your version in Settings. This works even with daily checks off. In the update window, choose **Install Update** to download the new app. You can cancel while it downloads. Choose **Install and Relaunch** when you’re ready. Your games and reviews stay on this Mac.
 
-To update, quit Blunderstudy, download the new version, replace the app in Applications and open it again. Your games and reviews are kept. Before an update changes how the library is stored, Blunderstudy saves a copy of the library database. For an optional backup that includes puzzle collections and reference files, see [Backup and restore](#backup-and-restore).
+If your version only links to GitHub, quit Blunderstudy and open the new DMG. Drag **Blunderstudy** onto **Applications**, choose **Replace** and open it from Applications. Future updates can run inside the downloaded app. Source builds still use the release link and private builds only check manually.
+
+Before an update changes how the library is stored, Blunderstudy saves a copy of the library database. For an optional backup that includes puzzle collections and reference files, see [Backup and restore](#backup-and-restore).
 
 ## Privacy and recovery
 

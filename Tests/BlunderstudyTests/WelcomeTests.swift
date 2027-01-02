@@ -88,6 +88,48 @@ struct WelcomeTests {
     }
 
     @Test(arguments: [false, true])
+    func installerIsOnlyOpenedByAnExplicitAction(dark: Bool) async throws {
+        _ = NSApplication.shared
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let check = updates(defaults)
+        var opens = 0
+        check.installer = { opens += 1 }
+        #expect(check.showUpdate == nil)
+        check.choose(true)
+        await check.check(manual: false, locked: false)
+        let view = VStack {
+            TodayUpdates(updates: check, hasGames: true)
+            UpdateSettings()
+        }
+        .environment(check)
+        .environment(\.accessibilityEnabled, true)
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 680, height: 230),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        #expect(opens == 0)
+        let update = try #require(whyNotControl("Update Blunderstudy to version 0.2.0", in: host))
+        #expect(window.frame.contains(try #require(update.accessibilityFrame?())))
+        #expect(update.accessibilityPerformPress?() == true)
+        #expect(opens == 1)
+        let skip = try #require(whyNotControl("Skip this version", in: host))
+        #expect(skip.accessibilityPerformPress?() == true)
+        #expect(check.notice == nil && opens == 1)
+        check.choose(false)
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        let manual = try #require(whyNotControl("Check for Updates…", in: host))
+        #expect(manual.accessibilityPerformPress?() == true)
+        #expect(opens == 2 && !check.automatic)
+    }
+
+    @Test(arguments: [false, true])
     func firstLaunchAtMinimumSize(dark: Bool) async throws {
         _ = NSApplication.shared
         let name = UUID().uuidString

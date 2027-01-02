@@ -12,8 +12,11 @@ struct UpdateSettings: View {
                 )).toggleStyle(.switch).disabled(!updates.isPublic)
                 Spacer()
                 if let current = updates.current { Text("Version \(current.label)").foregroundStyle(Desk.muted) }
+                if let showUpdate = updates.showUpdate {
+                    Button("Check for Updates…", action: showUpdate)
+                }
             }
-            Text(updates.isPublic ? "Asks GitHub for the latest version number. Nothing from your library is sent." :
+            Text(updates.isPublic ? "Checks GitHub for new versions. Nothing from your library is sent." :
                  "Private builds can only check for updates manually.")
                 .font(.callout).foregroundStyle(Desk.muted)
         }
@@ -22,11 +25,17 @@ struct UpdateSettings: View {
 
 struct VersionLine: View {
     let version: AppVersion
+    var showUpdate: (@MainActor () -> Void)?
     var skip: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 14) {
             Text("Version \(version.label) is available").fontWeight(.medium)
+            if let showUpdate {
+                Button("Update…", action: showUpdate)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("Update Blunderstudy to version \(version.label)")
+            }
             Link(destination: version.page) {
                 Text("See what's new").underline().foregroundStyle(Desk.cyan)
             }
@@ -34,8 +43,10 @@ struct VersionLine: View {
                 Button("Skip this version", action: skip).buttonStyle(.plain).foregroundStyle(Desk.muted)
             }
             Spacer(minLength: 0)
-            Text("Quit, then replace the app. Your games are kept.")
-                .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+            if showUpdate == nil {
+                Text("Quit, then replace the app. Your games are kept.")
+                    .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .font(.callout)
     }
@@ -98,7 +109,7 @@ struct TodayUpdates: View {
                 }
                 .font(.callout)
             } else if let version = updates.notice {
-                VersionLine(version: version) { updates.skip(version) }
+                VersionLine(version: version, showUpdate: updates.showUpdate) { updates.skip(version) }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
