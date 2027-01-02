@@ -68,7 +68,8 @@ struct MixedLaunch: View {
                     if library.edit({ $0.startMixed(current, count: count) }), library.practice.active?.mixed != nil {
                         start()
                     }
-                }.buttonStyle(DeskButton(wide: true)).disabled(library.practice.daily != nil)
+                }.buttonStyle(DeskButton(primary: true, wide: true)).keyboardShortcut(.defaultAction)
+                    .disabled(library.practice.hasSavedSession)
             }
         }
     }

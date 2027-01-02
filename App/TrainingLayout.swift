@@ -20,7 +20,7 @@ struct MoveCheckProgress: View {
 }
 
 /// Only the window sets the board's bounds. Changes in feedback stay inside the inspector.
-struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
+struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>: View {
     let inspectorWidth: CGFloat
     let practice: Bool
     let physical: TrainingTurn?
@@ -34,12 +34,14 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
     let board: () -> Board
     let inspector: () -> Inspector
     let header: () -> Header
+    let footer: () -> Footer
 
     init(inspectorWidth: CGFloat, practice: Bool = false, physical: TrainingTurn? = nil,
          allowsFocus: Bool? = nil, focusClock: AnyView? = nil, fillsHeight: Bool = false,
          @ViewBuilder board: @escaping () -> Board,
          @ViewBuilder inspector: @escaping () -> Inspector,
-         @ViewBuilder header: @escaping () -> Header = { EmptyView() }) {
+         @ViewBuilder header: @escaping () -> Header = { EmptyView() },
+         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }) {
         self.inspectorWidth = inspectorWidth
         self.practice = practice
         self.physical = physical
@@ -49,6 +51,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
         self.board = board
         self.inspector = inspector
         self.header = header
+        self.footer = footer
     }
 
     var body: some View {
@@ -87,6 +90,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
                     GeometryReader { available in
                         controls(height: available.size.height)
                     }
+                    footer()
                 }
                 .frame(width: inspectorWidth, height: bounds.size.height)
                 .padding(.horizontal, 24).background(Desk.surface)
@@ -122,6 +126,42 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View>: View {
         .defaultScrollAnchor(practice ? UnitPoint(x: 0, y: 1 / 3) : .topLeading, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: inspectorWidth, height: height)
+    }
+}
+
+/// Leave the board and the way forward in place as the explanation changes.
+struct FeedbackActions<Actions: View>: View {
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Divider()
+            actions()
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 18)
+    }
+}
+
+struct PracticeExplore<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @AppStorage("showThreats") private var showThreats = false
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button("Explore", systemImage: expanded ? "chevron.down" : "chevron.right") {
+                expanded.toggle()
+            }.buttonStyle(.plain).font(.headline)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .help("Threats, analysis and practice against Maia when available")
+            if expanded {
+                ThreatControls()
+                content()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { if showThreats { expanded = true } }
     }
 }
 

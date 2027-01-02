@@ -111,6 +111,7 @@ struct LiveAnalysis: View {
                         Button("Retry") { attempt += 1 }
                     }
                 } else if let search, !linesHidden {
+                    Text("White’s score · Stockfish variations").font(Desk.caption).foregroundStyle(Desk.muted)
                     CandidateRows(candidates: current?.lines ?? [], select: select)
                         .frame(minHeight: CGFloat(search.profile.lines) * CandidateRows.rowHeight, alignment: .topLeading)
                         .overlay(alignment: .leading) {

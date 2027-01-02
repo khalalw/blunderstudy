@@ -37,6 +37,8 @@ struct SettingsTopicTests {
         #expect(SettingsTopic.matches(".csv.zst") == [.puzzles])
         #expect(SettingsTopic.matches("download collections") == [.referenceGames])
         #expect(SettingsTopic.matches("resources stockfish") == [.installStockfish])
+        #expect(SettingsTopic.matches("check stockfish") == [.installStockfish])
+        #expect(SettingsTopic.matches("stockfish disconnect") == [.installStockfish])
     }
 
     @Test func matchesPartialTermsInAnyOrderAcrossLabelsAndOptions() {

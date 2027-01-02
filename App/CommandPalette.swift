@@ -4,17 +4,52 @@ extension KeyEquivalent {
     var commandLabel: String { "⌘\(String(character).uppercased())" }
 }
 
+enum WorkspaceTool: String, CaseIterable {
+    case trainingReview = "Training review"
+    case insights = "Insights"
+    case repertoire = "Repertoire"
+    case lab = "Endgame Lab"
+    case savedReviews = "Saved reviews"
+
+    var page: Page {
+        switch self {
+        case .trainingReview, .insights: .progress
+        case .repertoire: .library
+        case .lab: .play
+        case .savedReviews: .train
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .trainingReview: "calendar"
+        case .insights: "chart.bar"
+        case .repertoire: "point.3.connected.trianglepath.dotted"
+        case .lab: "flag.checkered"
+        case .savedReviews: "bookmark"
+        }
+    }
+
+    /// Repeating a command after changing tabs should select its tab again.
+    struct Request: Identifiable {
+        let id = UUID()
+        let tool: WorkspaceTool
+    }
+}
+
 /// Only fixed menu and pane labels are searchable. Never index the current
 /// window, board, game, practice prompt or recent actions.
 enum AppCommand: Hashable {
-    case navigate(Page), importGames, settings(SettingsPane?)
+    case navigate(Page), tool(WorkspaceTool), importGames, settings(SettingsPane?)
 
     static let all: [AppCommand] = Page.allCases.map(AppCommand.navigate)
+        + WorkspaceTool.allCases.map(AppCommand.tool)
         + [.importGames, .settings(nil)] + SettingsPane.allCases.map { .settings($0) }
 
     var title: String {
         switch self {
         case .navigate(let page): page.rawValue
+        case .tool(let tool): tool.rawValue
         case .importGames: "Import games…"
         case .settings(let pane): pane.map { "Settings · \($0.title)" } ?? "Settings…"
         }
@@ -23,6 +58,7 @@ enum AppCommand: Hashable {
     var icon: String {
         switch self {
         case .navigate(let page): page.icon
+        case .tool(let tool): tool.icon
         case .importGames: "square.and.arrow.down"
         case .settings(let pane): pane?.icon ?? "gearshape"
         }
@@ -31,6 +67,7 @@ enum AppCommand: Hashable {
     var key: KeyEquivalent? {
         switch self {
         case .navigate(let page): page.shortcut
+        case .tool: nil
         case .importGames: "o"
         case .settings(let pane): pane == nil ? "," : nil
         }
@@ -51,6 +88,8 @@ struct CommandAccess {
     let inSettings: Bool
     let atRoot: Bool
     let canImport: Bool
+    var canUseLibrary = true
+    var canShowReviews = true
 
     var canOpenPalette: Bool { !inSettings && allows(.settings(nil)) }
 
@@ -59,6 +98,7 @@ struct CommandAccess {
         switch command {
         case .settings: return true
         case .navigate: return !inSettings && atRoot
+        case .tool(let tool): return !inSettings && atRoot && canUseLibrary && (tool == .lab || canShowReviews)
         case .importGames: return !inSettings && atRoot && canImport
         }
     }

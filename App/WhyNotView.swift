@@ -77,13 +77,13 @@ struct WhyNotButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text("Compare a move…")
+            Text("Try another move…")
                 .font(.body.weight(.medium))
                 .fixedSize()
                 .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
         }
         .buttonStyle(QuietButton(minHeight: wide ? 40 : 32))
-        .accessibilityLabel("Compare a move")
+        .accessibilityLabel("Try another move")
         .help("Try another move with Stockfish without changing your result")
     }
 }
@@ -172,7 +172,7 @@ private struct WhyNotView: View {
         } inspector: {
             VStack(alignment: .leading, spacing: 14) {
                 WorkspaceBackButton("Back to feedback", wide: true, action: close)
-                Text("Compare a move").font(.title2.bold())
+                Text("Try another move").font(.title2.bold())
                 if question.turns.count > 1 {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Which move would you change?").font(.headline)

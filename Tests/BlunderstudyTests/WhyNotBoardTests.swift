@@ -184,7 +184,7 @@ struct WhyNotBoardTests {
             try #require(control.accessibilityPerformPress?() == true)
             await Task.yield()
         }
-        try await press("Compare a move")
+        try await press("Try another move")
         try await press("Try cxd5")
         _ = try await waitFor("Compare exd5")
         let layer = try #require(surface(in: host))
@@ -230,7 +230,7 @@ struct WhyNotBoardTests {
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
         defer { window.contentView = nil }
-        for (label, square) in [("Compare a move", "e2, White Pawn"), ("2. Nf3", "e5, Black Pawn"),
+        for (label, square) in [("Try another move", "e2, White Pawn"), ("2. Nf3", "e5, Black Pawn"),
                                 ("3. Bc4", "c6, Black Knight"), ("1. e4", "e2, White Pawn"),
                                 ("Back to feedback", "e4, White Pawn")] {
             let control = try #require(whyNotControl(label, in: host), "Missing \(label)")
@@ -268,7 +268,7 @@ struct WhyNotBoardTests {
         }
         host.layoutSubtreeIfNeeded()
         let owner = try #require(board.owner)
-        try await press("Compare a move")
+        try await press("Try another move")
         #expect(whyNotControl("d5, Black Knight", in: host) != nil)
         try #require(board.owner != nil)
         let receive = try #require(board.connection.immediateInput)

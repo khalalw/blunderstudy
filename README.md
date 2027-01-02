@@ -1,18 +1,32 @@
 # Blunderstudy
 
-**Turn your games into your training.**
+**Turn yesterday’s mistakes into tomorrow’s training.**
 
-Blunderstudy is a free, open-source chess trainer for Mac. Learn from your mistakes, build your opening repertoire and practice what to play when your opponent surprises you.
+Blunderstudy is a free, open-source chess trainer for Mac. Import a finished game, try a decision again before seeing the answer, and find out what your move allowed. Spaced reviews bring it back when it’s due.
 
 <a href="https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg"><img src="docs/images/download-for-mac.svg" width="248" alt="Download Blunderstudy for Mac"></a><br>
 Apple silicon · macOS 15 or later · Free
 
+**You’re White. Which pawn would you use to take the knight on d5?**
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/practice-dark.png">
-  <img src="docs/images/practice-light.png" alt="Practice feedback after Nb4. Arrows show the knight fork from d5 to e7 and the capture on c8.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/09-welcome-dark-after.png">
+  <img src="docs/images/09-welcome-light-after.png" alt="White has pawns on c4 and e4, a knight on c1 and a king on g1 behind three pawns. Black has a knight on d5 and a rook on c8. Both pawn captures are available.">
 </picture>
 
-*In this sample, Nb4 saves the knight. Ne7+ saves it with check and wins the queen after Kh8 and Nxc8.*
+<details>
+<summary>See the reply</summary>
+
+After **1.cxd5**, the c-file opens. Black plays **1…Rxc1#**. The king’s own pawns block its escape.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/09-reply-dark-after.png">
+  <img src="docs/images/09-reply-light-after.png" alt="The black rook has traveled from c8 to c1, taking the knight and giving checkmate.">
+</picture>
+
+**1.exd5** keeps the pawn on c4 in the rook’s way. Before you capture, look at the line you’re about to open.
+
+</details>
 
 ## Why Blunderstudy?
 
@@ -36,24 +50,44 @@ The move you missed last night can be your first puzzle today. The opening you p
 
 [Download the DMG](https://github.com/khalalw/blunderstudy/releases/latest/download/Blunderstudy-arm64.dmg) for **Apple silicon and macOS 15 or later**. Open it, drag **Blunderstudy** onto **Applications**, then open the app from Applications. Stockfish and Maia are included.
 
-Choose **Blunderstudy → Check for Updates…** or **Update…** on Today if you’ve enabled [daily checks](docs/guide.md#app-updates). Choose **Install Update**, then **Install and Relaunch** when you’re ready. Older versions that only link to GitHub need one last manual replacement. Your games and reviews are kept.
+Choose **Blunderstudy → Check for Updates…** or **Update…** on Today if you’ve enabled [daily checks](docs/guide.md#app-updates). Choose **Install Update**, then **Install and Relaunch** when you’re ready. Older versions that only link to GitHub need one last manual replacement. Your games and reviews are kept. Finish any live game and let library operations complete before relaunching.
 
 Blunderstudy is still growing. If something goes wrong, [report a problem](https://github.com/khalalw/blunderstudy/issues/new?template=bug_report.yml).
 
 ## How it works
 
-Choose **Add my games** to import completed games from a PGN file or [sync with Chess.com or Lichess](docs/guide.md#sync-completed-games). Only rated rapid and blitz games from sync enter automatic practice. To start offline, choose **See the mistake** for a short example or **Try a puzzle first** to practice.
+Choose **Add my games** to import completed games from a PGN file or [sync with Chess.com or Lichess](docs/guide.md#sync-completed-games). Only rated rapid and blitz games from sync enter automatic practice. Try either capture on the welcome board or choose **Show me**. The example works offline and stays out of your history. **Try a puzzle first** starts a normal session.
 
 ### Review yesterday’s mistakes
 
-Press **Return** on [Today](docs/guide.md#your-daily-session). Your pieces stay at the bottom. The source, theme and evaluation stay hidden until you play. After you see the solution, choose [Compare a move](docs/guide.md#read-the-feedback) to try another idea without changing your first result.
+Press **Return** on [Today](docs/guide.md#your-daily-session) or choose **5 minutes today** for a shorter session. Your pieces stay at the bottom. The source, theme and evaluation stay hidden until you play. After seeing the solution, choose [Try another move…](docs/guide.md#read-the-feedback) to explore an alternative without changing your first result.
+
+In this example game, White played **2.g4** and Black replied **2…Nc6**. The game report shows what Black could have done instead.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-practice-dark.png">
-  <img src="docs/images/readme-practice-light.png" alt="Black’s view after cxd4. An arrow shows the white rook’s path from c1 to c8 for checkmate.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/09-review-dark-after.png">
+  <img src="docs/images/09-review-light-after.png" alt="Synthetic game review showing the recorded g4 Nc6 beside Stockfish’s suggested reply Qh4 mate after g4.">
 </picture>
 
-*Both pawns can take the knight. After …cxd4, White has Rxc8#. Taking with …exd4 keeps the c-file blocked.*
+The player missed the threat again in practice. The recap gives them a question for their next game and a review date.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/09-recap-dark-after.png">
+  <img src="docs/images/09-recap-light-after.png" alt="The recap asks what check a pawn push near the king would allow. The missed position is scheduled to return on January 3.">
+</picture>
+
+### Find out what to work on
+
+Press **⌘K** and choose **Training review**. Compare first tries, scheduled reviews and unfamiliar puzzles. When a comparable decision comes up in a later completed game, open both positions to see what happened.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/09-progress-dark-after.png">
+  <img src="docs/images/09-progress-light-after.png" alt="Training review shows a missed reply to check, a sound reply on a due review and a missed reply in a different game.">
+</picture>
+
+*Here White remembered **Bd2** in practice but played **Qd2** in a different game. One example suggests a useful drill. It can’t establish whether practice helped.*
+
+To explore a pattern like mistakes under time pressure, open [Progress → Insights → Time](docs/guide.md#explore-your-games). Pick a range, turn on **Misses only** and choose **Practice** to retry up to five positions.
 
 ### Prepare for tomorrow’s openings
 
@@ -76,17 +110,6 @@ In a chapter where a branch ends with your move, choose [Train → Beyond prepar
 </picture>
 
 *The saved line ended at 5.d4. After 5…exd4, White played 6.e5 in the example game. Stockfish accepts our 6.cxd4.*
-
-### Find out what to work on
-
-Do you make more mistakes when you’re short on time? Press **⌘5** for **Progress**, then open [Insights → Time](docs/guide.md#explore-your-games) to compare miss rates by time left. Pick a range, turn on **Misses only** and choose **Practice** to retry up to five positions. For a full ending in [Endgame Lab](docs/guide.md#offline-endgames), filter **Conversion** by **Endgame** and choose **Won from a winning position → Play out a win**.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-insights-dark.png">
-  <img src="docs/images/readme-insights-light.png" alt="Insights shows 21 misses in 69 moves with under ten seconds left. Misses only is checked and Practice 5 is ready.">
-</picture>
-
-*In these sample games, the miss rate was 4.5% with at least two minutes left and 30.4% with less than ten seconds.*
 
 ## Privacy
 

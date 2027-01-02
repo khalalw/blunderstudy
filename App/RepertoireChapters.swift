@@ -9,7 +9,6 @@ struct RepertoireChapters: View {
     @Binding var side: BoardPerspective
     let open: (Study) -> Void
     let remove: (Study) -> Void
-    let add: () -> Void
     @State private var search = ""
 
     var body: some View {
@@ -24,12 +23,19 @@ struct RepertoireChapters: View {
                                 options: [("White", .white), ("Black", .black)])
                     .fixedSize()
                 TextField("Find a chapter", text: $search).textFieldStyle(.roundedBorder)
-                Button("New opening", systemImage: "plus", action: add)
-                    .buttonStyle(DeskButton(primary: true))
+                if !search.isEmpty { Button("Clear") { search = "" } }
             }
             if chapters.isEmpty {
-                EmptyPane("No matching chapters", systemImage: "point.3.connected.trianglepath.dotted",
-                    description: Text("Start an opening for \(side.rawValue.capitalized) or open a study and choose a repertoire side under Lines."))
+                if !search.isEmpty || !collection.isEmpty {
+                    EmptyPane("No matching chapters", systemImage: "point.3.connected.trianglepath.dotted",
+                              description: Text("Try a different title, side or collection."))
+                } else if !library.hiddenLabBoards.isEmpty {
+                    PracticeHold(library: library, title: "No visible chapters",
+                                 explanation: "Finish practice to see all chapters.")
+                } else {
+                    EmptyPane("No chapters for \(side.rawValue.capitalized) yet", systemImage: "point.3.connected.trianglepath.dotted",
+                              description: Text("Choose New opening or give a study a repertoire side under Lines."))
+                }
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {

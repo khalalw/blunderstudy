@@ -255,14 +255,14 @@ struct RetryShortcutTests {
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
         window.contentView = host
         defer { window.contentView = nil }
-        #expect(whyNotControl("Compare a move", in: host) == nil)
+        #expect(whyNotControl("Try another move", in: host) == nil)
         #expect(whyNotControl("Show threats", in: host) == nil)
         #expect(!accessiblePracticeText(host).contains("Re8"))
         let reveal = try #require(whyNotControl("Show solution", in: host))
         try #require(reveal.accessibilityPerformPress?() == true)
         await Task.yield()
         #expect(accessiblePracticeText(host).contains("Re8#"))
-        let compare = try #require(whyNotControl("Compare a move", in: host))
+        let compare = try #require(whyNotControl("Try another move", in: host))
         let frame = try #require(compare.accessibilityFrame?())
         #expect(frame.width >= TrainingInspector.practice - 1)
         #expect(frame.height >= 40)

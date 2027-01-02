@@ -76,6 +76,29 @@ struct WeeklyReviewTests {
         #expect(checks.recall?.id == practice.attempts[2].id)
         #expect(checks.complete == 4 && checks.games == 4 && checks.repeats == 1)
         #expect(checks.sound == 1 && checks.graded == 3)
+        let example = try #require(report.comparison)
+        #expect(example.original.id == practice.attempts[0].id)
+        #expect(example.review?.id == practice.attempts[2].id)
+        #expect(example.later.moment.item.id == held.id && example.later.grade == .sound)
+        let beforeReview = PeriodReport(games: games, analyses: jobs, practice: practice, pool: MaterialPool(item),
+            window: DateInterval(start: feedback, duration: 1.5 * day), now: atEnd.imported)
+        #expect(beforeReview.comparison?.later.moment.item.id == early.id)
+        #expect(beforeReview.comparison?.review == nil)
+
+        var session = DailySession(minutes: 5, count: 1, samples: false, seed: 1)
+        session.finished = true
+        session.results = [DailyResult(kind: .decision, due: true, reason: "", seconds: 9, completed: true,
+            review: .attempt(practice.attempts[2].id, nil))]
+        // Periods exclude the endpoint. At the instant the last game
+        // ends the previous eligible decision is still the newest one.
+        let prior = practice.laterComparison(for: session, games: games, analyses: jobs, now: held.imported)
+        #expect(prior?.later.moment.item.id == missed.id)
+        let matched = practice.laterComparison(for: session, games: games, analyses: jobs,
+                                               now: held.imported.addingTimeInterval(1))
+        #expect(matched?.later.moment.item.id == held.id)
+        session.results[0].review = .attempt(UUID(), nil)
+        #expect(practice.laterComparison(for: session, games: games, analyses: jobs, now: held.imported) == nil)
+
         #expect(checks.missesAfterRecall.map(\.item.id) == [missed.id])
         #expect(report.nextPractice?.moments.map(\.item.id) == [missed.id])
         #expect(report.recurringThemes.isEmpty)
@@ -99,6 +122,8 @@ struct WeeklyReviewTests {
             jobs[fresh.id] = mismatch
             #expect(report()?.graded == 0 && report()?.choices.count == 1)
             #expect(report()?.complete == 1 && report()?.missesAfterRecall.isEmpty == true)
+            let skill = try #require(report())
+            #expect(LaterComparison(skill, practice: practice, analyses: jobs) == nil)
         }
         jobs[fresh.id] = try check(fresh)
         practice.toggleFinding(.skill(.check), at: .game(fresh.id, 6))

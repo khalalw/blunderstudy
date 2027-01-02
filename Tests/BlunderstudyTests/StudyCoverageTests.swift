@@ -66,7 +66,7 @@ struct StudyCoverageTests {
         var requested: UUID?
         let chapters = RepertoireChapters(library: library, collection: "", side: .constant(.white),
             open: { _ in Issue.record("The trash button opened the chapter") },
-            remove: { requested = $0.id }, add: {})
+            remove: { requested = $0.id })
             .environment(\.accessibilityEnabled, true)
         try await mounted(chapters) { window in
             let host = try #require(window.contentView)

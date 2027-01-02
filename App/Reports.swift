@@ -72,7 +72,7 @@ private struct SkillsView: View {
                 Text("\(data.checked) of \(data.total) moves checked  ·  \(data.disputed) disputed")
                     .foregroundStyle(.secondary)
                 if data.checked == 0 {
-                    ExampleResults()
+                    if !library.temporary { ExampleResults() }
                     EmptyPane(data.total == 0 ? "No games in this period" : data.emptyMessage,
                         systemImage: "chart.xyaxis.line",
                         description: Text("Choose a wider period or check the Stockfish queue in Games."))
@@ -121,7 +121,7 @@ private struct SkillsView: View {
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ExampleResults()
+                    if !library.temporary { ExampleResults() }
                     Divider().id("decisions")
                     if let (chosen, suggested, rows) = selection {
                         let showEndings = chosen.id == .end && !suggested && !endings.isEmpty
@@ -140,14 +140,15 @@ private struct SkillsView: View {
                             ? " Showing the graded positions behind this suggestion, once per board."
                             : (!showEndings && ungraded > 0 ? " \(ungraded) ungraded." : "")))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        if showEndings {
-                            endgameChoices
+                        if showEndings { endgameChoices }
+                        if showEndings || !rows.isEmpty {
                             HStack {
-                                Text(Desk.count(rows.count, "decision") + (!review.missesOnly && ungraded > 0 ? " · \(ungraded) ungraded" : ""))
+                                let pending = showEndings && !review.missesOnly && ungraded > 0
+                                Text(Desk.count(rows.count, "decision") + (pending ? " · \(ungraded) ungraded" : ""))
                                     .font(.headline)
                                 Spacer()
-                                Toggle("Misses only", isOn: $review.missesOnly)
-                                InsightPracticeButton(library: library, moments: rows.map(\.moment), offerConversion: true)
+                                if showEndings { Toggle("Misses only", isOn: $review.missesOnly) }
+                                InsightPracticeButton(library: library, moments: rows.map(\.moment), offerConversion: showEndings)
                             }
                         }
                         if rows.isEmpty { Text("No matching decisions.").foregroundStyle(.secondary) }

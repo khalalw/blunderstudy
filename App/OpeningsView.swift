@@ -11,15 +11,29 @@ struct ReportsView: View {
 
     let library: Library
     let section: Section
+    var store = ReferencePuzzleStore.shared
+    var showDashboard: (() -> Void)?
     @State private var selection: MaterialPool?
     @State private var days = 0
     @State private var insight = InsightsView.Topic.time
 
     var body: some View {
-        ReportSnapshot(revision: library.changeNumber, filter: section) { [games = library.games] in
+        ReportSnapshot(revision: library.changeNumber, filter: section) {
+            [games = library.games, index = library.gamesByID, attempts = library.practice.attempts, section] in
             let groups = Dictionary(grouping: games, by: MaterialPool.init)
+            // Prefer the group the player actually trained, even when it is
+            // smaller than another account. The picker always wins.
+            var recent: MaterialPool?
+            if section == .reports {
+                for attempt in attempts.reversed() where attempt.score != nil {
+                    guard case .game(let id, _) = attempt.exercise, let item = index[id] else { continue }
+                    recent = MaterialPool(item)
+                    break
+                }
+            }
             return groups.keys.sorted {
-                (-(groups[$0]?.count ?? 0), $0.label) < (-(groups[$1]?.count ?? 0), $1.label)
+                ($0 != recent ? 1 : 0, -(groups[$0]?.count ?? 0), $0.label) <
+                    ($1 != recent ? 1 : 0, -(groups[$1]?.count ?? 0), $1.label)
             }
         } content: { pools in
             reports(pools)
@@ -50,7 +64,7 @@ struct ReportsView: View {
                 Group {
                     switch section {
                     case .reports:
-                        PeriodReportView(library: library, pool: current)
+                        PeriodReportView(library: library, pool: current, store: store, showDashboard: showDashboard)
                     case .openings:
                         OpeningsView(library: library, scope: scope)
                     case .skills:
@@ -60,9 +74,23 @@ struct ReportsView: View {
                     }
                 }.id(section == .insights ? nil : scope).id(section)
             }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else if section == .skills {
-            ExampleResults(standalone: true).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else if section == .insights {
+        } else if section == .reports && !library.temporary {
+            ReportScroll {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Text("Training review").font(.displayTitle).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        ReportActions(library: library)
+                    }
+                    ExampleResults(standalone: true, store: store)
+                    Text("Add completed games to compare your own first tries, due reviews and later decisions.")
+                        .foregroundStyle(Desk.muted)
+                    if let showDashboard { Button("Open Dashboard", action: showDashboard).buttonStyle(QuietButton()) }
+                }.padding(20)
+            }
+        } else if section == .skills && !library.temporary {
+            ExampleResults(standalone: true, store: store).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if section == .skills || section == .insights {
             EmptyPane("No completed games", systemImage: "clock",
                 description: Text("Import or sync completed games to explore time management and game outcomes."))
         } else {

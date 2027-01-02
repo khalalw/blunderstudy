@@ -62,6 +62,12 @@ struct WorkspaceRestructureTests {
 
     @MainActor @Observable final class Route {
         var page: Page? = .today
+        var request: WorkspaceTool.Request?
+
+        func open(_ tool: WorkspaceTool) {
+            request = WorkspaceTool.Request(tool: tool)
+            page = tool.page
+        }
     }
 
     private struct Shell: View {
@@ -74,7 +80,8 @@ struct WorkspaceRestructureTests {
         @State var imports = GameImports()
         var body: some View {
             RootView(library: library, imports: imports, page: $route.page, sync: $sync, training: $training,
-                     playDestination: $playDestination, workspace: workspace, resourceBoard: .constant(nil), analysis: nil)
+                     playDestination: $playDestination, workspace: workspace, resourceBoard: .constant(nil), analysis: nil,
+                     requestedTool: route.request)
         }
     }
 
@@ -193,7 +200,7 @@ struct WorkspaceRestructureTests {
         func find(_ title: String, press: Bool = false) async throws {
             for _ in 0..<100 {
                 host.layoutSubtreeIfNeeded()
-                if let match = button(title, inView: host) {
+                if let match = button(title, inView: host) ?? whyNotControl(title, in: host) {
                     if press {
                         try #require(match.accessibilityPerformPress?() == true, "Could not press \(title)")
                         await Task.yield()
@@ -229,6 +236,19 @@ struct WorkspaceRestructureTests {
         try await find("Back", press: true)
         try await find("Today", press: true)
         #expect(route.page == .today)
+        route.open(.savedReviews)
+        try await find("Back to Practice")
+        route.open(.repertoire)
+        try await host.waitForUI { host.segments(containing: "Repertoire")?.last?.isAccessibilitySelected?() == true }
+        try host.pressSegment("Studies")
+        try await host.waitForUI { host.segments(containing: "Studies")?.first?.isAccessibilitySelected?() == true }
+        // The same command must work after the player switched tabs.
+        route.open(.repertoire)
+        try await host.waitForUI { host.segments(containing: "Repertoire")?.last?.isAccessibilitySelected?() == true }
+        for (tool, tab) in [(WorkspaceTool.trainingReview, ProgressTab.reports), (.insights, .insights)] {
+            route.open(tool)
+            try await host.waitForUI { whyNotControl(tab.rawValue, in: host)?.isAccessibilitySelected?() == true }
+        }
         #expect(workspace.isEmpty)
         #expect(library.practice.studies.map(\.id) == [study.id])
         #expect(library.practice.attempts.isEmpty)

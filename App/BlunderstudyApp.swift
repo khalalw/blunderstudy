@@ -26,8 +26,10 @@ struct BlunderstudyApp: App {
     @State private var showingSettings = false
     @State private var showingPalette = false
     @State private var pendingCommand: AppCommand?
+    @State private var requestedTool: WorkspaceTool.Request?
     @State private var sync = SyncRequests()
     @State private var settingsPane = SettingsPane.board
+    @State private var settingsTopic: SettingsTopic?
     @State private var resourceBoard: AnalysisBoard?
 
     private var canManageResources: Bool {
@@ -36,7 +38,8 @@ struct BlunderstudyApp: App {
 
     private var commandAccess: CommandAccess {
         CommandAccess(locked: online.locked, fetching: imports.task != nil, inSettings: showingSettings,
-                      atRoot: !training && workspace.isEmpty, canImport: canManageResources && !online.importingResult)
+                      atRoot: !training && workspace.isEmpty, canImport: canManageResources && !online.importingResult,
+                      canUseLibrary: canManageResources, canShowReviews: library.showsOpeningNames)
     }
 
     private var canPresentPalette: Bool {
@@ -66,7 +69,8 @@ struct BlunderstudyApp: App {
                     ZStack {
                         RootView(library: library, imports: imports, page: $page, sync: $sync, training: $training,
                                  playDestination: $playDestination, workspace: workspace, resourceBoard: $resourceBoard, analysis: analysis,
-                                 navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil)
+                                 navigate: commandAccess.allows(.navigate(.analyze)) ? { run(.navigate($0)) } : nil,
+                                 requestedTool: requestedTool)
                             .modifier(ReviewBadges(library: library))
                             .modifier(BackgroundAnalysis(library: library, ranks: ranks, murphy: murphy,
                                                          canRunIdleAnalysis: commandAccess.allowsIdleAnalysis(on: page)))
@@ -78,6 +82,10 @@ struct BlunderstudyApp: App {
                         .environment(explorer)
                         .environment(\.trainingBoard, trainingBoard)
                         .environment(\.showSettingsPage, showSettings)
+                        .environment(\.showSettingsTopic, { topic in
+                            showSettings(topic.pane)
+                            settingsTopic = topic
+                        })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transformEnvironment(\.scenePhase) { if showingSettings || showingPalette { $0 = .inactive } }
                         .toolbarVisibility(showingSettings ? .hidden : .automatic, for: .windowToolbar)
@@ -87,6 +95,7 @@ struct BlunderstudyApp: App {
                                 EngineSettings(connection: connection, library: library, sync: $sync, pane: $settingsPane,
                                                back: { showingSettings = false }, canOpenResources: canManageResources,
                                                openResource: openResource)
+                                    .environment(\.settingsFocus, settingsTopic)
                             }
                         }
                         .disabled(showingPalette)
@@ -150,6 +159,9 @@ struct BlunderstudyApp: App {
                     NSApplication.shared.activate()
                 }
                 .onChange(of: appearance) { _, _ in applyAppearance() }
+                .onChange(of: page) {
+                    if requestedTool?.tool.page != page { requestedTool = nil }
+                }
         }
         .defaultSize(width: 1140, height: 760)
         .windowToolbarStyle(.unifiedCompact)
@@ -182,6 +194,8 @@ struct BlunderstudyApp: App {
                 .disabled(showingPalette || !canPresentPalette)
                 Divider()
                 ForEach(Page.allCases, id: \.self) { menuItem(.navigate($0)) }
+                Divider()
+                ForEach(WorkspaceTool.allCases, id: \.self) { menuItem(.tool($0)) }
             }
         }
     }
@@ -204,6 +218,10 @@ struct BlunderstudyApp: App {
         guard !showingPalette, commandAccess.allows(command) else { return }
         switch command {
         case .navigate(let item): page = item
+        case .tool(let tool):
+            requestedTool = WorkspaceTool.Request(tool: tool)
+            if tool == .lab { playDestination = .lab }
+            page = tool.page
         case .importGames: imports.chooseFile(in: library)
         case .settings(let pane):
             openWindow(id: "main")
@@ -213,6 +231,7 @@ struct BlunderstudyApp: App {
 
     private func showSettings(_ pane: SettingsPane?) {
         guard !online.locked else { return }
+        settingsTopic = nil
         if let pane { settingsPane = pane }
         showingSettings = true
     }
@@ -306,7 +325,16 @@ struct RootView: View {
     @State private var customGame: LocalGame?
     let analysis: AnalysisSession?
     var navigate: ((Page) -> Void)?
+    var requestedTool: WorkspaceTool.Request?
     @Environment(OnlinePlay.self) private var online
+
+    private var progressTab: ProgressTab? {
+        switch requestedTool?.tool {
+        case .trainingReview: .reports
+        case .insights: .insights
+        default: nil
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -380,9 +408,11 @@ struct RootView: View {
                             case .games:
                                 GamesView(library: library, sync: $sync)
                             case .library:
-                                StudyLibraryPage(library: library)
+                                StudyLibraryPage(library: library, repertoire: requestedTool?.tool == .repertoire)
+                                    .id(requestedTool?.id)
                             case .progress:
-                                ProgressPage(library: library)
+                                ProgressPage(library: library, initialTab: progressTab)
+                                    .id(requestedTool?.id)
                             case .analyze:
                                 if let analysis {
                                     AnalysisBoardView(session: analysis, library: library)
@@ -423,6 +453,9 @@ struct RootView: View {
         .modifier(GameImportHost(imports: imports, library: library, analysis: analysis, page: $page, training: $training))
         .puzzleRecallHost(recall)
         .onChange(of: training) { if !training { recall = PuzzleRecall() } }
+        .onChange(of: requestedTool?.id, initial: true) {
+            if page == .train, requestedTool?.tool == .savedReviews { practiceFocus = .saved }
+        }
         .onChange(of: page) {
             if page != .train && page != .puzzles { practiceFocus = .chooser }
         }
@@ -488,12 +521,16 @@ struct RootView: View {
                 if welcomeAddingGames, imports.isWelcomeImport(batch) { updates?.choose(welcomeDaily) }
             }
         }
-        .alert("Blunderstudy", isPresented: Binding(
-            get: { library.problem != nil && library.pending == nil },
-            set: { if !$0 { library.problem = nil } }
-        )) {
+        .alert("Blunderstudy", isPresented: showingProblem) {
             Button("OK") { library.problem = nil }
         } message: { Text(library.problem ?? "") }
+    }
+
+    private var showingProblem: Binding<Bool> {
+        Binding(
+            get: { library.problem != nil && library.pending == nil },
+            set: { if !$0 { library.problem = nil } }
+        )
     }
 
     private func open() async {

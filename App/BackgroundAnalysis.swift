@@ -401,7 +401,7 @@ struct AnalysisBar: View {
                     if needsPermission {
                         HStack(spacing: 6) {
                             Text("Your private worker needs permission to check both sides.")
-                            AnalysisSettingsLink { Text("Review in Settings") }.buttonStyle(.link)
+                            AnalysisSettingsLink(topic: .worker) { Text("Review in Settings") }.buttonStyle(.link)
                         }.font(.callout)
                     }
                 }

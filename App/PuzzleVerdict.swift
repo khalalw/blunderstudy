@@ -73,13 +73,17 @@ struct PuzzleVerdict: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(feedback.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                Text(revealed && feedback == .differentSolution ? "Off the line" : feedback.title)
+                    .font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(san).font(.title3.monospacedDigit().bold()).foregroundStyle(Desk.accent)
                     .fixedSize().accessibilityLabel("Your move \(san)")
             }
             if !revealed, let detail = feedback.retryQuestion ?? feedback.explanation(graded: graded) {
                 Text(detail).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+            } else if revealed && feedback == .differentSolution {
+                Text("This puzzle checks the published line. Another move may also work.")
+                    .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -135,34 +139,45 @@ struct PracticeReflection: View {
     let answer: Attempt
     @Environment(\.practiceKeys) private var keys
     @State private var hovered: PracticeReason?
+    @State private var expanded = false
 
     var body: some View {
         if let current = library.practice.answer, current.id == answer.id,
            library.practice.active?.unscored != true, library.practice.confidencePrompt == nil {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text("What happened?").font(.headline)
+                    Button("What happened?", systemImage: expanded ? "chevron.down" : "chevron.right") {
+                        expanded.toggle()
+                    }.buttonStyle(.plain).font(.headline)
+                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                     Spacer()
                     if current.reflection == nil {
-                        Text("Optional").font(.callout).foregroundStyle(Desk.muted)
+                        Text("Optional · 1–4").font(.callout).foregroundStyle(Desk.muted)
                     } else {
                         Button("Clear") { save(nil) }
                             .buttonStyle(QuietButton())
                             .accessibilityLabel("Clear reflection")
                     }
                 }
-                if let previous = current.reflection, PracticeReason(rawValue: previous) == nil {
+                if let previous = current.reflection, !expanded || PracticeReason(rawValue: previous) == nil {
                     Text(previous).font(.callout).foregroundStyle(Desk.muted)
                 }
-                HStack(spacing: 6) {
-                    choice(.unseen, key: "1", selected: current.reflection)
-                    choice(.misjudged, key: "2", selected: current.reflection)
-                }
-                HStack(spacing: 6) {
-                    choice(.rushed, key: "3", selected: current.reflection)
-                    choice(.plan, key: "4", selected: current.reflection)
+                if expanded {
+                    HStack(spacing: 6) {
+                        choice(.unseen, key: "1", selected: current.reflection)
+                        choice(.misjudged, key: "2", selected: current.reflection)
+                    }
+                    HStack(spacing: 6) {
+                        choice(.rushed, key: "3", selected: current.reflection)
+                        choice(.plan, key: "4", selected: current.reflection)
+                    }
                 }
             }
+            .practiceKey("1") { choose(.unseen) }
+            .practiceKey("2") { choose(.misjudged) }
+            .practiceKey("3") { choose(.rushed) }
+            .practiceKey("4") { choose(.plan) }
+            .onChange(of: answer.id) { expanded = false }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Reflection")
         }
@@ -196,7 +211,11 @@ struct PracticeReflection: View {
         .accessibilityLabel(reason)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityHint(keys ? "Press \(String(key)) to choose" : "")
-        .practiceKey(KeyEquivalent(key)) { save(reason) }
+    }
+
+    private func choose(_ reason: PracticeReason) {
+        expanded = true
+        save(reason.rawValue)
     }
 
     private func save(_ reason: String?) {

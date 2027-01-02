@@ -184,8 +184,16 @@ struct StudyBrowser<Header: View>: View {
             }
             if published == request {
                 if entries.isEmpty && endings.isEmpty {
-                    EmptyPane("No matching studies", systemImage: "book.closed",
-                        description: Text("Add a diagram, import a PGN or choose Study in a completed game."))
+                    if query != LabSearch() {
+                        EmptyPane("No matching studies", systemImage: "magnifyingglass",
+                                  description: Text("Clear your search and filters to see all studies."))
+                    } else if !request.hidden.isEmpty {
+                        PracticeHold(library: library, title: "No visible studies",
+                                     explanation: "Finish practice to see all studies.")
+                    } else {
+                        EmptyPane("No studies yet", systemImage: "book.closed",
+                                  description: Text("Choose New study to set a position or import a PGN. You can also choose Study in a completed game."))
+                    }
                 } else {
                     List {
                         if !entries.isEmpty {

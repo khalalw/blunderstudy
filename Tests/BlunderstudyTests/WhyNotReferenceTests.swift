@@ -135,8 +135,14 @@ struct WhyNotReferenceTests {
         #expect(whyNotControl("Your line", in: host) == nil)
         try await press("Show solution")
         try await checkThreats(true, waitingFor: "Your line")
+        let first = Replay(position: puzzle.board, line: line, step: 1, limit: 255)
+        #expect(accessiblePracticeText(host).contains(first.label))
+        #expect(whyNotControl("Stop replay", in: host) == nil)
+        #expect(whyNotControl("Replay line", in: host) != nil)
+        let next = try #require(whyNotControl("Next", in: host)?.accessibilityFrame?())
         #expect(!accessiblePracticeText(host).contains("What would you try instead?"))
         try await press("Your line")
+        #expect(whyNotControl("Next", in: host)?.accessibilityFrame?() == next)
         for _ in 0..<30 {
             if accessiblePracticeText(host).contains(expected) { break }
             try await Task.sleep(for: .milliseconds(5))

@@ -131,11 +131,12 @@ struct StudyLink: View {
 
 struct StudyLibraryPage: View {
     let library: Library
+    var repertoire = false
     @State private var opened = Date.now
 
     var body: some View {
         Notebook(library: library, item: nil, ply: 0, opened: opened, seed: nil,
-                 side: nil, repertoire: false, resumePath: nil, isRoot: true)
+                 side: nil, repertoire: repertoire, resumePath: nil, isRoot: true)
     }
 }
 
@@ -208,9 +209,15 @@ private struct Notebook: View {
                 }
                 Spacer()
                 StudyExchangeButtons(library: library, collection: query.collection, open: open)
-                Menu(lines ? "New chapter" : "New study") {
-                    Button("Opening for White…") { chapterSide = .white; addingChapter = true }
-                    Button("Opening for Black…") { chapterSide = .black; addingChapter = true }
+                Menu(lines ? "New opening" : "New study") {
+                    if lines {
+                        Button("From starting position as " + chapterSide.rawValue.capitalized + "…") {
+                            addingChapter = true
+                        }
+                    } else {
+                        Button("Opening for White…") { chapterSide = .white; addingChapter = true }
+                        Button("Opening for Black…") { chapterSide = .black; addingChapter = true }
+                    }
                     Divider()
                     if chessnutEnabled {
                         Button("From Chessnut…") { creating = .setup(.chessnut) }
@@ -242,7 +249,7 @@ private struct Notebook: View {
                 browserHeader
                 Divider()
                 RepertoireChapters(library: library, collection: query.collection, side: $chapterSide, open: open,
-                                   remove: { remove = $0 }, add: { addingChapter = true })
+                                   remove: { remove = $0 })
             } else if initialized {
                 // Opening a specific study should not start a catalog search
                 // while onAppear is resolving its saved position.

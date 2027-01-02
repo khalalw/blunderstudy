@@ -97,6 +97,7 @@ struct PlayView: View {
 
     @ViewBuilder private var lobby: some View {
         @Bindable var play = play
+        Text("Live play on Lichess").font(.trainingTitle).accessibilityAddTraits(.isHeader)
         if let id = play.account {
             HStack {
                 Label(id, systemImage: "person.crop.circle").font(.headline)

@@ -13,7 +13,14 @@ struct CommandPaletteTests {
     @Test func catalogUsesOnlyMenuItemsAndFixedSettingsPanes() {
         let pages = Page.allCases.map(AppCommand.navigate)
         let panes = SettingsPane.allCases.map { AppCommand.settings($0) }
-        #expect(AppCommand.matches(" \n") == pages + [.importGames, .settings(nil)] + panes)
+        let tools = WorkspaceTool.allCases.map(AppCommand.tool)
+        #expect(AppCommand.matches(" \n") == pages + tools + [.importGames, .settings(nil)] + panes)
+        #expect(AppCommand.matches("training rev") == [.tool(.trainingReview)])
+        #expect(AppCommand.matches("insights") == [.tool(.insights)])
+        #expect(AppCommand.matches("repertoire") == [.tool(.repertoire)])
+        #expect(AppCommand.matches("lab") == [.tool(.lab)])
+        #expect(AppCommand.matches("saved reviews") == [.tool(.savedReviews)])
+        #expect(tools.compactMap(\.key).isEmpty)
         #expect(AppCommand.matches("games") == [.navigate(.games), .importGames])
         #expect(AppCommand.matches("  BOARD \n sett") == [.settings(.board)])
         #expect(AppCommand.matches("Synthetic player").isEmpty)
@@ -45,6 +52,12 @@ struct CommandPaletteTests {
         let busy = access(canImport: false)
         #expect(busy.canOpenPalette)
         #expect(AppCommand.all.filter { !busy.allows($0) } == [.importGames])
+        var held = access()
+        held.canShowReviews = false
+        let tools = WorkspaceTool.allCases.map(AppCommand.tool)
+        #expect(tools.filter(held.allows) == [.tool(.lab)])
+        held.canUseLibrary = false
+        #expect(tools.filter(held.allows).isEmpty)
     }
 
     @Test func arrowsSkipUnavailableCommandsAndEscapeCancelsOnlyThePalette() async throws {

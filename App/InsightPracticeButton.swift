@@ -13,6 +13,8 @@ struct InsightPracticeButton: View {
     var offerConversion = false
     @Environment(\.openPractice) private var openPractice
     @Environment(\.reportRevision) private var revision
+    @Environment(\.isEnabled) private var enabled
+    @State private var whyUnavailable = false
     @State private var prepared: (Request, [Exercise])?
 
     private struct Request: Hashable {
@@ -21,33 +23,46 @@ struct InsightPracticeButton: View {
     }
 
     var body: some View {
-        if let revision, revision == library.changeNumber, !moments.isEmpty,
+        if let revision, !moments.isEmpty,
            !library.practice.hasSavedSession, !library.labBlocksOtherPractice {
             let request = Request(revision: revision, positions: moments.map(\.id))
-            let items = prepared?.0 == request ? prepared?.1 : nil
+            let current = enabled && revision == library.changeNumber
+            let items = current && prepared?.0 == request ? prepared?.1 : nil
             HStack(spacing: 8) {
-                if let items, !items.isEmpty {
-                    let label = offerConversion ? Desk.count(items.count, "move") : "\(items.count)"
-                    Button("Practice \(label)", systemImage: "play.fill") {
-                        library.finishPendingWrite()
-                        guard revision == library.changeNumber, !library.labBlocksOtherPractice,
-                              !library.practice.hasSavedSession,
-                              library.beginDecisions(items.shuffled(), minutes: 0, fromInsights: true) else { return }
-                        openPractice()
+                Group {
+                    if let items, !items.isEmpty {
+                        let label = offerConversion ? Desk.count(items.count, "move") : "\(items.count)"
+                        Button("Practice \(label)", systemImage: "play.fill") {
+                            library.finishPendingWrite()
+                            guard enabled, revision == library.changeNumber, prepared?.0 == request, !library.labBlocksOtherPractice,
+                                  !library.practice.hasSavedSession,
+                                  library.beginDecisions(items.shuffled(), minutes: 0, fromInsights: true) else { return }
+                            openPractice()
+                        }
+                        .buttonStyle(DeskButton(primary: !offerConversion))
+                        .accessibilityLabel("Practice \(Desk.count(items.count, offerConversion ? "move" : "position"))")
+                        .help("Start a shuffled set of up to five eligible decisions from this selection.")
+                    } else if items != nil {
+                        Button("None ready", systemImage: "info.circle") { whyUnavailable.toggle() }
+                            .buttonStyle(QuietButton())
+                            .accessibilityLabel("Why no positions are ready")
+                            .popover(isPresented: $whyUnavailable) {
+                                Text("Practice needs a verified answer and a choice of moves. Disputed positions, reserved boards and later reviews are skipped. You can still inspect the examples.")
+                                    .frame(width: 230).fixedSize(horizontal: false, vertical: true).padding(16)
+                            }
+                    } else {
+                        Button("Checking…", systemImage: "play.fill") {}
+                            .buttonStyle(DeskButton()).disabled(true).accessibilityLabel("Checking eligible positions")
                     }
-                    .buttonStyle(DeskButton(primary: !offerConversion))
-                    .accessibilityLabel("Practice \(Desk.count(items.count, offerConversion ? "move" : "position"))")
-                    .help("Start a shuffled set of up to five eligible decisions from this selection.")
-                } else if items != nil {
-                    Text(offerConversion ? "No moves ready" : "No positions ready").font(.callout).foregroundStyle(Desk.muted)
-                        .help("Practice needs verified answers. Disputes, reserved positions and reviews due later are skipped.")
-                }
+                }.frame(minWidth: offerConversion ? 140 : 115)
                 if offerConversion, library.lab.current == nil {
                     EndgameConversionButton(library: library, moments: moments, revision: revision)
                         .id(request)
+                        .disabled(!current)
                 }
             }.frame(minHeight: 32)
-            .task(id: request) {
+            .task(id: current ? request : nil) {
+                guard current else { return }
                 let practice = library.practice, games = library.games, analyses = library.analyses
                 while !Task.isCancelled {
                     let task = Task.detached(priority: .userInitiated) { [moments] in

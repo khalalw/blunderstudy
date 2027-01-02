@@ -29,7 +29,7 @@ enum SettingsPane: Int, CaseIterable {
         switch self {
         case .accounts: "Add your usernames to bring completed games into your library."
         case .board: "Choose how the board looks and how you move pieces."
-        case .analysis: "Manage Stockfish on this Mac and optional background analysis."
+        case .analysis: "Configure Stockfish analysis on this Mac and optional background analysis."
         case .training: "Customize puzzle preparation, difficulty and feedback."
         case .resources: "Check local engines and manage optional downloads."
         case .storage: "Back up your library, move to another Mac or free up disk space."
@@ -54,6 +54,7 @@ extension EnvironmentValues {
     @Entry var chessnutEnabled = false
     @Entry var showSettingsPage: @MainActor (SettingsPane?) -> Void = { _ in }
     @Entry var settingsFocus: SettingsTopic?
+    @Entry var showSettingsTopic: (@MainActor (SettingsTopic) -> Void)?
 }
 
 private struct SettingsTarget: ViewModifier {
@@ -91,6 +92,7 @@ struct SettingsPage<Content: View>: View {
     @State private var selectionID = 0
     @FocusState private var searching: Bool
     @State private var scroll = ScrollPosition(edge: .top)
+    @Environment(\.settingsFocus) private var initialFocus
 
     private var filtering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -110,6 +112,7 @@ struct SettingsPage<Content: View>: View {
                         }
                         VStack(alignment: .leading, spacing: 18, content: content)
                             .environment(\.settingsFocus, selected)
+                            .environment(\.showSettingsTopic, { topic in choose(topic.pane, topic: topic) })
                     }
                     .frame(maxWidth: 740, alignment: .leading)
                     .padding(.horizontal, 32).padding(.vertical, 36)
@@ -130,6 +133,9 @@ struct SettingsPage<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Desk.base)
         .navigationTitle("Settings")
+        .onAppear {
+            if let initialFocus, initialFocus.pane == pane { choose(pane, topic: initialFocus) }
+        }
     }
 
     private var sidebar: some View {

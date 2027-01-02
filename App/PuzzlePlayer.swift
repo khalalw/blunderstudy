@@ -151,32 +151,15 @@ struct PuzzlePlayer: View {
                         Text("Solution").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
                         Text(status).font(.callout).foregroundStyle(Desk.muted)
-                        Menu("More solution options", systemImage: "ellipsis") {
-                            analysisLink(Array(run.line.prefix(solution.current)))
-                            originalAttempt
-                            if !guided && !unscored {
-                                Divider()
-                                Text("First miss kept · Review date unchanged")
-                            }
-                        }
-                        .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                        .help("Analyze from here or review your original attempt")
                     }
                     solution.controls($solutionStep, playback: $playback)
                     retryIdea(run.line, step: solution.current)
                     whyNotButton
-                    retryActions(retrying)
-                } else if let retrying, promptRetry?.outcome == .missed, let frame {
+                    retryDetails(retrying)
+                } else if retrying != nil, promptRetry?.outcome == .missed, let frame {
                     PuzzleVerdict(feedback: .miss(practiceBoard?.puzzleFeedback), san: frame.san)
                     if let name = promptRetry?.turnCheck?.puzzleEngine {
                         Text("Your move · \(name) estimate").font(.caption).foregroundStyle(.secondary)
-                    }
-                    PuzzleMissActions(retry: { restart(retrying) }, show: { reveal(retrying) },
-                                      nextTitle: nextTitle,
-                                      next: next) {
-                        analysisLink(moves)
                     }
                     retryLinks(skip: false)
                 } else if let retrying, let outcome = promptRetry?.outcome {
@@ -190,11 +173,7 @@ struct PuzzlePlayer: View {
                     if outcome == .matched { whyNotButton }
                     Text(played.map(\.san).joined(separator: "  ")).font(.body.monospaced())
                         .onAppear { if outcome == .matched { library.displayedFeedback(retrying, solution: true) } }
-                    analysisLink(moves)
-                    if replyTree?.canPlay == true {
-                        Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
-                    }
-                    retryActions(retrying)
+                    retryDetails(retrying)
                 } else if let id = run.requestID, !takingBack {
                     if retrying == nil && !unscored { Text("Move saved").font(.system(size: 19, weight: .semibold)) }
                     if checkBlocked {
@@ -204,7 +183,7 @@ struct PuzzlePlayer: View {
                         } else {
                             Button("Retry check") { error = nil; retry += 1 }
                         }
-                        if let retrying { retryActions(retrying) }
+                        if let retrying { retryDetails(retrying) }
                         else { Button("Continue ungraded") { resolve(id, check: nil) } }
                     } else {
                         MoveCheckProgress()
@@ -279,13 +258,21 @@ struct PuzzlePlayer: View {
                 if solution != nil || solved, let reason = library.personalPickReason(showingSolution: true) {
                     Text(reason).foregroundStyle(Desk.muted)
                 }
-                ThreatControls()
-                if retrying != nil && !retryTurn && !revealing && !guided && !unscored {
+                if retrying != nil && !retryTurn && !guided && !unscored {
                     Text("First miss kept · Review date unchanged")
                         .font(.callout).foregroundStyle(Desk.muted)
                 }
                 if !takingBack && (solution != nil || solved) {
-                    PracticeSparring(playback: $playback, decision: decision, library: library)
+                    PracticeExplore {
+                        analysisLink(solution?.visibleMoves ?? moves)
+                        if solution != nil { originalAttempt }
+                        if replyTree?.canPlay == true {
+                            Text("Or play a move on the board to analyze it.").font(.callout).foregroundStyle(Desk.muted)
+                        }
+                        PracticeSparring(playback: $playback, decision: decision, library: library)
+                    }
+                } else if practiceBoard?.outcome == .unclear {
+                    analysisLink(moves)
                 }
                 if let retrying, library.practice.answer?.id == retrying, feedback, !takingBack {
                     if case .game = exercise, solution != nil || solved {
@@ -300,6 +287,27 @@ struct PuzzlePlayer: View {
                 if let retrying { reveal(retrying) }
             }
             .buttonStyle(DeskButton()).disabled(takingBack)
+        } footer: {
+            if let retrying, feedbackControls, !takingBack {
+                FeedbackActions {
+                    if !revealing && practiceBoard?.outcome == .missed {
+                        PuzzleMissActions(retry: { restart(retrying) }, show: { reveal(retrying) },
+                                          nextTitle: nextTitle, next: next) {
+                            analysisLink(moves)
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            Button("Try again") { restart(retrying) }.buttonStyle(DeskButton(wide: true))
+                                .practiceKey("r") { restart(retrying) }.help("Try again (R)")
+                            if !checkingDailyRetry {
+                                Button(nextTitle, action: next).buttonStyle(DeskButton(primary: true, wide: true))
+                                    .keyboardShortcut(.defaultAction)
+                                    .practiceKey("n", action: next).help("\(nextTitle) (N)")
+                            }
+                        }
+                    }
+                }
+            }
         }
         .threatReview(visible, previous: solution == nil ? history.prior : solution?.previous ?? decision.previous,
                       access: access, settled: solved || solution != nil)
@@ -398,9 +406,9 @@ struct PuzzlePlayer: View {
     private func reveal(_ id: UUID) {
         guard library.practice.answer?.id == id, practiceBoard?.run == run else { return }
         library.displayedFeedback(id, solution: true)
-        solutionStep = run.ply
+        solutionStep = run.ply + 1
         revealing = true
-        playback = UUID()
+        playback = nil
     }
 
     private var checkingDailyRetry: Bool {
@@ -420,22 +428,13 @@ struct PuzzlePlayer: View {
         }
     }
 
-    private func retryActions(_ id: UUID) -> some View {
+    private func retryDetails(_ id: UUID) -> some View {
         VStack(spacing: 16) {
             if let answer = library.practice.answer, answer.id == id, answer.pair?.guided != true,
                library.practice.active?.unscored != true, revealing || practiceBoard?.outcome != nil {
                 Divider()
                 PracticeReflection(library: library, answer: answer)
                     .padding(.vertical, 4)
-            }
-            HStack(spacing: 8) {
-                Button("Try again") { restart(id) }.buttonStyle(DeskButton(wide: true))
-                    .practiceKey("r") { restart(id) }.help("Try again (R)")
-                if !checkingDailyRetry {
-                    Button(nextTitle, action: next).buttonStyle(DeskButton(primary: true, wide: true))
-                        .keyboardShortcut(.defaultAction)
-                        .practiceKey("n", action: next).help("\(nextTitle) (N)")
-                }
             }
             if !revealing {
                 HStack {

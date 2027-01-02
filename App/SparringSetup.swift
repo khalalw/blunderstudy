@@ -69,7 +69,7 @@ struct SparringSetup: View {
         } else {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Label("Sparring", systemImage: "person.2")
+                    Label("Local sparring", systemImage: "person.2")
                         .font(.trainingTitle).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if let openGames {
@@ -77,6 +77,10 @@ struct SparringSetup: View {
                             .buttonStyle(QuietButton())
                             .help("Open a game, select a move and choose Play this out.")
                     }
+                }
+                if openGames != nil {
+                    Text("In Games, choose a move, then Play this out.")
+                        .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 controls
                 HStack(spacing: 10) {
@@ -155,7 +159,7 @@ struct SparringSetup: View {
                     .help("Pause for a local Stockfish estimate after each of your moves.")
             }
             if maia && installed == false {
-                ResourcesSettingsLink { Text(MaiaOpponent.included ? "Maia needs repair. Check Resources." : "Set up Maia in Resources") }
+                AnalysisSettingsLink(topic: .maia) { Text(MaiaOpponent.included ? "Maia needs repair. Check Resources." : "Set up Maia in Resources") }
                     .font(.callout)
             }
             if missingStockfish {
