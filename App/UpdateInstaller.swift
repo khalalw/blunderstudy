@@ -1,3 +1,11 @@
+extension AppUpdates {
+    // Manual installation stays available when the player declines daily checks.
+    var showUpdate: (@MainActor () -> Void)? {
+        guard isPublic, choice != nil, current != nil else { return nil }
+        return installer
+    }
+}
+
 #if canImport(Sparkle)
 import Foundation
 import Sparkle

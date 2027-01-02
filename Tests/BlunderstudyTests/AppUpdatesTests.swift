@@ -163,6 +163,25 @@ struct AppUpdatesTests {
         #expect(result == .failed && !updates.checking && updates.latest == nil)
     }
 
+    @Test func manualInstallerRequiresAPublicVersionAndAChoice() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let updates = AppUpdates(defaults: defaults, identifier: identifier, version: "0.8.1")
+        updates.installer = {}
+        #expect(updates.showUpdate == nil)
+        updates.choose(false)
+        #expect(updates.showUpdate != nil)
+        updates.installer = nil
+        #expect(updates.showUpdate == nil)
+
+        for (bundle, version) in [("private.test", "0.8.1"), (identifier, "invalid")] {
+            let unsupported = AppUpdates(defaults: defaults, identifier: bundle, version: version)
+            unsupported.installer = {}
+            #expect(unsupported.showUpdate == nil)
+        }
+    }
+
     @Test func pendingImportDefersRelaunchWithoutRepeatingTheTodayOffer() async throws {
         let name = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
