@@ -93,7 +93,9 @@ extension View {
             ScrollView { text.padding(.trailing, 10) }
                 .scrollIndicatorsFlash(onAppear: true)
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(minHeight: 68)
+                // A taller minimum can push the verdict above the board when
+                // a one-line lesson replaces the initial explanation.
+                .frame(minHeight: 18, idealHeight: 68)
         }
         .layoutPriority(-1)
     }

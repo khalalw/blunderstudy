@@ -6,6 +6,10 @@ import Testing
 
 @MainActor
 struct PracticeFeedbackTests {
+    private func scrollViews(_ view: NSView) -> [NSScrollView] {
+        [view as? NSScrollView].compactMap { $0 } + view.subviews.flatMap { scrollViews($0) }
+    }
+
     @Test(arguments: [CGSize(width: 860, height: 545), CGSize(width: 1280, height: 860)])
     func longExplanationScrollsIndependently(size: CGSize) async throws {
         _ = NSApplication.shared
@@ -28,9 +32,6 @@ struct PracticeFeedbackTests {
         window.contentView = host
         defer { window.contentView = nil }
         try await host.waitForUI { host.hasMoreMenu }
-        func scrollViews(_ view: NSView) -> [NSScrollView] {
-            [view as? NSScrollView].compactMap { $0 } + view.subviews.flatMap { scrollViews($0) }
-        }
         func frame(_ label: String) throws -> NSRect {
             try #require(whyNotControl(label, in: host)?.accessibilityFrame?(), "Missing \(label)")
         }
@@ -201,16 +202,24 @@ struct PracticeFeedbackTests {
         let next = Exercise.game(item.id, 2)
         try startDecisions([0, 2], in: item, library: library)
         library.displayExercise(exercise, rate: 0)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Include the optional input row beneath the short lesson and replay controls.
+        let board = TrainingBoard(defaults: defaults, delay: .zero, connect: { _ in })
         let host = NSHostingView(rootView: Session(library: library)
+            .environment(\.trainingBoard, board).environment(\.chessnutEnabled, true)
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
-        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1990, height: 1209),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
         defer { window.contentView = nil }
         try await host.waitForUI { accessiblePracticeText(host).contains("Hint") }
         let move = try #require(game.positions[0].parse("e4"))
-        let sound = Assessment(best: move.uci, bestLine: [move.uci], playedLine: [move.uci],
-                               verdict: "Sound", detail: "", stable: true, grade: .sound)
+        let line = [move.uci, "d7d5", "e4d5"]
+        let sound = Assessment(best: move.uci, bestLine: line, playedLine: line,
+                               verdict: "Best move", detail: "The pawn also opens the path for the bishop and queen.",
+                               stable: true, grade: .sound)
         try #require(library.edit {
             $0.submit(move, library: [item])
             if let id = $0.answer?.id { $0.record(sound, for: id, library: [item]) }
@@ -218,6 +227,10 @@ struct PracticeFeedbackTests {
         let label = "e4, White Pawn, Correct move"
         try await host.waitForUI { whyNotControl(label, in: host) != nil }
         try await Task.sleep(for: .seconds(1))
+        try await host.waitForUI { accessiblePracticeText(host).contains("exd5 takes the pawn") }
+        let heading = try #require(whyNotControl("Best move", in: host)?.accessibilityFrame?())
+        let boardTop = try #require(whyNotControl("a8", in: host)?.accessibilityFrame?()).maxY
+        #expect(abs(heading.maxY - boardTop) < 7)
         #expect(whyNotControl(label, in: host) != nil)
         #expect(whyNotControl("Try again", in: host) == nil)
         #expect(try await !host.moreMenuTitles().contains("Try again"))
@@ -276,7 +289,12 @@ struct PracticeFeedbackTests {
             if let surface = view as? BoardAnnotationLayer.Surface { return surface }
             return view.subviews.lazy.compactMap { board(in: $0) }.first
         }
+        func promptTop() throws -> CGFloat {
+            let scroll = try #require(scrollViews(host).first)
+            return scroll.documentVisibleRect.minY
+        }
         try await host.waitForUI { accessiblePracticeText(host).contains("Hint") }
+        let initialTop = try promptTop()
         let miss = Assessment(best: "e2e4", bestLine: ["e2e4"], playedLine: ["g2g4", "d8h4"],
                               verdict: "Miss", detail: "", stable: true, grade: .miss)
         try #require(library.edit {
@@ -289,6 +307,7 @@ struct PracticeFeedbackTests {
         let due = try #require(library.practice.dueDate(exercise))
         try await host.waitForUI { whyNotControl("g4, White Pawn, Miss", in: host) != nil }
         let submittedBoard = try #require(board(in: host))
+        #expect(abs(try promptTop() - initialTop) < 1)
         let firstMiss = accessiblePracticeText(host)
         #expect(firstMiss.contains("White to move") && firstMiss.contains("Hint"))
         #expect(!firstMiss.contains("Qh4") && !firstMiss.contains("Try again"))

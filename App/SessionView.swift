@@ -376,7 +376,8 @@ struct DecisionView: View {
         let checking = answer?.uci != nil && answer?.assessment == nil && answer?.puzzle == nil &&
             analysisError == nil && (connection != nil || position.smallEnding)
         let physical = TrainingTurn(id: turnID.uuidString, position: visible,
-                                    phase: answering ? .answer : answer == nil ? .leadIn : checking ? .checking : .feedback,
+                                    phase: answering ? .answer : answer == nil || takingBack ? .leadIn :
+                                        checking ? .checking : .feedback,
                                     previous: answering ? decision.previous : nil,
                                     lastMove: answering ? decision.previousMove : nil, play: action)
         let reviewing = !history && answer != nil && !takingBack && !checking

@@ -112,8 +112,8 @@ struct PuzzlePlayer: View {
         let access: ThreatAccess = feedback && !enabled && !previous && !awaitingReply
             ? .feedback(for: decision, in: library) : .hidden
         let physical = TrainingTurn(id: "\(turnID)-\(run.ply)", position: visible,
-                                    phase: enabled ? .answer : feedbackControls ? .feedback : awaitingReply ? .reply :
-                                        leading || previous ? .leadIn : .checking,
+                                    phase: takingBack ? .leadIn : enabled ? .answer : feedbackControls ? .feedback :
+                                        awaitingReply ? .reply : leading || previous ? .leadIn : .checking,
                                     previous: enabled ? history.prior : nil,
                                     lastMove: enabled ? displayed.lastMove : nil,
                                     showingHint: enabled && practiceBoard?.showingHint == true, play: answer)

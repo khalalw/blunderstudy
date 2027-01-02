@@ -395,7 +395,8 @@ struct ReferenceTurn: View {
         let answering = blind != nil && original == nil && !review && submitted == nil && !locked && cancelWait == nil
         let action: ((Move) -> Void)? = answering ? { commit($0) } : nil
         let physical = TrainingTurn(id: "\(attemptID)-\(ply)", position: frame.position,
-                                    phase: answering ? .answer : replying ? .reply : leading || rewind.locked ? .leadIn :
+                                    phase: answering ? .answer : replying ? .reply :
+                                        leading || rewind.locked || flash?.mark == .miss ? .leadIn :
                                         work != nil && !review ? .checking : .feedback,
                                     previous: answering ? history.prior : nil,
                                     lastMove: answering ? frame.lastMove : nil,
