@@ -79,7 +79,7 @@ extension Decision {
 }
 
 extension LabLine {
-    init(initialFEN: String, prefix: [String]) throws {
+    package init(initialFEN: String, prefix: [String]) throws {
         let start = try Position(fen: initialFEN)
         guard let frames = start.replay(prefix) else { throw LabError.invalid }
         try self.init(start: start, moves: frames.map(\.move))

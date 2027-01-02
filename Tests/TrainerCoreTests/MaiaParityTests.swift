@@ -95,7 +95,8 @@ struct MaiaParityTests {
         for (history, opponent, expected) in [(line, 1500, 0.6803731001446987),
                                                (line, 2650, 0.38045502188023905),
                                                (bare, 1500, 0.31193262440740205)] {
-            let policy = try await model.murphyPolicy(line: history, mover: 1500, opponent: opponent)
+            let input = try MaiaInput(line: history, mover: 1500, opponent: opponent)
+            let policy = try await model.murphyPolicy(input: input, board: history.board)
             let choice = try #require(policy.first { $0.move.uci == "c3d5" })
             #expect(abs(choice.probability - expected) <= 0.00002)
         }
@@ -142,6 +143,7 @@ struct MaiaParityTests {
         defer { try? files.removeItem(at: copy) }
         try files.copyItem(at: MaiaModel.location, to: copy)
         try #require(MaiaModel.verified(copy))
+        #expect(!MaiaNetwork.verified(copy, sha256: MurphyFast.sha256))
         let graph = copy.appendingPathComponent("model.mil")
         let date = try #require(files.attributesOfItem(atPath: graph.path)[.modificationDate] as? Date)
         var bytes = try Data(contentsOf: graph)

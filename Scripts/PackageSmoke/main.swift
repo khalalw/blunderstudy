@@ -28,6 +28,19 @@ do {
     let policy = try await model.predict(input)
     guard legal.contains(policy.sample()) else { throw MaiaOpponent.Failure.invalidResponse }
     print("Verified legal reply from packaged Maia-3 5M.")
+
+    let resources = contents.appendingPathComponent("Resources")
+    let murphy = try await MurphyPredictor(murphy2At: resources, stockfish: contents.appendingPathComponent("Helpers/stockfish"),
+                                           resources: resources)
+    let moves = "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 b8d7 c4d5 e6d5".split(separator: " ").map(String.init)
+    let trap = try LabLine(initialFEN: start.fen, prefix: moves)
+    for (rating, expected) in [(1000, 6524), (1500, 5581), (2000, 2383)] {
+        let result = try await murphy.predict(trap, mover: rating, opponent: rating)
+        guard (result.forecast * 10000).rounded() == Double(expected) else {
+            throw MaiaOpponent.Failure.invalidResponse
+        }
+    }
+    print("Verified packaged Murphy 2 on the Elephant Trap at three ratings.")
 } catch {
     FileHandle.standardError.write(Data("Packaged player check failed: \(error.localizedDescription)\n".utf8))
     exit(1)

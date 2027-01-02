@@ -149,8 +149,14 @@ printf '#!/bin/sh\necho Stockfish 19 SmallNet by the Stockfish developers\necho 
 chmod +x "$engine"
 """)
         stub("Scripts/package-maia.sh", """
-[[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents/Resources/Maia.mlmodelc ]]
+model=Maia
+if [[ "$1" = --murphy-fast ]]; then
+    shift
+    model=MurphyFast
+fi
+[[ $# = 2 && "$1" = "$HOME" && "$2" = */Contents/Resources/$model.mlmodelc ]]
 mkdir "$2"
+if [[ "$FAILURE" = checkpoint ]]; then touch "$2/../murphy-fast.pt"; fi
 if [[ "$FAILURE" = legacy ]]; then touch "$2/../libpython.dylib"; fi""")
         stub("Scripts/package-sparkle.sh", """
 [[ "$2" = "$HOME/.build/public.12345678/sparkle" ]] || exit 1
@@ -181,6 +187,7 @@ touch "$2"
         stub(self.app.parent / "PackageSmoke", """
 [[ $# = 1 && "$1" = "$HOME/Blunderstudy.app" && "$CFFIXED_USER_HOME" = "$HOME" ]] || exit 1
 [[ -f "$1/extracted" && -x "$1/Contents/Helpers/stockfish" && -d "$1/Contents/Resources/Maia.mlmodelc" ]] || exit 1
+[[ -d "$1/Contents/Resources/MurphyFast.mlmodelc" ]] || exit 1
 [[ -x "$1/Contents/Helpers/stockfish-19-smallnet" ]] || exit 1
 echo "Checked extracted players"
 [[ ! -f "$1/bad-reply" ]]""")
@@ -227,11 +234,13 @@ esac""")
         self.assertNotIn("profile", result.stdout + result.stderr)
         return result, events.read_text().splitlines()
 
-    def test_rejects_legacy_runtime_before_submission(self):
-        result, events = self.simulate("Accepted", failure="legacy")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Unexpected legacy Maia runtime", result.stderr)
-        self.assertEqual(events, [])
+    def test_rejects_runtime_and_checkpoint_before_submission(self):
+        for failure in ("legacy", "checkpoint"):
+            with self.subTest(failure=failure):
+                result, events = self.simulate("Accepted", failure=failure)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unexpected model runtime or checkpoint", result.stderr)
+                self.assertEqual(events, [])
 
     def test_failed_extracted_player_check_blocks_distribution(self):
         result, _ = self.simulate("local", failure="reply")

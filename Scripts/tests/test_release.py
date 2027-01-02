@@ -14,10 +14,11 @@ IDENTITY = "Developer ID Application: Example (TEST)"
 MODEL = "Maia3-5M-CoreML-v1.tar.gz"
 CONVERSION = "Maia3-conversion-sources-v1.tar.gz"
 STOCKFISH = ("Stockfish-sf_19.tar.gz", "nn-1a298aa575a0.nnue", "lichess-smallnet.patch", "nn-61e7af4bb97d.nnue")
+MURPHY = ("Murphy-2-source.tar.gz", "murphy-fast.pt")
 SPARKLE = "Sparkle-2.11.2.tar.xz"
 SPARKLE_SOURCE = "Sparkle-2.11.2-source.tar.gz"
 ASSETS = {"Blunderstudy-source.tar.gz", "Blunderstudy-dependencies.tar.gz", "LICENSE", "appcast.xml",
-          "THIRD_PARTY_NOTICES.md", *STOCKFISH,
+          "THIRD_PARTY_NOTICES.md", *STOCKFISH, *MURPHY,
           "Maia3-source.tar.gz", "maia3-5m.pt", "MODEL.md", CONVERSION, "AGPL-3.0.txt", "SHA256SUMS"}
 
 
@@ -53,7 +54,7 @@ class ReleaseTests(unittest.TestCase):
             'import subprocess, sys\nsubprocess.check_call(["git", "archive", "--prefix=Blunderstudy/", '
             '"--format=tar.gz", "-o", sys.argv[2], "HEAD"])\n')
         for manifest, names in [
-            ("release-inputs.txt", [*STOCKFISH, SPARKLE, SPARKLE_SOURCE]),
+            ("release-inputs.txt", [*STOCKFISH, *MURPHY, SPARKLE, SPARKLE_SOURCE]),
             ("maia/downloads.txt", ["source.tar.gz", "maia3-5m.pt", "MODEL.md"]),
             ("maia/model.txt", [MODEL]),
             ("maia/conversion-sources.txt", [CONVERSION]),
@@ -62,6 +63,20 @@ class ReleaseTests(unittest.TestCase):
                 for name in names:
                     (self.cache / name).write_text(name)
                     file.write(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}  https://example.invalid\n")
+        self.fast = self.cache / "MurphyFast.mlmodelc"
+        self.fast.mkdir()
+        (self.fast / "model.mil").write_text("verified")
+        (scripts / "validation/maia_coreml").mkdir(parents=True)
+        (scripts / "validation/maia_coreml/murphy-fast.sh").write_text("""
+[[ "$(cat "$1")" = murphy-fast.pt ]] || exit 1
+echo convert >> "$HOME/events"
+mkdir -p "$2/MurphyFast.mlmodelc"
+printf verified > "$2/MurphyFast.mlmodelc/model.mil"
+""")
+        (scripts / "package-maia.sh").write_text("""
+[[ "$1" = --murphy-fast && "$(cat "$2/MurphyFast.mlmodelc/model.mil")" = verified ]] || exit 1
+cp -R "$2/MurphyFast.mlmodelc" "$3"
+""")
         (self.repo / "run-mac.sh").write_text(f"""
 [[ "$BLUNDERSTUDY_PUBLIC_BUILD" = 1 && "$1" = --build-only && "$GIT_ALLOW_PROTOCOL" = file &&
    "$CARGO_NET_OFFLINE" = true && "$(cat "$BLUNDERSTUDY_RELEASE_INPUTS/{SPARKLE}")" = "{SPARKLE}" ]] || exit 1
@@ -71,6 +86,7 @@ if [[ -n "${{CHANGE:-}}" ]]; then touch "$HOME/repo/changed"; fi
 """)
         (scripts / "package-mac.sh").write_text(f"""
 [[ "$(cat "$1/{MODEL}")" = "{MODEL}" && ! -e "$1/{CONVERSION}" ]] || exit 1
+[[ "$(cat "$1/MurphyFast.mlmodelc/model.mil")" = verified ]] || exit 1
 echo package >> "$HOME/events"
 dir=.build/distribution.12345678
 mkdir -p "$dir"
@@ -174,10 +190,10 @@ exec "{shutil.which("tar")}" "$@"''')
         self.assertEqual((output / "AGPL-3.0.txt").read_text(), "license fixture")
         sums = (output / "SHA256SUMS").read_text().splitlines()
         self.assertEqual({line.split()[1] for line in sums}, (ASSETS | downloads) - {"SHA256SUMS"})
-        for name in STOCKFISH:
+        for name in (*STOCKFISH, *MURPHY):
             self.assertEqual((output / name).read_text(), name)
             self.assertIn(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}", sums)
-        for name in (*STOCKFISH, SPARKLE, SPARKLE_SOURCE, "maia3-5m.pt", MODEL, CONVERSION):
+        for name in (*STOCKFISH, *MURPHY, SPARKLE, SPARKLE_SOURCE, "maia3-5m.pt", MODEL, CONVERSION):
             with self.subTest(name=name):
                 cached = self.cache / name
                 cached.write_bytes(b"bad")
@@ -191,6 +207,19 @@ exec "{shutil.which("tar")}" "$@"''')
         result = self.release("--prepare")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Prepared the offline release cache", result.stdout)
+        self.assertEqual(self.events.read_text(), "")
+
+    def test_only_prepare_converts_a_missing_model_for_rehearsal(self):
+        shutil.rmtree(self.fast)
+        self.assertIn("Missing MurphyFast.mlmodelc", self.release("--dry-run").stderr)
+        self.assertEqual(self.events.read_text(), "")
+        result = self.release("--prepare")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events.read_text().splitlines(), ["convert"])
+        self.assertEqual(self.release("--dry-run").returncode, 0)
+        self.assertEqual(self.events.read_text().splitlines(), ["package"])
+        (self.fast / "model.mil").write_text("corrupt")
+        self.assertNotEqual(self.release("--dry-run").returncode, 0)
         self.assertEqual(self.events.read_text(), "")
 
     def test_rejects_changed_update_key_or_reused_build_before_notarization(self):

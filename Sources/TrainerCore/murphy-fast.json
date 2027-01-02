@@ -1,0 +1,17 @@
+{
+  "format": "murphy-fast-v1",
+  "architecture": "mean-max-mlp-v1",
+  "size": "5m",
+  "batch": 256,
+  "weights": "murphy-fast.pt",
+  "weights_sha256": "35cb6be1cef64d2758837576462a6e0084187127ae2b6f67455732c671174516",
+  "calibration": [
+    0.9107200309995356,
+    -0.08098131857176942
+  ],
+  "link": "sigmoid(slope * logit + intercept)",
+  "calibration_order": [
+    "slope",
+    "intercept"
+  ]
+}

@@ -72,13 +72,17 @@ class FloatRMS(torch.nn.Module):
         return x * torch.rsqrt((x * x).mean(-1, keepdim=True) + torch.finfo(torch.float32).eps) * self.weight
 
 
+def use_float_rms(model):
+    for block in model.transformer.layers:
+        block.norm1 = FloatRMS(block.norm1)
+        block.norm2 = FloatRMS(block.norm2)
+
+
 class Policy(torch.nn.Module):
     def __init__(self, model):
         super().__init__()
         self.model = model
-        for block in model.transformer.layers:
-            block.norm1 = FloatRMS(block.norm1)
-            block.norm2 = FloatRMS(block.norm2)
+        use_float_rms(model)
 
     def forward(self, tokens, mover, opponent):
         return self.model(tokens, mover.long(), opponent.long())[0]
@@ -103,26 +107,21 @@ def trace(model):
     return torch.jit.trace(model, example)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("checkpoint", type=Path)
-    parser.add_argument("output")
-    parser.add_argument("--fp16", action="store_true")
-    args = parser.parse_args()
+def export(traced, output, *, name, author, description, fp16=False):
     program = ct.convert(
-        trace(policy(args.checkpoint)), convert_to="mlprogram",
+        traced, convert_to="mlprogram",
         inputs=[ct.TensorType(name="tokens", shape=(1, 64, 97), dtype=np.float32),
                 ct.TensorType(name="mover", shape=(1,), dtype=np.int32),
                 ct.TensorType(name="opponent", shape=(1,), dtype=np.int32)],
-        outputs=[ct.TensorType(name="logits", dtype=np.float32)],
+        outputs=[ct.TensorType(name=name, dtype=np.float32)],
         minimum_deployment_target=ct.target.macOS15,
-        compute_precision=ct.precision.FLOAT16 if args.fp16 else ct.precision.FLOAT32,
+        compute_precision=ct.precision.FLOAT16 if fp16 else ct.precision.FLOAT32,
         compute_units=ct.ComputeUnit.CPU_ONLY,
     )
-    program.author = "University of Toronto CSSLab"
+    program.author = author
     program.license = "AGPL-3.0"
-    program.short_description = "Maia3-5M, policy only. Converted by Blunderstudy to Core ML."
-    program.save(args.output)
+    program.short_description = description
+    program.save(output)
     # Apple embeds conversion date and unordered metadata in the compiled
     # files. Keep author, license and description, and make the spec stable
     # so the whole Xcode 27.3 output can be pinned before MLModel loads it.
@@ -131,5 +130,16 @@ if __name__ == "__main__":
     # Keep converter and framework provenance in the developer pins and
     # run log. The app only needs the graph and the attribution above.
     del spec.mlProgram.attributes["buildInfo"]
-    path = Path(args.output, "Data/com.apple.CoreML/model.mlmodel")
+    path = Path(output, "Data/com.apple.CoreML/model.mlmodel")
     path.write_bytes(spec.SerializeToString(deterministic=True))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("output")
+    parser.add_argument("--fp16", action="store_true")
+    args = parser.parse_args()
+    export(trace(policy(args.checkpoint)), args.output, name="logits", fp16=args.fp16,
+           author="University of Toronto CSSLab",
+           description="Maia3-5M, policy only. Converted by Blunderstudy to Core ML.")

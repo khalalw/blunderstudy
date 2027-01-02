@@ -198,7 +198,7 @@ For intentional media, model or fixture changes, confirm redistribution rights a
 
 ```sh
 git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' \
-  Sources/TrainerCore/murphy-1.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
+  Sources/TrainerCore/murphy-{1,2,fast}.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
   xargs -0 shasum -a 256 > Scripts/public-assets.sha256
 git diff -- Scripts/public-assets.sha256
 ```
@@ -222,16 +222,16 @@ Ordinary `bash run-mac.sh` builds still honor the ignored `.local-bundle-id` and
 
 ### Rehearse offline
 
-Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step caches [Stockfish and Sparkle](../Scripts/release-inputs.txt), the [original Maia inputs](../Scripts/maia/downloads.txt), [compiled model](../Scripts/maia/model.txt), [conversion dependency sources](../Scripts/maia/conversion-sources.txt) and the pinned Swift revision in `~/Library/Caches/Blunderstudy-release/`. It fetches the locked Rust crates. Only the standalone developer conversion workflow needs uv.
+Prepare once with network access from a clean branch. Repeat after a pin changes or a cache is cleared. The preparation step caches [Stockfish, Sparkle and Murphy 2](../Scripts/release-inputs.txt), the [original Maia inputs](../Scripts/maia/downloads.txt), [compiled model](../Scripts/maia/model.txt), [conversion dependency sources](../Scripts/maia/conversion-sources.txt) and the pinned Swift revision in `~/Library/Caches/Blunderstudy-release/`. It fetches the locked Rust crates. On the first run use Xcode 27.3 and [uv](https://docs.astral.sh/uv/) to convert the pinned Murphy Fast checkpoint in an isolated environment. Preparation caches the verified `MurphyFast.mlmodelc` for offline packaging. Local builds include it when available. The app itself needs no Python tools.
 
 ```sh
 bash Scripts/release.sh --prepare
 bash Scripts/release.sh --dry-run
 ```
 
-The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds and signs Stockfish 19 and [Stockfish 19 SmallNet](../Scripts/build-smallnet.sh) for arm64, each with its own embedded network. Both are required. [Maia packaging](../Scripts/package-maia.sh) verifies the archive before extraction and the compiled model before installation.
+The dry run uses cached inputs, checks the hashes and builds without a certificate, Apple submission or GitHub access. It skips the main and remote checks so you can rehearse on a clean PR branch. The [packager](../Scripts/package-mac.sh) builds and signs Stockfish 19 and [Stockfish 19 SmallNet](../Scripts/build-smallnet.sh) for arm64, each with its own embedded network. Both are required. [Maia packaging](../Scripts/package-maia.sh) verifies the archive before extraction and both compiled models before installation.
 
-After ZIP extraction the [Swift verifier](../Scripts/PackageSmoke/main.swift) runs outside the app in a fresh home. Look for `Verified automatic connection to packaged Stockfish 19 and Stockfish 19 SmallNet.` This requires the app to restore the full engine as its included default with SmallNet available. Stockfish 19 and Maia must then each give a legal reply to 1.e4.
+After ZIP extraction the [Swift verifier](../Scripts/PackageSmoke/main.swift) runs outside the app in a fresh home. Look for `Verified automatic connection to packaged Stockfish 19 and Stockfish 19 SmallNet.` This requires the app to restore the full engine as its included default with SmallNet available. Stockfish 19 and Maia must then each give a legal reply to 1.e4. The verifier also checks all three [Elephant Trap forecasts](#murphy-2) with the extracted Stockfish, Maia, Murphy Fast and both Murphy 2 JSON files.
 
 Find the files under the printed `.build/distribution.XXXXXXXX/` and run `shasum -a 256 -c SHA256SUMS` there. **Keep the local DMG, ZIP and appcast for testing only.** Open `Blunderstudy-arm64-local.dmg` in a disposable account. Check the arrow and Applications link, drag the app to Applications, eject the disk and launch offline. Repeat on the notarized download.
 
@@ -274,9 +274,32 @@ Review the notes, checksums, [licenses and notices](../THIRD_PARTY_NOTICES.md), 
 - `Blunderstudy-dependencies.tar.gz` contains the pinned Swift package, Sparkle source archive and vendored Rust crates.
 - Both Stockfish builds use `Stockfish-sf_19.tar.gz`. The full engine embeds `nn-1a298aa575a0.nnue`. To rebuild the SmallNet helper from the app source tree, put the Stockfish archive, `lichess-smallnet.patch` and `nn-61e7af4bb97d.nnue` together and run `bash Scripts/build-smallnet.sh /path/to/inputs /path/to/output/Contents`. The script verifies the inputs, applies the patch, updates the engine name and builds the native executable.
 - `Maia3-source.tar.gz`, `maia3-5m.pt` and `MODEL.md` provide the Maia source, weights and model card.
-- `AGPL-3.0.txt` accompanies Maia. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside both downloads.
+- `Murphy-2-source.tar.gz` and `murphy-fast.pt` provide the original v2.0 code, model files and trained network. The app source includes the two frozen JSON files and [conversion script](../Scripts/validation/maia_coreml/murphy-fast.sh).
+- `AGPL-3.0.txt` accompanies Maia and Murphy. `Maia3-conversion-sources-v1.tar.gz` contains the [pinned dependency sources](../Scripts/validation/maia_coreml/sources.txt) for conversion and parity checks. Keep all source assets available beside both downloads.
 
 ### Murphy verification
+
+#### Murphy 2
+
+The [public v2.0 predictor](https://github.com/khalalw/murphy-chess/tree/1548dd179e87cb66590ab055e04431dba9975d9e) supplies the reference. Use Apple silicon, Xcode 27.3, uv, Stockfish 19 on PATH and the prepared release cache. Put the [pinned 16 MiB January 2025 Lichess prefix](architecture.md#public-timing-table) in `.build/murphy2/lichess-prefix.zst`. From the repo root, follow the v2.0 commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to produce `reference.jsonl` in that directory. Keep games, generated rows, checkpoints and compiled models outside Git.
+
+```sh
+cache="$HOME/Library/Caches/Blunderstudy-release"
+export VERIFY_MURPHY2="$PWD/.build/murphy2" VERIFY_STOCKFISH="$(command -v stockfish)"
+work="$(mktemp -d)"
+bash Scripts/validation/maia_coreml/murphy-fast.sh "$cache/murphy-fast.pt" "$work" "$VERIFY_MURPHY2/reference.jsonl"
+bash Scripts/package-maia.sh --murphy-fast "$work" "$VERIFY_MURPHY2/MurphyFast.mlmodelc"
+bash Scripts/package-maia.sh "$cache" "$VERIFY_MURPHY2/Maia.mlmodelc"
+bash Scripts/build-core.sh
+swift test --disable-automatic-resolution --no-parallel --filter MurphyParityTests
+swift test -c release --disable-automatic-resolution --no-parallel --filter murphy2FullHistoryParity
+```
+
+The first three cases replay the Elephant Trap at 1000, 1500 and 2000. Expect 65.24%, 55.81% and 23.83%. The other 1,000 boards come from 500 completed games, one turn per color. The timing uses those 1,000 calls after warm-up, from the unrestricted Stockfish search through the final tree probability. It excludes loading the engine, replaying the history and comparing results.
+
+Require identical raw PyTorch logits for the eager export and trace. Check the native history tensor digest, every legal policy entry, Stockfish roots and scores, all eight inputs and each final prediction. Apply [Maia’s gates](../Scripts/validation/maia_coreml/convert.py) before sampling. Require finite probabilities, sum error at most 0.000001, maximum absolute error 0.0001, total variation at most 0.0002 and at least 99.9% top-class agreement. Keep the stricter Murphy policy limit of 0.00002 per legal move. For Fast and the final forecast, the two classes are mistake and no mistake. Total variation equals the absolute probability error.
+
+#### Murphy 1 trial
 
 Murphy watch mode is off by default and only for development. The app reads the local `murphy.watch` preference at launch. Quit Blunderstudy, run the command below and reopen the app. If you use `.local-bundle-id`, substitute that identifier in both commands.
 
@@ -290,7 +313,7 @@ To turn watch mode off, quit the app and remove the preference before reopening 
 defaults delete io.github.khalalw.blunderstudy murphy.watch
 ```
 
-On Apple silicon with Stockfish 19 on PATH, prepare the [pinned January 2025 Lichess prefix](architecture.md#public-timing-table). Copy it as `.build/murphy/lichess-prefix.zst` and follow the commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to generate local inputs. Keep all generated data out of Git. With the [release cache](#rehearse-offline) available, run these commands from the repository root.
+On Apple silicon with Stockfish 19 on PATH, prepare the [pinned January 2025 Lichess prefix](architecture.md#public-timing-table). Copy it as `.build/murphy/lichess-prefix.zst` and follow the v1.0 commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to generate local inputs. Keep all generated data out of Git. With the [release cache](#rehearse-offline) available, run these commands from the repository root.
 
 ```sh
 export VERIFY_MURPHY="$PWD/.build/murphy" VERIFY_STOCKFISH="$(command -v stockfish)"
