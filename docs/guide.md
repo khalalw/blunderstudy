@@ -52,9 +52,9 @@ Choose **Show reply** to revisit your miss without revealing the solution. An ar
 
 </details>
 
-After a miss, **Show solution** opens at the decision to compare. Step through the line with ← and → to see why each move works. The note follows your selected turn and uses your own line for an accepted alternative. After a miss, **Your line** explains what went wrong when the saved evidence shows it. A confirmed pattern can add a short reminder for next time. For counted mistakes from your games, the note can also show what you played and the reply it allowed. These details stay hidden during retries.
+After a miss, choose **Show solution**. The first line shows your result and the move you played. The explanation calls out checkmate first if your move allowed it. Use **Solution** and **Yours** to compare moves. If you found the solution and played a different move in the original game, **Your game** replays that move and the recorded reply. If the moves match, you’ll see just the move name. Use ← and → to step through the selected line. **Done** advances to the next decision or finishes the set.
 
-Choose **Practice similar positions** after solving or revealing a decision from your games. When there’s a match, play up to three shuffled positions from other games on screen. You may have played well in some of them. Solve each one or choose **Show solution** to see **Compare positions**. The two boards show what changed and what you played in each game. **Escape** takes you back one step.
+Choose **More → Position details** to see the original game move when it differs, manage reviews, or flag a position. Choose **Practice similar positions** after solving or revealing a decision from your games. When there’s a match, play up to three shuffled positions from other games on screen. You may have played well in some of them. Solve each one or choose **Show solution** to see **Compare positions**. The two boards show what changed and what you played in each game. **Escape** takes you back one step.
 
 The app looks through up to 60 other analyzed games with the same player, source, time control and rated status. It looks for checked examples of attacks, defenses, checks and quiet rook moves to open files. It skips scheduled boards and positions already in your session. The set records what you saw and leaves your score and review dates alone. On supported themes, **Try an unfamiliar position** draws a verified puzzle after the last decision. That first attempt counts separately.
 
@@ -64,15 +64,17 @@ When you choose **Analyze from here** in practice feedback, select one of your m
 
 When available, **H** highlights a piece and counts as a miss immediately. **S** skips. A skipped review stays due, but an unfamiliar puzzle counts as seen. Press **R** to retry, **V** to reveal or **N** to advance. Retries keep your first result and review date.
 
-After you finish a puzzle from your games or choose **Show solution**, **From your game** shows the players, date, source and time control when available. A hint alone keeps the game hidden. Click the link to replay the recorded game from the puzzle’s starting position without analysis. Use ← and → to step through the moves, **Puzzle position** to jump back to the decision and **Escape** to return to feedback.
+The next scheduled review appears at the bottom. Select the players’ names to replay the source game from the original position. A hint alone keeps the game hidden. Hover over the link for the date, source and time control when available. Use ← and → to step through the moves, **Puzzle position** to jump back to the decision and **Escape** to return to feedback.
 
-After solving or revealing a solution, choose **Play this out against Maia** to start a separate local game at the original decision. You can choose a level, switch sides or change opponents. **Back to feedback** or Escape closes setup. Finishing the game returns to the same feedback. Your practice result and review date stay the same.
+Choose **More → Add note…** to record a reflection or press **1–4** directly. Use **Edit note…** to change or clear it. Your grade and review date stay the same.
 
-Once the solution is visible in Today, Puzzles or a finished game report, choose **Try another move…** to try an alternative with local Stockfish. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
+After solving or revealing a solution, choose **More → Play this out against Maia** to start a separate local game at the original decision. You can choose a level, switch sides or change opponents. **Back to feedback** or Escape closes setup. Finishing the game returns to the same feedback. Your practice result and review date stay the same.
+
+After revealing the solution, choose **More → Try another move…** to try an alternative with local Stockfish. In a finished game report, choose **Try another move…** directly. At the end of a solved puzzle, you start at your first choice. Select any numbered move to jump to that turn. Leave Chessnut pieces in place and play on screen. Use **Compare** and **Your line** to inspect the replies. The dot beside the line name matches the reply arrow. Your own arrows keep their selected color. Choose **Back to feedback** to return. Your result and review date stay the same. The explanation follows the turn you select. If the move also works, the comparison says so.
 
 ![Compare a move with Show threats on. The explanation and pink reply arrow show how cxd5 allows Rxc1#. The threat list labels the capture Checkmate.](images/why-not-threats.png)
 
-For a mistake from your game, **A common choice** offers Maia’s first pick when it differs from your move and the solution. Stockfish checks it. When you reveal a solution during a retry, **…** opens **Analyze from here** and **Original attempt**.
+For a mistake from your game, **A common choice** offers Maia’s first pick when it differs from your move and the solution. Stockfish checks it. When you reveal a solution during a retry, choose **More → Analyze from here** to open the current position or **More → Position details → Original attempt** to revisit the first answer.
 
 ## Your daily session
 
@@ -105,7 +107,7 @@ In **Puzzles**, **Mix everything** draws from your games, Lichess and scanned co
 - **Personal puzzles** offers sets of up to 3, 5 or 10 verified mistakes, one per game. Play through the opponent’s replies. One combination gets one result. Use **⌘←** to revisit the start and **⌘→** to return to your turn.
 - **Mixed decisions → Practical** includes positions with several sound moves. **Precision** and personal puzzles start with one verified solution per turn. Use **Flag this position** to set questionable feedback aside.
 
-While you review an answer, Blunderstudy can prepare the next position. Choose **Next** or press Return when you're ready. Preparation alone never counts a puzzle as seen. Today still checks how much time you have left. The opponent’s setup move starts sooner at Normal and Fast replay speeds. Choose **Off** in **Settings → Board** to go straight to your move.
+While you review an answer, Blunderstudy can prepare the next position. Choose **Done** or press Return when you're ready. Preparation alone never counts a puzzle as seen. Today still checks how much time you have left. The opponent’s setup move starts sooner at Normal and Fast replay speeds. Choose **Off** in **Settings → Board** to go straight to your move.
 
 ### Add Lichess puzzles
 
@@ -235,7 +237,7 @@ Use the circular arrow to recheck a move. If a report is running for that game, 
 
 ### Free analysis
 
-**Show threats** remembers your choice across Analyze, game reports, **Try another move…** and practice feedback. In practice, open **Explore** for threats, analysis and sparring when your answer is accepted or you choose **Show solution**. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
+**Show threats** remembers your choice across Analyze, game reports, **Try another move…** and practice feedback. In practice, open **More** for threats, analysis and sparring when your answer is accepted or you choose **Show solution**. If threats are on, you can inspect pieces with the menu closed. **Try again** hides threats and piece inspection until you solve the retry or reveal the solution. You can still open **Analyze from here** to explore a miss.
 
 Arrows and rings appear together once the pieces settle. A rose ring with a dot marks a new threat. A plain gold ring marks an existing one. For en passant, the ring marks the pawn that can be taken and the arrow points to the empty landing square.
 

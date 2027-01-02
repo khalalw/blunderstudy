@@ -25,6 +25,14 @@ struct PersonalLessonTests {
         let idea = try #require(PracticeLesson.line(from: decision.position, moves: best))
         #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [item.id: job]) ==
                 "\(idea) In your game, you played Kf4.")
+        #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [item.id: job],
+                                    concise: true) == "\(idea) In your game, you played Kf4.")
+        var accepted = saved
+        accepted.grade = .sound
+        let same = Attempt(id: UUID(), exercise: decision.exercise, submitted: .distantPast,
+                           uci: played[0], san: "Kf4", assessment: accepted)
+        #expect(PracticeLesson.idea(for: same, decision: decision, analyses: [item.id: job],
+                                    showingSolution: true, concise: true) == idea)
     }
 
     @Test func originalMistakeStaysWithItsGameAndSolution() throws {
@@ -50,11 +58,32 @@ struct PersonalLessonTests {
             #expect(note.contains(game.san[ply + 1]))
             #expect(PracticeLesson.reportRetry(decision: decision, solution: original,
                                                analyses: [item.id: job]) == note)
+            #expect(PracticeLesson.solvedRetry(decision: decision, solution: [best], analyses: [item.id: job]) == note)
+            for unrelated in [[played[0]], [alternative], [best, "a1a8"]] {
+                #expect(PracticeLesson.solvedRetry(decision: decision, solution: unrelated, analyses: [item.id: job]) == nil)
+            }
             #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [:])?.contains("In your game") != true)
             let missed = try #require(PracticeLesson.reportRetry(decision: decision, solution: original,
                                                                   analyses: [item.id: job], answer: original))
             #expect(missed == "After \(game.san[ply]), \(game.san[ply + 1]) is checkmate.")
             #expect(!missed.contains("In your game"))
+            let miss = Attempt(id: UUID(), exercise: exercise, submitted: .distantPast, uci: played[0],
+                               san: game.san[ply], assessment: original)
+            for solution in [false, true] {
+                let feedback = try #require(PracticeLesson.idea(for: miss, decision: decision,
+                                                               analyses: [item.id: job],
+                                                               showingSolution: solution, concise: true))
+                #expect(feedback.hasPrefix("\(missed) \(answer.san) ") && !feedback.contains("In your game"))
+                let corrected = try #require(PracticeLesson.idea(for: answer, decision: decision,
+                                                                analyses: [item.id: job],
+                                                                showingSolution: solution, concise: true))
+                #expect(corrected == note)
+                if best == "e2e4" {
+                    let benefit = "e4 controls d5 and opens a diagonal for the bishop on f1."
+                    #expect(feedback == "\(missed) \(benefit)")
+                    #expect(corrected == "\(benefit) In your game, you played g4, allowing Qh4#.")
+                }
+            }
             answer.assessment?.grade = nil
             #expect(PracticeLesson.idea(for: answer, decision: decision, analyses: [item.id: job]) == nil)
 
@@ -67,6 +96,24 @@ struct PersonalLessonTests {
                                                analyses: [item.id: job], answer: choice) == own)
             #expect(own == PracticeLesson.line(from: decision.position, moves: [alternative]))
         }
+    }
+
+    @Test func disputedMaterialMissWithholdsRetryContext() throws {
+        let fixture = MaterialTests()
+        let item = try fixture.item("Nc3 Nxh5")
+        let decision = try #require(Decision(.game(item.id, 4), library: [item]))
+        var saved = fixture.search(fixture.neglected, loss: true).assessment
+        saved.material = MaterialReview([39], .exposed, "Queen on h5",
+                                        example: MaterialExample(neglect: fixture.neglected, defense: fixture.defended))
+        var job = GameAnalysis(item)
+        try job.record(.init(assessment: saved, engine: "Fixture", checked: .distantPast), at: 4, in: item)
+        func lesson() -> String? {
+            PracticeLesson.solvedRetry(decision: decision, solution: saved.bestLine, analyses: [item.id: job])
+        }
+        #expect(lesson()?.contains("In your game") == true)
+        job.toggleDispute(4)
+        try #require(job.disputed(4))
+        #expect(lesson() == nil)
     }
 
     @Test func takingAQueenComesBeforeAnIncidentalAttackByAnotherPiece() throws {

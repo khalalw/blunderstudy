@@ -40,6 +40,54 @@ struct CompareMoves: View {
     }
 }
 
+/// The arrow keys belong to the replay even while a segment has focus.
+struct PracticeComparison: View {
+    enum Kind { case answer, game, example }
+
+    let move: String
+    let played: String
+    let showingBest: Bool
+    var ply = 0
+    var kind = Kind.answer
+    let compare: () -> Void
+    let yourLine: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(kind == .example ? "Example" : "Solution", move, selected: showingBest, action: compare)
+                .accessibilityLabel("Compare \(move)")
+                .help("Show the line starting with \(move)")
+            segment(kind == .game ? "Your game" : "Yours", played, selected: !showingBest, action: yourLine)
+                .accessibilityLabel(kind == .game ? "Your game" : "Your line")
+                .accessibilityValue(played)
+                .help(kind == .game ? "Replay the move from your game" : "Return to your move")
+        }
+        .padding(2)
+        .background(Desk.base, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func segment(_ title: String, _ san: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                Text(title).font(.caption)
+                Text(san).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(SegmentButton(selected: selected))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension Replay {
+    @MainActor func practiceControls(_ step: Binding<Int>, playback: Binding<UUID?>? = nil,
+                                     comparison: PracticeComparison? = nil, played: String? = nil,
+                                     onReplaySolution: (() -> Void)? = nil) -> some View {
+        ReplayControls(replay: self, step: step, playback: playback, onReplaySolution: onReplaySolution,
+                       comparison: comparison?.move == comparison?.played ? nil : comparison, played: played)
+    }
+}
+
 extension ComparisonReplay {
     func summary(opponent: Bool) -> String {
         let gain = opponent ? -materialChange : materialChange
@@ -88,15 +136,26 @@ struct ReplayControls: View {
     @Binding var step: Int
     let playback: Binding<UUID?>?
     let onReplaySolution: (() -> Void)?
+    var comparison: PracticeComparison?
+    var played: String?
     @AppStorage("replaySpeed") private var speed = ReplaySpeed.normal
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var label: String {
+        guard let played, replay.currentSAN == played else { return replay.label }
+        return played
+    }
 
     var body: some View {
         HStack(spacing: 6) {
             MoveStepButton(direction: .back, title: "Previous") { seek(by: -1) }
                 .disabled(replay.current == 0)
-            Text(replay.label).monospacedDigit()
-                .frame(maxWidth: .infinity)
+            if let comparison {
+                comparison
+            } else {
+                Text(label).monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
             MoveStepButton(direction: .forward, title: "Next move") { seek(by: 1) }
                 .disabled(replay.current == replay.count)
             if let playback, replay.count > 1 || onReplaySolution != nil {
@@ -113,7 +172,7 @@ struct ReplayControls: View {
             }
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(DeskButton())
+        .buttonStyle(DeskButton(inset: comparison == nil ? 12 : 8))
         .task(id: playback?.wrappedValue) {
             guard let playback, let id = playback.wrappedValue else { return }
             do {
@@ -128,6 +187,10 @@ struct ReplayControls: View {
                 }
                 if playback.wrappedValue == id { playback.wrappedValue = nil }
             } catch { return }
+        }
+        if let comparison, replay.current != comparison.ply + 1 {
+            Text(replay.label).font(.callout).monospacedDigit()
+                .foregroundStyle(Desk.muted).frame(maxWidth: .infinity)
         }
         if let playback, playback.wrappedValue == nil, replay.current == replay.previewEnd, replay.current < replay.count {
             HStack(spacing: 6) {

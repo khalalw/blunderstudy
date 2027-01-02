@@ -582,12 +582,14 @@ struct GameWorkspaceTests {
             window.setContentSize(NSSize(width: 1380, height: 960))
             @MainActor func has(_ label: String) -> Bool { whyNotControl(label, in: host) != nil }
             try await host.waitForUI { has("h2, White Pawn") }
-            #expect(!has("Show threats") && !has("Inspect a piece"))
+            #expect(!host.hasMoreMenu && !has("Show threats") && !has("Inspect a piece"))
             try #require(library.edit { $0.submit(move, library: []) })
-            try await host.waitForUI { has("Analyze from here") && has("h3, White Pawn") }
+            try await host.waitForUI { host.hasMoreMenu && has("h3, White Pawn") }
+            #expect(!has("Analyze from here") && !has("Show threats"))
             if !overlap { try await host.waitForUI { has("Inspect a piece") } }
-            #expect(has("Show threats") == !overlap && has("Inspect a piece") == !overlap)
-            try await press(window, "Analyze from here")
+            let titles = try await host.moreMenuTitles()
+            #expect(titles.contains("Show threats") == !overlap && has("Inspect a piece") == !overlap)
+            try await host.chooseMore("Analyze from here")
             try await host.waitForUI { has("Back to practice") }
             #expect(has("Show threats") == !overlap)
             try #require(try await key(window, "\u{f702}", code: 123))
@@ -620,8 +622,15 @@ struct GameWorkspaceTests {
         let view = SessionView(library: library, session: session, close: {}).workspaceHost(workspace)
         try await mounted(view, library: library) { window in
             let host = try #require(window.contentView)
-            let link = "Open game at move 1, black to move, \(item.title), \(item.date) · PGN · 10+0"
+            let link = "Replay game from move 1, black to move"
             try await host.waitForUI { whyNotControl(link, in: host) != nil }
+            let source = try #require(whyNotControl(link, in: host))
+            let details: String? = source.accessibilityValue?()
+            #expect(details == "\(item.title), \(item.date) · PGN · 10+0")
+            #expect(whyNotControl("Your line", in: host) == nil)
+            try await host.chooseMore("Position details")
+            #expect(whyNotControl(link, in: host) != nil)
+            try await host.chooseMore("Position details")
             #expect(whyNotControl("d5, Black Pawn", in: host) != nil)
             let text = accessiblePracticeText(host)
             #expect(!text.contains("1786") && !text.contains("1817"))
@@ -692,7 +701,7 @@ struct GameWorkspaceTests {
         let view = SessionView(library: library, session: session, close: {}).workspaceHost(WorkspaceNavigation())
         try await mounted(view, library: library) { window in
             let host = try #require(window.contentView)
-            let link = "Open game at move 2, white to move, \(item.title), Undated · PGN · 10+0"
+            let link = "Replay game from move 2, white to move"
             try await host.waitForUI { accessiblePracticeText(host).contains("Move the highlighted piece") }
             #expect(whyNotControl(link, in: host) == nil)
             #expect(!accessiblePracticeText(host).contains("Alpha"))
@@ -737,14 +746,22 @@ struct GameWorkspaceTests {
                 await refresh(window)
                 let piece = session.current == next ? "a4, White Bishop" : "f3, White Pawn"
                 try #require(whyNotControl(piece, in: host) != nil)
-                @MainActor func checkThreats(_ visible: Bool) async throws {
+                @MainActor func checkThreats(_ visible: Bool, inAnalysis: Bool = false) async throws {
                     if visible {
                         try await host.waitForUI { whyNotControl("Inspect a piece", in: host) != nil }
                     }
                     #expect(defaults.bool(forKey: "showThreats"))
-                    #expect((whyNotControl("Show threats", in: host) != nil) == visible)
+                    #expect((whyNotControl("Show threats", in: host) != nil) == inAnalysis)
                     #expect((whyNotControl("Inspect a piece", in: host) != nil) == visible)
+                    if visible && !inAnalysis {
+                        let titles = try await host.moreMenuTitles()
+                        #expect(titles.contains("Show threats"))
+                    }
                     if !visible {
+                        if host.hasMoreMenu {
+                            let titles = try await host.moreMenuTitles()
+                            #expect(!titles.contains("Show threats") && !titles.contains("Try another move…"))
+                        }
                         #expect(!labels(host).contains {
                             $0 == "No immediate captures win material." || $0.contains("threat from")
                         })
@@ -752,20 +769,18 @@ struct GameWorkspaceTests {
                 }
                 try await checkThreats(settled)
                 if reveal {
-                    for title in ["Analyze from here", "Back to practice"] {
-                        let link = try #require(whyNotControl(title, in: host), "Missing \(title)")
-                        try #require(link.accessibilityPerformPress?() == true)
-                        await Task.yield()
-                        let destination = title == "Analyze from here" ? "Back to practice" : "Analyze from here"
-                        try await host.waitForUI { whyNotControl(destination, in: host) != nil }
-                        try await checkThreats(title == "Analyze from here")
-                    }
+                    try await host.chooseMore("Analyze from here")
+                    try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
+                    try await checkThreats(true, inAnalysis: true)
+                    try await press(window, "Back to practice")
+                    try await host.waitForUI { host.hasMoreMenu }
+                    try await checkThreats(false)
                     try #require(try await key(window, "v", code: 9))
                     try await checkThreats(true)
                     try #require(try await key(window, "r", code: 15))
                 } else if settled && session.current == next {
                     let sample = try #require(Decision(next, library: library.gamesByID))
-                    try await checkExplanationOrder(sample.note, in: host)
+                    try await checkExplanationOrder(sample.note, in: host, above: "Inspect a piece")
                     #expect(whyNotControl("a4, White Bishop, threat from Pawn b5", in: host) != nil)
                 }
             }
@@ -2018,21 +2033,19 @@ struct GameWorkspaceTests {
             try await press(window, start)
             try await host.waitForUI { whyNotControl("e2, White Pawn", in: host) != nil && !library.showsOpeningNames }
             #expect(!accessiblePracticeText(host).contains("Alpha"))
-            #expect(whyNotControl(spar, in: host) == nil)
+            #expect(!host.hasMoreMenu && whyNotControl(spar, in: host) == nil)
             try await play("e2", to: "e4", in: window)
-            try await host.waitForUI { whyNotControl("Explore", in: host) != nil }
+            try await host.waitForUI { host.hasMoreMenu }
             #expect(whyNotControl(spar, in: host) == nil)
-            try await press(window, "Explore")
-            try await host.waitForUI { whyNotControl(spar, in: host) != nil }
             let attempts = library.practice.attempts
             #expect(attempts.map(\.score) == [.sound])
-            try await press(window, spar)
+            try await host.chooseMore(spar)
             try await host.waitForUI { whyNotControl("Back to feedback", in: host) != nil }
             #expect(whyNotControl("e2, White Pawn", in: host) != nil)
             #expect(whyNotControl("g2, White Pawn", in: host) != nil)
             #expect(!defaults.bool(forKey: "sparring.maia"))
             try #require(try await key(window, "\u{1b}", code: 53))
-            try await host.waitForUI { whyNotControl(spar, in: host) != nil }
+            try await host.waitForUI { host.hasMoreMenu && whyNotControl("e4, White Pawn", in: host) != nil }
             #expect(library.practice.attempts == attempts)
             try #require(library.finishPracticeSet())
             try await host.waitForUI { whyNotControl("g4, White Pawn", in: host) != nil }
@@ -2194,17 +2207,14 @@ struct GameWorkspaceTests {
             // Keep the linked inspector accessible on macOS 15 and vary only
             // width so the board changes from height-limited to width-limited.
             window.setContentSize(NSSize(width: 1200, height: 820))
-            try await host.waitForUI { whyNotControl("Explore", in: host) != nil }
-            try await press(window, "Explore")
-            try await host.waitForUI { whyNotControl("Analyze from here", in: host) != nil }
+            try await host.waitForUI { host.hasMoreMenu }
             let frame = try boardFrame(in: host)
-            let link = try #require(whyNotControl("Analyze from here", in: host))
-            try #require(link.accessibilityPerformPress?() == true)
+            try await host.chooseMore("Analyze from here")
             try await host.waitForUI { whyNotControl("Back to practice", in: host) != nil }
             #expect(try boardFrame(in: host) == frame)
             try await step(window, side: .black)
             try #require(try await key(window, "\u{1b}", code: 53))
-            #expect(whyNotControl("Analyze from here", in: host) != nil)
+            try await host.waitForUI { host.hasMoreMenu }
             #expect(try boardFrame(in: host) == frame)
 
             // Enter by playing a reply on a width-limited board as well.

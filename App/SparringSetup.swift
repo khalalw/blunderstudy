@@ -312,9 +312,11 @@ struct PracticeSparring: View {
         }
         .buttonStyle(DeskButton(wide: true))
         .help("Start a separate sparring game from the original position.")
-        .workspaceDestination(isPresented: $showing) {
-            SparringReview(board: try? board(), side: side, backTitle: "Back to feedback",
-                           localOnly: localOnly, preferMaia: true)
-        }
+        .workspaceDestination(isPresented: $showing) { review }
+    }
+
+    var review: some View {
+        SparringReview(board: try? board(), side: side, backTitle: "Back to feedback",
+                       localOnly: localOnly, preferMaia: true)
     }
 }

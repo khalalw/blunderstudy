@@ -23,6 +23,7 @@ struct MoveCheckProgress: View {
 struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>: View {
     let inspectorWidth: CGFloat
     let practice: Bool
+    let feedback: Bool
     let physical: TrainingTurn?
     let allowsFocus: Bool
     let focusClock: AnyView?
@@ -36,7 +37,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>:
     let header: () -> Header
     let footer: () -> Footer
 
-    init(inspectorWidth: CGFloat, practice: Bool = false, physical: TrainingTurn? = nil,
+    init(inspectorWidth: CGFloat, practice: Bool = false, physical: TrainingTurn? = nil, feedback: Bool = false,
          allowsFocus: Bool? = nil, focusClock: AnyView? = nil, fillsHeight: Bool = false,
          @ViewBuilder board: @escaping () -> Board,
          @ViewBuilder inspector: @escaping () -> Inspector,
@@ -44,6 +45,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>:
          @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }) {
         self.inspectorWidth = inspectorWidth
         self.practice = practice
+        self.feedback = feedback
         self.physical = physical
         self.allowsFocus = allowsFocus ?? (physical?.phase == .answer && physical?.play != nil)
         self.focusClock = focusClock
@@ -65,6 +67,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>:
         GeometryReader { bounds in
             let reserved = hideInspector ? 0 : inspectorWidth + 56
             let edge = max(0, min(bounds.size.width - reserved, bounds.size.height))
+            let boardTop = (bounds.size.height - edge) / 2 + ChessBoard.defaultCoordinateInset
             HStack(spacing: hideInspector ? 0 : 8) {
                 let mounted = trainingBoard?.owner == owner && physical?.phase == .answer
                 let focused = mounted && trainingBoard?.focused == true
@@ -88,7 +91,7 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>:
                 VStack(spacing: 0) {
                     header()
                     GeometryReader { available in
-                        controls(height: available.size.height)
+                        controls(height: available.size.height, boardTop: boardTop)
                     }
                     footer()
                 }
@@ -108,22 +111,30 @@ struct TrainingLayout<Board: View, Inspector: View, Header: View, Footer: View>:
         }
     }
 
-    private func controls(height: CGFloat) -> some View {
-        // Keep short prompts still and let taller feedback scroll below any fixed header.
-        ScrollView {
+    @ViewBuilder private var inputControls: some View {
+        if chessnutEnabled, let physical, let trainingBoard {
+            TrainingInputControls(board: trainingBoard, phase: physical.phase)
+        }
+    }
+
+    private func controls(height: CGFloat, boardTop: CGFloat) -> some View {
+        let inset: CGFloat = fillsHeight ? 14 : 26
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if chessnutEnabled, let physical, let trainingBoard {
-                    TrainingInputControls(board: trainingBoard, phase: physical.phase)
-                }
+                if !feedback { inputControls }
                 inspector()
+                if feedback { inputControls }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, fillsHeight ? 14 : 26)
-            // Give a nested move list a finite proposal. Taller content can still scroll.
+            // Allow for the space above the capital letters of the heading.
+            .padding(.top, feedback ? boardTop - 5 : inset)
+            .padding(.bottom, feedback ? 32 : inset)
+            // Bound the explanation or move list. Expanded tools can still outgrow the inspector.
             .frame(minHeight: practice ? min(height, 360) : height,
-                   idealHeight: fillsHeight ? height : nil, alignment: .topLeading)
+                   idealHeight: feedback || fillsHeight ? height : nil, alignment: .topLeading)
         }
-        .defaultScrollAnchor(practice ? UnitPoint(x: 0, y: 1 / 3) : .topLeading, for: .alignment)
+        .defaultScrollAnchor(practice && physical?.phase != .feedback
+                             ? UnitPoint(x: 0, y: 1 / 3) : .topLeading, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: inspectorWidth, height: height)
     }
@@ -143,25 +154,86 @@ struct FeedbackActions<Actions: View>: View {
     }
 }
 
-struct PracticeExplore<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    @AppStorage("showThreats") private var showThreats = false
-    @State private var expanded = false
+/// Keep Return on retry until the player opts to see the solution.
+struct PracticeActions: View {
+    let retry: (() -> Void)?
+    let nextTitle: String
+    let next: (() -> Void)?
+    var retryByDefault = false
+    var checking = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button("Explore", systemImage: expanded ? "chevron.down" : "chevron.right") {
-                expanded.toggle()
-            }.buttonStyle(.plain).font(.headline)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                .help("Threats, analysis and practice against Maia when available")
-            if expanded {
-                ThreatControls()
-                content()
+        HStack(spacing: 8) {
+            if let retry {
+                Button("Try again", action: retry)
+                    .buttonStyle(DeskButton(primary: retryByDefault, wide: true))
+                    .keyboardShortcut(retryByDefault ? .defaultAction : nil)
+                    .practiceKey("r", action: retry).help("Try again (R)")
+            }
+            if let next {
+                Button("Done", action: next)
+                    .buttonStyle(DeskButton(primary: !retryByDefault, wide: true))
+                    .keyboardShortcut(retryByDefault ? nil : .defaultAction)
+                    .practiceKey("n", action: next).help("\(nextTitle) (N)")
+                    .disabled(checking)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { if showThreats { expanded = true } }
+    }
+}
+
+/// The menu closes before a workspace or note opens. Keep both presentations
+/// and the number shortcuts on the persistent feedback view.
+struct PracticeMore<Actions: View>: View {
+    var sparring: PracticeSparring?
+    var expanded: Binding<Bool>?
+    var reflection: PracticeReflection?
+    @ViewBuilder let actions: () -> Actions
+    @State private var playing = false
+    @State private var noting = false
+
+    var body: some View {
+        Menu {
+            actions()
+            if let sparring {
+                Button("Play this out against Maia", systemImage: "person.2") {
+                    sparring.playback = nil
+                    playing = true
+                }
+            }
+            ThreatMenuToggle()
+            if let reflection {
+                Button(reflection.selected == nil ? "Add note…" : "Edit note…", systemImage: "square.and.pencil") {
+                    noting = true
+                }
+            }
+            if let expanded {
+                Divider()
+                Toggle("Position details", isOn: expanded)
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .foregroundStyle(Desk.muted)
+        .workspaceDestination(isPresented: $playing) { sparring?.review }
+        .popover(isPresented: $noting) {
+            if let reflection {
+                ReflectionChoices(selected: reflection.selected, save: save)
+                    .padding(14)
+                    .onExitCommand { noting = false }
+            }
+        }
+        .practiceKey("1", when: reflection != nil) { save(.unseen) }
+        .practiceKey("2", when: reflection != nil) { save(.misjudged) }
+        .practiceKey("3", when: reflection != nil) { save(.rushed) }
+        .practiceKey("4", when: reflection != nil) { save(.plan) }
+        .onChange(of: reflection?.answer.id) { noting = false }
+        ThreatControls(showsToggle: false)
+    }
+
+    private func save(_ reason: PracticeReason?) {
+        noting = false
+        reflection?.save(reason)
     }
 }
 

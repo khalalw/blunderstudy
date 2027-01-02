@@ -6,6 +6,52 @@ import Testing
 
 @MainActor
 struct PracticeFeedbackTests {
+    @Test(arguments: [CGSize(width: 860, height: 545), CGSize(width: 1280, height: 860)])
+    func longExplanationScrollsIndependently(size: CGSize) async throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "After g4, Qh4# is checkmate. ", count: 40)
+        let host = NSHostingView(rootView: TrainingLayout(inspectorWidth: TrainingInspector.practice,
+                                                          practice: true, feedback: true) {
+            ChessBoard(position: Position(), side: .white)
+        } inspector: {
+            VStack(alignment: .leading, spacing: PracticeResult.spacing) {
+                PracticeResult(title: "Best move", san: "e4")
+                Text(text).practiceExplanation()
+                PracticeComparison(move: "e4", played: "g4", showingBest: true, compare: {}, yourLine: {})
+                PracticeMore { Button("Action") {} }
+            }
+        } footer: {
+            FeedbackActions { PracticeActions(retry: nil, nextTitle: "Done", next: {}) }
+        }.environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -3900, y: -3900), size: size),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        try await host.waitForUI { host.hasMoreMenu }
+        func scrollViews(_ view: NSView) -> [NSScrollView] {
+            [view as? NSScrollView].compactMap { $0 } + view.subviews.flatMap { scrollViews($0) }
+        }
+        func frame(_ label: String) throws -> NSRect {
+            try #require(whyNotControl(label, in: host)?.accessibilityFrame?(), "Missing \(label)")
+        }
+        let scrolls = scrollViews(host)
+        let movable = scrolls.filter { ($0.documentView?.frame.height ?? 0) > $0.contentSize.height + 1 }
+        let area = try #require(movable.first)
+        #expect(movable.count == 1)
+        let viewport = window.convertToScreen(area.convert(area.bounds, to: nil))
+        let labels = ["Best move", "Compare e4", "Done"]
+        let before = try labels.map { try frame($0) }
+        let boardTop = try frame("a8").maxY
+        #expect(abs(before[0].maxY - boardTop) < 7)
+        #expect(viewport.maxY < before[0].minY)
+        #expect(viewport.minY > before[1].maxY)
+        #expect(before[2].minY > window.frame.minY)
+        let document = try #require(area.documentView)
+        document.scroll(NSPoint(x: 0, y: document.bounds.height - area.contentSize.height))
+        try await host.waitForUI { area.documentVisibleRect.maxY >= document.bounds.maxY - 1 }
+        #expect(try labels.map { try frame($0) } == before)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["STOCKFISH_PATH"] != nil))
     func localStockfishFindsReplyForAnUncachedMiss() async throws {
         let executable = try #require(ProcessInfo.processInfo.environment["STOCKFISH_PATH"])
@@ -173,8 +219,10 @@ struct PracticeFeedbackTests {
         try await host.waitForUI { whyNotControl(label, in: host) != nil }
         try await Task.sleep(for: .seconds(1))
         #expect(whyNotControl(label, in: host) != nil)
+        #expect(whyNotControl("Try again", in: host) == nil)
+        #expect(try await !host.moreMenuTitles().contains("Try again"))
         for (control, square) in [("Previous", "e2, White Pawn"), ("Next move", label),
-                                  ("Details", label), ("In the game   f3", "f3, White Pawn")] {
+                                  ("Your game", "f3, White Pawn"), ("Next move", "e5, Black Pawn")] {
             try await host.waitForUI { whyNotControl(control, in: host) != nil }
             let button = try #require(whyNotControl(control, in: host), "Missing \(control)")
             try #require(button.accessibilityPerformPress?() == true)
@@ -182,6 +230,10 @@ struct PracticeFeedbackTests {
             try await host.waitForUI { whyNotControl(square, in: host) != nil }
         }
         #expect(whyNotControl("f3, White Pawn, Correct move", in: host) == nil)
+        try await host.chooseMore("Position details")
+        #expect(whyNotControl("In the game   f3", in: host) == nil)
+        try #require(whyNotControl("Compare e4", in: host)?.accessibilityPerformPress?() == true)
+        try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
         // Resuming practice creates a fresh session view with the same saved answer.
         let resumed = NSHostingView(rootView: host.rootView)
         window.contentView = resumed
@@ -264,13 +316,15 @@ struct PracticeFeedbackTests {
         try await Task.sleep(for: .seconds(1))
         #expect(whyNotControl("e4, White Pawn, Correct move", in: host) != nil)
         #expect(library.practice.active?.retry?.outcome == .matched)
-        for (letter, code, label) in [("r", UInt16(15), "Show reply"), ("v", UInt16(9), "Solution")] {
-            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
-            try #require(window.performKeyEquivalent(with: key), "Missing shortcut \(letter)")
-            try await host.waitForUI { accessiblePracticeText(host).contains(label) }
-        }
+        #expect(whyNotControl("Try again", in: host) == nil)
+        #expect(try await !host.moreMenuTitles().contains("Try again"))
+        try await press("Your game")
+        try await host.waitForUI { whyNotControl("g4, White Pawn", in: host) != nil }
+        #expect(whyNotControl("g4, White Pawn, Correct move", in: host) == nil)
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        try await host.waitForUI { whyNotControl("h4, Black Queen", in: host) != nil }
+        try await press("Compare e4")
+        try await host.waitForUI { whyNotControl("e4, White Pawn", in: host) != nil }
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
         #expect(library.practice.answer?.score == .miss)
         #expect(library.practice.dueDate(exercise) == due)

@@ -39,6 +39,8 @@ struct LegalMoveMarker: Shape {
 
 /// The caller passes the player's color separately so a reply never flips the board.
 struct ChessBoard: View {
+    static let defaultCoordinateInset: CGFloat = 20
+
     private let position: Position?
     private let pick: ((Int) -> Void)?
     private var illegal: (() -> Void)?
@@ -67,7 +69,7 @@ struct ChessBoard: View {
          quality: MoveQuality? = nil, hintSquare: Int? = nil,
          lessonMoves: [Move] = [], lessonInk: BoardAnnotations.Ink? = nil,
          inspectPieces: Bool = false, showsCheck: Bool = true, showsTargets: Bool = true,
-         coordinateInset: CGFloat = 20, showsCoordinates: Bool = true, play: ((Move) -> Void)? = nil) {
+         coordinateInset: CGFloat = ChessBoard.defaultCoordinateInset, showsCoordinates: Bool = true, play: ((Move) -> Void)? = nil) {
         self.position = position
         self.side = side
         self.highlight = highlight

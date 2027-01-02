@@ -145,14 +145,14 @@ func whyNotControl(_ label: String, in host: NSView) -> AnyObject? {
 }
 
 // The scroll area's accessibility children omit SwiftUI text. Ask AppKit
-// for the accessible text above the checkbox, in the inspector's reading order.
+// for the accessible text above the threat controls, in the inspector's reading order.
 @MainActor
-func checkExplanationOrder(_ text: String, in host: NSView) async throws {
+func checkExplanationOrder(_ text: String, in host: NSView, above control: String = "Show threats") async throws {
     let deadline = ContinuousClock.now + .seconds(2)
     repeat {
         host.layoutSubtreeIfNeeded()
-        let toggle = try #require(whyNotControl("Show threats", in: host))
-        let frame = try #require(toggle.accessibilityFrame?())
+        let anchor = try #require(whyNotControl(control, in: host))
+        let frame = try #require(anchor.accessibilityFrame?())
         let window = try #require(host.window)
         let top = window.convertToScreen(host.convert(host.bounds, to: nil)).maxY
         for y in stride(from: top - 1, through: frame.maxY, by: -6) {
@@ -168,5 +168,5 @@ func checkExplanationOrder(_ text: String, in host: NSView) async throws {
         }
         try await Task.sleep(for: .milliseconds(20))
     } while ContinuousClock.now < deadline
-    Issue.record("Missing accessible explanation above Show threats: \(text)")
+    Issue.record("Missing accessible explanation above \(control): \(text)")
 }

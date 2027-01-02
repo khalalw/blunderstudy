@@ -5,6 +5,57 @@ import Testing
 @testable import Blunderstudy
 
 struct ReplayControlsTests {
+    @MainActor @Test(arguments: [273, 288])
+    func practiceComparisonSharesOneRowWithReplay(width: Int) throws {
+        var step = 1
+        var best: Bool?
+        let choice = PracticeComparison(move: "exd8=Q+", played: "exd8=N", showingBest: false,
+                                        compare: { best = true }, yourLine: { best = false })
+        let board = try Position(fen: "k2r4/4P3/7p/8/8/8/8/K7 w - - 0 1")
+        let replay = Replay(position: board, line: ["e7d8n", "a8a7"], step: step)
+        let controls = replay.practiceControls(Binding(get: { step }, set: { step = $0 }),
+                                               playback: .constant(nil), comparison: choice)
+        let window = window(controls.environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+        window.setContentSize(NSSize(width: CGFloat(width), height: 60))
+        let host = try #require(window.contentView)
+        host.refreshHost()
+        var frames: [CGRect] = []
+        for label in ["Previous", "Compare exd8=Q+", "Your line", "Next move", "Replay line"] {
+            let button = try #require(whyNotControl(label, in: host), "Missing \(label)")
+            let frame = try #require(button.accessibilityFrame?())
+            if let previous = frames.last {
+                #expect(previous.maxX <= frame.minX)
+                #expect(abs(previous.midY - frame.midY) <= 1)
+            }
+            frames.append(frame)
+        }
+        #expect(frames[4].maxX - frames[0].minX <= CGFloat(width))
+        #expect(frames[1].width >= 64 && frames[2].width >= 64)
+        #expect(!accessiblePracticeText(host).contains(replay.label))
+        try #require(whyNotControl("Compare exd8=Q+", in: host)?.accessibilityPerformPress?() == true)
+        #expect(best == true)
+        try #require(whyNotControl("Your line", in: host)?.accessibilityPerformPress?() == true)
+        #expect(best == false)
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        #expect(step == 2)
+    }
+
+    @MainActor @Test(arguments: [["e2e4"], ["e2e4", "e7e5"]])
+    func matchingPracticeMovesNeedOnlyOneLabel(line: [String]) throws {
+        let choice = PracticeComparison(move: "e4", played: "e4", showingBest: true, compare: {}, yourLine: {})
+        let replay = Replay(position: Position(), line: line, step: 1)
+        let controls = replay.practiceControls(.constant(1), comparison: choice, played: "e4")
+        let window = window(controls.environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+        let host = try #require(window.contentView)
+        host.refreshHost()
+        let text = accessiblePracticeText(host)
+        #expect(text.contains("e4") && !text.contains("Your move") && !text.contains("1 / 2"))
+        #expect(whyNotControl("Your line", in: host) == nil)
+        #expect(whyNotControl("Previous", in: host) != nil)
+    }
+
     @MainActor @Test func comparisonButtonsHaveMatchingHitTargets() throws {
         _ = NSApplication.shared
         let view = CompareMoves(move: "Ne7+", compare: {}, yourLine: {}).environment(\.accessibilityEnabled, true)

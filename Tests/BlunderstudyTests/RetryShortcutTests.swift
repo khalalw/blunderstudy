@@ -32,7 +32,7 @@ func accessiblePracticeText(_ host: NSView) -> String {
 
 @MainActor
 struct RetryShortcutTests {
-    private func press(_ key: String, code: UInt16, in view: some View) throws {
+    private func press(_ key: String, code: UInt16, in view: some View, handled: Bool = true) throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
                               styleMask: .borderless, backing: .buffered, defer: false)
@@ -43,7 +43,7 @@ struct RetryShortcutTests {
             with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
-        try #require(window.performKeyEquivalent(with: event))
+        try #require(window.performKeyEquivalent(with: event) == handled)
     }
 
     private func pressReturn(_ view: some View) throws {
@@ -87,7 +87,7 @@ struct RetryShortcutTests {
                                       run: PuzzleRun(line: moves, ply: ply), next: {})
             let text = try await inspect(prompt.environment(\.blindMix, true), waitingFor: "Hint")
             #expect(!text.contains("Nxc8") && !text.contains("Nb4") && !text.contains("fork"))
-            #expect(!text.contains("Open game"))
+            #expect(!text.contains("Open game") && !text.contains("Replay game"))
             if ply == 0 { #expect(!text.contains("Ne7+") && !text.contains("Kh8")) }
         }
         var run = PuzzleRun(line: moves, ply: 2)
@@ -105,7 +105,7 @@ struct RetryShortcutTests {
             DecisionView(library: library, decision: decision, exercise: exercise, answer: answer),
             waitingFor: "Try again")
         #expect(!miss.contains("Nxc8") && !miss.contains(decision.note) && !miss.contains("SmallNet"))
-        #expect(miss.contains("Open game at move 26, white to move"))
+        #expect(miss.contains("Replay game from move 26, white to move"))
         let history = try await inspect(
             DecisionView(library: library, decision: decision, exercise: exercise, answer: answer, history: true),
             waitingFor: "Your move · Stockfish 19 SmallNet estimate")
@@ -138,6 +138,7 @@ struct RetryShortcutTests {
             defer { window.contentView = nil }
             let before = accessiblePracticeText(host)
             #expect(before.contains("Try again") && !before.contains(mate))
+            #expect(before.contains("Your opponent can checkmate in one move."))
             #expect(whyNotControl("Your line", in: host) == nil)
             for label in ["Show solution", "Your line"] {
                 let button = try #require(whyNotControl(label, in: host))
@@ -152,7 +153,10 @@ struct RetryShortcutTests {
             }
             let shown = accessiblePracticeText(host)
             #expect(shown.contains(expected))
-            #expect(!shown.contains("What would you try instead?"))
+            #expect(!shown.contains("What would you try instead?") && !shown.contains("Stockfish estimate"))
+            try await host.chooseMore("Position details")
+            #expect(whyNotControl("In the game   " + game.san[ply], in: host) == nil)
+            #expect(!accessiblePracticeText(host).contains(decision.note))
         }
     }
 
@@ -224,22 +228,23 @@ struct RetryShortcutTests {
         #expect(hints == 1 && skips == 0)
         try press("s", code: 1, in: prompt)
         #expect(hints == 1 && skips == 1)
-        let actions = PuzzleMissActions(retry: { retries += 1 }, show: { reveals += 1 },
-                                        nextTitle: "Next", next: { advances += 1 }) { EmptyView() }
+        let actions = VStack {
+            PracticeReveal(show: { reveals += 1 }) { EmptyView() }
+            PracticeActions(retry: { retries += 1 }, nextTitle: "Next", next: { advances += 1 }, retryByDefault: true)
+        }
         try press("n", code: 45, in: actions)
         #expect(advances == 1 && reveals == 0 && retries == 0)
         try press("r", code: 15, in: actions)
         #expect(retries == 1 && reveals == 0)
         try press("v", code: 9, in: actions)
         #expect(retries == 1 && reveals == 1)
-        let reviewed = Button("Next") { advances += 1 }
-            .keyboardShortcut(.defaultAction).practiceKey("n") { advances += 1 }
+        let reviewed = PracticeActions(retry: nil, nextTitle: "Next", next: { advances += 1 })
         try press("n", code: 45, in: reviewed)
         try pressReturn(reviewed)
         #expect(advances == 3)
     }
 
-    @Test func retryComparisonHasItsOwnRowOnlyAfterReveal() async throws {
+    @Test func retryActionsShareOneMenuOnlyAfterReveal() async throws {
         _ = NSApplication.shared
         let library = Library()
         library.useTemporaryLibrary()
@@ -256,18 +261,36 @@ struct RetryShortcutTests {
         window.contentView = host
         defer { window.contentView = nil }
         #expect(whyNotControl("Try another move", in: host) == nil)
+        #expect(!host.hasMoreMenu)
         #expect(whyNotControl("Show threats", in: host) == nil)
         #expect(!accessiblePracticeText(host).contains("Re8"))
         let reveal = try #require(whyNotControl("Show solution", in: host))
         try #require(reveal.accessibilityPerformPress?() == true)
         await Task.yield()
         #expect(accessiblePracticeText(host).contains("Re8#"))
-        let compare = try #require(whyNotControl("Try another move", in: host))
-        let frame = try #require(compare.accessibilityFrame?())
-        #expect(frame.width >= TrainingInspector.practice - 1)
-        #expect(frame.height >= 40)
-        try #require(compare.accessibilityPerformPress?() == true)
-        await Task.yield()
+        let menu = try await host.moreMenuTitles()
+        #expect(!menu.contains("Try again") && whyNotControl("Try again", in: host) != nil)
+        for title in ["Try another move…", "Analyze from here", "Play this out against Maia", "Add note…", "Position details"] {
+            #expect(menu.contains(title))
+        }
+        #expect(whyNotControl("Details", in: host) == nil)
+        #expect(whyNotControl("Explore", in: host) == nil)
+        #expect(whyNotControl("What happened?", in: host) == nil)
+        #expect(whyNotControl("Review original attempt", in: host) == nil)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: 20))
+        try #require(window.performKeyEquivalent(with: key))
+        try await host.waitForUI { library.practice.answer?.reflection == "Rushed" }
+        #expect(try await host.moreMenuTitles().contains("Edit note…"))
+        #expect(whyNotControl("Review original attempt", in: host) == nil)
+        try await host.chooseMore("Position details")
+        try await host.waitForUI { whyNotControl("Review original attempt", in: host) != nil }
+        #expect(whyNotControl("Misjudged it", in: host) == nil)
+        try await host.chooseMore("Position details")
+        try await host.waitForUI { whyNotControl("Review original attempt", in: host) == nil }
+        try await host.chooseMore("Try another move…")
+        try await host.waitForUI { whyNotControl("Back to feedback", in: host) != nil }
         #expect(whyNotControl("Back to feedback", in: host) != nil)
     }
 
@@ -290,11 +313,11 @@ struct RetryShortcutTests {
         #expect(initial.retry == nil)
         #expect(library.practiceSetAnswered)
         var advances = 0
-        func press(_ session: PracticeSet) throws {
-            try pressReturn(SessionView(library: library, session: session, mixNext: { advances += 1 }, close: {})
-                .environment(library).environment(LocalEngine()))
+        func view(_ session: PracticeSet) -> some View {
+            SessionView(library: library, session: session, mixNext: { advances += 1 }, close: {})
+                .environment(library).environment(LocalEngine())
         }
-        try press(initial)
+        try pressReturn(view(initial))
         let retry = try #require(library.practice.active?.retry)
         #expect(advances == 0 && retry.outcome == nil && !retry.showingHint)
         #expect(!library.practiceSetAnswered)
@@ -303,7 +326,8 @@ struct RetryShortcutTests {
         let reviewed = try #require(library.practice.active)
         #expect(reviewed.retry?.outcome == .matched)
         #expect(library.practiceSetAnswered)
-        try press(reviewed)
+        try press("r", code: 15, in: view(reviewed), handled: false)
+        try pressReturn(view(reviewed))
         #expect(advances == 1)
         #expect(library.practice.attempts.count == 1 && library.practice.answer?.id == id)
         #expect(library.practice.answer?.score == .miss)
@@ -342,9 +366,8 @@ struct RetryShortcutTests {
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
         defer { window.contentView = nil }
-        let details = try #require(whyNotControl("Details", in: host))
-        try #require(details.accessibilityPerformPress?() == true)
-        await Task.yield()
+        try await host.chooseMore("Position details")
+        try await host.waitForUI { whyNotControl("Full engine line · e4", in: host) != nil }
         #expect(whyNotControl("Full engine line · e4", in: host) != nil)
         #expect((whyNotControl("Why the original move fell short", in: host) != nil) == counted)
     }
@@ -355,8 +378,8 @@ struct RetryShortcutTests {
         var advanced = false
         try pressReturn(VStack {
             PuzzleVerdict(feedback: .publishedMiss(at: 0, cached: nil), san: "g4")
-            PuzzleMissActions(retry: { retried = true }, show: { revealed = true },
-                              nextTitle: "Next puzzle", next: { advanced = true }) { EmptyView() }
+            PracticeReveal(show: { revealed = true }) { EmptyView() }
+            PracticeActions(retry: { retried = true }, nextTitle: "Next puzzle", next: { advanced = true }, retryByDefault: true)
         })
         #expect(retried && !revealed && !advanced)
     }

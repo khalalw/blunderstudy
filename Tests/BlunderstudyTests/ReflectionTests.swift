@@ -17,7 +17,7 @@ struct ReflectionTests {
         })
         let answer = try #require(library.practice.answer)
         let due = try #require(library.practice.dueDate(exercise))
-        let view = PracticeReflection(library: library, answer: answer)
+        let view = PracticeMore(reflection: PracticeReflection(library: library, answer: answer)) { EmptyView() }
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 288, height: 160),
                               styleMask: .borderless, backing: .buffered, defer: false)
         defer { window.contentView = nil }
@@ -41,7 +41,7 @@ struct ReflectionTests {
             return try #require(image.representation(using: .png, properties: [:]))
         }
 
-        // Holding a piece suspends shortcuts without hiding their numbers or shifting the labels.
+        // Holding a piece suspends shortcuts without moving the reflection button.
         let holding = try render(keys: false)
         let handled = try press(1)
         #expect(!handled)
@@ -55,6 +55,23 @@ struct ReflectionTests {
         #expect(try !press(5))
         await Task.yield()
         window.contentView?.layoutSubtreeIfNeeded()
+        let host = try #require(window.contentView)
+        #expect(whyNotControl("Misjudged it", in: host) == nil)
+        #expect(try await host.moreMenuTitles().contains("Edit note…"))
+        #expect(library.practice.answer?.reflection == "No plan")
+        #expect(library.practice.attempts.count == 1)
+        #expect(library.practice.dueDate(exercise) == due)
+    }
+
+    @Test func reflectionChoicesFitThePanelAndCanBeCleared() throws {
+        _ = NSApplication.shared
+        var selection: PracticeReason? = .plan
+        let view = ReflectionChoices(selected: selection?.rawValue) { selection = $0 }
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 288, height: 160),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
+        defer { window.contentView = nil }
+        window.contentView?.layoutSubtreeIfNeeded()
         let reflection = try #require(window.contentView?.accessibilityChildren()?.first { child in
             (child as AnyObject).accessibilityLabel?() == "Reflection"
         } as AnyObject?)
@@ -65,13 +82,11 @@ struct ReflectionTests {
         let frame = try #require(choice.accessibilityFrame?())
         #expect(frame.width >= 140 && frame.height >= 30)
         try #require(choice.accessibilityPerformPress?() == true)
-        #expect(library.practice.answer?.reflection == "Misjudged it")
+        #expect(selection == .misjudged)
         let clear = try #require(reflection.accessibilityChildren?()?.first { child in
             (child as AnyObject).accessibilityLabel?() == "Clear reflection"
         } as AnyObject?)
         try #require(clear.accessibilityPerformPress?() == true)
-        #expect(library.practice.answer == answer)
-        #expect(library.practice.attempts.count == 1)
-        #expect(library.practice.dueDate(exercise) == due)
+        #expect(selection == nil)
     }
 }
