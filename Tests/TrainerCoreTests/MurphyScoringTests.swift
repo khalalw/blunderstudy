@@ -230,20 +230,23 @@ struct MurphyScoringTests {
         await library.refreshMurphy(using: engine)
         try #require(library.murphyScores.count == 2)
         let preview = try await plan(previous: fallback)
-        let pick = try #require(preview.daily?.first.murphyPick)
-        let exercise = try #require(preview.daily?.first.exercise)
+        let daily = try #require(preview.daily)
+        let pick = try #require(daily.first.murphyPick)
+        let exercise = try #require(daily.first.exercise)
         #expect(library.murphyScores[exercise] == pick.forecast)
         if pick.arm == .murphy { #expect(pick.forecast.probability == 0.7) }
         let count = try Connection.transaction(path: cache.file.path) { db in
             try db.number("SELECT count(*) FROM picks2")
         }
         #expect(count == 0)
-        try #require(await library.beginToday(preview))
+        // A clock change can trigger a new draw, even for the same exercise.
+        try #require(await library.beginMixedToday(preview, preview: daily, now: preview.prepared))
+        try #require(library.practice.daily?.seed == daily.seed)
         let observation = try #require(library.practice.measurements?.records.last?.id)
         let encoded = String(decoding: try JSONEncoder().encode(library.practice), as: UTF8.self)
         #expect(!encoded.contains("murphy") && !encoded.contains("forecast"))
-        #expect(try cache.answers().isEmpty)
         await library.pickWrite?.value
+        #expect(try cache.answers().isEmpty)
         let restored = Library()
         await restored.open(file: file)
         #expect(restored.practice.active?.current == exercise)
@@ -257,7 +260,9 @@ struct MurphyScoringTests {
         let answers = try cache.answers()
         let answer = try #require(answers[observation.uuidString])
         #expect(answers.count == 1 && answer.first && !answer.miss && answer.original == .sound)
-        #expect(answer.arm == pick.arm && answer.forecast == pick.forecast.probability && answer.key == pick.forecast.key)
+        #expect(answer.arm == pick.arm)
+        #expect(answer.forecast == pick.forecast.probability)
+        #expect(answer.key == pick.forecast.key)
         #expect(restored.practice == practice)
         restored.remove(items[0])
         #expect(restored.murphyScores.isEmpty)
