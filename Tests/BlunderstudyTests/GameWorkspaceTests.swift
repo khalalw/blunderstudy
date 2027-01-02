@@ -123,7 +123,18 @@ struct GameWorkspaceTests {
         let text = try #require(input(NSTextField.self, in: window.contentView))
         text.stringValue = value
         text.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: text))
+        try await waitForSearch(window)
+    }
+
+    private func waitForSearch(_ window: NSWindow) async throws {
+        let host = try #require(window.contentView)
+        let deadline = ContinuousClock.now + .seconds(3)
         await refresh(window)
+        while labels(host).contains("Searching games…"), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            await refresh(window)
+        }
+        try #require(!labels(host).contains("Searching games…"))
     }
 
     private func expectBottom(_ side: BoardPerspective, in controls: [String: AnyObject]) throws {
@@ -762,6 +773,33 @@ struct GameWorkspaceTests {
         try await checkBoard(settled: true)
     }
 
+    @Test func firstSyncContinuesOnlyAfterConfirmedAccountIsSaved() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = Library()
+        await library.open(file: dir.appendingPathComponent("Library.sqlite"))
+        // Host the opt-in form without RootView's network refresh tasks.
+        for site in SyncProvider.allCases {
+            var connected = false
+            let form = SyncSetup(library: library, site: site, saved: nil, cancel: {}, onConnect: { connected = true })
+            try await mounted(form, library: library) { window in
+                try await enter("Example_1", in: window)
+                #expect(controls(window)["Save offline"] == nil)
+                #expect(controls(window)["Connect and sync"]?.isAccessibilityEnabled?() == false)
+                #expect(!connected)
+                let label = "This is my \(site.rawValue) account. Sync my public games automatically while Blunderstudy is open."
+                try await press(window, label)
+                try await enter("Example_2", in: window)
+                #expect(controls(window)["Connect and sync"]?.isAccessibilityEnabled?() == false)
+                try await press(window, label)
+                try await press(window, "Connect and sync")
+                #expect(connected)
+            }
+        }
+        #expect(library.chessAccounts.first?.authorized == true)
+        #expect(library.lichessAccounts.first?.connected == true)
+    }
+
     @Test func onlyUnambiguousAccountsPrefillAnImport() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -776,20 +814,58 @@ struct GameWorkspaceTests {
             try #require(!batch.games.isEmpty)
             try await mounted(ImportView(batch: batch, library: library), library: library) { window in
                 await refresh(window)
-                #expect(input(NSTextField.self, in: window.contentView)?.stringValue == expected)
+                if batch.games.count > 1 {
+                    #expect(input(NSTextField.self, in: window.contentView)?.stringValue == expected)
+                } else if expected.isEmpty {
+                    #expect(controls(window)["Import game"]?.isAccessibilityEnabled?() == false)
+                } else {
+                    try await press(window, "These are my completed games and the side is correct.")
+                    try #require(try await key(window, "\r", code: 36))
+                    let item = try #require(library.games.first { $0.id == batch.games[0].id })
+                    #expect(item.side == (expected == "Beta" ? .black : .white))
+                }
             }
         }
+    }
+
+    @Test func singleGameUsesColorsWithoutGuessingByName() async throws {
+        let library = Library()
+        library.useTemporaryLibrary()
+        let raw = pgn.replacingOccurrences(of: "Alpha", with: "Zed").replacingOccurrences(of: "Beta", with: "Ada")
+        let batch = ImportBatch(report: PGN.parse(Data(raw.utf8)), existing: [])
+        library.pending = batch
+        var imports = 0
+        let form = ImportView(batch: batch, library: library) { imports += 1 }
+        try await mounted(form, library: library) { window in
+            #expect(controls(window)["Import game"]?.isAccessibilityEnabled?() == false)
+            try await press(window, "Zed as White")
+            try await press(window, "These are my completed games and the side is correct.")
+            try await press(window, "Ada as Black")
+            _ = try await key(window, "\r", code: 36)
+            #expect(library.games.isEmpty && library.pending != nil && imports == 0)
+            try await press(window, "These are my completed games and the side is correct.")
+            try #require(try await key(window, "\r", code: 36))
+            #expect(library.games.first?.side == .black && imports == 1)
+            #expect(library.games.first?.game.raw == batch.games.first?.raw)
+        }
+    }
+
+    private var twoGames: ImportBatch {
+        let raw = pgn + "\n\n[White \"Delta\"]\n[Black \"Eta\"]\n\n1.e4 e5 1-0"
+        return ImportBatch(report: PGN.parse(Data(raw.utf8)), existing: [])
     }
 
     @Test func changingPlayerRequiresFreshConfirmation() async throws {
         let library = Library()
         library.useTemporaryLibrary()
-        let batch = ImportBatch(report: PGN.parse(Data(pgn.utf8)), existing: [])
+        let batch = twoGames
         library.pending = batch
         let form = ImportView(batch: batch, library: library)
         try await mounted(form, library: library) { window in
+            #expect(input(NSTextField.self, in: window.contentView)?.stringValue == "")
             try await press(window, "These are my completed games and the side is correct.")
             try await enter(" bETA ", in: window)
+            #expect(controls(window)["Import 1"] != nil)
             _ = try await key(window, "\r", code: 36)
             try #require(library.games.isEmpty && library.pending != nil)
             try await press(window, "Analyze imported games")
@@ -804,7 +880,7 @@ struct GameWorkspaceTests {
     @Test func switchingToFixedSideRequiresConfirmationAndQueuesByDefault() async throws {
         let library = Library()
         library.useTemporaryLibrary()
-        let batch = ImportBatch(report: PGN.parse(Data(pgn.utf8)), existing: [])
+        let batch = twoGames
         let form = ImportView(batch: batch, library: library)
         try await mounted(form, library: library) { window in
             try await enter("Beta", in: window)
@@ -826,7 +902,7 @@ struct GameWorkspaceTests {
         let batch = ImportBatch(report: PGN.parse(Data("1.e4 e5 *".utf8)), existing: [])
         try #require(batch.games.isEmpty && !batch.issues.isEmpty)
         try await mounted(ImportView(batch: batch, library: library), library: library) { window in
-            #expect(controls(window)["Import 0"] == nil)
+            #expect(controls(window)["Import 0"] == nil && controls(window)["Import game"] == nil)
             let handled = try await key(window, "\r", code: 36)
             #expect(!handled)
             #expect(library.games.isEmpty && library.analyses.isEmpty)
@@ -980,6 +1056,25 @@ struct GameWorkspaceTests {
         }
     }
 
+    @Test func gameSearchDropsCancelledWorkAndSeparatesHiddenOpenings() async throws {
+        let game = try #require(PGN.parse(Data(pgn.utf8)).games.first)
+        let item = LibraryGame(game: game, side: .white, imported: .distantPast)
+        func search(showNames: Bool) -> GameListSearch {
+            GameListSearch(revision: 1, query: "barnes beta", color: .white, filter: "PGN",
+                           showNames: showNames, chessnutEnabled: false)
+        }
+        let open = search(showNames: true)
+        let hidden = search(showNames: false)
+        #expect(open != hidden)
+        #expect(try await open.matching(in: [item]).map(\.id) == [item.id])
+        #expect(try await hidden.matching(in: [item]).isEmpty)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await open.matching(in: [item])
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+    }
+
     @Test func searchFindsTheLastGameWithoutScrollingAndTracksLibraryChanges() async throws {
         let library = Library()
         library.useTemporaryLibrary()
@@ -992,10 +1087,10 @@ struct GameWorkspaceTests {
             try await enter(last.name(.white), in: window)
             #expect(controls(window).keys.contains { $0.hasPrefix(last.title) })
             library.remove(last)
-            await refresh(window)
+            try await waitForSearch(window)
             #expect(controls(window)["Clear filters"] != nil)
             library.confirmImport([last])
-            await refresh(window)
+            try await waitForSearch(window)
             #expect(controls(window).keys.contains { $0.hasPrefix(last.title) })
         }
     }

@@ -4,15 +4,18 @@ import TrainerCore
 struct ImportView: View {
     let batch: ImportBatch
     let library: Library
+    var didImport: () -> Void = {}
     @State private var player = ""
     @State private var fixed = false
     @State private var side = BoardPerspective.white
+    @State private var singleSide: BoardPerspective?
     @State private var confirmed = false
     @State private var analyze = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let archive = batch.games.first?.fromArchive == true
+        let single = !archive && batch.games.count == 1 ? batch.games.first : nil
         let names = batch.names
         let lichess = batch.games.allSatisfy { $0.id.hasPrefix("lichess-") }
         let chess = archive || batch.games.allSatisfy { $0.id.hasPrefix("chesscom-") }
@@ -21,45 +24,52 @@ struct ImportView: View {
         let chessNames = library.chessAccounts.compactMap(\.username)
         let saved = Set(lichess ? lichessNames : chess ? chessNames : chessNames + lichessNames)
         let matches = names.filter { saved.contains($0.lowercased()) }
-        let name = player.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selection = !fixed && name.isEmpty ? [] : batch.matching(fixed ? "" : name, fallback: side)
-        VStack(alignment: .leading, spacing: 16) {
+        let selection = selectedGames(single: single != nil)
+        VStack(alignment: .leading, spacing: 12) {
             Text("Import completed games").font(.title2.bold())
             Text("New games  \(batch.games.count)   ·   Duplicates  \(batch.duplicates)   ·   Issues  \(batch.issues.count)")
                 .foregroundStyle(.secondary)
             if !batch.games.isEmpty {
                 Text("Which player are you?").font(.headline)
-                if archive {
-                    Text("This local Chess.com archive is unverified. Confirm your username before importing.")
-                        .font(.callout).foregroundStyle(.secondary)
-                } else {
-                    SegmentedChoice(title: "Match by", selection: $fixed,
-                                    options: [("Username", false), ("Same color in every game", true)])
-                }
-                if fixed {
-                    Picker("I played", selection: $side) {
-                        Text("White").tag(BoardPerspective.white)
-                        Text("Black").tag(BoardPerspective.black)
+                if let single {
+                    HStack {
+                        playerButton(single.tags["White"], color: "White", side: .white)
+                        playerButton(single.tags["Black"], color: "Black", side: .black)
                     }
                 } else {
-                    HStack {
-                        TextField("Your PGN name or username", text: $player)
-                        Menu("Players") {
-                            if !matches.isEmpty {
-                                Section("Your accounts") {
-                                    ForEach(matches, id: \.self) { value in
-                                        Button(value) { player = value }
+                    if archive {
+                        Text("This local Chess.com archive is unverified. Confirm your username before importing.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        SegmentedChoice(title: "Match by", selection: $fixed,
+                                        options: [("Username", false), ("Same color in every game", true)])
+                    }
+                    if fixed {
+                        Picker("I played", selection: $side) {
+                            Text("White").tag(BoardPerspective.white)
+                            Text("Black").tag(BoardPerspective.black)
+                        }
+                    } else {
+                        HStack {
+                            TextField("Your PGN name or username", text: $player)
+                            Menu("Players") {
+                                if !matches.isEmpty {
+                                    Section("Your accounts") {
+                                        ForEach(matches, id: \.self) { value in
+                                            Button(value) { player = value }
+                                        }
                                     }
                                 }
-                            }
-                            ForEach(Array(names.filter { !saved.contains($0.lowercased()) }.prefix(30)), id: \.self) { value in
-                                Button(value) { player = value }
-                            }
-                        }.fixedSize()
+                                ForEach(Array(names.lazy.filter { !saved.contains($0.lowercased()) }.prefix(30)), id: \.self) { value in
+                                    Button(value) { player = value }
+                                }
+                            }.fixedSize()
+                        }
                     }
+                    Text("\(selection.count) of \(batch.games.count) games match. Only matches will be imported.")
+                        .foregroundStyle(.secondary)
                 }
-                Text("Only matching games are imported. Your color stays at the bottom. You can practice eligible positions right away.")
-                    .foregroundStyle(.secondary)
+                Text("Your color stays at the bottom during practice and review.").foregroundStyle(.secondary)
                 Toggle("Analyze imported games", isOn: $analyze)
                 if analyze {
                     Text("Stockfish checks both sides while the app is open, including on battery. Pause or resume in Games.")
@@ -81,25 +91,49 @@ struct ImportView: View {
                     dismiss()
                 }.keyboardShortcut(.cancelAction)
                 if !batch.games.isEmpty {
-                    Button("Import \(selection.count)") { library.confirmImport(selection, analyze: analyze) }
-                        .disabled(!confirmed || selection.isEmpty)
-                        .keyboardShortcut(.defaultAction)
+                    Button(single == nil ? "Import \(selection.count)" : "Import game") {
+                        library.confirmImport(selection, analyze: analyze)
+                        if library.pending == nil { didImport() }
+                    }
+                    .disabled(!confirmed || selection.isEmpty)
+                    .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(26).frame(width: 525)
         .onAppear {
             guard !mixed else { return }
-            if !matches.isEmpty {
-                if matches.count == 1 { player = matches[0] }
-                return
+            if matches.count == 1 {
+                if single != nil { singleSide = batch.matching(matches[0], fallback: .white).first?.side }
+                else { player = matches[0] }
+            } else if single == nil && !archive && names.isEmpty {
+                fixed = true
             }
-            if archive || (!saved.isEmpty && !names.isEmpty) { return }
-            if let first = names.first { player = first }
-            else { fixed = true }
         }
         .onChange(of: player) { _, _ in confirmed = false }
         .onChange(of: fixed) { _, _ in confirmed = false }
         .onChange(of: side) { _, _ in confirmed = false }
+        .onChange(of: singleSide) { _, _ in confirmed = false }
+    }
+
+    private func selectedGames(single: Bool) -> [LibraryGame] {
+        if single { return singleSide.map { batch.matching("", fallback: $0) } ?? [] }
+        let name = player.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard fixed || !name.isEmpty else { return [] }
+        return batch.matching(fixed ? "" : name, fallback: side)
+    }
+
+    private func playerButton(_ name: String?, color: String, side: BoardPerspective) -> some View {
+        let display = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = display.isEmpty || display == "?" ? color : "\(display) as \(color)"
+        return Button { singleSide = side } label: {
+            HStack(spacing: 5) {
+                if singleSide == side { Image(systemName: "checkmark").accessibilityHidden(true) }
+                Text(label).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .buttonStyle(DeskButton(primary: singleSide == side, wide: true))
+        .accessibilityAddTraits(singleSide == side ? .isSelected : [])
+        .help(label)
     }
 }

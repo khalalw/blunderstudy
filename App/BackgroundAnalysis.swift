@@ -10,6 +10,19 @@ struct QueueSummary: Sendable {
     var remaining = GameAnalysis.Missing()
     var phase: AnalysisPhase?
 
+    @MainActor func status(library: Library, engineAvailable: Bool, hold: AnalysisHold?) -> String? {
+        if library.analysisProblem != nil { return "Analysis paused" }
+        guard !queued.isEmpty else { return paused.isEmpty ? nil : "Analysis paused" }
+        guard engineAvailable else { return "Analysis queued" }
+        if let hold { return hold.rawValue }
+        switch phase {
+        case .recent: return "Checking the newest games"
+        case .players: return "Checking your moves"
+        case .replies: return "Checking opponent moves"
+        case nil: return library.reportingGames.isEmpty ? "Waiting for a practice answer" : "Checking a game report"
+        }
+    }
+
     // A game generation spans multiple saves. Use publication revisions to
     // recount only games whose saved decisions or queue scope changed.
     private struct Entry: Sendable {
@@ -350,18 +363,6 @@ struct AnalysisBar: View {
     @Environment(\.analysisHold) private var hold
     @Environment(\.queueSummary) private var summary
 
-    private var phase: String {
-        if library.analysisProblem != nil || summary.queued.isEmpty { return "Analysis paused" }
-        if engine.url == nil { return "Analysis queued" }
-        if let hold { return hold.rawValue }
-        switch summary.phase {
-        case .recent: return "Checking the newest games"
-        case .players: return "Checking your moves"
-        case .replies: return "Checking opponent moves"
-        case nil: return library.reportingGames.isEmpty ? "Waiting for a practice answer" : "Checking a game report"
-        }
-    }
-
     private var activity: String {
         let local = "Mac · \(engine.localRunning) active"
         if engine.remoteScreening && !library.temporary {
@@ -381,7 +382,8 @@ struct AnalysisBar: View {
                     if hasQueue {
                         let games = Desk.count(queued.count + paused.count, "game")
                         let moves = summary.remaining
-                        Text(phase).font(.headline)
+                        Text(summary.status(library: library, engineAvailable: engine.url != nil, hold: hold) ?? "Analysis")
+                            .font(.headline)
                         Text("\(games) left  ·  Your moves \(moves.player)  ·  Opponent moves \(moves.opponent)")
                             .monospacedDigit()
                             .accessibilityLabel("\(games) left, \(moves.player) of your moves and \(moves.opponent) opponent moves remaining")

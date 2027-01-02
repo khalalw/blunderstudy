@@ -21,7 +21,7 @@ struct WelcomeTests {
         let reply = start.next.next
         #expect(reply.board.inCheck && reply.board.legalMoves.isEmpty)
         #expect(reply.next.board.turn == .black && !reply.next.board.hasMateInOne)
-        #expect(reply.next.next.board == start.board)
+        #expect(reply.next.next == .mistake)
     }
 
     @Test func nextReviewUsesCalendarDaysAndKeepsTheTime() throws {
@@ -210,35 +210,65 @@ struct WelcomeTests {
             let frame = try #require(control.accessibilityFrame?())
             #expect(window.frame.contains(frame))
         }
-        for button in ["See the mistake", "Show the reply", "Try the other capture", "Replay example"] {
-            let step = try #require(whyNotControl(button, in: host))
-            #expect(step.accessibilityPerformPress?() == true)
+        func press(_ label: String) async throws {
+            let button = try #require(whyNotControl(label, in: host))
+            try #require(button.accessibilityPerformPress?() == true)
             await Task.yield()
-            host.layoutSubtreeIfNeeded()
-            #expect(check.choice == nil && !training && library.practice.attempts.isEmpty)
+            host.refreshHost()
         }
+        func play(_ from: String, _ to: String) async throws {
+            for square in [from, to] {
+                let cell = try #require(whyNotControl(square, in: host))
+                let actions = try #require(cell.accessibilityCustomActions?())
+                let select = try #require(actions.first { $0.name == "Select \(square)" })
+                try #require(select.handler?() == true)
+                await Task.yield()
+                host.refreshHost()
+            }
+        }
+
+        let initial = accessiblePracticeText(host)
+        #expect(!initial.contains("Rxc1") && !initial.contains("c-file") && !initial.contains("blocked"))
+        try await play("c4", "c5")
+        #expect(accessiblePracticeText(host).contains(WelcomeExample.prompt))
+        try await play("c4", "d5")
+        try await host.waitForUI { whyNotControl("See the other line", in: host) != nil }
+        #expect(accessiblePracticeText(host).contains(WelcomeExample.reply.title))
+        try await press("Try again")
+        try await play("e4", "d5")
+        #expect(accessiblePracticeText(host).contains(WelcomeExample.prevention.title))
+        try await press("See the other line")
+        try await host.waitForUI { accessiblePracticeText(host).contains(WelcomeExample.reply.title) }
+        try await press("Try again")
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        try await host.waitForUI { whyNotControl("See the other line", in: host) != nil }
+        try #require(try pressReplayArrow(NSRightArrowFunctionKey, in: window))
+        try await host.waitForUI { accessiblePracticeText(host).contains(WelcomeExample.prevention.title) }
+        #expect(check.choice == nil && !training && library.practice.attempts.isEmpty)
+        #expect(!library.practice.hasSavedSession && library.games.isEmpty)
+
+        try key("\r", code: 36)
+        try await host.waitForUI { whyNotControl("Paste PGN", in: host) != nil }
+        for label in ["Import PGN…", "Paste PGN", "Chess.com", "Lichess", "Try a puzzle first"] {
+            let control = try #require(whyNotControl(label, in: host), "Missing \(label)")
+            #expect(window.frame.contains(try #require(control.accessibilityFrame?())))
+        }
+        #expect(pane == nil && check.choice == nil)
+        try await press("Back")
+        #expect(pane == nil && check.choice == nil)
         if dark {
             try key("u", code: 32, flags: .command)
             await Task.yield()
             host.layoutSubtreeIfNeeded()
             #expect(check.choice == nil)
-            try key("p", code: 35)
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !training && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-                host.layoutSubtreeIfNeeded()
-            }
-            #expect(training && library.practice.daily != nil && check.choice == false)
-        } else {
-            try key("\r", code: 36)
-            #expect(pane == .accounts && check.choice == true)
-            await check.check(manual: false, locked: false)
-            await Task.yield()
-            host.layoutSubtreeIfNeeded()
-            let skip = try #require(whyNotControl("Skip this version", in: host))
-            #expect(skip.accessibilityPerformPress?() == true)
-            #expect(check.notice == nil)
         }
+        try key("p", code: 35)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !training && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(training && library.practice.daily != nil && check.choice == !dark)
         let reopened = updates(defaults)
         #expect(reopened.choice == !dark)
         #expect(!WelcomeView.shouldShow(library: library, updates: reopened, locked: false))

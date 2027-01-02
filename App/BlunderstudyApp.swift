@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import TrainerCore
-import UniformTypeIdentifiers
 
 @main
 struct BlunderstudyApp: App {
@@ -101,6 +100,7 @@ struct BlunderstudyApp: App {
                 }
             }
                 .environment(updates)
+                .environment(imports)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if !training, updates.showsInstallOnQuit(online: online) {
                         InstallOnQuitNotice(updates: updates, library: library)
@@ -204,7 +204,7 @@ struct BlunderstudyApp: App {
         guard !showingPalette, commandAccess.allows(command) else { return }
         switch command {
         case .navigate(let item): page = item
-        case .importGames: library.chooseFile()
+        case .importGames: imports.chooseFile(in: library)
         case .settings(let pane):
             openWindow(id: "main")
             showSettings(pane)
@@ -233,19 +233,6 @@ struct BlunderstudyApp: App {
         case "Light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
         case "Dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         default: NSApplication.shared.appearance = nil
-        }
-    }
-}
-
-extension Library {
-    func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Import completed games"
-        panel.message = "Choose a PGN or a Chess.com monthly archive (.json)."
-        panel.prompt = "Review"
-        panel.allowedContentTypes = [UTType(filenameExtension: "pgn") ?? .data, .plainText, .json]
-        if panel.runModal() == .OK, let file = panel.url {
-            Task { await reviewImport(file) }
         }
     }
 }
@@ -307,6 +294,8 @@ struct RootView: View {
     @State private var boardFocused = false
     @State private var attemptedOpen = false
     @Environment(AppUpdates.self) private var updates: AppUpdates?
+    @State private var welcomeAddingGames = false
+    @State private var welcomeDaily = true
     @State private var startToday = false
     @State private var practiceFocus = StartView.Focus.chooser
     @State private var coordinates: CoordinateRound?
@@ -360,8 +349,10 @@ struct RootView: View {
                 SessionView(library: library, session: session) { training = false }
             } else if page == .today, !training, let updates,
                       WelcomeView.shouldShow(library: library, updates: updates, locked: online.locked) {
-                WelcomeView(updates: updates) { startToday = true }
+                WelcomeView(updates: updates, imports: imports, addingGames: $welcomeAddingGames,
+                            daily: $welcomeDaily) { startToday = true }
                     .disabled(library.busy != nil)
+                    .onDisappear { welcomeAddingGames = false }
             } else {
                 HStack(spacing: 0) {
                     if !showingExamples && !boardFocused {
@@ -423,7 +414,7 @@ struct RootView: View {
                 }
                 .disabled(library.busy != nil)
                 .overlay {
-                    if let busy = library.busy {
+                    if let busy = library.busy, imports.task == nil {
                         ProgressView(busy).padding(24).background(Desk.surface, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
@@ -493,7 +484,9 @@ struct RootView: View {
             }
         }
         .sheet(item: $library.pending) { batch in
-            ImportView(batch: batch, library: library)
+            ImportView(batch: batch, library: library) {
+                if welcomeAddingGames, imports.isWelcomeImport(batch) { updates?.choose(welcomeDaily) }
+            }
         }
         .alert("Blunderstudy", isPresented: Binding(
             get: { library.problem != nil && library.pending == nil },

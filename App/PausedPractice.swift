@@ -63,12 +63,39 @@ struct HiddenOpening: View {
     }
 }
 
+/// The two runs can be paused independently. Offer the relevant way back,
+/// without loading a report or exposing the board the player needs to solve.
+struct PracticeHold: View {
+    let library: Library
+    let title: String
+    var explanation = "Finish practice to see moves and grades without giving away an answer."
+    var includesLab = true
+    @Environment(\.savedPracticePresented) private var training
+
+    var body: some View {
+        EmptyPane(title, systemImage: "eye.slash", description: Text(explanation)) {
+            HStack(alignment: .top, spacing: 24) {
+                if library.practice.hasSavedSession {
+                    PausedPractice(library: library, training: training)
+                        .frame(width: 248)
+                }
+                if includesLab, library.standaloneLab != nil {
+                    PausedPractice(library: library, training: training, labOnly: true,
+                                   primary: !library.practice.hasSavedSession)
+                        .frame(width: 248)
+                }
+            }
+        }
+    }
+}
+
 /// Keep the confirmation and save task mounted after dismissing the popover.
 struct PausedPractice: View {
     let library: Library
     @Binding var training: Bool
     var openingLabel: String?
     var labOnly = false
+    var primary = true
     @Environment(\.openLab) private var openLab
     @State private var showing = false
     @State private var confirming = false
@@ -176,8 +203,8 @@ struct PausedPractice: View {
                 if ending != nil && openingLabel == nil { openLab() }
                 else if library.resumePractice() { training = true }
             }
-            .buttonStyle(DeskButton(primary: true, wide: true))
-            .keyboardShortcut(openingLabel == nil ? .defaultAction : nil)
+            .buttonStyle(DeskButton(primary: primary, wide: true))
+            .keyboardShortcut(primary && openingLabel == nil ? .defaultAction : nil)
             FinishSessionButton(complete: complete, endgame: ending != nil) {
                 showing = false
                 if complete { finishing = true } else { confirming = true }

@@ -433,6 +433,8 @@ struct WorkspaceStatus: View {
     let library: Library
     @Environment(LocalEngine.self) private var engine
     @Environment(EngineConnection.self) private var connection: EngineConnection?
+    @Environment(\.queueSummary) private var summary
+    @Environment(\.analysisHold) private var hold
 
     var body: some View {
         HStack(spacing: 14) {
@@ -442,7 +444,9 @@ struct WorkspaceStatus: View {
                     Text(engine.name ?? (connection?.checking == true ? "Checking Stockfish…" : "Stockfish disconnected"))
                 }
             }.buttonStyle(.plain)
-            if library.hasQueuedAnalysis { Text("Analysis queued") }
+            if let status = summary.status(library: library, engineAvailable: engine.url != nil, hold: hold) {
+                Text(status)
+            }
             Spacer()
             if library.temporary { Text("Temporary library") }
             let chess = library.chessAccounts.filter(\.authorized)
@@ -468,8 +472,7 @@ struct WorkspaceStatus: View {
 struct RecentBoard: View {
     let item: LibraryGame?
     let library: Library
-    var onSeek: (Int) -> Void = { _ in }
-    var tryMove: (LibraryGame, Int, Move) -> Void = { _, _, _ in }
+    var tryMove: (LibraryGame, Int, Move?) -> Void = { _, _, _ in }
     @State private var ply = 0
 
     var body: some View {
@@ -479,23 +482,33 @@ struct RecentBoard: View {
             $0.game.quality(at: index - 1, analysis: library.analyses[$0.id])
         } : nil
         VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Text(item == nil ? "BLUNDERSTUDY" : "LATEST GAME").font(Desk.caption).tracking(1.2).foregroundStyle(.secondary)
-                Spacer()
-                if let item {
-                    if let quality {
-                        Text(quality.rawValue).font(.callout.bold()).lineLimit(1)
-                    }
-                    Text(item.timeControl).monospacedDigit()
-                    Text(item.date).foregroundStyle(.secondary)
-                }
-            }.padding(.horizontal, 20)
             if let item {
-                HStack {
-                    Text(item.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                    Spacer()
-                    Text(item.result).monospacedDigit()
-                }.padding(.horizontal, 20)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text("LATEST GAME").font(Desk.caption).tracking(1.2)
+                            Text(item.timeControl).monospacedDigit()
+                        }.foregroundStyle(.secondary).lineLimit(1)
+                        HStack {
+                            Text(item.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                            Text(item.result).monospacedDigit().fixedSize()
+                            if let quality { Text(quality.rawValue).font(.callout.bold()).lineLimit(1) }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 5) {
+                        Text(item.date)
+                        if library.showsOpeningNames, let job = library.analyses[item.id] {
+                            let count = job.keyMomentCount(in: item)
+                            if count > 0 { Text(Desk.count(count, "key moment")) }
+                        }
+                    }.font(.callout).foregroundStyle(Desk.muted).fixedSize()
+                    Button("Review") { tryMove(item, min(ply, count), nil) }
+                        .buttonStyle(DeskButton()).accessibilityLabel("Review game")
+                }.padding(.horizontal, 12)
+            } else {
+                Text("BLUNDERSTUDY").font(Desk.caption).tracking(1.2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
             }
             if let item {
                 let frame = ReplayFrame(game: item.game, ply: index)
@@ -524,7 +537,7 @@ struct RecentBoard: View {
         // A sync or completed spar can replace the latest game. Reset only
         // the preview, keeping its open review and sparring session mounted.
         .id(item?.id)
-        .onChange(of: item?.id) { ply = 0; onSeek(0) }
+        .onChange(of: item?.id) { ply = 0 }
     }
 
     // Record only deliberate replay. A sync can replace the game and reset
@@ -532,7 +545,6 @@ struct RecentBoard: View {
     private func go(to index: Int) {
         guard let item, (0...item.game.moves.count).contains(index), index != ply else { return }
         ply = index
-        onSeek(index)
         if let decision = item.reviewedDecision(at: index) {
             library.sawDecision(.game(item.id, decision))
         }

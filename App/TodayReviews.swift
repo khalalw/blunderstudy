@@ -8,7 +8,6 @@ enum TodayActivity: Equatable {
 struct TodayReviews: View {
     let badge: ReviewBadge
     let estimate: String
-    var catchUp: (() -> Void)?
     let start: (TodayActivity) -> Void
     @State private var expanded = false
 
@@ -27,11 +26,6 @@ struct TodayReviews: View {
             }
             if expanded, badge.hasChoices {
                 VStack(spacing: 6) {
-                    if badge.count > 3, let catchUp {
-                        Button("Review up to three", action: catchUp)
-                            .buttonStyle(DeskButton(wide: true))
-                            .help("Start with the oldest reviews. The rest keep their dates.")
-                    }
                     row(.decisions, "Saved decisions", "bookmark", badge.decisions)
                     row(.study(.due), "Study reviews", "books.vertical", badge.studies)
                     row(.puzzles, "Reference puzzles", "puzzlepiece.extension", badge.puzzles)

@@ -252,6 +252,38 @@ extension Practice {
         return Task.isCancelled ? DueReviews() : reviews
     }
 
+    /// On a quiet day, show only a scheduled return with an answer we can
+    /// still use. An ungraded study card is a new prompt, not a review.
+    package func nextTodayReview(games: [String: LibraryGame], analyses: [String: GameAnalysis],
+                                 linked: Set<String>, store: ReferencePuzzleStore, includeStudies: Bool,
+                                 now: Date = .now) async -> Date? {
+        var next: Date?
+        let schedule = self.schedule
+        if !schedule.isEmpty {
+            let prior = StudyAttempts(attempts)
+            for exercise in scheduledReviews(in: games, analyses: analyses, now: now, dueOnly: false) {
+                guard !Task.isCancelled else { return nil }
+                guard let date = schedule[exercise]?.due, date > now,
+                      !droppedGameReview(exercise, in: games, analyses: analyses, prior: prior),
+                      exercise.eligibleForStudy(in: games, analyses: analyses, prior: prior[exercise]),
+                      hasDecisionAnswer(exercise, in: games, analyses: analyses) else { continue }
+                next = date
+                break
+            }
+        }
+        if includeStudies, let cards = studyCards, cards.contains(where: { $0.group == .due && $0.due > now }),
+           let first = availableStudyPrompts(games: games, at: next ?? .distantFuture, group: .due)
+            .first(where: { $0.due > now }) {
+            next = first.due
+        }
+        if !linked.isEmpty, !Task.isCancelled {
+            guard let puzzles = try? await todayReferenceReviews(in: games, linked: linked, store: store,
+                                                                 at: next ?? .distantFuture) else { return nil }
+            if let date = puzzles.compactMap(\.due).first(where: { $0 > now }) { next = date }
+        }
+        return Task.isCancelled ? nil : next
+    }
+
     /// Recheck reminders at launch. Keep sets small enough for a single save,
     /// even if the player has no time limit and a long backlog.
     @discardableResult

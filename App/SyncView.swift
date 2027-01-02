@@ -192,7 +192,7 @@ struct SyncView: View {
                     .font(.callout).foregroundStyle(Desk.muted)
             }
             if setup == add {
-                SyncSetup(library: library, site: site, saved: nil) { setup = nil }
+                SyncSetup(library: library, site: site, saved: nil, cancel: { setup = nil })
             }
             if site == .lichess {
                 ForEach(library.lichessAccounts, id: \.username) { state in
@@ -292,7 +292,7 @@ struct SyncView: View {
             .accessibilityLabel("Manage \(site.rawValue) account \(name)").help("Manage \(name)")
         }
         if setup == editor {
-            SyncSetup(library: library, site: site, saved: name, reconnecting: !offline) { setup = nil }
+            SyncSetup(library: library, site: site, saved: name, reconnecting: !offline, cancel: { setup = nil })
         }
     }
 
@@ -315,12 +315,13 @@ struct SyncView: View {
     }
 }
 
-private struct SyncSetup: View {
+struct SyncSetup: View {
     let library: Library
     let site: SyncProvider
     let saved: String?
     var reconnecting = false
     let cancel: () -> Void
+    var onConnect: (() -> Void)?
     @State private var username = ""
     @State private var confirmed = false
     @State private var failed = false
@@ -361,13 +362,14 @@ private struct SyncSetup: View {
                 .toggleStyle(.checkbox).fixedSize(horizontal: false, vertical: true)
             if failed { Text("Couldn’t save this account. Please try again.").foregroundStyle(Desk.warning) }
             HStack {
-                if saved == nil {
+                if saved == nil && onConnect == nil {
                     Button("Save offline") { save(offline: true) }
                         .buttonStyle(DeskButton()).disabled(name == nil || validation != nil)
                         .help("Save the username on this Mac for file imports without contacting \(site.rawValue).")
                 }
                 Spacer()
                 Button("Cancel", action: cancel).buttonStyle(DeskButton())
+                    .keyboardShortcut(onConnect == nil ? nil : .cancelAction)
                 Button("Connect and sync") { save(offline: false) }
                     .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
                     .disabled(!confirmed || name == nil || validation != nil)
@@ -385,7 +387,9 @@ private struct SyncSetup: View {
         } else {
             success = library.addChessAccount(name, authorizationConfirmed: confirmed)
         }
-        if success { cancel() }
-        else { failed = true }
+        if success {
+            cancel()
+            onConnect?()
+        } else { failed = true }
     }
 }

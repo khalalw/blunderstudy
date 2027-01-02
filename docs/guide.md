@@ -17,11 +17,11 @@ Press **⌘K** to search commands. Select one with ↑ or ↓ and press Return. 
 
 ## First session
 
-On the welcome screen, choose **See the mistake** or press → to step through two ways of capturing the same knight. The example works offline and leaves your practice history untouched.
+On the welcome board, take the knight on d5 with either white pawn. Click the pawn and then d5, or drag it there. See what your choice allows, then choose **Try again** or **See the other line**. **Show me** (→) walks through the example. You can skip it at any time. The example runs offline and never enters practice history.
 
-Choose **Add my games** (Return) for [PGN import](#import-a-game-or-paste-a-position) or [account setup](#sync-completed-games). Confirm that the username is yours before syncing. **Try a puzzle first** (P) starts a normal Today session. As Stockfish checks imported games, press Return on **Today**. Once your reviews are clear, your first session favors a checked decision from your games when one is ready. Otherwise you can practice with the included puzzles while analysis continues.
+Choose **Add my games** (Return) to [import or paste a PGN](#import-a-game-or-paste-a-position). You can also [sync completed games](#sync-completed-games) by choosing **Chess.com** or **Lichess**, entering your own username and confirming sync. **Try a puzzle first** (P) starts a normal Today session with the included puzzles.
 
-The daily update checkbox starts on. Change it with **⌘U** before choosing either button. Blunderstudy saves your choice when you continue. If you already have games, answer the update question on **Today** instead. No update request goes out before you choose. You can change [update settings](#app-updates) later.
+The daily update checkbox starts on. Change it with **⌘U**. Trying the example, opening the source picker or cancelling setup leaves the choice unsaved. Continuing with an import from the picker, connecting an account or starting a puzzle saves it. If you already have games, answer the update question on **Today** instead. No update request goes out before you choose. You can change [update settings](#app-updates) later.
 
 1. Open **Today** and press **Return**. The [included Lichess puzzles](architecture.md#included-puzzles) work offline without an account, engine or game history. To try 12 short examples, choose **Practice options → Samples only** before starting.
 2. Watch the opponent’s move if there is one. Your pieces stay at the bottom in practice and replay. Play as you would in a game. The source, theme and evaluation stay hidden until you answer.
@@ -76,19 +76,19 @@ For a mistake from your game, **A common choice** offers Maia’s first pick whe
 
 ## Your daily session
 
-**Practice options** sets the session length and positions. The default is ten minutes. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines. Turning this off preserves review dates. Short endgame decisions can appear in daily practice. Full endings and their scheduled reviews live in **Play → Endgame Lab**.
+**Start practice** uses your usual session length, initially ten minutes. Choose **5 minutes today** for a shorter session without changing that preference. **Practice options** sets the usual length and positions. Finish each position at your own pace. **Unlimited** can continue with unscored repeats. In **Practice options → Automatic**, choose whether to include scheduled study lines. Turning this off preserves review dates. Short endgame decisions can appear in daily practice. Full endings and their scheduled reviews live in **Play → Endgame Lab**.
 
 A pause mark beside **Today** means you can **Resume practice**. A pause mark beside **Play** means you can **Resume endgame** in Endgame Lab. You can pause and finish each independently. **End session** and **End endgame** ask before closing an unfinished position. Saved answers stay in history. If an older daily session already contains a full ending, resume that turn from Today.
 
-Opening names and opening search stay hidden during practice to avoid giving hints. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
+While a position is still in play, Progress hides examples that could give away an answer. Use the resume action there to return to your session or Endgame Lab. Opening names and opening search also stay hidden during practice. Click **Openings hidden during practice** above the Games list or **Opening hidden** in a report or analysis to resume or end practice there. The label applies to all games.
 
 In automatic practice, Today checks for due reviews at the start and every time you choose **Next**. Eligible reviews come first, oldest due first. If you resume tomorrow, you keep your current position as long as its answer is still available. A position you answered earlier in the same session can return when its next review is due. A graded review leaves the due count even if you miss it.
 
-In **Practice options → New positions**, **My games** favors your own decisions and study lines. **Variety** gives unfamiliar puzzles and personal positions equal space where possible. The choice lasts through a pause. If you have more than three reviews due, click the review count and choose **Review up to three** for a short session. Skips count toward the limit and stay due. Other review dates stay put.
+In **Practice options → New positions**, **My games** favors your own decisions and study lines. **Variety** gives unfamiliar puzzles and personal positions equal space where possible. The choice lasts through a pause. If you have more than three reviews due, choose **Review up to three** on Today for a short session. Skips count toward the limit and stay due. Other review dates stay put.
 
 With **Balanced**, once reviews are clear, roughly seven of ten new positions come from your games and any study lines you’ve included, when available. A large repertoire gets the same chance as a small one when a study position and a game position are equally suitable. Most game positions revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
-The Today and Dock badges count reviews eligible for automatic practice. Today shows new study positions separately. Click the counts to choose **New study positions** for first attempts or **Study reviews** for positions that have come back due. Your choice applies to the whole session, including follow-up moves. **Start practice** mixes eligible groups and starts with due reviews.
+The Today and Dock badges count all reviews eligible for automatic practice. The estimate on Today is for this session. When no reviews are due, Today can show the next scheduled return. Today shows new study positions separately. Click the counts to choose **New study positions** for first attempts or **Study reviews** for positions that have come back due. Your choice applies to the whole session, including follow-up moves. **Start practice** mixes eligible groups and starts with due reviews.
 
 Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.
 
@@ -145,9 +145,9 @@ For an unscored game choose **Set up…**. Set **To move** and **Play as** indep
 
 Use finished standard games and independent study only. Never use analysis or practice during an active human game.
 
-1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately.
-2. Check the new games, duplicates and issues. Select your player name. For PGN you can instead choose **Same color in every game**. Confirm your side. Unfinished games, inconsistent results and illegal main lines are rejected.
-3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. You can replay a game immediately. Today and other practice modes with hints can offer a decision as soon as Stockfish confirms a best move for that position, even while it checks the rest of the game. Reviews waiting for confirmation keep their original dates.
+1. On **Games** or an empty **Today**, choose **Add games → Import a file** or press **⌘O** for a PGN or saved Chess.com monthly JSON archive, up to 16 MiB per file. Drop multiple PGNs on the window to review each separately. **Cancel** stops the current check without saving that file. Files you already imported stay in your library.
+2. Check the new games, duplicates and issues. For one PGN game, select your name and color. For a batch, select your player name or choose **Same color in every game** for PGNs. Confirm your side before saving. Unfinished games, inconsistent results and illegal main lines are rejected.
+3. Leave **Analyze imported games** checked for background Stockfish analysis of both sides. Choose **Import**. You can replay a game immediately. Today shows the remaining queue and tells you when a position from your games is ready. You can practice included puzzles in the meantime. Today and other practice modes with hints can offer a decision as soon as Stockfish confirms a best move for that position, even while it checks the rest of the game. Reviews waiting for confirmation keep their original dates.
 
 In a Mac app that supports text services, select the PGN of a completed game and choose **Services → Review PGN in Blunderstudy**. You’ll review the selection and choose your side before importing. The service accepts up to 16 MiB of text. Links inside the selection stay offline.
 

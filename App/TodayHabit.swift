@@ -10,12 +10,11 @@ struct TodayHabit: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let habit, let advice = advice(for: habit.context) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("THIS WEEK’S HABIT").font(Desk.caption).foregroundStyle(Desk.muted)
-                    Text(advice.title).font(.trainingTitle).accessibilityAddTraits(.isHeader)
-                    Text(action(advice.action, habit.reflection?.reason))
-                        .foregroundStyle(Desk.muted)
-                    DisclosureGroup("Why this habit?", isExpanded: $expanded) {
+                DisclosureGroup("This week’s habit", isExpanded: $expanded) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(advice.title).font(.trainingTitle).accessibilityAddTraits(.isHeader)
+                        Text(action(advice.action, habit.reflection?.reason))
+                        Divider()
                         VStack(alignment: .leading, spacing: 6) {
                             Text("\(habit.context.title) · \(habit.pool.label)")
                             Text("Based on \(habit.misses) misses in \(habit.decisions) decisions across \(habit.games) games at \(habit.clock).")
@@ -29,8 +28,9 @@ struct TodayHabit: View {
                         }
                         .font(.callout).foregroundStyle(Desk.muted).padding(.top, 6)
                     }
-                    .foregroundStyle(Desk.accent).padding(.top, 4)
+                    .foregroundStyle(.primary).padding(.top, 6)
                 }
+                .foregroundStyle(Desk.accent)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Desk.inset, in: RoundedRectangle(cornerRadius: 10))

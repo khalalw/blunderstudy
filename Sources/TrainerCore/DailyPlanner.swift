@@ -98,15 +98,20 @@ struct DailyPlanner: Sendable {
     /// eligibility, actual elapsed time, and what the player has already seen.
     func choices() async -> [DailyChoice] {
         var links: ReferenceLinks?
-        return await choices(starterLinks: &links)
+        return await preview(starterLinks: &links).choices
     }
 
-    func choices(starterLinks: inout ReferenceLinks?) async -> [DailyChoice] {
+    func preview(starterLinks: inout ReferenceLinks?) async -> (choices: [DailyChoice], personal: Bool) {
         var examples: ExampleCandidates?
-        return await choices(starterLinks: &starterLinks, examples: &examples)
+        return await draw(starterLinks: &starterLinks, examples: &examples)
     }
 
     func choices(starterLinks: inout ReferenceLinks?, examples: inout ExampleCandidates?) async -> [DailyChoice] {
+        await draw(starterLinks: &starterLinks, examples: &examples).choices
+    }
+
+    private func draw(starterLinks: inout ReferenceLinks?, examples: inout ExampleCandidates?) async
+        -> (choices: [DailyChoice], personal: Bool) {
         starterLinks = nil
         examples = nil
         let seed = session.seed &+ UInt64(session.results.count)
@@ -176,12 +181,12 @@ struct DailyPlanner: Sendable {
                 candidates.append(DailyChoice(slot: slot, due: card.reviewDate, seconds: pace(.study)))
             }
         }
-        if session.studiesOnly == true { return select(candidates, using: &random) }
+        if session.studiesOnly == true { return (select(candidates, using: &random), false) }
 
         var decks: DailyDecks?
         if !session.samples {
             let exact = await EndgameTables.shared.confirmedChoices(items: games.filter(\.automaticPractice), analyses: analyses)
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return ([], false) }
             if let prepared, prepared.endings == exact {
                 decks = prepared
             } else {
@@ -190,7 +195,7 @@ struct DailyPlanner: Sendable {
             }
         }
         let weaknesses = decks?.weaknesses ?? ExampleFocus(games: [], analyses: analyses, practice: practice)
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled else { return ([], false) }
 
         func add(_ item: Exercise, kind: DailyKind) {
             let due = schedule[item]?.due
@@ -255,7 +260,7 @@ struct DailyPlanner: Sendable {
             random = decks.random
             focus = decks.focus
             let pool = decks.decisions
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return ([], false) }
             let puzzles = decks.puzzles, practical = decks.practical
             // A daily prevention or punishment keeps its paired proof even
             // when its root also qualified as a standalone puzzle.
@@ -283,7 +288,7 @@ struct DailyPlanner: Sendable {
                    GameMoment(item: game, ply: ply).grade(in: analyses) == nil { continue }
                 add(item, kind: .decision)
             }
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return ([], false) }
             if await !resources.store.hasExamples {
                 starterLinks = ReferenceLinks()
             } else if !session.referencesUnavailable, let history = try? await referenceHistory(sources: Set(sources.keys)),
@@ -341,8 +346,15 @@ struct DailyPlanner: Sendable {
             // The badge includes scheduled samples. Only unscheduled samples are fallback work.
             for item in due where item.gameID == nil { add(item, kind: .sample) }
         }
-        guard !Task.isCancelled else { return [] }
-        return select(candidates, using: &random)
+        guard !Task.isCancelled else { return ([], false) }
+        // Availability belongs to the whole verified pool, independent of the
+        // first draw. A study can link to a game without being a game decision.
+        let personal = practice.daily == nil && candidates.contains { choice in
+            guard case .game(let id, _) = choice.exercise, let game = index[id],
+                  game.automaticPractice, !game.isSparring, !choice.slot.replay else { return false }
+            return choice.slot.due || choice.original != nil
+        }
+        return (select(candidates, using: &random), personal)
     }
 
     private func referenceHistory(sources: Set<String>) async throws -> ReferenceExposure {

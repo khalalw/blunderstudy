@@ -22,6 +22,43 @@ struct TodayPlanReuseTests {
             includeStudies: studies, previous: previous))
     }
 
+    @Test func personalReadinessDoesNotDiscloseTheFirstDraw() async throws {
+        let item = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 Nc6 1-0")
+        library.games = [item]
+        let review = Exercise.sample(Sample.all[0].id)
+        try #require(library.edit { $0.scheduleReview(review, days: 1, now: .distantPast) })
+        let waiting = try await plan()
+        #expect(!waiting.personal && waiting.daily?.first.exercise == review)
+        library.checkpoint([try confirmedPracticeAnalysis(item)])
+        let ready = try #require(await library.todayPlan(minutes: 10, unlimited: true, samples: false,
+            linked: [], range: 1000...1600, store: store, now: now, firstOnly: true))
+        #expect(ready.personal && ready.count == 1 && ready.daily?.first.exercise == review)
+        #expect(library.practice.attempts.isEmpty && library.practice.daily == nil)
+    }
+
+    @Test func nextReviewSkipsUncheckedDecisionsAndUntriedStudies() async throws {
+        let game = try MixedDecisionTests().fixture("1.e4 e5 2.Nf3 Nc6 1-0")
+        library.games = [game]
+        let study = try Study.importing("1.d4 d5 *", metadata: LabMetadata(title: "Line"))
+        let drill = try StudyDrill(study: study, item: nil, side: .white, start: [], lines: [study.mainLine])
+        try #require(library.saveStudy(study))
+        let sample = Exercise.sample(Sample.all[0].id)
+        let decision = Exercise.game(game.id, 2)
+        try #require(library.edit {
+            $0.enroll(drill, at: now.addingTimeInterval(10))
+            $0.scheduleReview(decision, days: 1, now: now)
+            $0.scheduleReview(sample, days: 2, now: now)
+        })
+        func next() async -> Date? {
+            await library.practice.nextTodayReview(games: library.gamesByID, analyses: library.analyses,
+                linked: [], store: store, includeStudies: true, now: now)
+        }
+        #expect(await next() == now.addingTimeInterval(2 * 86400))
+        library.checkpoint([try confirmedPracticeAnalysis(game)])
+        #expect(await next() == now.addingTimeInterval(86400))
+        #expect(library.practice.attempts.isEmpty && library.practice.daily == nil)
+    }
+
     @Test func unchangedTickRenewsOnlyUntilTheNextDueReview() async throws {
         let exercise = Exercise.sample(Sample.all[0].id)
         let due = now.addingTimeInterval(91)
@@ -99,7 +136,7 @@ struct TodayPlanReuseTests {
         let waiting = try await plan(studies: true)
         #expect(waiting.expires == now.addingTimeInterval(10))
         let due = try await plan(waiting, after: 10, studies: true)
-        #expect(due.daily?.first.slot.kind == .study)
+        #expect(due.daily?.first.slot.kind == .study && !due.personal)
         let off = try await plan(due, after: 10)
         #expect(off.due == 0 && off.daily?.first.slot.kind != .study)
     }
@@ -141,12 +178,12 @@ struct TodayPlanReuseTests {
         let item = Exercise.game(game.id, 4)
         try #require(library.edit { $0.scheduleReview(item, days: 1, now: .distantPast) })
         let waiting = try await plan()
-        #expect(waiting.due == 0 && waiting.daily?.first.slot.kind == .sample)
+        #expect(waiting.due == 0 && waiting.daily?.first.slot.kind == .sample && !waiting.personal)
         #expect(library.practice.dueDate(item) != nil)
         var job = try confirmedPracticeAnalysis(game, at: 4)
         library.checkpoint([job])
         let decision = try await plan(waiting)
-        #expect(decision.daily?.first.slot.kind == .decision)
+        #expect(decision.daily?.first.slot.kind == .decision && decision.personal)
         let mixed = try #require(try fixture.prepared(game).mixed?[4])
         try job.recordMixed(mixed, at: 4, in: game)
         library.checkpoint([job])
@@ -197,7 +234,7 @@ struct TodayPlanReuseTests {
                 now: now.addingTimeInterval(seconds), previous: previous))
         }
         let original = try await draw()
-        #expect(original.daily?.first.slot.kind == .reference)
+        #expect(original.daily?.first.slot.kind == .reference && !original.personal)
         #expect(await !bundled.hasStorage)
         let history = try ReferenceExposure(games: [], practice: Practice())
         let visit = try #require(try await bundled.invite(nil, focus: nil, excluding: history,

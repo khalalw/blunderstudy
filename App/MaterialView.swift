@@ -14,6 +14,7 @@ struct ProgressPage: View {
     private enum HistorySection { case decisions, endgames }
 
     let library: Library
+    @Environment(\.workspace) private var workspace
     @State private var section: ProgressTab
     @State private var history = HistorySection.decisions
 
@@ -27,38 +28,46 @@ struct ProgressPage: View {
             HStack {
                 DeskTabs(title: "Progress", options: ProgressTab.allCases, selection: $section, label: \.rawValue)
                 Spacer()
-                if section == .practiceHistory {
+                if section == .practiceHistory, library.showsOpeningNames {
                     SegmentedChoice(title: "Practice history section", selection: $history,
                                     options: [("Decisions", .decisions), ("Endgames", .endgames)])
                         .fixedSize()
                 }
             }.padding(.horizontal, 14).background(Desk.surface)
             Rectangle().fill(Desk.rule).frame(height: 1)
-            switch section {
-            case .dashboard:
-                DashboardView(library: library)
-            case .openings:
-                ReportsView(library: library, section: .openings)
-            case .skills:
-                ReportsView(library: library, section: .skills)
-            case .insights:
-                if library.showsOpeningNames {
+            if section != .dashboard, !library.showsOpeningNames, workspace?.isEmpty != false {
+                // Filtered totals and even an example from another game can
+                // identify a held board. Don't mount the report or its shortcuts.
+                // A covered source must stay mounted for an in-game practice run.
+                if section == .openings {
+                    HStack {
+                        VStack {
+                            ChessBoard(position: Position(), side: .white)
+                            Text("Starting position").foregroundStyle(Desk.muted)
+                        }
+                        PracticeHold(library: library, title: "Opening hidden",
+                                     explanation: "Finish practice to explore your opening moves and results.")
+                    }.padding(22)
+                } else {
+                    PracticeHold(library: library, title: "\(section.rawValue) hidden")
+                }
+            } else {
+                switch section {
+                case .dashboard:
+                    DashboardView(library: library)
+                case .openings:
+                    ReportsView(library: library, section: .openings)
+                case .skills:
+                    ReportsView(library: library, section: .skills)
+                case .insights:
                     ReportsView(library: library, section: .insights)
-                } else {
-                    EmptyPane("Insights hidden", systemImage: "eye.slash",
-                        description: Text("Finish practice to see your moves and their grades."))
-                }
-            case .practiceHistory:
-                switch history {
-                case .decisions: HistoryView(library: library)
-                case .endgames: LabProgress(book: library.lab)
-                }
-            case .reports:
-                if library.showsOpeningNames {
+                case .practiceHistory:
+                    switch history {
+                    case .decisions: HistoryView(library: library)
+                    case .endgames: LabProgress(book: library.lab)
+                    }
+                case .reports:
                     ReportsView(library: library, section: .reports)
-                } else {
-                    EmptyPane("Reports hidden", systemImage: "eye.slash",
-                        description: Text("Finish practice to see your moves and their grades."))
                 }
             }
         }
