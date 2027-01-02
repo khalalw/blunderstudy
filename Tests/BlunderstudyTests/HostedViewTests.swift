@@ -122,19 +122,21 @@ extension NSView {
         try await waitForUI({ hasMoreMenu }, sourceLocation: sourceLocation)
         let button = try #require(moreButton, sourceLocation: sourceLocation)
         let menu = try #require(button.menu, sourceLocation: sourceLocation)
-        // SwiftUI builds the menu lazily. macOS 15 needs the native tracking loop.
+        func populated() -> Bool {
+            menu.items.contains { !$0.isHidden && !$0.title.isEmpty && $0.title != "More" }
+        }
+        // On macOS 15 the first click populates SwiftUI's menu. A second
+        // click on the same offscreen button can block in native tracking.
         if #available(macOS 26, *) {
             menu.delegate?.menuWillOpen?(menu)
-        } else {
+        } else if !populated() {
             menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil, afterDelay: 0, inModes: [.eventTracking])
             button.performClick(nil)
         }
         defer {
             if #available(macOS 26, *) { menu.delegate?.menuDidClose?(menu) }
         }
-        try await waitForUI({
-            menu.items.contains { !$0.isHidden && !$0.title.isEmpty && $0.title != "More" }
-        }, sourceLocation: sourceLocation)
+        try await waitForUI(populated, sourceLocation: sourceLocation)
         return try action(menu)
     }
 

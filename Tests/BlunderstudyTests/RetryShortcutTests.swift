@@ -256,7 +256,7 @@ struct RetryShortcutTests {
         let session = try #require(library.practice.active)
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 940, height: 640),
                               styleMask: .borderless, backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: SessionView(library: library, session: session, close: {})
+        var host = NSHostingView(rootView: SessionView(library: library, session: session, close: {})
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
         window.contentView = host
         defer { window.contentView = nil }
@@ -264,10 +264,12 @@ struct RetryShortcutTests {
         #expect(!host.hasMoreMenu)
         #expect(whyNotControl("Show threats", in: host) == nil)
         #expect(!accessiblePracticeText(host).contains("Re8"))
-        let reveal = try #require(whyNotControl("Show solution", in: host))
-        try #require(reveal.accessibilityPerformPress?() == true)
-        await Task.yield()
-        #expect(accessiblePracticeText(host).contains("Re8#"))
+        func revealSolution() async throws {
+            let reveal = try #require(whyNotControl("Show solution", in: host))
+            try #require(reveal.accessibilityPerformPress?() == true)
+            try await host.waitForUI { accessiblePracticeText(host).contains("Re8#") }
+        }
+        try await revealSolution()
         let menu = try await host.moreMenuTitles()
         #expect(!menu.contains("Try again") && whyNotControl("Try again", in: host) != nil)
         for title in ["Try another move…", "Analyze from here", "Play this out against Maia", "Add note…", "Position details"] {
@@ -282,6 +284,13 @@ struct RetryShortcutTests {
             characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: 20))
         try #require(window.performKeyEquivalent(with: key))
         try await host.waitForUI { library.practice.answer?.reflection == "Rushed" }
+        if #unavailable(macOS 26) {
+            // The offscreen menu keeps its first titles. Reopen the same
+            // session to read the updated label from a fresh menu.
+            host = NSHostingView(rootView: host.rootView)
+            window.contentView = host
+            try await revealSolution()
+        }
         #expect(try await host.moreMenuTitles().contains("Edit note…"))
         #expect(whyNotControl("Review original attempt", in: host) == nil)
         try await host.chooseMore("Position details")

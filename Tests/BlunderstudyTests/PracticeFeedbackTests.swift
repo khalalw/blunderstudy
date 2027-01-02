@@ -259,7 +259,8 @@ struct PracticeFeedbackTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(ReplaySpeed.slow.rawValue, forKey: "replaySpeed")
-        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1180, height: 850),
+        // Give the reply inspector room above the covered retry scroll area on macOS 15.
+        let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 1380, height: 980),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let host = NSHostingView(rootView: Session(library: library).defaultAppStorage(defaults)
             .environment(library).environment(LocalEngine()).environment(\.accessibilityEnabled, true))
