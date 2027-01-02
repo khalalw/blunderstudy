@@ -95,7 +95,7 @@ extension View {
                 .scrollBounceBehavior(.basedOnSize)
                 // A taller minimum can push the verdict above the board when
                 // a one-line lesson replaces the initial explanation.
-                .frame(minHeight: 18, idealHeight: 68)
+                .frame(minHeight: 20, idealHeight: 68)
         }
         .layoutPriority(-1)
     }

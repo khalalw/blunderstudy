@@ -180,6 +180,8 @@ struct RetryShortcutTests {
                          ply: ply, showingSolution: solution).environment(\.accessibilityEnabled, true)
         }
         let host = NSHostingView(rootView: view(2, solution: false))
+        // Keep the window at its test size while the initial empty lesson loads.
+        host.sizingOptions = []
         let window = NSWindow(contentRect: CGRect(x: -3900, y: -3900, width: 320, height: 200),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
