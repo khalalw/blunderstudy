@@ -198,7 +198,7 @@ For intentional media, model or fixture changes, confirm redistribution rights a
 
 ```sh
 git ls-files -z '*.png' '*.pdf' '*.pgn' '*.webp' '*.svg' \
-  Sources/TrainerCore/murphy-{1,2,fast}.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
+  Sources/TrainerCore/murphy-{2,fast}.json Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy |
   xargs -0 shasum -a 256 > Scripts/public-assets.sha256
 git diff -- Scripts/public-assets.sha256
 ```
@@ -299,33 +299,16 @@ The first three cases replay the Elephant Trap at 1000, 1500 and 2000. Expect 65
 
 Require identical raw PyTorch logits for the eager export and trace. Check the native history tensor digest, every legal policy entry, Stockfish roots and scores, all eight inputs and each final prediction. Apply [Maia’s gates](../Scripts/validation/maia_coreml/convert.py) before sampling. Require finite probabilities, sum error at most 0.000001, maximum absolute error 0.0001, total variation at most 0.0002 and at least 99.9% top-class agreement. Keep the stricter Murphy policy limit of 0.00002 per legal move. For Fast and the final forecast, the two classes are mistake and no mistake. Total variation equals the absolute probability error.
 
-#### Murphy 1 trial
+#### Practice comparison
 
-Murphy watch mode is off by default and only for development. The app reads the local `murphy.watch` preference at launch. Quit Blunderstudy, run the command below and reopen the app. If you use `.local-bundle-id`, substitute that identifier in both commands.
-
-```sh
-defaults write io.github.khalalw.blunderstudy murphy.watch -bool true
-```
-
-To turn watch mode off, quit the app and remove the preference before reopening it. Existing scores stay in `Library.murphy.sqlite` for the next time you enable it.
+Use the verified files and environment above. With Maia installed, the connected-engine test scores the Elephant Trap in a synthetic library and records a first answer. The optional timing test uses one player from each of the first 100 completed games. Cold and warm times include engine startup, inference and cache writes. PGN import and answer checks are outside the timed section.
 
 ```sh
-defaults delete io.github.khalalw.blunderstudy murphy.watch
-```
-
-On Apple silicon with Stockfish 19 on PATH, prepare the [pinned January 2025 Lichess prefix](architecture.md#public-timing-table). Copy it as `.build/murphy/lichess-prefix.zst` and follow the v1.0 commands in [murphy_reference.py](../Scripts/validation/murphy_reference.py) to generate local inputs. Keep all generated data out of Git. With the [release cache](#rehearse-offline) available, run these commands from the repository root.
-
-```sh
-export VERIFY_MURPHY="$PWD/.build/murphy" VERIFY_STOCKFISH="$(command -v stockfish)"
-bash Scripts/package-maia.sh "$HOME/Library/Caches/Blunderstudy-release" "$VERIFY_MURPHY/Maia.mlmodelc"
-bash Scripts/build-core.sh
-swift test --disable-automatic-resolution --no-parallel --filter 'Murphy|MaiaPauseTests'
+VERIFY_MAIA=1 swift test --disable-automatic-resolution --no-parallel --filter 'Murphy|MaiaPauseTests'
 MEASURE_MURPHY=1 swift test --disable-automatic-resolution --no-parallel --filter MurphyTimingTests
 ```
 
-Check all three Elephant Trap forecasts and 200 full-history positions from 100 games against v1.0. Require exact Stockfish roots and scores, maximum legal probability error of 0.00002 and at least 198 of 200 forecasts within one percentage point. The timing test uses the original blitz and rapid clocks and measures both cold and warm passes for one player in each game. It includes engine startup, inference and cache writes and excludes PGN import and answer checks.
-
-To compare local forecasts with actual misses by forecast band, run the read-only report below. It prints aggregate first-try counts only. The Murphy column uses win-chance loss at 200,000 nodes before and after the answer. The app columns count exercise grades and first-move grades separately.
+Run the read-only report on your Mac after background scoring catches up. It compares first-try misses, counts, rates and average forecasts for Murphy picks and random picks. It prints a percentage-point difference when both groups have observations. The primary measure uses the independent 200,000-node checks described in [practice selection](architecture.md#murphy-2-practice-selection). The app’s first-move grades are shown separately. Forecast bands also include unassigned observations. The old trial has its own section when present.
 
 ```sh
 python3 Scripts/validation/murphy_report.py "$(bash Scripts/support-path.sh library)/Library.murphy.sqlite"

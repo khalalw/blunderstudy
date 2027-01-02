@@ -60,7 +60,7 @@ struct MurphySearch: Sendable, Equatable {
     }
 }
 
-/// A serial, local-only process for the lifetime of one watch pass. Never
+/// A serial, local-only process for the lifetime of one scoring pass. Never
 /// reconfigure a grading worker or borrow the user's remote worker.
 actor MurphyEngine {
     enum Budget: Int {

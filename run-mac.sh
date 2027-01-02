@@ -70,7 +70,8 @@ rm -rf "$contents/Resources/MoveSounds"
 # Ship the same legal notices in clean and incremental builds, independent
 # of which SwiftPM scratch directory holds the dependency checkout.
 install -m 644 Sources/TrainerCore/{OpeningNames,StarterPuzzles}.txt "$contents/Resources/"
-install -m 644 Sources/TrainerCore/murphy-{1,2,fast}.json "$contents/Resources/"
+rm -f "$contents/Resources/murphy-1.json"
+install -m 644 Sources/TrainerCore/murphy-{2,fast}.json "$contents/Resources/"
 # Public packaging requires the compiled network. Local builds use it when prepared.
 if [[ "$public" != 1 ]]; then
     cache="$HOME/Library/Caches/Blunderstudy-release"

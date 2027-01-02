@@ -1,25 +1,5 @@
 #if os(macOS)
-import CryptoKit
 import Foundation
-
-extension Murphy1 {
-    static let sha256 = "7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52"
-
-    static func bundled() throws -> Self {
-        let bundle = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
-        guard let url = bundle.url(forResource: "murphy-1", withExtension: "json") else {
-            throw PredictionError.unsupportedFormat
-        }
-        return try Self(verified: Data(contentsOf: url))
-    }
-
-    init(verified data: Data) throws {
-        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == Self.sha256 else {
-            throw PredictionError.unsupportedFormat
-        }
-        try self.init(data: data)
-    }
-}
 
 struct MurphyRatings: Sendable, Equatable {
     let mover: Int
@@ -39,7 +19,7 @@ package struct MurphyPrediction: Sendable {
     let policy: [(move: Move, probability: Double)]
     let searches: [MurphySearch]
     let inputs: [Double]
-    let fastLogit: Double?
+    let fastLogit: Double
     package let forecast: Double
 }
 
@@ -47,25 +27,32 @@ package struct MurphyPrediction: Sendable {
 /// restricted searches. No played move, later board or grade enters this API.
 package actor MurphyPredictor {
     private let classifier: MurphyTrees
-    private let fast: MurphyFast?
+    private let fast: MurphyFast
     private let maia: MaiaModel
     let engine: MurphyEngine
 
-    init(engine: MurphyEngine, model: URL = MaiaModel.location) throws {
+    init(engine: MurphyEngine, model: URL = MaiaModel.location, fastModel: URL = MurphyFast.location,
+         resources: URL = MurphyPredictor.resources) throws {
         self.engine = engine
         maia = MaiaModel(url: model)
-        classifier = try Murphy1.bundled().trees
-        fast = nil
+        classifier = try MurphyFast.trees(in: resources)
+        fast = try MurphyFast(url: fastModel, resources: resources)
     }
 
-    // Only the package verifier and parity tests opt into v2. A failed
-    // model check must never silently substitute the watch-mode classifier.
     package init(murphy2At models: URL, stockfish: URL, resources: URL? = nil) async throws {
-        let assets = resources ?? Self.resources
-        classifier = try MurphyFast.trees(in: assets)
-        fast = try MurphyFast(url: models.appendingPathComponent("MurphyFast.mlmodelc"), resources: assets)
-        maia = MaiaModel(url: models.appendingPathComponent("Maia.mlmodelc"))
-        engine = try await MurphyEngine(executable: stockfish)
+        let engine = try await MurphyEngine(executable: stockfish)
+        try self.init(engine: engine, model: models.appendingPathComponent("Maia.mlmodelc"),
+                      fastModel: models.appendingPathComponent("MurphyFast.mlmodelc"), resources: resources ?? Self.resources)
+    }
+
+    /// Check resources off the main actor before launching a background engine.
+    package static func verifiedInstallation() async -> Bool {
+        verified()
+    }
+
+    static func verified(model: URL = MaiaModel.location, fastModel: URL = MurphyFast.location) -> Bool {
+        !Task.isCancelled && MurphyFast.verified(fastModel, resources: resources) &&
+            !Task.isCancelled && MaiaModel.verified(model)
     }
 
     static var resources: URL {
@@ -75,7 +62,7 @@ package actor MurphyPredictor {
 
     package func predict(_ line: LabLine, mover: Int, opponent: Int) async throws -> MurphyPrediction {
         guard mover > 0, opponent > 0, line.board.legalMoves.count >= 2 else {
-            throw Murphy1.PredictionError.invalidInputs
+            throw MurphyTrees.PredictionError.invalidInputs
         }
         let best = try await engine.search(line)
         return try await predict(line, ratings: MurphyRatings(mover: mover, opponent: opponent), best: best)
@@ -100,12 +87,12 @@ package actor MurphyPredictor {
         try Task.checkCancellation()
         let probabilities = policy.map(\.probability)
         let entropy = probabilities.filter { $0 > 0 }.reduce(0.0) { $0 - $1 * log($1) }
-        var inputs = [
+        let logit = try fast.logit(input)
+        let inputs = [
             Double(ratings.mover), best.winPercent, mistakes / covered, probabilities[0],
-            probabilities[0] - probabilities[1], entropy, Double(probabilities.count { $0 >= 0.05 })
+            probabilities[0] - probabilities[1], entropy, Double(probabilities.count { $0 >= 0.05 }),
+            try fast.probability(logit: logit)
         ]
-        let logit = try fast?.logit(input)
-        if let fast, let logit { inputs.append(try fast.probability(logit: logit)) }
         try Task.checkCancellation()
         return try MurphyPrediction(policy: policy, searches: searches, inputs: inputs,
                                     fastLogit: logit, forecast: classifier.predict(inputs))

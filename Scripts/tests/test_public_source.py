@@ -144,15 +144,18 @@ class SourceCheckTests(unittest.TestCase):
 
     def test_only_the_pinned_murphy_models_are_allowed(self):
         manifest = ""
-        for name in ("murphy-1", "murphy-2", "murphy-fast"):
+        for name in ("murphy-2", "murphy-fast"):
             path = f"Sources/TrainerCore/{name}.json"
             self.write(path, b"{}")
             self.assertNotEqual(self.scan("--staged").returncode, 0)
             manifest += f"{hashlib.sha256(b'{}').hexdigest()}  {path}\n"
             self.write("Scripts/public-assets.sha256", manifest.encode())
             self.assertEqual(self.scan("--staged").returncode, 0)
-        self.write("Sources/TrainerCore/other.json", b"{}")
-        self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
+        for path in ("Sources/TrainerCore/murphy-1.json", "Sources/TrainerCore/other.json"):
+            with self.subTest(path=path):
+                self.write(path, b"{}")
+                self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
+                self.git("reset", "-q", "HEAD", "--", path)
 
     def test_only_the_pinned_backup_fixture_is_allowed(self):
         path = "Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy"

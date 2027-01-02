@@ -22,6 +22,7 @@ extension Practice {
                                          analyses: [String: GameAnalysis], recommend: Bool = true,
                                          confirmedEndings: Set<Exercise> = [], prior: StudyAttempts? = nil,
                                          dueReviews: [Exercise]? = nil, reports: DailyReports? = nil,
+                                         onPeers: ((Exercise, [Exercise]) -> Void)? = nil,
                                          using rng: inout R,
                                          onPatterns: ([DecisionPattern]) -> Void = { _ in }) -> [Exercise] {
         guard !Task.isCancelled else { return [] }
@@ -57,9 +58,31 @@ extension Practice {
                                             confirmedEndings: confirmedEndings, reports: reports, using: &rng,
                                             onPatterns: onPatterns) else { return [] }
         }
-        selection.fill(from: ready, pastKeys: pastKeys, using: &rng)
+        selection.fill(from: ready, pastKeys: pastKeys, using: &rng, onPeers: onPeers)
         selection.trimAttacks()
         return Task.isCancelled ? [] : selection.chosen.shuffled(using: &rng)
+    }
+}
+
+extension GameAnalysis {
+    /// A game still gets one place in the draw. Keep alternatives for that
+    /// place only when they satisfy the same checks as the shuffled choice.
+    func soundPeers(in item: LibraryGame, at ply: Int, from plies: [Int], available: (Int) -> Bool) -> [Exercise] {
+        guard grade(at: ply) == .sound, episode(at: ply) == nil else { return [] }
+        let positions = item.game.positions
+        func group(_ i: Int) -> MaterialReview.Outcome? {
+            if let review = results[i]?.assessment.material {
+                return review.outcome == .neutral ? .clear : review.outcome
+            }
+            return positions[i].newlyAttacked(after: positions[i - 1]) ? .uncertain : nil
+        }
+        let target = group(ply)
+        var boards = Set([positions[ply].practiceKey])
+        return plies.compactMap { i in
+            guard i >= 2, i != ply, !Task.isCancelled, grade(at: i) == .sound, episode(at: i) == nil,
+                  group(i) == target, available(i), boards.insert(positions[i].practiceKey).inserted else { return nil }
+            return .game(item.id, i)
+        }
     }
 }
 
@@ -218,7 +241,8 @@ private struct PracticeSelection {
         return true
     }
 
-    mutating func fill(from ready: [LibraryGame], pastKeys: Set<String>, using rng: inout some RandomNumberGenerator) {
+    mutating func fill(from ready: [LibraryGame], pastKeys: Set<String>, using rng: inout some RandomNumberGenerator,
+                       onPeers: ((Exercise, [Exercise]) -> Void)?) {
         // Prefer unseen boards across the whole pool, including transpositions.
         let shuffled = ready.shuffled(using: &rng)
         for repeatPass in [false, true] {
@@ -243,13 +267,19 @@ private struct PracticeSelection {
                 let fallback = threats < max(1, limit / 3) ? attacks : []
                 let preferAttack = threats * 3 <= chosen.count && quiet.isEmpty
                 let pool = quiet + (preferAttack ? fallback + unclassified : unclassified + fallback)
-                for ply in pool {
+                func available(_ ply: Int) -> Bool {
                     let position = positions[ply]
                     let key = position.practiceKey
-                    guard !keys.contains(key), pastKeys.contains(key) == repeatPass, position.legalMoves.count > 1,
-                          hasAnswer(.game(item.id, ply)) else { continue }
-                    append(.game(item.id, ply), key: key, automaticAttack: attacks.contains(ply))
-                    break
+                    return !keys.contains(key) && pastKeys.contains(key) == repeatPass &&
+                        position.legalMoves.count > 1 && hasAnswer(.game(item.id, ply))
+                }
+                if let ply = pool.first(where: available) {
+                    let exercise = Exercise.game(item.id, ply)
+                    if let onPeers, !repeatPass {
+                        let peers = job.soundPeers(in: item, at: ply, from: pool, available: available)
+                        if !peers.isEmpty { onPeers(exercise, peers) }
+                    }
+                    append(exercise, key: positions[ply].practiceKey, automaticAttack: attacks.contains(ply))
                 }
             }
         }

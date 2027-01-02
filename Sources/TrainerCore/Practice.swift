@@ -164,6 +164,11 @@ public struct PracticeSet: Codable, Sendable, Equatable {
 
     public var current: Exercise? { items.indices.contains(cursor) ? items[cursor] : nil }
 
+    mutating func replaceDecision(_ item: Exercise, with peer: Exercise) {
+        guard let i = items.firstIndex(of: item), pairs?[item] == nil else { return }
+        items[i] = peer
+    }
+
     mutating func removeQueuedReview(_ exercise: Exercise) {
         // Preserve the current board and its attempt, even when its own date changes.
         guard reviewsOnly, let index = items.firstIndex(of: exercise), index > cursor else { return }

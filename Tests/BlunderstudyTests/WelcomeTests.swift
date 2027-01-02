@@ -136,7 +136,7 @@ struct WelcomeTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let online = OnlinePlay(defaults: defaults)
-        let library = Library(preferences: defaults)
+        let library = Library()
         let check = updates(defaults)
         check.choose(false)
         var opens = 0

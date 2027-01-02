@@ -38,9 +38,9 @@ struct MurphyTimingTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MEASURE_MURPHY"] == "1"))
     func scoreOneHundredGames() async throws {
         let env = ProcessInfo.processInfo.environment
-        let root = URL(fileURLWithPath: try #require(env["VERIFY_MURPHY"]))
+        let root = URL(fileURLWithPath: try #require(env["VERIFY_MURPHY2"]))
         let executable = URL(fileURLWithPath: try #require(env["VERIFY_STOCKFISH"]))
-        let rows = try Data(contentsOf: root.appendingPathComponent("games.jsonl")).split(separator: 10)
+        let rows = try Data(contentsOf: root.appendingPathComponent("games.jsonl")).split(separator: 10).prefix(100)
         try #require(rows.count == 100)
         let games = try rows.map { try JSONDecoder().decode(Sample.self, from: $0).imported() }
         try #require(Set(games.map(\.id)).count == 100)
@@ -56,8 +56,9 @@ struct MurphyTimingTests {
         for pass in ["cold", "warm"] {
             let start = ContinuousClock.now
             let engine = try await MurphyEngine(executable: executable)
-            let stats = try await MurphyWatch.run(games: games, engine: engine,
-                model: root.appendingPathComponent("Maia.mlmodelc"), file: file)
+            let stats = try await MurphyScoring.run(games: games, engine: engine,
+                model: root.appendingPathComponent("Maia.mlmodelc"),
+                fastModel: root.appendingPathComponent("MurphyFast.mlmodelc"), file: file)
             let elapsed = start.duration(to: ContinuousClock.now)
             print("Murphy \(pass) cache · 100 games in \(elapsed) · \(stats.scored) forecasts · " +
                   "\(stats.skipped) out of range · \(stats.reused) reused")

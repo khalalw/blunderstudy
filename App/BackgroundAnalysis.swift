@@ -148,6 +148,7 @@ struct BackgroundAnalysis: ViewModifier {
     let murphy: IdleAnalysisQueue
     let canRunIdleAnalysis: Bool
     @State private var maiaAvailable = false
+    @State private var murphyAvailable = false
     @State private var reportPractice = false
     @State private var installationCheck = 0
     @Environment(LocalEngine.self) private var engine
@@ -218,7 +219,7 @@ struct BackgroundAnalysis: ViewModifier {
 
     static func pendingMurphy(_ library: Library, enabled: Bool, reportPractice: Bool, hold: AnalysisHold?,
                               engine: String?, session: UUID?) -> MurphyPass? {
-        guard library.murphyWatchEnabled, enabled, !reportPractice, hold == nil, engine == "Stockfish 19", let session,
+        guard enabled, !reportPractice, hold == nil, engine == "Stockfish 19", let session,
               library.ready, !library.temporary, !library.games.isEmpty else { return nil }
         return MurphyPass(revision: library.murphyRevision, session: session)
     }
@@ -228,9 +229,9 @@ struct BackgroundAnalysis: ViewModifier {
         let pending = pendingEndings
         let monitoring = engine.url != nil || pending != nil || rankable
         let rankRevision = rankable && canRunIdleAnalysis && hold == nil ? library.maiaRevision : nil
-        let watch = Self.pendingMurphy(library, enabled: maiaAvailable && canRunIdleAnalysis,
-                                       reportPractice: reportPractice, hold: hold,
-                                       engine: engine.name, session: engine.interactiveSession)
+        let scoring = Self.pendingMurphy(library, enabled: murphyAvailable && canRunIdleAnalysis,
+                                         reportPractice: reportPractice, hold: hold,
+                                         engine: engine.name, session: engine.interactiveSession)
         let policy = Policy(epoch: engine.backgroundSession, queueRevision: library.queueRevision,
             practice: library.practiceChangeNumber, reporting: library.reportingGames, hold: hold, reduced: reduced,
             paused: [puzzlesPaused, mixedPaused, episodesPaused, !canRunIdleAnalysis, library.labBlocksBackgroundWork],
@@ -256,12 +257,17 @@ struct BackgroundAnalysis: ViewModifier {
             }
             .task(id: installationCheck) {
                 let available = await MaiaOpponent.verifiedInstallation()
+                let verified = available ? await MurphyPredictor.verifiedInstallation() : false
                 guard !Task.isCancelled else { return }
                 maiaAvailable = available
+                murphyAvailable = verified
                 if !available {
                     ranks.unavailable()
-                    murphy.unavailable()
                     library.clearMaiaRanks()
+                }
+                if !verified {
+                    murphy.unavailable()
+                    library.clearMurphyScores()
                 }
             }
             .onChange(of: canRunIdleAnalysis) {
@@ -272,13 +278,18 @@ struct BackgroundAnalysis: ViewModifier {
                     let available = await library.refreshMaiaRanks()
                     if !available && !Task.isCancelled {
                         maiaAvailable = false
+                        murphyAvailable = false
+                        library.clearMurphyScores()
                         ranks.unavailable()
                         murphy.unavailable()
                     }
                 }
             }
             .onPreferenceChange(ReportPracticeKey.self) { reportPractice = $0 }
-            .onChange(of: watch, initial: true) { _, pass in
+            .onChange(of: engine.interactiveSession) {
+                library.clearMurphyScores()
+            }
+            .onChange(of: scoring, initial: true) { _, pass in
                 murphy.update(pass?.revision, session: pass?.session,
                               debounce: library.gameAnalysisActive ? .seconds(3) : .zero) {
                     await library.refreshMurphy(using: engine)

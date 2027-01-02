@@ -88,6 +88,8 @@ In **Practice options → New positions**, **My games** favors your own decision
 
 With **Balanced**, once reviews are clear, roughly seven of ten new positions come from your games and any study lines you’ve included, when available. A large repertoire gets the same chance as a small one when a study position and a game position are equally suitable. Most game positions revisit mistakes and some revisit good moves. Other puzzles target skills you miss more often than usual or add variety. Short sessions can change the mix. When local Maia is available, Today favors mistakes where it ranks the solution highly at roughly your level. Harder positions stay in the pool.
 
+When Today or **From my games** revisits a move you played well, Murphy 2 favors positions where players at your rating often go wrong. About one in three comparable choices keeps the usual random draw. Where no forecast is ready, practice picks as usual. The forecasts and [first-answer comparison](release.md#practice-comparison) stay on your Mac. They don’t affect grades or review dates.
+
 The Today and Dock badges count all reviews eligible for automatic practice. The estimate on Today is for this session. When no reviews are due, Today can show the next scheduled return. Today shows new study positions separately. Click the counts to choose **New study positions** for first attempts or **Study reviews** for positions that have come back due. Your choice applies to the whole session, including follow-up moves. **Start practice** mixes eligible groups and starts with due reviews.
 
 Full endings only show up for review inside **Play → Endgame Lab**. A review may wait if you’re clearly losing even with best play or another review uses the same board.

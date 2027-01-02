@@ -1,36 +1,16 @@
+#if os(macOS)
 import Foundation
 
-/// A Murphy 1 histogram gradient boosting classifier exported as JSON.
-public struct Murphy1 {
-    public static let featureNames = [
+/// Adapted from the upstream Swift reader for Murphy 2's frozen tree export.
+struct MurphyTrees {
+    private static let features = [
         "rating", "win_chance", "mistake_chance", "top_probability",
-        "top_gap", "entropy", "moves_at_5pct"
+        "top_gap", "entropy", "moves_at_5pct", "network_probability"
     ]
 
-    public enum PredictionError: Error {
+    enum PredictionError: Error {
         case unsupportedFormat, wrongFeatureOrder, invalidTree, invalidInputs, invalidScore
     }
-
-    let trees: MurphyTrees
-
-    public init(contentsOf url: URL) throws {
-        try self.init(data: Data(contentsOf: url))
-    }
-
-    public init(data: Data) throws {
-        trees = try MurphyTrees(data: data, format: "blunder-predictor-g-slim-v1", features: Self.featureNames)
-    }
-
-    /// Supply the seven finite pre-move values in featureNames order.
-    public func predict(_ inputs: [Double]) throws -> Double {
-        try trees.predict(inputs)
-    }
-}
-
-// Adapted from the v1.0 Swift reader. Both exports use the same numeric
-// splits. Validate each against its own ordered feature list before use.
-struct MurphyTrees {
-    typealias PredictionError = Murphy1.PredictionError
 
     private enum Node: Decodable {
         case leaf(Double)
@@ -57,21 +37,21 @@ struct MurphyTrees {
     private struct Export: Decodable {
         let format: String
         let features: [String]
-        let fast_sha256: String?
+        let fast_sha256: String
         let base: Double
         let trees: [[Node]]
     }
 
     private let model: Export
 
-    init(data: Data, format: String, features: [String], fastSHA256: String? = nil) throws {
+    init(data: Data) throws {
         model = try JSONDecoder().decode(Export.self, from: data)
-        guard model.format == format, model.fast_sha256 == fastSHA256,
-              fastSHA256 == nil || model.trees.count == 100 else {
+        guard model.format == "murphy-2-v1", model.fast_sha256 == MurphyFast.calibrationSHA256,
+              model.trees.count == 100 else {
             throw PredictionError.unsupportedFormat
         }
-        guard model.features == features else { throw PredictionError.wrongFeatureOrder }
-        guard model.base.isFinite, !model.trees.isEmpty else { throw PredictionError.invalidTree }
+        guard model.features == Self.features else { throw PredictionError.wrongFeatureOrder }
+        guard model.base.isFinite else { throw PredictionError.invalidTree }
         for tree in model.trees {
             // Validate the entire tree once, including child bounds and cycles.
             var pending = [0]
@@ -84,7 +64,7 @@ struct MurphyTrees {
                 case .leaf(let value):
                     guard value.isFinite else { throw PredictionError.invalidTree }
                 case .split(let feature, let threshold, let left, let right):
-                    guard features.indices.contains(feature), threshold.isFinite else {
+                    guard Self.features.indices.contains(feature), threshold.isFinite else {
                         throw PredictionError.invalidTree
                     }
                     pending.append(contentsOf: [left, right])
@@ -116,3 +96,4 @@ struct MurphyTrees {
         return odds / (1 + odds)
     }
 }
+#endif
