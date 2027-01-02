@@ -84,3 +84,35 @@ class MaiaPackageTests(unittest.TestCase):
         self.package.write_text(self.package.read_text().replace(self.pin, "0" * 64))
         self.install(self.archive)
         self.assertFalse(self.target.exists())
+
+    def test_murphy_fast_preserves_the_pin_and_rejects_damaged_cache_entries(self):
+        swift = Path(__file__).resolve().parents[2] / "Sources/TrainerCore/MurphyFast.swift"
+        pin = swift.read_text().split('static let sha256 = "')[1].split('"')[0]
+        self.assertIn(pin, self.package.read_text())
+        model = self.root / "MurphyFast.mlmodelc"
+        shutil.copytree(self.root / "Maia.mlmodelc", model)
+        target = self.support / model.name
+
+        def package():
+            return subprocess.run(["bash", self.package, "--murphy-fast", self.root, target],
+                                  text=True, capture_output=True)
+
+        # Even a verified Maia model must not pass Murphy's digest check.
+        self.assertNotEqual(package().returncode, 0)
+        self.package.write_text(self.package.read_text().replace(pin, self.pin))
+        result = package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((target / "weights/weight.bin").read_text(), "weights/weight.bin")
+        self.assertNotEqual(package().returncode, 0)
+        shutil.rmtree(target)
+        extra = model / "extra"
+        extra.mkdir()
+        self.assertNotEqual(package().returncode, 0)
+        extra.rmdir()
+        weights = model / "weights/weight.bin"
+        weights.write_bytes(b"changed")
+        self.assertNotEqual(package().returncode, 0)
+        weights.unlink()
+        weights.symlink_to(self.root / "Maia.mlmodelc/weights/weight.bin")
+        self.assertNotEqual(package().returncode, 0)
+        self.assertFalse(target.exists())

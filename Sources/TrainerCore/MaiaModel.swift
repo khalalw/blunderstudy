@@ -136,10 +136,40 @@ package actor MaiaModel {
         return { try await model.predict($0) }
     }
 
+    private let network: MaiaNetwork
+
+    package init(url: URL) { network = MaiaNetwork(url: url, sha256: Self.sha256) }
+
+    static func verified(_ root: URL) -> Bool {
+        MaiaNetwork.verified(root, sha256: sha256)
+    }
+
+    func load(using open: @Sendable (URL, MLModelConfiguration) throws -> MLModel = {
+        try MLModel(contentsOf: $0, configuration: $1)
+    }) throws {
+        try network.load(using: open)
+    }
+
+    package func predict(_ input: MaiaInput) throws -> MaiaPolicy {
+        try MaiaPolicy(input: input, logits: network.output(input, name: "logits", shape: [1, 4352]))
+    }
+
+    func murphyPolicy(input: MaiaInput, board: Position) throws -> [(move: Move, probability: Double)] {
+        try MaiaPolicy.murphy(input: input, board: board, logits: network.output(input, name: "logits", shape: [1, 4352]))
+    }
+}
+
+/// Actor-confined FP32 inference shared by the Maia policy and Murphy Fast.
+/// Each network has its own pinned graph and loaded MLModel.
+final class MaiaNetwork {
     private let url: URL
+    private let sha256: String
     private var model: MLModel?
 
-    package init(url: URL) { self.url = url }
+    init(url: URL, sha256: String) {
+        self.url = url
+        self.sha256 = sha256
+    }
 
     private static let paths = ["analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"]
     private struct FileStamp: Equatable {
@@ -172,24 +202,24 @@ package actor MaiaModel {
     }
 
     // Sparring, Settings and ranking can all request the first check concurrently.
-    private static let verification = Mutex<[URL: (stamps: [FileStamp], valid: Bool)]>([:])
+    private static let verification = Mutex<[URL: (stamps: [FileStamp], digest: String)]>([:])
 
-    static func verified(_ root: URL) -> Bool {
+    static func verified(_ root: URL, sha256: String) -> Bool {
         verification.withLock { cache in
             guard let current = stamps(root) else {
                 cache[root] = nil
                 return false
             }
-            if let saved = cache[root], saved.stamps == current { return saved.valid }
+            if let saved = cache[root], saved.stamps == current { return saved.digest == sha256 }
             var listing = ""
             for path in paths {
                 guard let data = try? Data(contentsOf: root.appendingPathComponent(path)) else { return false }
                 listing += digest(data) + "  ./" + path + "\n"
             }
             guard stamps(root) == current else { return false }
-            let valid = digest(Data(listing.utf8)) == sha256
-            cache[root] = (current, valid)
-            return valid
+            let actual = digest(Data(listing.utf8))
+            cache[root] = (current, actual)
+            return actual == sha256
         }
     }
 
@@ -211,7 +241,7 @@ package actor MaiaModel {
     }) throws {
         try Task.checkCancellation()
         guard model == nil else { return }
-        guard Self.verified(url) else { throw MaiaOpponent.Failure.unavailable }
+        guard Self.verified(url, sha256: sha256) else { throw MaiaOpponent.Failure.unavailable }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuOnly
         do {
@@ -224,17 +254,7 @@ package actor MaiaModel {
         }
     }
 
-    package func predict(_ input: MaiaInput) throws -> MaiaPolicy {
-        try MaiaPolicy(input: input, logits: logits(input))
-    }
-
-    func murphyPolicy(line: LabLine, mover: Int, opponent: Int) throws -> [(move: Move, probability: Double)] {
-        try Task.checkCancellation()
-        let input = try MaiaInput(line: line, mover: mover, opponent: opponent)
-        return try MaiaPolicy.murphy(input: input, board: line.board, logits: logits(input))
-    }
-
-    private func logits(_ input: MaiaInput) throws -> [Float] {
+    func output(_ input: MaiaInput, name: String, shape: [NSNumber]) throws -> [Float] {
         try load()
         guard let model else { throw MaiaOpponent.Failure.loadFailed }
         try Task.checkCancellation()
@@ -245,11 +265,11 @@ package actor MaiaModel {
         ]
         guard let request = try? MLDictionaryFeatureProvider(dictionary: features),
               let output = try? model.prediction(from: request),
-              let policy = output.featureValue(for: "logits")?.multiArrayValue,
-              policy.dataType == .float32, policy.shape == [1, 4352]
+              let values = output.featureValue(for: name)?.multiArrayValue,
+              values.dataType == .float32, values.shape == shape
         else { throw MaiaOpponent.Failure.invalidResponse }
         try Task.checkCancellation()
-        return MLShapedArray<Float>(policy).scalars
+        return MLShapedArray<Float>(values).scalars
     }
 }
 #endif

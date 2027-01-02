@@ -14,6 +14,8 @@ import tarfile
 MANIFEST = "Scripts/public-assets.sha256"
 PINNED_ASSETS = {
     "Sources/TrainerCore/murphy-1.json",
+    "Sources/TrainerCore/murphy-2.json",
+    "Sources/TrainerCore/murphy-fast.json",
     "Tests/TrainerCoreTests/Fixtures/backup-v1-schema-30.blunderstudy",
 }
 REQUIRED = (MANIFEST, "LICENSE", "THIRD_PARTY_NOTICES.md", ".githooks/commit-msg",

@@ -87,6 +87,16 @@ get_files Scripts/maia/downloads.txt "$work/inputs"
 get_files Scripts/maia/model.txt "$work/inputs"
 get_files Scripts/maia/conversion-sources.txt "$work/assets"
 
+# Conversion needs the pinned Python tooling only once, on the release Mac.
+# Never rebuild a missing model during an offline rehearsal.
+fast=MurphyFast.mlmodelc
+if [[ ! -e "$cache/$fast" && ! -L "$cache/$fast" ]]; then
+    [[ "$mode" != --dry-run ]] || fail "Missing $fast. Run bash Scripts/release.sh --prepare first."
+    bash Scripts/validation/maia_coreml/murphy-fast.sh "$work/inputs/murphy-fast.pt" "$work/fast"
+    bash Scripts/package-maia.sh --murphy-fast "$work/fast" "$cache/$fast"
+fi
+bash Scripts/package-maia.sh --murphy-fast "$cache" "$work/inputs/$fast"
+
 url="$(plutil -extract pins.0.location raw Package.resolved)"
 revision="$(plutil -extract pins.0.state.revision raw Package.resolved)"
 mirror="$cache/swift-fsrs-$revision.git"
@@ -108,7 +118,7 @@ COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wh
 # Ship both helpers' inputs separately. The app source export contains the build scripts.
 stockfish=(Stockfish-sf_19.tar.gz nn-1a298aa575a0.nnue lichess-smallnet.patch nn-61e7af4bb97d.nnue)
 for name in "${stockfish[@]}"; do cp "$work/inputs/$name" "$work/assets/"; done
-cp "$work/inputs/"{maia3-5m.pt,MODEL.md} \
+cp "$work/inputs/"{maia3-5m.pt,MODEL.md,Murphy-2-source.tar.gz,murphy-fast.pt} \
     LICENSE Licenses/AGPL-3.0.txt THIRD_PARTY_NOTICES.md "$work/assets/"
 cp "$work/inputs/source.tar.gz" "$work/assets/Maia3-source.tar.gz"
 
@@ -143,7 +153,7 @@ mkdir -p .build
 output="$(mktemp -d "$root/.build/distribution.XXXXXXXX")"
 assets=("$download.dmg" "$download.zip" appcast.xml Blunderstudy-source.tar.gz Blunderstudy-dependencies.tar.gz "${stockfish[@]}"
         Maia3-source.tar.gz maia3-5m.pt MODEL.md Maia3-conversion-sources-v1.tar.gz
-        LICENSE AGPL-3.0.txt THIRD_PARTY_NOTICES.md)
+        Murphy-2-source.tar.gz murphy-fast.pt LICENSE AGPL-3.0.txt THIRD_PARTY_NOTICES.md)
 (cd "$work/assets" && mv "${assets[@]}" "$output/")
 (cd "$output" && shasum -a 256 "${assets[@]}" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
 echo "Verified $output/$download.dmg"

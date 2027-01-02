@@ -68,8 +68,9 @@ for executable in "$contents/MacOS/Blunderstudy" "$engine" "$smallnet"; do
 done
 
 bash Scripts/package-maia.sh "$inputs" "$resources/Maia.mlmodelc"
-[[ -z "$(find "$contents" \( -iname '*python*' -o -iname '*torch*' -o -name '*.py' -o -name '*.pyc' \
-    -o -name 'maia3-uci' -o -name 'venv' \) -print -quit)" ]] || fail "Unexpected legacy Maia runtime in app."
+bash Scripts/package-maia.sh --murphy-fast "$inputs" "$resources/MurphyFast.mlmodelc"
+[[ -z "$(find "$contents" \( -iname '*python*' -o -iname '*torch*' -o -name '*.py' -o -name '*.pyc' -o -name '*.pt' \
+    -o -name 'maia3-uci' -o -name 'venv' \) -print -quit)" ]] || fail "Unexpected model runtime or checkpoint in app."
 
 sparkle="$(dirname "$base")/sparkle"
 bash Scripts/package-sparkle.sh embed "$sparkle" "$work" "$identity"

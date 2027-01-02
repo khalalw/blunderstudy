@@ -142,12 +142,15 @@ class SourceCheckTests(unittest.TestCase):
                 self.assertIn(b"Unapproved path or file type", self.scan("--staged").stderr)
                 self.git("reset", "-q", "HEAD", "--", path)
 
-    def test_only_the_pinned_murphy_model_is_allowed(self):
-        path = "Sources/TrainerCore/murphy-1.json"
-        self.write(path, b"{}")
-        self.assertNotEqual(self.scan("--staged").returncode, 0)
-        self.write("Scripts/public-assets.sha256", f"{hashlib.sha256(b'{}').hexdigest()}  {path}\n".encode())
-        self.assertEqual(self.scan("--staged").returncode, 0)
+    def test_only_the_pinned_murphy_models_are_allowed(self):
+        manifest = ""
+        for name in ("murphy-1", "murphy-2", "murphy-fast"):
+            path = f"Sources/TrainerCore/{name}.json"
+            self.write(path, b"{}")
+            self.assertNotEqual(self.scan("--staged").returncode, 0)
+            manifest += f"{hashlib.sha256(b'{}').hexdigest()}  {path}\n"
+            self.write("Scripts/public-assets.sha256", manifest.encode())
+            self.assertEqual(self.scan("--staged").returncode, 0)
         self.write("Sources/TrainerCore/other.json", b"{}")
         self.assertIn(b"Unapproved path", self.scan("--staged").stderr)
 
